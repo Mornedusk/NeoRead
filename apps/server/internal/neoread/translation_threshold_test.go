@@ -43,7 +43,7 @@ func TestPaperTranslationThreshold(t *testing.T) {
 			if err := s.Store.saveProcessing(p); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.learnPDF(context.Background(), &p); err != nil {
+			if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 				t.Fatal(err)
 			}
 			if p.ManualTranslation != tc.manual || p.PagesDone != tc.pages {
@@ -65,7 +65,7 @@ func TestPaperTranslationThreshold(t *testing.T) {
 			if err != nil || !saved.ManualTranslation || saved.Enabled {
 				t.Fatalf("restart lost manual gate: %+v %v", saved, err)
 			}
-			if err := s.processTranslation(context.Background(), &saved); err != nil {
+			if err := s.processing.processTranslation(context.Background(), &saved); err != nil {
 				t.Fatal(err)
 			}
 			if saved.Translating.Status != "paused" {
@@ -75,7 +75,7 @@ func TestPaperTranslationThreshold(t *testing.T) {
 			if p.ManualTranslation || p.AutoTranslateMaxPages != nil {
 				t.Fatalf("explicit action did not remove gate: %+v", p)
 			}
-			if err := s.learnPDF(context.Background(), &p); err != nil {
+			if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 				t.Fatal(err)
 			}
 			if !p.Enabled || p.Translating.Status != "queued" {
@@ -121,7 +121,7 @@ func TestSharedImportFileSizeLimit(t *testing.T) {
 				t.Fatal(err)
 			}
 			file.Close()
-			_, status, err := s.importFile(context.Background(), file.Name(), "large.pdf")
+			_, status, err := s.library.importFile(context.Background(), file.Name(), "large.pdf")
 			if extra == 0 && status != 201 {
 				t.Fatalf("exact limit rejected: %d %v", status, err)
 			}

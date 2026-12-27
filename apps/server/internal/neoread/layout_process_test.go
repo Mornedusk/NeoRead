@@ -37,27 +37,27 @@ func TestResidentLayoutLifecycle(t *testing.T) {
 	setLayoutChild(t, "resident")
 	run := func() {
 		t.Helper()
-		if err := s.runLayout(t.Context(), Document{ID: "doc"}, filepath.Join(s.Store.Root, "work"), 0, 0, nil); err != nil {
+		if err := s.processing.runLayout(t.Context(), Document{ID: "doc"}, filepath.Join(s.Store.Root, "work"), 0, 0, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	run()
-	p := s.layoutWorkers.idle
+	p := s.processing.layoutWorkers.idle
 	if p == nil {
 		t.Fatal("worker not retained")
 	}
 	run()
-	if s.layoutWorkers.idle != p {
+	if s.processing.layoutWorkers.idle != p {
 		t.Fatal("session not reused")
 	}
-	s.layoutWorkers.timer.Reset(time.Millisecond)
+	s.processing.layoutWorkers.timer.Reset(time.Millisecond)
 	select {
 	case <-p.done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("idle process was not reaped")
 	}
 	run()
-	next := s.layoutWorkers.idle
+	next := s.processing.layoutWorkers.idle
 	if next == nil || next == p {
 		t.Fatal("expired worker reused")
 	}
@@ -67,7 +67,7 @@ func TestResidentLayoutLifecycle(t *testing.T) {
 	default:
 		t.Fatal("worker survived server close")
 	}
-	if err := s.runLayout(context.Background(), Document{ID: "doc"}, filepath.Join(s.Store.Root, "work"), 0, 0, nil); err == nil {
+	if err := s.processing.runLayout(context.Background(), Document{ID: "doc"}, filepath.Join(s.Store.Root, "work"), 0, 0, nil); err == nil {
 		t.Fatal("started a worker after close")
 	}
 }
@@ -77,7 +77,7 @@ func TestResidentLayoutRejectsMissingOrWrongResult(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			s := testServer(t)
 			setLayoutChild(t, mode)
-			if err := s.runLayout(t.Context(), Document{ID: "doc"}, filepath.Join(s.Store.Root, "work"), 0, 0, nil); err == nil || s.layoutWorkers.idle != nil {
+			if err := s.processing.runLayout(t.Context(), Document{ID: "doc"}, filepath.Join(s.Store.Root, "work"), 0, 0, nil); err == nil || s.processing.layoutWorkers.idle != nil {
 				t.Fatal("accepted incomplete job")
 			}
 		})
@@ -93,7 +93,7 @@ func TestResidentLayoutShutdownInterruptsActiveJob(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		config := layoutConfig{node: os.Getenv("NEOREAD_NODE"), worker: os.Getenv("NEOREAD_PROCESSOR"), provider: "auto"}
-		_, _, err := s.layoutJob(ctx, config, "run", "doc", []string{}, &layoutStderr{}, func(event layoutDiagnostic) error {
+		_, _, err := s.processing.layoutJob(ctx, config, "run", "doc", []string{}, &layoutStderr{}, func(event layoutDiagnostic) error {
 			select {
 			case started <- struct{}{}:
 			default:
@@ -166,7 +166,7 @@ func TestLayoutTimeoutTracksInactivity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = s.runLayoutWithIdleTimeout(context.Background(), d, filepath.Join(s.Store.Root, "work"), 0, 0, nil, time.Second)
+			err = s.processing.runLayoutWithIdleTimeout(context.Background(), d, filepath.Join(s.Store.Root, "work"), 0, 0, nil, time.Second)
 			if !errors.Is(err, test.want) {
 				t.Fatalf("got %v, want %v", err, test.want)
 			}

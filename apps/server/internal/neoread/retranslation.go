@@ -53,7 +53,7 @@ func (o *translationRunOptions) apply(c AIConfig) AIConfig {
 	return c
 }
 
-func (s *Server) retranslationOptions(p *Processing) (*translationRunOptions, error) {
+func (s *translationService) retranslationOptions(p *Processing) (*translationRunOptions, error) {
 	if !p.Retranslating {
 		return nil, nil
 	}
@@ -68,8 +68,12 @@ func (s *Server) retranslationOptions(p *Processing) (*translationRunOptions, er
 	return &options, nil
 }
 
-func (s *Server) translationPrevious(documentID string) (map[string]bool, error) {
-	rows, err := s.Store.DB.Query("SELECT block_id,source_hash FROM translation_previous WHERE document_id=?", documentID)
+func (s *translationService) translationPrevious(documentID string, paragraphs []translationParagraph) (map[string]bool, error) {
+	ids := make([]string, len(paragraphs))
+	for i, paragraph := range paragraphs {
+		ids[i] = paragraph.BlockID
+	}
+	rows, err := s.Store.DB.Query("SELECT block_id,source_hash FROM translation_previous WHERE document_id=? AND block_id IN (SELECT value FROM json_each(?))", documentID, jsonText(ids))
 	if err != nil {
 		return nil, err
 	}
@@ -85,12 +89,12 @@ func (s *Server) translationPrevious(documentID string) (map[string]bool, error)
 	return previous, rows.Err()
 }
 
-func (s *Server) requestRetranslation(w http.ResponseWriter, r *http.Request) {
+func (s *translationService) requestRetranslation(w http.ResponseWriter, r *http.Request) {
 	s.requestReparseAndTranslation(w, r, true)
 }
 
-func (s *Server) requestReparseAndTranslation(w http.ResponseWriter, r *http.Request, requireProvider bool) {
-	lock := s.annotationRecoveryLock(r.PathValue("id"))
+func (s *translationService) requestReparseAndTranslation(w http.ResponseWriter, r *http.Request, requireProvider bool) {
+	lock := s.annotation.annotationRecoveryLock(r.PathValue("id"))
 	if !lock.TryLock() {
 		fail(w, 409, "正在检查批注，请稍后重新翻译")
 		return
@@ -102,8 +106,8 @@ func (s *Server) requestReparseAndTranslation(w http.ResponseWriter, r *http.Req
 		fail(w, 409, "请先配置并检测翻译模型")
 		return
 	}
-	s.processingControlMu.Lock()
-	defer s.processingControlMu.Unlock()
+	s.queue.control.Lock()
+	defer s.queue.control.Unlock()
 	d, err := s.Store.Document(r.PathValue("id"))
 	if err != nil || d.DeletedAt != "" {
 		fail(w, 404, "文档不存在")
@@ -117,14 +121,9 @@ func (s *Server) requestReparseAndTranslation(w http.ResponseWriter, r *http.Req
 		fail(w, 400, "图书请按章节翻译")
 		return
 	}
-	if !requireProvider {
-		s.documentMu.Lock()
-		busy := s.documentClosed || s.deletingDocuments[d.ID] || len(s.documentTasks[d.ID]) > 0
-		s.documentMu.Unlock()
-		if busy {
-			fail(w, 409, "文档正在处理，请稍后重试")
-			return
-		}
+	if !requireProvider && s.tasks.busy(d.ID) {
+		fail(w, 409, "文档正在处理，请稍后重试")
+		return
 	}
 	var policy Processing
 	if !requireProvider {
@@ -136,28 +135,15 @@ func (s *Server) requestReparseAndTranslation(w http.ResponseWriter, r *http.Req
 		policy = initialDocumentProcessing(d, settings)
 	}
 	m, _ := s.readLayout(d.ID)
-	s.processingMu.Lock()
+	s.queue.mu.Lock()
 	p, err := s.Store.processing(d.ID)
 	if err != nil || (p.Status != "complete" && p.Status != "paused" && p.Status != "failed" && p.Status != "waiting") {
-		s.processingMu.Unlock()
+		s.queue.mu.Unlock()
 		fail(w, 409, "请等待当前翻译完成后再重新翻译")
 		return
 	}
-	if s.blockedProcessing == nil {
-		s.blockedProcessing = map[string]bool{}
-	}
-	s.blockedProcessing[d.ID] = true
-	task := s.activeProcessing[d.ID]
-	if task != nil {
-		task.cancel()
-	}
-	s.processingMu.Unlock()
-	if task != nil {
-		<-task.done
-	}
-	s.processingMu.Lock()
-	defer s.processingMu.Unlock()
-	defer delete(s.blockedProcessing, d.ID)
+	s.queue.joinLocked(d.ID)
+	defer s.queue.mu.Unlock()
 	// Joining prevents a previous worker's delayed results from replacing this run.
 	p, err = s.Store.processing(d.ID)
 	if err == nil {
@@ -187,7 +173,7 @@ func (s *Server) requestReparseAndTranslation(w http.ResponseWriter, r *http.Req
 	respond(w, status, p)
 }
 
-func (s *Server) queueRetranslation(p Processing, m translationInput, options translationRunOptions) error {
+func (s *translationService) queueRetranslation(p Processing, m translationInput, options translationRunOptions) error {
 	options.LayoutRun, options.LayoutReady = id(), false
 	var previousItems []TranslationBlock
 	var err error
@@ -197,8 +183,8 @@ func (s *Server) queueRetranslation(p Processing, m translationInput, options tr
 			return err
 		}
 	}
-	s.translationMu.Lock()
-	defer s.translationMu.Unlock()
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
 	s.Store.processingWriteMu.Lock()
 	defer s.Store.processingWriteMu.Unlock()
 	tx, err := s.Store.DB.Begin()

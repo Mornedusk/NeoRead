@@ -188,7 +188,7 @@ type layoutRequest struct {
 
 var errLayoutProtocol = errors.New("missing or mismatched layout result")
 
-func (s *Server) layoutJob(ctx context.Context, config layoutConfig, runID, documentID string, args []string, stderr *layoutStderr, accept func(layoutDiagnostic) error) (int, string, error) {
+func (s *processingService) layoutJob(ctx context.Context, config layoutConfig, runID, documentID string, args []string, stderr *layoutStderr, accept func(layoutDiagnostic) error) (int, string, error) {
 	if ctx.Err() != nil {
 		return -1, "", ctx.Err()
 	}

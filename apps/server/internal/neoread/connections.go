@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"unicode/utf8"
+
+	"neoread.local/server/internal/harness"
 )
 
 type AIConfig struct {
@@ -26,15 +28,15 @@ func (c AIConfig) translationProvider() string {
 	return c.Primary
 }
 func harnessReady(id string) bool {
-	h := GetHarness(id)
+	h := harness.Default.Get(id)
 	return h != nil && h.Detect(context.Background()).Available
 }
-func (s *Server) aiConfig() AIConfig {
+func (s *serviceContext) aiConfig() AIConfig {
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
 	return s.readAIConfig()
 }
-func (s *Server) readAIConfig() AIConfig {
+func (s *serviceContext) readAIConfig() AIConfig {
 	var c AIConfig
 	data, err := os.ReadFile(filepath.Join(s.Store.Root, "harnesses.json"))
 	if err != nil || json.Unmarshal(data, &c) != nil {
@@ -45,15 +47,17 @@ func (s *Server) readAIConfig() AIConfig {
 	}
 	return c
 }
-func (s *Server) writeAIConfig(c AIConfig) error {
+func (s *serviceContext) writeAIConfig(c AIConfig) error {
 	b, e := json.MarshalIndent(c, "", "  ")
 	if e != nil {
 		return e
 	}
 	return atomicFile(filepath.Join(s.Store.Root, "harnesses.json"), b)
 }
-func (s *Server) getAIConfig(w http.ResponseWriter, r *http.Request) { respond(w, 200, s.aiConfig()) }
-func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) getAIConfig(w http.ResponseWriter, r *http.Request) {
+	respond(w, 200, s.aiConfig())
+}
+func (s *chatService) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	var c AIConfig
 	if !decode(w, r, &c) {
 		return
@@ -66,7 +70,7 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, choices := range []map[string]string{c.Models, c.TranslationModels} {
 		for p, m := range choices {
-			if !validAgent(p) || m != "" && !cliOption.MatchString(m) {
+			if !validAgent(p) || m != "" && !harness.ValidOption(m) {
 				fail(w, 400, "无效模型")
 				return
 			}
@@ -75,7 +79,7 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	for _, efforts := range []map[string]map[string]string{c.Efforts, c.TranslationEfforts} {
 		for p, models := range efforts {
 			for m, e := range models {
-				if !validAgent(p) || m != "" && !cliOption.MatchString(m) || e != "" && !cliOption.MatchString(e) {
+				if !validAgent(p) || m != "" && !harness.ValidOption(m) || e != "" && !harness.ValidOption(e) {
 					fail(w, 400, "无效推理强度")
 					return
 				}
@@ -100,7 +104,7 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, 200, c)
-	s.wakeProcessing()
+	s.queue.wakeProcessing()
 }
 func atomicFile(path string, b []byte) error {
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {

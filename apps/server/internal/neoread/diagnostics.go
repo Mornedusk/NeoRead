@@ -15,14 +15,9 @@ import (
 	"neoread.local/server/internal/diagnostics"
 )
 
-type diagnosticRequestKey struct{}
-
-func requestID(ctx context.Context) string {
-	v, _ := ctx.Value(diagnosticRequestKey{}).(string)
-	return v
-}
-func (s *Server) SetDiagnostics(store *diagnostics.Store) { s.Diagnostics = store }
-func (s *Server) diagnosticEvent(level slog.Level, event string, attrs ...any) {
+func requestID(ctx context.Context) string                        { return diagnostics.RequestID(ctx) }
+func (s *serviceContext) SetDiagnostics(store *diagnostics.Store) { s.Diagnostics = store }
+func (s *serviceContext) diagnosticEvent(level slog.Level, event string, attrs ...any) {
 	if s.Diagnostics != nil {
 		s.Diagnostics.Event(level, event, attrs...)
 	}
@@ -31,7 +26,7 @@ func (s *Server) diagnosticEvent(level slog.Level, event string, attrs ...any) {
 type diagnosticResponse struct {
 	http.ResponseWriter
 	status    int
-	server    *Server
+	server    *serviceContext
 	requestID string
 }
 
@@ -48,11 +43,11 @@ func (w *diagnosticResponse) Write(b []byte) (int, error) {
 	}
 	return w.ResponseWriter.Write(b)
 }
-func (s *Server) diagnosticHTTP(next http.Handler) http.Handler {
+func (s *serviceContext) diagnosticHTTP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		rid := id()
-		r = r.WithContext(context.WithValue(r.Context(), diagnosticRequestKey{}, rid))
+		r = r.WithContext(diagnostics.WithRequestID(r.Context(), rid))
 		w.Header().Set("X-NeoRead-Request-ID", rid)
 		out := &diagnosticResponse{ResponseWriter: w, server: s, requestID: rid}
 		s.diagnosticEvent(slog.LevelInfo, "http.start", "requestId", rid, "method", r.Method)
@@ -82,7 +77,7 @@ func (s *Server) diagnosticHTTP(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) recordDiagnostic(w http.ResponseWriter, r *http.Request) {
+func (s *serviceContext) recordDiagnostic(w http.ResponseWriter, r *http.Request) {
 	if s.Diagnostics == nil {
 		fail(w, 503, "本地日志尚未启用")
 		return
@@ -149,7 +144,7 @@ func (s *Server) recordDiagnostic(w http.ResponseWriter, r *http.Request) {
 }
 
 // Only reproducibility-related scalars and bounded appearance colors. Never serialize the complete settings or AI config.
-func (s *Server) diagnosticSettings() map[string]any {
+func (s *serviceContext) diagnosticSettings() map[string]any {
 	result := map[string]any{}
 	for _, item := range []struct {
 		key     string
@@ -193,7 +188,7 @@ func (s *Server) diagnosticSettings() map[string]any {
 	result["ai"] = map[string]any{"provider": config.Primary, "chatModel": config.Models[config.Primary], "translationModel": config.TranslationModels[config.translationProvider()]}
 	return result
 }
-func (s *Server) exportDiagnostics(w http.ResponseWriter, r *http.Request) {
+func (s *serviceContext) exportDiagnostics(w http.ResponseWriter, r *http.Request) {
 	if s.Diagnostics == nil {
 		fail(w, 503, "本地日志尚未启用")
 		return

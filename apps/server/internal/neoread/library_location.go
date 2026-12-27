@@ -231,8 +231,8 @@ func relocateCorpusFingerprints(db *sql.DB, source, destination string) error {
 	if err != nil {
 		return err
 	}
-	original := &Server{Store: &Store{Root: source}}
-	moved := &Server{Store: &Store{Root: destination}}
+	original := &documentAccess{serviceContext: &serviceContext{Store: &Store{Root: source}}}
+	moved := &documentAccess{serviceContext: &serviceContext{Store: &Store{Root: destination}}}
 	tx, err := db.Begin()
 	if err != nil {
 		return err

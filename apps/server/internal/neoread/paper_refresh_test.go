@@ -6,9 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	"neoread.local/server/internal/scholar"
+	"neoread.local/server/internal/harness"
+
 	"strings"
 	"testing"
+
+	"neoread.local/server/internal/scholar"
 )
 
 func TestPaperRefreshEligibility(t *testing.T) {
@@ -56,7 +59,7 @@ func TestPaperRefreshRechecksAndStopsDuplicates(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatal(w.Body.String())
 	}
-	s.runPaperRefresh(context.Background())
+	s.library.runPaperRefresh(context.Background())
 	w = request(t, s, "GET", "/api/diagnostics/paper-refresh", nil)
 	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.Status != "done" || p.Processed != 1 || p.Skipped != 1 {
 		t.Fatalf("progress %+v err %v", p, err)
@@ -73,7 +76,7 @@ func TestPaperRefreshInterruption(t *testing.T) {
 	request(t, s, "POST", "/api/diagnostics/paper-refresh", nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s.runPaperRefresh(ctx)
+	s.library.runPaperRefresh(ctx)
 	w := request(t, s, "GET", "/api/diagnostics/paper-refresh", nil)
 	var p paperRefreshProgress
 	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.Status != "interrupted" || p.Processed != 0 {
@@ -93,7 +96,7 @@ func TestPaperRefreshManualTitleUsesItForLookup(t *testing.T) {
 	client := scholar.New(maxImportBytes)
 	client.AllowPrivateHosts = true
 	client.SemanticScholar = upstream.URL + "/"
-	s.scholar = client
+	s.library.scholar = client
 	w := upload(t, s, "random.pdf", testPDF(1))
 	var d Document
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
@@ -107,7 +110,7 @@ func TestPaperRefreshManualTitleUsesItForLookup(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatal(w.Body.String())
 	}
-	s.runPaperRefresh(context.Background())
+	s.library.runPaperRefresh(context.Background())
 	got, err := s.Store.Document(d.ID)
 	if err != nil || got.Title != "A Manual Paper Title" || got.Metadata.Venue != "Example Journal" || got.Metadata.VenueShort != "" || got.Metadata.Sources["title"] != "lookup" {
 		t.Fatalf("document %+v err %v", got, err)
@@ -121,10 +124,10 @@ func TestPaperRefreshUsesTitleSuggestion(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[{"title":"A Reliable Paper Title","venue":"Example Journal"}]}`))
 	}))
 	defer titles.Close()
-	s.scholar.SemanticScholar = titles.URL + "/"
-	var captured []HarnessRequest
-	calls := func() []HarnessRequest { return captured }
-	installHarness(t, "codex", func(_ context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+	s.library.scholar.SemanticScholar = titles.URL + "/"
+	var captured []harness.Request
+	calls := func() []harness.Request { return captured }
+	installHarness(t, "codex", func(_ context.Context, r harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 		captured = append(captured, r)
 		return harnessReply(emit, `{"title":"A Reliable Paper Title"}`)
 	})
@@ -139,7 +142,7 @@ func TestPaperRefreshUsesTitleSuggestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	request(t, s, "POST", "/api/diagnostics/paper-refresh", nil)
-	s.runPaperRefresh(context.Background())
+	s.library.runPaperRefresh(context.Background())
 	got, err := s.Store.Document(d.ID)
 	if err != nil || got.Title != "A Reliable Paper Title" || got.Metadata.SuggestedTitle != "" || got.Metadata.Venue != "Example Journal" || got.Metadata.Lookup != "done" || len(calls()) != 1 {
 		t.Fatalf("document %+v err %v calls %d", got, err, len(calls()))

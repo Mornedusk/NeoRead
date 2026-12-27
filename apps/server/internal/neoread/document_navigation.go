@@ -21,7 +21,7 @@ type documentNavigation struct {
 	Entries  map[string]navigationEdit `json:"entries"`
 }
 
-func (s *Server) documentNavigation(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) documentNavigation(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.Store.Document(r.PathValue("id")); err != nil {
 		fail(w, 404, "文档不存在")
 		return
@@ -73,7 +73,7 @@ func validNavigation(n documentNavigation) bool {
 	}
 	return true
 }
-func (s *Server) saveDocumentNavigation(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) saveDocumentNavigation(w http.ResponseWriter, r *http.Request) {
 	var n documentNavigation
 	if !decode(w, r, &n) {
 		return

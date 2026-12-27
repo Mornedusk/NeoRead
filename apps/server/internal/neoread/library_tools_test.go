@@ -8,7 +8,7 @@ import (
 
 func TestSearchToolsCountQueryCharacters(t *testing.T) {
 	s, doc := originalDocumentFixture(t)
-	chat := &chatInput{server: s, DocumentID: "doc"}
+	chat := &chatInput{server: s.library, DocumentID: "doc"}
 
 	for _, length := range []int{documentSearchQueryMaxLength, documentSearchQueryMaxLength + 1} {
 		args := json.RawMessage(jsonText(map[string]string{"query": strings.Repeat("文", length)}))
@@ -48,7 +48,7 @@ func TestLibraryReadPaginatesLargeBlockWithoutLosingText(t *testing.T) {
 }
 
 func TestLibrarySearchPagesThroughMatchingBlocks(t *testing.T) {
-	chat := chatInput{server: textFixture(t), DocumentID: "doc"}
+	chat := chatInput{server: textFixture(t).library, DocumentID: "doc"}
 	first, err := chat.librarySearch(t.Context(), json.RawMessage(`{"query":"e","limit":2}`), &libraryToolReport{})
 	if err != nil {
 		t.Fatal(err)

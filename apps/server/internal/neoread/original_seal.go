@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"os"
+
+	"neoread.local/server/internal/fault"
 )
 
 // A document ID is the SHA-256 prefix of the bytes that were imported. After
@@ -14,23 +16,23 @@ import (
 // Acrobat do not save over it by accident. It is not a lock: users can change
 // the mode. Removal is unaffected; Go's os.Remove clears the Windows
 // read-only attribute before deleting.
-func (s *Server) sealOriginal(path string) {
+func (s *documentAccess) sealOriginal(path string) {
 	st, err := os.Lstat(path)
 	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0o222 == 0 {
 		return
 	}
 	if err = os.Chmod(path, 0o444); err != nil {
-		s.diagnosticEvent(slog.LevelWarn, "original.seal_failed", "errorCode", errorKind(err))
+		s.diagnosticEvent(slog.LevelWarn, "original.seal_failed", "errorCode", fault.KindOf(err))
 	}
 }
 
 // sealOriginals runs once per start for originals stored before sealing
 // existed or written by a path that does not seal.
-func (s *Server) sealOriginals(ctx context.Context) {
+func (s *documentAccess) sealOriginals(ctx context.Context) {
 	rows, err := s.Store.DB.QueryContext(ctx, "SELECT id FROM documents WHERE type='pdf'")
 	if err != nil {
 		if ctx.Err() == nil {
-			s.diagnosticEvent(slog.LevelWarn, "original.seal_failed", "errorCode", errorKind(err))
+			s.diagnosticEvent(slog.LevelWarn, "original.seal_failed", "errorCode", fault.KindOf(err))
 		}
 		return
 	}
@@ -48,7 +50,7 @@ func (s *Server) sealOriginals(ctx context.Context) {
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			s.diagnosticEvent(slog.LevelWarn, "original.seal_failed", "errorCode", errorKind(err))
+			s.diagnosticEvent(slog.LevelWarn, "original.seal_failed", "errorCode", fault.KindOf(err))
 		}
 		return
 	}

@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"neoread.local/server/internal/fault"
 )
 
 type ChatSession struct {
@@ -87,7 +89,7 @@ func (s *Store) chatSession(documentID, sessionID string) (ChatSession, error) {
 }
 
 // Avoid taking the legacy generation lock for ordinary session polling.
-func (s *Server) ensureChatSession(documentID, provider string) (string, error) {
+func (s *chatService) ensureChatSession(documentID, provider string) (string, error) {
 	var existing string
 	err := s.Store.DB.QueryRow("SELECT id FROM chat_sessions WHERE document_id=? ORDER BY rowid LIMIT 1", documentID).Scan(&existing)
 	if err == nil {
@@ -100,7 +102,7 @@ func (s *Server) ensureChatSession(documentID, provider string) (string, error) 
 	defer s.aiMu.Unlock()
 	return s.Store.ensureDefaultChatSession(documentID, provider)
 }
-func (s *Server) listChatSessions(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) listChatSessions(w http.ResponseWriter, r *http.Request) {
 	doc, err := s.Store.Document(r.PathValue("id"))
 	if err != nil || doc.DeletedAt != "" {
 		fail(w, 404, "文档不存在")
@@ -142,7 +144,7 @@ func (s *Server) listChatSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, sessions)
 }
-func (s *Server) createChatSession(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) createChatSession(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Title    string `json:"title"`
 		Provider string `json:"provider"`
@@ -182,7 +184,7 @@ func (s *Server) createChatSession(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 201, v)
 }
-func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Title         *string `json:"title"`
 		Provider      *string `json:"provider"`
@@ -278,7 +280,7 @@ func (s *Store) updateChatSession(v ChatSession, oldDirectory string) error {
 // deleteChatSession removes a finished session with its messages, runs and
 // activity records. Annotations keep their text but lose the link to a
 // deleted answer; usage records are kept so totals stay accurate.
-func (s *Server) deleteChatSession(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) deleteChatSession(w http.ResponseWriter, r *http.Request) {
 	s.chatMu.Lock()
 	defer s.chatMu.Unlock()
 	v, err := s.Store.chatSession(r.PathValue("id"), r.PathValue("session"))
@@ -291,7 +293,7 @@ func (s *Server) deleteChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err = s.Store.deleteChatSession(v.DocumentID, v.ID); err != nil {
-		s.diagnosticEvent(slog.LevelWarn, "chat.session.delete_failed", "documentId", v.DocumentID, "sessionId", v.ID, "errorCode", errorKind(err))
+		s.diagnosticEvent(slog.LevelWarn, "chat.session.delete_failed", "documentId", v.DocumentID, "sessionId", v.ID, "errorCode", fault.KindOf(err))
 		fail(w, 500, "无法删除会话")
 		return
 	}
@@ -322,7 +324,7 @@ func (s *Store) deleteChatSession(documentID, sessionID string) error {
 	}
 	return tx.Commit()
 }
-func (s *Server) sessionMessages(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) sessionMessages(w http.ResponseWriter, r *http.Request) {
 	v, err := s.Store.chatSession(r.PathValue("id"), r.PathValue("session"))
 	if err != nil {
 		fail(w, 404, "会话不存在")

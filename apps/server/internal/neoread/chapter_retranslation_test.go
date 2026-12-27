@@ -17,7 +17,7 @@ func TestChapterRetranslationKeepsOldTextAndLimitsScope(t *testing.T) {
 	for i := range items {
 		items[i].Status = "complete"
 		items[i].Sentences = []TranslationSentence{{Source: "original", Target: "旧译文"}}
-		if err = s.saveTranslation("doc", items[i]); err != nil {
+		if err = s.translation.saveTranslation("doc", items[i]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -72,7 +72,7 @@ func TestChapterRetranslationKeepsOldTextAndLimitsScope(t *testing.T) {
 	}
 	replacement := items[first]
 	replacement.Sentences = []TranslationSentence{{Source: "original", Target: "新译文"}}
-	if err = s.saveTranslation("doc", replacement, input); err != nil {
+	if err = s.translation.saveTranslation("doc", replacement, input); err != nil {
 		t.Fatal(err)
 	}
 	visible, err = s.visibleTranslations("doc", input)
@@ -82,7 +82,7 @@ func TestChapterRetranslationKeepsOldTextAndLimitsScope(t *testing.T) {
 	failed := items[first+1]
 	failed.Status, failed.Error = "failed", "重译失败"
 	failed.Sentences = []TranslationSentence{}
-	if err = s.saveTranslation("doc", failed); err != nil {
+	if err = s.translation.saveTranslation("doc", failed); err != nil {
 		t.Fatal(err)
 	}
 	visible, err = s.visibleTranslations("doc", input)

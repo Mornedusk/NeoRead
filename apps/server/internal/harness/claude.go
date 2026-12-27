@@ -1,35 +1,40 @@
-package neoread
+package harness
 
 import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+
+	"neoread.local/server/internal/fault"
 )
 
 type claudeHarness struct{}
 
-func init()                        { RegisterHarness(claudeHarness{}) }
+func init()                        { register(claudeHarness{}) }
 func (claudeHarness) ID() string   { return "claude" }
 func (claudeHarness) Name() string { return "Claude Code" }
-func (claudeHarness) Detect(ctx context.Context) HarnessStatus {
+func (claudeHarness) Detect(ctx context.Context) Status {
 	return detectCLI(ctx, "claude", filepath.Join(os.Getenv("USERPROFILE"), ".local", "bin", "claude.exe"))
 }
-func (claudeHarness) Models(context.Context) ([]AgentModel, error) {
+func (claudeHarness) Models(context.Context) ([]Model, error) {
 	efforts := []string{"low", "medium", "high", "max"}
-	return []AgentModel{{Name: "CLI 默认", SupportedEfforts: efforts}, {ID: "sonnet", Name: "Sonnet", SupportedEfforts: efforts}, {ID: "opus", Name: "Opus", SupportedEfforts: efforts}, {ID: "haiku", Name: "Haiku"}}, nil
+	return []Model{{Name: "CLI 默认", SupportedEfforts: efforts}, {ID: "sonnet", Name: "Sonnet", SupportedEfforts: efforts}, {ID: "opus", Name: "Opus", SupportedEfforts: efforts}, {ID: "haiku", Name: "Haiku"}}, nil
 }
-func (h claudeHarness) Stream(ctx context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+func (h claudeHarness) Stream(ctx context.Context, r Request, emit func(Event) error) (Result, error) {
 	args := r.flags("--dangerously-skip-permissions", "-p", "--output-format", "stream-json", "--verbose")
-	input := r.prompt()
-	if images := r.Input.images(); len(images) > 0 {
+	input := r.FullPrompt()
+	if images := r.Images; len(images) > 0 {
 		args = append(args, "--input-format", "stream-json")
 		content := []any{}
 		for _, data := range images {
-			content = append(content, map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": http.DetectContentType(data), "data": base64.StdEncoding.EncodeToString(data)}})
+			format := imageFormat(data)
+			if format == "" {
+				return Result{}, fault.New(fault.ErrorCapability, "无法识别图片格式")
+			}
+			content = append(content, map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": "image/" + format, "data": base64.StdEncoding.EncodeToString(data)}})
 		}
 		content = append(content, map[string]string{"type": "text", "text": input})
 		input = jsonText(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": content}}) + "\n"
@@ -50,13 +55,13 @@ func parseClaude(s *cliStream, line []byte) error {
 	switch e.Type {
 	case "assistant":
 		if e.Error == "authentication_failed" {
-			return generationError(ErrorAuthentication, "请先在 Claude Code 中登录")
+			return fault.New(fault.ErrorAuthentication, "请先在 Claude Code 中登录")
 		}
 		if e.Error != "" {
-			return generationError(ErrorUpstream, "Claude Code 请求失败")
+			return fault.New(fault.ErrorUpstream, "Claude Code 请求失败")
 		}
 		for _, b := range e.Message.Content {
-			var part ProviderEvent
+			var part Event
 			switch b.Type {
 			case "text":
 				part.Text = b.Text
@@ -69,9 +74,9 @@ func parseClaude(s *cliStream, line []byte) error {
 		}
 	case "result":
 		if e.Failed || e.Subtype != "success" {
-			return generationError(ErrorUpstream, "Claude Code 未完成请求")
+			return fault.New(fault.ErrorUpstream, "Claude Code 未完成请求")
 		}
-		if err := s.send(ProviderEvent{Metrics: claudeMetrics(line)}); err != nil {
+		if err := s.send(Event{Metrics: claudeMetrics(line)}); err != nil {
 			return err
 		}
 		return s.finish(e.Result)
@@ -110,7 +115,7 @@ func claudeMetrics(raw []byte) []ModelTokens {
 			input += *u.CacheWrite
 		}
 		t := &TokenCounts{InputTokens: input, OutputTokens: *u.Output, TotalTokens: input + *u.Output, CachedInputTokens: u.CacheRead, CacheWriteInputTokens: u.CacheWrite}
-		if validTokens(t) {
+		if ValidTokens(t) {
 			metrics = append(metrics, ModelTokens{Model: name, Tokens: t})
 		}
 	}

@@ -12,7 +12,7 @@ import (
 
 var colorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
-func (s *Server) updateAnnotationNote(w http.ResponseWriter, r *http.Request) {
+func (s *annotationService) updateAnnotationNote(w http.ResponseWriter, r *http.Request) {
 	var patch struct {
 		Note     *string         `json:"note"`
 		AnswerID *string         `json:"answerId"`
@@ -86,7 +86,7 @@ func (s *Store) readDocumentNote(ctx context.Context, documentID string) (docume
 	return note, err
 }
 
-func (s *Server) documentNote(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) documentNote(w http.ResponseWriter, r *http.Request) {
 	note, err := s.Store.readDocumentNote(r.Context(), r.PathValue("id"))
 	if err != nil {
 		fail(w, 500, "无法读取笔记")
@@ -94,7 +94,7 @@ func (s *Server) documentNote(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, note)
 }
-func (s *Server) saveDocumentNote(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) saveDocumentNote(w http.ResponseWriter, r *http.Request) {
 	var note documentNote
 	if !decode(w, r, &note) {
 		return

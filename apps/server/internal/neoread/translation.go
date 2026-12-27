@@ -8,8 +8,9 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 	"strings"
+
+	"neoread.local/server/internal/fault"
 )
 
 type TranslationSentence struct {
@@ -71,17 +72,17 @@ func newTranslation(b PDFBlock) TranslationBlock {
 }
 
 // Book paragraphs stay idle until requested; PDF papers translate in full.
-func (s *Server) translations(documentID string, m translationInput) ([]TranslationBlock, error) {
+func (s *documentAccess) translations(documentID string, m translationInput) ([]TranslationBlock, error) {
 	return s.translationRecords(documentID, m, false)
 }
 
-func (s *Server) visibleTranslations(documentID string, m translationInput) ([]TranslationBlock, error) {
+func (s *documentAccess) visibleTranslations(documentID string, m translationInput) ([]TranslationBlock, error) {
 	return s.translationRecords(documentID, m, true)
 }
 
-func (s *Server) translationRecords(documentID string, m translationInput, visible bool, scoped ...bool) ([]TranslationBlock, error) {
-	d, err := s.Store.Document(documentID)
-	if err != nil {
+func (s *documentAccess) translationRecords(documentID string, m translationInput, visible bool, scoped ...bool) ([]TranslationBlock, error) {
+	var byChapter bool
+	if err := s.Store.DB.QueryRow("SELECT by_chapter FROM documents WHERE id=? AND type='pdf'", documentID).Scan(&byChapter); err != nil {
 		return nil, err
 	}
 	projectHistory := visible || (len(scoped) > 0 && scoped[0])
@@ -164,10 +165,10 @@ SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.bloc
 	}
 	replaced := false
 	if projectHistory {
-		_, raw, readErr := readLayoutFile(filepath.Join(s.analysisDir(documentID), "manifest.json"))
-		replaced = readErr == nil && len(raw["retranslationRun"]) > 0
+		layout, readErr := s.cachedLayout(documentID)
+		replaced = readErr == nil && layout.retranslated
 	}
-	idle := replaced || d.ByChapter
+	idle := replaced || byChapter
 	if layout, ok := m.(layoutManifest); ok {
 		return composeRows(layout.Blocks, saved, translated, replaced, idle), nil
 	}
@@ -225,7 +226,7 @@ func composeRows(blocks []PDFBlock, saved map[string]TranslationBlock, translate
 	return out
 }
 
-func (s *Server) retryFailedTranslations(documentID string) error {
+func (s *translationService) retryFailedTranslations(documentID string) error {
 	m, err := s.readLayout(documentID)
 	if err != nil {
 		return nil
@@ -246,19 +247,21 @@ func (s *Server) retryFailedTranslations(documentID string) error {
 	return nil
 }
 
-func (s *Server) saveTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
-	if t.Status == "complete" {
-		s.annotationMu.Lock()
-		defer s.annotationMu.Unlock()
+func (s *translationService) saveTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
+	save := func() error {
+		s.feed.mu.Lock()
+		defer s.feed.mu.Unlock()
+		return s.writeTranslation(documentID, t, source...)
 	}
-	s.translationMu.Lock()
-	defer s.translationMu.Unlock()
-	return s.writeTranslation(documentID, t, source...)
+	if t.Status == "complete" {
+		return s.annotation.withReconciliation(save)
+	}
+	return save()
 }
 
-// writeTranslation saves one record. Callers hold translationMu, and
+// writeTranslation saves one record. Callers hold feed.mu, and
 // annotationMu when the record is complete.
-func (s *Server) writeTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
+func (s *translationService) writeTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
 	t.Table = nil
 	body, err := json.Marshal(t)
 	if err != nil {
@@ -304,13 +307,13 @@ func (s *Server) writeTranslation(documentID string, t TranslationBlock, source 
 		return err
 	}
 	if changed > 0 {
-		s.publishAnnotationChange(documentID)
+		s.annotation.publishAnnotationChange(documentID)
 		s.diagnosticEvent(slog.LevelInfo, "annotation.retranslation.reconcile", "documentId", documentID, "count", changed)
 	}
-	s.publishTranslation(documentID, visible)
+	s.feed.publishTranslation(documentID, visible)
 	return nil
 }
-func (s *Server) documentTranslations(w http.ResponseWriter, r *http.Request) {
+func (s *translationService) documentTranslations(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
 	if err != nil || d.Type != "pdf" {
 		fail(w, 404, "文档不存在")
@@ -331,7 +334,7 @@ func (s *Server) documentTranslations(w http.ResponseWriter, r *http.Request) {
 
 // Requests only enqueue work. The translation lane owns provider calls and persists
 // completed responses independently, so closing a reader never loses progress.
-func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
+func (s *translationService) requestTranslation(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
 	if err != nil || d.Type != "pdf" {
 		fail(w, 404, "文档不存在")
@@ -348,8 +351,8 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "重新翻译需要指定段落")
 		return
 	}
-	s.processingControlMu.Lock()
-	defer s.processingControlMu.Unlock()
+	s.queue.control.Lock()
+	defer s.queue.control.Unlock()
 	if req.BlockID == "" && d.ByChapter {
 		fail(w, 400, "图书请按章节翻译")
 		return
@@ -359,15 +362,15 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "正文仍在解析中")
 		return
 	}
-	s.processingMu.Lock()
-	defer s.processingMu.Unlock()
+	s.queue.mu.Lock()
+	defer s.queue.mu.Unlock()
 	p, err := s.Store.processing(d.ID)
 	if err != nil || (!req.Force && !p.Enabled) {
 		fail(w, 409, "请先开始翻译")
 		return
 	}
 	if req.Force {
-		if p.Retranslating || s.blockedProcessing[d.ID] || p.Phase == "learning" {
+		if p.Retranslating || s.queue.blocked[d.ID] || p.Phase == "learning" {
 			fail(w, 409, "正文仍在解析中")
 			return
 		}
@@ -386,7 +389,7 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err = s.queueTranslationBlock(p, items[0]); err != nil {
-			s.diagnosticEvent(slog.LevelError, "translation.block_queue_failed", "documentId", d.ID, "blockId", req.BlockID, "errorCode", ErrorSave)
+			s.diagnosticEvent(slog.LevelError, "translation.block_queue_failed", "documentId", d.ID, "blockId", req.BlockID, "errorCode", fault.ErrorSave)
 			fail(w, 500, "无法保存翻译任务")
 			return
 		}

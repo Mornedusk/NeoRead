@@ -1,6 +1,6 @@
 //go:build windows
 
-package neoread
+package proctree
 
 import (
 	"os/exec"
@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-type processGroup struct{ job windows.Handle }
+type Group struct{ job windows.Handle }
 
 // Start suspended so even a fast .cmd shim cannot spawn outside the job.
 func isolateProcess(cmd *exec.Cmd) {
@@ -52,7 +52,7 @@ func resumeProcess(pid uint32) error {
 	return err
 }
 
-func attachProcessGroup(cmd *exec.Cmd) (*processGroup, error) {
+func attachProcessGroup(cmd *exec.Cmd) (*Group, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, err
@@ -76,10 +76,10 @@ func attachProcessGroup(cmd *exec.Cmd) (*processGroup, error) {
 		_ = windows.CloseHandle(job)
 		return nil, err
 	}
-	return &processGroup{job: job}, nil
+	return &Group{job: job}, nil
 }
 
-func (g *processGroup) kill() {
+func (g *Group) Kill() {
 	if g != nil {
 		_ = windows.CloseHandle(g.job)
 	}

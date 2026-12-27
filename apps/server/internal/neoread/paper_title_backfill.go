@@ -17,7 +17,7 @@ func samePaperTitle(a, b string) bool {
 
 // Save only for the currently displayed title, never for a rejected suggestion
 // or over a translation entered while generation was in flight.
-func (s *Server) savePaperTitleTranslation(ctx context.Context, id, title, translation string) (bool, error) {
+func (s *libraryService) savePaperTitleTranslation(ctx context.Context, id, title, translation string) (bool, error) {
 	translation, err := cleanText(translation, 300, false)
 	if err != nil || translation == "" || samePaperTitle(title, translation) {
 		return false, err
@@ -52,7 +52,7 @@ func (s *Server) savePaperTitleTranslation(ctx context.Context, id, title, trans
 	return true, nil
 }
 
-func (s *Server) backfillPaperTitles(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) backfillPaperTitles(w http.ResponseWriter, r *http.Request) {
 	if !s.paperTitleBackfill.CompareAndSwap(false, true) {
 		fail(w, http.StatusConflict, "正在补译论文标题")
 		return

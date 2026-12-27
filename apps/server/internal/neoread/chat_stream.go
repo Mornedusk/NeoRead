@@ -10,6 +10,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"neoread.local/server/internal/fault"
+	"neoread.local/server/internal/harness"
 )
 
 type chatStreamWriter struct {
@@ -24,7 +27,7 @@ func (s *chatStreamWriter) send(event string, value any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.terminal {
-		return generationError(ErrorProtocol, "输出流已结束")
+		return fault.New(fault.ErrorProtocol, "输出流已结束")
 	}
 	if event == "done" || event == "error" {
 		s.terminal = true
@@ -55,7 +58,7 @@ func (s *chatStreamWriter) send(event string, value any) error {
 	}
 	return err
 }
-func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w http.ResponseWriter, documentID string, config AIConfig, in AIInput) {
+func (s *chatService) streamChat(ctx context.Context, cancel context.CancelFunc, w http.ResponseWriter, documentID string, config AIConfig, in AIInput) {
 	// Bound a blocked network write by the request deadline and interrupt it on
 	// cancellation. Reset the deadline before this keep-alive connection is reused.
 	controller := http.NewResponseController(w)
@@ -97,7 +100,7 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 			attrs = append(attrs, "firstFlushMs", out.firstFlush.Sub(started).Milliseconds())
 		}
 		if finalErr != nil {
-			attrs = append(attrs, "errorCode", errorKind(finalErr))
+			attrs = append(attrs, "errorCode", fault.KindOf(finalErr))
 		}
 		level := slog.LevelInfo
 		if finalErr != nil {
@@ -177,13 +180,13 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 	service := s.generationService(config)
 
 	if _, err := s.Store.DB.Exec("INSERT OR IGNORE INTO chat_usage_coverage(document_id,history_complete) VALUES(?,1)", documentID); err != nil {
-		finalErr = generationError(ErrorSave, "无法保存聊天统计")
+		finalErr = fault.New(fault.ErrorSave, "无法保存聊天统计")
 		_ = out.send("error", map[string]string{"error": finalErr.Error()})
 		return
 	}
 	service.usageSink = s.processingUsageSink(documentID, "chat", requestID)
 	var citations webCitationStream
-	result, err := service.Generate(ctx, in, true, func(e ProviderEvent) error {
+	result, err := service.Generate(ctx, in, true, func(e harness.Event) error {
 		in.Chat.recordWorkModel(e)
 		if e.Reasoning != "" {
 			if err := out.send("reasoning", map[string]string{"text": e.Reasoning}); err != nil {
@@ -234,11 +237,11 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 	}
 	if err == nil {
 		if _, err = s.Store.Document(documentID); err != nil {
-			err = generationError(ErrorCanceled, "文档已不可用")
+			err = fault.New(fault.ErrorCanceled, "文档已不可用")
 		} else if in.Chat != nil && in.Chat.Agent != nil {
 			err = s.saveDocumentAgentAnswer(ctx, in.Chat.Agent, result.Text, result.Provider, result.Reasoning)
 		} else if err = s.Store.saveChatAnswer(ctx, in.Chat, result.Text, result.Reasoning); err != nil {
-			err = generationError(ErrorSave, "回答已收到，但无法保存到本地数据库")
+			err = fault.New(fault.ErrorSave, "回答已收到，但无法保存到本地数据库")
 		}
 	}
 	finalErr = err

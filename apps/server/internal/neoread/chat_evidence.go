@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+
+	"neoread.local/server/internal/fault"
 )
 
-func (s *Server) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, text, provider string, reasoning ...string) error {
+func (s *chatService) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, text, provider string, reasoning ...string) error {
 	if e := a.check(ctx); e != nil {
 		return e
 	}
@@ -30,35 +32,35 @@ func (s *Server) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, 
 	}
 	tx, e := s.Store.DB.BeginTx(ctx, nil)
 	if e != nil {
-		return generationError(ErrorSave, "无法保存回答与来源")
+		return fault.New(fault.ErrorSave, "无法保存回答与来源")
 	}
 	defer tx.Rollback()
 	var deleted string
 	if e = tx.QueryRowContext(ctx, "SELECT deleted_at FROM documents WHERE id=?", a.corpus.DocumentID).Scan(&deleted); e != nil || deleted != "" {
-		return generationError(ErrorCanceled, "文档已不可用")
+		return fault.New(fault.ErrorCanceled, "文档已不可用")
 	}
 	var revision string
 	if e = tx.QueryRowContext(ctx, "SELECT revision FROM document_corpora WHERE document_id=?", a.corpus.DocumentID).Scan(&revision); e != nil || revision != a.corpus.Revision {
-		return generationError(ErrorProtocol, "原文版本已改变，回答未保存")
+		return fault.New(fault.ErrorProtocol, "原文版本已改变，回答未保存")
 	}
 	if _, e = tx.ExecContext(ctx, "INSERT INTO messages VALUES(?,?,?,?)", message.ID, message.DocumentID, string(body), message.CreatedAt); e != nil {
-		return generationError(ErrorSave, "无法保存回答与来源")
+		return fault.New(fault.ErrorSave, "无法保存回答与来源")
 	}
 	if _, e = tx.ExecContext(ctx, "INSERT INTO chat_agent_runs VALUES(?,?,?)", a.ID, message.DocumentID, string(run)); e != nil {
-		return generationError(ErrorSave, "无法保存回答与来源")
+		return fault.New(fault.ErrorSave, "无法保存回答与来源")
 	}
 	if e = tx.Commit(); e != nil {
-		return generationError(ErrorSave, "无法保存回答与来源")
+		return fault.New(fault.ErrorSave, "无法保存回答与来源")
 	}
 	return nil
 }
-func (s *Server) saveFailedDocumentRun(a *documentAgent, provider string, cause error) {
+func (s *chatService) saveFailedDocumentRun(a *documentAgent, provider string, cause error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	body, _ := json.Marshal(map[string]any{"id": a.ID, "provider": provider, "mode": a.Mode, "status": "failed", "errorCode": errorKind(cause), "readingCoverage": a.readingCoverage(), "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.Evidence})
+	body, _ := json.Marshal(map[string]any{"id": a.ID, "provider": provider, "mode": a.Mode, "status": "failed", "errorCode": fault.KindOf(cause), "readingCoverage": a.readingCoverage(), "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.Evidence})
 	_, _ = s.Store.DB.Exec("INSERT OR IGNORE INTO chat_agent_runs VALUES(?,?,?)", a.ID, a.corpus.DocumentID, string(body))
 }
-func (s *Server) validateChatEvidence(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) validateChatEvidence(w http.ResponseWriter, r *http.Request) {
 	d, e := s.Store.Document(r.PathValue("id"))
 	if e != nil || d.DeletedAt != "" {
 		fail(w, 404, "文档已不可用")

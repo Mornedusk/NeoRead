@@ -17,18 +17,18 @@ const maxCoverBytes = 2 << 20
 
 // pdfCoverPath holds the first-page rendering uploaded by the renderer;
 // NeoRead's server has no PDF rasterizer of its own.
-func (s *Server) pdfCoverPath(id string) string {
+func (s *libraryService) pdfCoverPath(id string) string {
 	return filepath.Join(s.Store.Root, "cache", id, "cover", "first-page.jpg")
 }
 
-func (s *Server) documentCover(w http.ResponseWriter, r *http.Request, d Document) {
+func (s *libraryService) documentCover(w http.ResponseWriter, r *http.Request, d Document) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Content-Type", "image/jpeg")
 	http.ServeFile(w, r, s.pdfCoverPath(d.ID))
 }
 
 // saveDocumentCover stores the renderer's JPEG of a PDF's first page.
-func (s *Server) saveDocumentCover(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) saveDocumentCover(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
 	if err != nil {
 		fail(w, 404, "文档不存在")

@@ -84,27 +84,27 @@ func aggregateProcessing(p *Processing) {
 	}
 }
 
-func (s *Server) translateContent(ctx context.Context, p *Processing, input translationInput) error {
+func (s *processingService) translateContent(ctx context.Context, p *Processing, input translationInput) error {
 	finish, err := s.startUsageStage(p.DocumentID, "translating")
 	if err != nil {
 		return err
 	}
 	defer finish()
-	wakes := s.processingWakes.Load()
+	wakes := s.queue.wakes.Load()
 	p.Phase, p.Detail = "translating", "正在翻译正文"
 	if err = s.Store.saveProcessing(*p); err != nil {
 		return err
 	}
-	err = s.settleTranslations(ctx, p, input)
+	err = s.translation.settleTranslations(ctx, p, input)
 	var blocked agentBlockedError
 	if errors.As(err, &blocked) {
-		err = s.waitForBlockedAgent(p, blocked, wakes)
+		err = s.translation.waitForBlockedAgent(p, blocked, wakes)
 	}
-	return errors.Join(err, s.refreshTranslationCounts(p, input))
+	return errors.Join(err, s.translation.refreshTranslationCounts(p, input))
 }
 
 // Translation starts after the PDF manifest is published.
-func (s *Server) processTranslation(ctx context.Context, p *Processing) error {
+func (s *processingService) processTranslation(ctx context.Context, p *Processing) error {
 	if stage := p.Translating; stage != nil && stage.Status != "queued" && stage.Status != "running" {
 		if stage.Status == "failed" {
 			return errors.New(stage.Detail)
@@ -146,7 +146,7 @@ func (s *Server) processTranslation(ctx context.Context, p *Processing) error {
 	} else if work.Status != "waiting" {
 		work.Status, work.Detail = "complete", "已完成"
 	}
-	s.processingMu.Lock()
+	s.queue.mu.Lock()
 	if runErr == nil && ctx.Err() == nil && work.Status != "waiting" {
 		items, readErr := s.translations(work.DocumentID, m)
 		if readErr == nil {
@@ -190,7 +190,7 @@ func (s *Server) processTranslation(ctx context.Context, p *Processing) error {
 	if work.Status != "waiting" || runErr != nil {
 		saveErr = s.Store.saveProcessing(work)
 	}
-	s.processingMu.Unlock()
+	s.queue.mu.Unlock()
 	latest, readErr := s.Store.processing(p.DocumentID)
 	if readErr == nil {
 		*p = latest

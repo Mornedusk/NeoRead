@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"neoread.local/server/internal/diagnostics"
+	"neoread.local/server/internal/fault"
 )
 
 const maxConcurrentChats = 4
@@ -60,7 +63,7 @@ func (r *chatRun) send(event string, value any) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.terminal != nil || r.settled {
-		return generationError(ErrorProtocol, "运行已结束")
+		return fault.New(fault.ErrorProtocol, "运行已结束")
 	}
 	e := chatRunEvent{event, raw}
 	if event == "fallback" {
@@ -93,7 +96,7 @@ func (s *Store) readChatRun(sessionID, runID string) (chatRunRecord, error) {
 	}
 	return run, err
 }
-func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, document Document, config AIConfig, user Message, images [][]byte, text string, skill *chatSkill) {
+func (s *chatService) startSessionChat(w http.ResponseWriter, r *http.Request, document Document, config AIConfig, user Message, images [][]byte, text string, skill *chatSkill) {
 	s.chatMu.Lock()
 	sessionID := r.PathValue("session")
 	session, err := s.Store.chatSession(document.ID, sessionID)
@@ -119,7 +122,7 @@ func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, docume
 		fail(w, 429, "最多同时运行 4 个会话，请等待一个会话结束")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), diagnosticRequestKey{}, requestID(r.Context())), time.Hour)
+	ctx, cancel := context.WithTimeout(diagnostics.WithRequestID(context.Background(), requestID(r.Context())), time.Hour)
 	ctx, finish, err := s.beginDocumentTask(ctx, document.ID)
 	if err != nil {
 		cancel()
@@ -176,7 +179,7 @@ func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, docume
 	s.chatRuns[sessionID] = run
 	s.chatMu.Unlock()
 	s.logSkillAttachment(ctx, skill)
-	chat := &chatInput{server: s, SessionID: sessionID, WorkDirectory: session.WorkDirectory, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
+	chat := &chatInput{server: s.library, SessionID: sessionID, WorkDirectory: session.WorkDirectory, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
 	chat.runID = record.ID
 	go func() {
 		defer finish()
@@ -191,7 +194,7 @@ func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, docume
 		respond(w, http.StatusAccepted, record.ChatRun)
 	}
 }
-func (s *Server) finishChatRun(ctx context.Context, run *chatRun) {
+func (s *chatService) finishChatRun(ctx context.Context, run *chatRun) {
 	run.mu.Lock()
 	terminal := run.terminal
 	if terminal == nil {
@@ -240,7 +243,7 @@ func (s *Server) finishChatRun(ctx context.Context, run *chatRun) {
 	}
 	s.chatMu.Unlock()
 }
-func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 	session, err := s.Store.chatSession(r.PathValue("id"), r.PathValue("session"))
 	if err != nil {
 		fail(w, 404, "会话不存在")
@@ -323,7 +326,7 @@ func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
-func (s *Server) cancelSessionRun(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) cancelSessionRun(w http.ResponseWriter, r *http.Request) {
 	session, err := s.Store.chatSession(r.PathValue("id"), r.PathValue("session"))
 	if err != nil {
 		fail(w, 404, "会话不存在")

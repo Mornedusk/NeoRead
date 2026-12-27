@@ -9,7 +9,7 @@ import (
 
 func TestProcessingWakeDoesNotResetFailedTranslation(t *testing.T) {
 	s, p := processingFixture(t)
-	if err := s.learnPDF(context.Background(), &p); err != nil {
+	if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	p.Translating = &ProcessingStage{Status: "failed", Detail: "text failed"}
@@ -17,7 +17,7 @@ func TestProcessingWakeDoesNotResetFailedTranslation(t *testing.T) {
 	if err := s.Store.saveProcessing(p); err != nil {
 		t.Fatal(err)
 	}
-	s.wakeProcessing()
+	s.processing.queue.wakeProcessing()
 	state, _ := s.Store.processing("doc")
 	if state.Translating.Status != "failed" || state.Status != "failed" {
 		t.Fatalf("wake altered failed translation: %+v", state)
@@ -26,7 +26,7 @@ func TestProcessingWakeDoesNotResetFailedTranslation(t *testing.T) {
 func TestProcessingRetryKeepsCompletedTranslation(t *testing.T) {
 	s, p := processingFixture(t)
 	s.Token = "test-secret"
-	if err := s.learnPDF(context.Background(), &p); err != nil {
+	if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	p.Translating = &ProcessingStage{Status: "complete"}

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"neoread.local/server/internal/fault"
 )
 
 // Parse long chapters in bounded worker runs, continuing automatically.
@@ -19,7 +21,7 @@ const bookLayoutPages = 30
 
 const layoutIdleTimeout = 30 * time.Minute
 
-var errLayoutIdle = generationError(ErrorTimeout, "PDF 解析长时间无进展")
+var errLayoutIdle = fault.New(fault.ErrorTimeout, "PDF 解析长时间无进展")
 
 type PageRange struct {
 	From int `json:"fromPage"`
@@ -28,7 +30,7 @@ type PageRange struct {
 
 // runLayout parses the PDF into work. from and to bound a book chapter; zero
 // parses the whole document. A nil p runs without reporting page progress.
-func (s *Server) runLayout(ctx context.Context, d Document, work string, from, to int, p *Processing) error {
+func (s *processingService) runLayout(ctx context.Context, d Document, work string, from, to int, p *Processing) error {
 	return s.runLayoutWithIdleTimeout(ctx, d, work, from, to, p, layoutIdleTimeout)
 }
 
@@ -40,7 +42,7 @@ const (
 	maxLayoutPanelConfidence     = 0.5
 )
 
-func (s *Server) layoutPanelConfidence() float64 {
+func (s *processingService) layoutPanelConfidence() float64 {
 	var body string
 	var settings struct {
 		FigurePanelConfidence *float64 `json:"figurePanelConfidence"`
@@ -59,7 +61,7 @@ func (s *Server) layoutPanelConfidence() float64 {
 // its text. A document gets at most this many such pages.
 const maxLayoutSkippedPages = 3
 
-func (s *Server) layoutORTProvider() string {
+func (s *processingService) layoutORTProvider() string {
 	if os.Getenv("NEOREAD_ORT_EP") == "cpu" || s.layoutCPUOnly.Load() {
 		return "cpu"
 	}
@@ -81,7 +83,7 @@ func layoutNeedsCPU(stage string, stderr *layoutStderr) bool {
 	return false
 }
 
-func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration) error {
+func (s *processingService) runLayoutWithIdleTimeout(ctx context.Context, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration) error {
 	skip := []int{}
 	for {
 		ortProvider := s.layoutORTProvider()
@@ -99,7 +101,7 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 // runLayoutOnce runs the parser process once. crashed is the page whose
 // rendering killed it, or zero for any other outcome; fallbackCPU reports
 // whether a GPU session/inference failure switched the server to CPU-only.
-func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration, skip []int, ortProvider string) (crashed int, fallbackCPU bool, result error) {
+func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration, skip []int, ortProvider string) (crashed int, fallbackCPU bool, result error) {
 	runID := id()
 	started := time.Now()
 	lastStage := "prepare"
@@ -128,10 +130,10 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 	worker := os.Getenv("NEOREAD_PROCESSOR")
 	node := os.Getenv("NEOREAD_NODE")
 	if worker == "" || node == "" {
-		return 0, false, generationError(ErrorLocalParse, "本地解析程序未启动，请重新构建并打开 NeoRead")
+		return 0, false, fault.New(fault.ErrorLocalParse, "本地解析程序未启动，请重新构建并打开 NeoRead")
 	}
 	if err := os.RemoveAll(work); err != nil {
-		return 0, false, generationError(ErrorSave, "无法清理未完成的解析")
+		return 0, false, fault.New(fault.ErrorSave, "无法清理未完成的解析")
 	}
 	// A long scan can take hours while making steady page progress. Bound
 	// inactivity instead of total runtime, while retaining caller cancellation.
@@ -154,7 +156,7 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 	var saveErr error
 	lastStage = "bootstrap"
 	if model.Error != "" {
-		return 0, false, generationError(ErrorLocalParse, model.Error)
+		return 0, false, fault.New(fault.ErrorLocalParse, model.Error)
 	}
 	config := layoutConfig{node, worker, ortProvider, model.Path}
 	var err error
@@ -207,7 +209,7 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 		return 0, false, ctx.Err()
 	}
 	if saveErr != nil {
-		return 0, false, generationError(ErrorSave, "无法保存解析进度")
+		return 0, false, fault.New(fault.ErrorSave, "无法保存解析进度")
 	}
 	if err != nil {
 		if ortProvider != "cpu" && layoutNeedsCPU(lastStage, stderr) {
@@ -218,7 +220,7 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 		} else if lastStage == "page_render" && layoutCrashed(signal, exitCode) {
 			crashed = lastPage
 		}
-		return crashed, fallbackCPU, generationError(ErrorLocalParse, "PDF 解析未完成。请检查文件，或重新构建或安装 NeoRead 后重试")
+		return crashed, fallbackCPU, fault.New(fault.ErrorLocalParse, "PDF 解析未完成。请检查文件，或重新构建或安装 NeoRead 后重试")
 	}
 	return 0, false, nil
 }
@@ -266,7 +268,7 @@ func unparsedPages(m *layoutManifest, start, end int) []int {
 
 // learnBookChapter parses the missing pages of a requested chapter, merges
 // them into the manifest and queues the chapter's translation.
-func (s *Server) learnBookChapter(ctx context.Context, d Document, p *Processing) error {
+func (s *processingService) learnBookChapter(ctx context.Context, d Document, p *Processing) error {
 	if p.Chapter == nil {
 		return nil
 	}
@@ -320,12 +322,12 @@ func (s *Server) learnBookChapter(ctx context.Context, d Document, p *Processing
 	if err != nil {
 		return err
 	}
-	s.processingMu.Lock()
-	_, err = s.queueTranslationRange(d, m, p.Chapter.From, p.Chapter.To)
+	s.queue.mu.Lock()
+	_, err = s.translation.queueTranslationRange(d, m, p.Chapter.From, p.Chapter.To)
 	if err == nil {
 		*p, err = s.Store.processing(d.ID)
 	}
-	s.processingMu.Unlock()
+	s.queue.mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -358,7 +360,7 @@ func blockOrder(id string) int {
 // mergeLayout adds the pages parsed into work to the document's manifest. The
 // first chapter publishes the work directory; later chapters replace their
 // pages' blocks and keep every other field of the manifest.
-func (s *Server) mergeLayout(id, work string) error {
+func (s *processingService) mergeLayout(id, work string) error {
 	added, _, err := readLayoutFile(filepath.Join(work, "manifest.json"))
 	if err != nil || added.Pages < 1 {
 		return errors.New("本章版面索引无效")
@@ -439,5 +441,6 @@ func (s *Server) mergeLayout(id, work string) error {
 	if err = os.Rename(part, filepath.Join(dir, "manifest.json")); err != nil {
 		return errors.New("无法保存版面索引")
 	}
+	s.manifests.invalidate(id)
 	return os.RemoveAll(work)
 }

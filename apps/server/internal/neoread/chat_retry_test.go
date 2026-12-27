@@ -140,8 +140,8 @@ func TestChatRetryRejectsChangedOrNonTailQuestion(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "busy":
-				s.aiMu.Lock()
-				defer s.aiMu.Unlock()
+				s.chat.aiMu.Lock()
+				defer s.chat.aiMu.Unlock()
 			case "invalid-id":
 				body["userMessageId"] = "../invalid"
 				wantStatus = 400

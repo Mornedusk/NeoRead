@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"neoread.local/server/internal/harness"
 )
 
 func TestSessionReadSourcesBeforeDone(t *testing.T) {
@@ -37,20 +39,20 @@ func TestSessionReadSourcesBeforeDone(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(finish) }) }
 
 	defer release()
-	installHarness(t, "codex", func(ctx context.Context, req HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
-		if !strings.Contains(req.Input.Prompt, read.Text) {
+	installHarness(t, "codex", func(ctx context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
+		if !strings.Contains(req.Prompt, read.Text) {
 			t.Error("missing passage")
 		}
 		text := "原文段落 " + citation
-		if err := emit(ProviderEvent{Text: text}); err != nil {
-			return GenerateResult{}, err
+		if err := emit(harness.Event{Text: text}); err != nil {
+			return harness.Result{}, err
 		}
 		select {
 		case <-ctx.Done():
-			return GenerateResult{}, ctx.Err()
+			return harness.Result{}, ctx.Err()
 		case <-finish:
 		}
-		return GenerateResult{Text: text, FinishReason: "stop"}, nil
+		return harness.Result{Text: text, FinishReason: "stop"}, nil
 	})
 	host := httptest.NewServer(s.Handler())
 	defer host.Close()
@@ -198,8 +200,8 @@ func TestSessionReadSourcesSupersededAttempt(t *testing.T) {
 	if _, err := s.Store.DB.Exec("INSERT INTO chat_runs(id,session_id,body) VALUES(?,?,?)", run.record.ID, session.ID, jsonText(run.record)); err != nil {
 		t.Fatal(err)
 	}
-	s.chatRuns = map[string]*chatRun{session.ID: run}
-	t.Cleanup(func() { s.chatRuns = nil })
+	s.chat.chatRuns = map[string]*chatRun{session.ID: run}
+	t.Cleanup(func() { s.chat.chatRuns = nil })
 	a.run = run
 	passage := a.passageEvidence(0)
 	lookup := func(attempt string, want int) {

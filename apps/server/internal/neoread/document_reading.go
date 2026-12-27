@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+
+	"neoread.local/server/internal/fault"
+	"neoread.local/server/internal/harness"
 )
 
 // A tool-local failure can be reported to the model. A cancelled or invalidated
@@ -16,18 +19,18 @@ func (a *documentAgent) toolFailure(ctx context.Context, err error) (json.RawMes
 	a.mu.Lock()
 	fatal := a.fatal
 	a.mu.Unlock()
-	if ctx.Err() != nil || a.ctx.Err() != nil || fatal != nil || errorKind(err) == ErrorCanceled || errorKind(err) == ErrorSave {
+	if ctx.Err() != nil || a.ctx.Err() != nil || fatal != nil || fault.KindOf(err) == fault.ErrorCanceled || fault.KindOf(err) == fault.ErrorSave {
 		return nil, err
 	}
-	slog.WarnContext(ctx, "document.tool.failed", "requestId", requestID(ctx), "errorCode", errorKind(err))
-	return json.RawMessage(jsonText(map[string]any{"error": "tool_failed", "kind": errorKind(err), "message": "This tool failed. Consider another approach or answer using available evidence, and disclose missing information."})), nil
+	slog.WarnContext(ctx, "document.tool.failed", "requestId", requestID(ctx), "errorCode", fault.KindOf(err))
+	return json.RawMessage(jsonText(map[string]any{"error": "tool_failed", "kind": fault.KindOf(err), "message": "This tool failed. Consider another approach or answer using available evidence, and disclose missing information."})), nil
 }
 
 // Suggested thresholds for model feedback; they do not disable tools.
 const documentToolCalls = 128
 const documentReadingRounds = 64
 
-var errDocumentReadingBudget = generationError(ErrorLimit, "本轮检索已收束，请基于已有资料回答")
+var errDocumentReadingBudget = fault.New(fault.ErrorLimit, "本轮检索已收束，请基于已有资料回答")
 
 func (a *documentAgent) stopReading(reason string) {
 	a.mu.Lock()
@@ -66,9 +69,9 @@ func (a *documentAgent) readingBudget() any {
 // The disclosure is application-owned and emitted only after the final model
 // completes. It travels through the same stream and saved answer, so it cannot
 // be lost when a model overlooks the coverage instruction.
-func (a *documentAgent) finishDocumentAnswer(ctx context.Context, result GenerateResult, emit func(ProviderEvent) error) (GenerateResult, error) {
+func (a *documentAgent) finishDocumentAnswer(ctx context.Context, result harness.Result, emit func(harness.Event) error) (harness.Result, error) {
 	if err := a.check(ctx); err != nil {
-		return GenerateResult{}, err
+		return harness.Result{}, err
 	}
 	a.mu.Lock()
 	reason, read, total := a.readingStop, len(a.Evidence), len(a.corpus.Passages)
@@ -101,8 +104,8 @@ func (a *documentAgent) finishDocumentAnswer(ctx context.Context, result Generat
 		notice += fmt.Sprintf("本轮另查看了 %d 页图像。", viewed)
 	}
 	if emit != nil {
-		if err := emit(ProviderEvent{Text: notice}); err != nil {
-			return GenerateResult{}, err
+		if err := emit(harness.Event{Text: notice}); err != nil {
+			return harness.Result{}, err
 		}
 	}
 	result.Text += notice

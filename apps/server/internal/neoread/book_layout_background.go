@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"neoread.local/server/internal/runtimeenv"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"time"
+
+	"neoread.local/server/internal/fault"
+	"neoread.local/server/internal/runtimeenv"
 )
 
 // Book PDFs are parsed in the background from import on, independent of
@@ -34,7 +36,7 @@ type bookLayoutState struct {
 
 // bookLayoutLock serializes the pages parsed into one book's manifest, shared
 // by background batches and requested chapters.
-func (s *Server) bookLayoutLock(id string) *sync.Mutex {
+func (s *processingService) bookLayoutLock(id string) *sync.Mutex {
 	s.bookLayout.mu.Lock()
 	defer s.bookLayout.mu.Unlock()
 	if s.bookLayout.locks == nil {
@@ -48,7 +50,7 @@ func (s *Server) bookLayoutLock(id string) *sync.Mutex {
 
 // interruptBookLayout stops a background batch so a requested chapter parses
 // first. The batch stays queued and resumes after the chapter.
-func (s *Server) interruptBookLayout(id string) {
+func (s *processingService) interruptBookLayout(id string) {
 	s.bookLayout.mu.Lock()
 	defer s.bookLayout.mu.Unlock()
 	if cancel := s.bookLayout.runs[id]; cancel != nil {
@@ -90,9 +92,9 @@ func (s *Store) bookLayoutJobs() (map[string]bookLayoutProgress, error) {
 	return out, rows.Err()
 }
 
-func (s *Server) bookLayoutWorker(ctx context.Context) {
+func (s *processingService) bookLayoutWorker(ctx context.Context) {
 	if _, err := s.Store.DB.Exec("UPDATE book_layout_jobs SET status='queued' WHERE status IN ('running','failed')"); err != nil {
-		s.diagnosticEvent(slog.LevelWarn, "book.layout.recover_failed", "errorCode", errorKind(err))
+		s.diagnosticEvent(slog.LevelWarn, "book.layout.recover_failed", "errorCode", fault.KindOf(err))
 	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -125,7 +127,7 @@ func (s *Server) bookLayoutWorker(ctx context.Context) {
 	}
 }
 
-func (s *Server) runBookLayoutBatch(ctx context.Context, documentID string) {
+func (s *processingService) runBookLayoutBatch(ctx context.Context, documentID string) {
 	run, cancel := context.WithCancel(ctx)
 	s.bookLayout.mu.Lock()
 	if s.bookLayout.runs == nil {
@@ -202,7 +204,7 @@ func bookLayoutFailed(phase, reason, code string, err error) error {
 
 // parseBookBatch parses the next unparsed run of pages and reports how many
 // pages of the book are parsed afterwards. batch receives the chosen pages.
-func (s *Server) parseBookBatch(ctx context.Context, documentID string, batch *bookLayoutBatch) (bookLayoutProgress, error) {
+func (s *processingService) parseBookBatch(ctx context.Context, documentID string, batch *bookLayoutBatch) (bookLayoutProgress, error) {
 	lock := s.bookLayoutLock(documentID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -252,7 +254,7 @@ func (s *Server) parseBookBatch(ctx context.Context, documentID string, batch *b
 			return progress, bookLayoutFailed("publish", "conversion_queue_failed", "store", err)
 		}
 		s.refreshConversions(d.ID, m)
-		if err = s.publishParsedTranslations(d.ID, m, from, to); err != nil {
+		if err = s.translation.publishParsedTranslations(d.ID, m, from, to); err != nil {
 			return progress, bookLayoutFailed("publish", "publish_failed", "store", err)
 		}
 	}
@@ -271,7 +273,7 @@ func (s *Server) parseBookBatch(ctx context.Context, documentID string, batch *b
 // publishParsedTranslations tells open readers about the blocks of newly
 // parsed pages. Their records stay synthesized idle states: nothing is saved
 // or queued, so parsing never starts translation.
-func (s *Server) publishParsedTranslations(id string, m layoutManifest, from, to int) error {
+func (s *translationService) publishParsedTranslations(id string, m layoutManifest, from, to int) error {
 	pages := m
 	pages.Blocks = nil
 	for _, b := range m.Blocks {
@@ -279,14 +281,14 @@ func (s *Server) publishParsedTranslations(id string, m layoutManifest, from, to
 			pages.Blocks = append(pages.Blocks, b)
 		}
 	}
-	s.translationMu.Lock()
-	defer s.translationMu.Unlock()
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
 	items, err := s.visibleTranslations(id, pages)
 	if err != nil {
 		return err
 	}
 	for _, item := range items {
-		s.publishTranslation(id, item)
+		s.feed.publishTranslation(id, item)
 	}
 	return nil
 }
@@ -358,7 +360,7 @@ func corpusProcessor() string {
 // are the top-level entries, or the children of a single title entry, as in
 // the reader's "translate chapter". A missing or unreadable outline leaves
 // only the page bound.
-func (s *Server) bookChapterStarts(ctx context.Context, d Document) []int {
+func (s *processingService) bookChapterStarts(ctx context.Context, d Document) []int {
 	s.bookLayout.mu.Lock()
 	starts, cached := s.bookLayout.outline[d.ID]
 	s.bookLayout.mu.Unlock()

@@ -8,30 +8,16 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"neoread.local/server/internal/fault"
+	"neoread.local/server/internal/harness"
 )
 
 // Input includes cache tokens; output includes reasoning. Subsets are not added twice.
-type TokenCounts struct {
-	InputTokens           int64  `json:"inputTokens"`
-	OutputTokens          int64  `json:"outputTokens"`
-	TotalTokens           int64  `json:"totalTokens"`
-	CachedInputTokens     *int64 `json:"cachedInputTokens"`
-	CacheWriteInputTokens *int64 `json:"cacheWriteInputTokens"`
-	ReasoningOutputTokens *int64 `json:"reasoningOutputTokens"`
-}
-type ModelTokens struct {
-	Model  string       `json:"model"`
-	Tokens *TokenCounts `json:"tokens"`
-}
-
-func tokenCount(n int64) *int64   { return &n }
-func validOptional(n *int64) bool { return n == nil || *n >= 0 }
-func validTokens(t *TokenCounts) bool {
-	return t != nil && t.InputTokens >= 0 && t.OutputTokens >= 0 && t.TotalTokens >= 0 && validOptional(t.CachedInputTokens) && validOptional(t.CacheWriteInputTokens) && validOptional(t.ReasoningOutputTokens)
-}
+func tokenCount(n int64) *int64 { return &n }
 
 // Metadata is a cumulative snapshot, never a delta.
-func mergeModelTokens(old, updates []ModelTokens) []ModelTokens {
+func mergeModelTokens(old, updates []harness.ModelTokens) []harness.ModelTokens {
 	if len(old) == 1 && old[0].Tokens == nil && len(updates) > 0 && updates[0].Model != "" && updates[0].Tokens != nil {
 		old = nil
 	}
@@ -45,7 +31,7 @@ func mergeModelTokens(old, updates []ModelTokens) []ModelTokens {
 		found := false
 		for i := range old {
 			if old[i].Model == update.Model {
-				if validTokens(update.Tokens) {
+				if harness.ValidTokens(update.Tokens) {
 					t := *update.Tokens
 					old[i].Tokens = &t
 				}
@@ -54,7 +40,7 @@ func mergeModelTokens(old, updates []ModelTokens) []ModelTokens {
 			}
 		}
 		if !found {
-			if !validTokens(update.Tokens) {
+			if !harness.ValidTokens(update.Tokens) {
 				update.Tokens = nil
 			}
 			old = append(old, update)
@@ -64,40 +50,40 @@ func mergeModelTokens(old, updates []ModelTokens) []ModelTokens {
 }
 
 type UsageCall struct {
-	ID         string        `json:"id"`
-	Stage      string        `json:"stage"`
-	Target     string        `json:"target"`
-	Provider   string        `json:"provider"`
-	StartedAt  string        `json:"startedAt"`
-	FinishedAt string        `json:"finishedAt,omitempty"`
-	Status     string        `json:"status"`
-	Models     []ModelTokens `json:"models"`
+	ID         string                `json:"id"`
+	Stage      string                `json:"stage"`
+	Target     string                `json:"target"`
+	Provider   string                `json:"provider"`
+	StartedAt  string                `json:"startedAt"`
+	FinishedAt string                `json:"finishedAt,omitempty"`
+	Status     string                `json:"status"`
+	Models     []harness.ModelTokens `json:"models"`
 }
 type UsageGroup struct {
-	Stage        string      `json:"stage"`
-	Provider     string      `json:"provider"`
-	Model        string      `json:"model"`
-	Calls        int         `json:"calls"`
-	UnknownCalls int         `json:"unknownCalls"`
-	Tokens       TokenCounts `json:"tokens"`
+	Stage        string              `json:"stage"`
+	Provider     string              `json:"provider"`
+	Model        string              `json:"model"`
+	Calls        int                 `json:"calls"`
+	UnknownCalls int                 `json:"unknownCalls"`
+	Tokens       harness.TokenCounts `json:"tokens"`
 }
 type StageUsage struct {
 	Stage      string `json:"stage"`
 	DurationMs int64  `json:"durationMs"`
 }
 type UsageReport struct {
-	HistoryComplete bool         `json:"historyComplete"`
-	Total           TokenCounts  `json:"total"`
-	Calls           []UsageCall  `json:"calls"`
-	Groups          []UsageGroup `json:"groups"`
-	Stages          []StageUsage `json:"stages"`
-	UnknownCalls    int          `json:"unknownCalls"`
-	FailedCalls     int          `json:"failedCalls"`
-	PartialCalls    int          `json:"partialCalls"`
-	ElapsedMs       int64        `json:"elapsedMs"`
+	HistoryComplete bool                `json:"historyComplete"`
+	Total           harness.TokenCounts `json:"total"`
+	Calls           []UsageCall         `json:"calls"`
+	Groups          []UsageGroup        `json:"groups"`
+	Stages          []StageUsage        `json:"stages"`
+	UnknownCalls    int                 `json:"unknownCalls"`
+	FailedCalls     int                 `json:"failedCalls"`
+	PartialCalls    int                 `json:"partialCalls"`
+	ElapsedMs       int64               `json:"elapsedMs"`
 }
 
-func (s *Server) processingUsageSink(documentID, stage, target string) func(UsageCall) error {
+func (s *serviceContext) processingUsageSink(documentID, stage, target string) func(UsageCall) error {
 	return func(call UsageCall) error {
 		call.Stage = stage
 		call.Target = target
@@ -109,7 +95,7 @@ func (s *Server) processingUsageSink(documentID, stage, target string) func(Usag
 		return err
 	}
 }
-func (s *Server) startUsageStage(documentID, stage string) (func() error, error) {
+func (s *serviceContext) startUsageStage(documentID, stage string) (func() error, error) {
 	key := id()
 	_, err := s.Store.DB.Exec("INSERT INTO processing_intervals(id,document_id,stage,started_at) VALUES(?,?,?,?)", key, documentID, stage, now())
 	if err != nil {
@@ -148,7 +134,7 @@ func addOptional(a **int64, b *int64) {
 		**a += *b
 	}
 }
-func addTokens(a *TokenCounts, b TokenCounts) {
+func addTokens(a *harness.TokenCounts, b harness.TokenCounts) {
 	a.InputTokens += b.InputTokens
 	a.OutputTokens += b.OutputTokens
 	a.TotalTokens += b.TotalTokens
@@ -274,7 +260,7 @@ func (s *Store) scopedUsageReport(documentID string, chat bool) (UsageReport, er
 	}
 	return report, rows.Err()
 }
-func (s *Server) processingUsage(w http.ResponseWriter, r *http.Request) {
+func (s *processingService) processingUsage(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("id")
 	if _, err := s.Store.Document(key); err != nil {
 		fail(w, 404, "文档不存在")
@@ -287,7 +273,7 @@ func (s *Server) processingUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, report)
 }
-func (s *Server) chatUsage(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) chatUsage(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("id")
 	if _, err := s.Store.Document(key); err != nil {
 		fail(w, 404, "文档不存在")
@@ -339,13 +325,13 @@ func (s *Store) recoverUsage() error {
 }
 
 // One lifecycle for a model call, whether a normal generation or an Agent round.
-func trackModelUsage(call UsageCall, sink func(UsageCall) error, emit func(ProviderEvent) error, run func(func(ProviderEvent) error) (GenerateResult, error)) (GenerateResult, error) {
+func trackModelUsage(call UsageCall, sink func(UsageCall) error, emit func(harness.Event) error, run func(func(harness.Event) error) (harness.Result, error)) (harness.Result, error) {
 	if call.ID == "" {
 		call.ID = id()
 	}
 	call.StartedAt = now()
 	call.Status = "running"
-	call.Models = []ModelTokens{{Model: ""}}
+	call.Models = []harness.ModelTokens{{Model: ""}}
 	save := func() error {
 		if sink != nil {
 			return sink(call)
@@ -353,17 +339,17 @@ func trackModelUsage(call UsageCall, sink func(UsageCall) error, emit func(Provi
 		return nil
 	}
 	if err := save(); err != nil {
-		return GenerateResult{}, generationError(ErrorSave, "无法保存调用统计")
+		return harness.Result{}, fault.New(fault.ErrorSave, "无法保存调用统计")
 	}
 	var mu sync.Mutex
-	result, err := run(func(event ProviderEvent) error {
+	result, err := run(func(event harness.Event) error {
 		if len(event.Metrics) > 0 {
 			mu.Lock()
 			call.Models = mergeModelTokens(call.Models, event.Metrics)
 			saveErr := save()
 			mu.Unlock()
 			if saveErr != nil {
-				return generationError(ErrorSave, "无法保存调用统计")
+				return fault.New(fault.ErrorSave, "无法保存调用统计")
 			}
 		}
 		if emit != nil {
@@ -382,7 +368,7 @@ func trackModelUsage(call UsageCall, sink func(UsageCall) error, emit func(Provi
 		}
 	}
 	if saveErr := save(); saveErr != nil {
-		return GenerateResult{}, generationError(ErrorSave, "无法保存调用统计")
+		return harness.Result{}, fault.New(fault.ErrorSave, "无法保存调用统计")
 	}
 	return result, err
 }

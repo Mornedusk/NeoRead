@@ -112,7 +112,7 @@ func TestPrimaryLanguageSkipsAutomaticTranslation(t *testing.T) {
 			if err := s.Store.saveProcessing(p); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.learnPDF(context.Background(), &p); err != nil {
+			if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 				t.Fatal(err)
 			}
 			if p.ManualTranslation != tc.manual {
@@ -146,7 +146,7 @@ func TestPrimaryLanguageKeepsExplicitReparse(t *testing.T) {
 	if err := s.Store.saveProcessing(p); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.learnPDF(context.Background(), &p); err != nil {
+	if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	if p.ManualTranslation || !p.Enabled || p.Translating.Status != "queued" {

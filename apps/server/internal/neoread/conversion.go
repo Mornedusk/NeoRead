@@ -135,47 +135,11 @@ func (c *blockComposer) apply(t TranslationBlock) TranslationBlock {
 	return composeBlock(b, base, c.rows[t.BlockID])
 }
 
-// conversionCounts counts requested conversions in composed entries: formula
-// and captionless table entries are conversion rows, a captioned table carries
-// its conversion in Table.
-func conversionCounts(items []TranslationBlock) (done, total int) {
-	done, _, total = conversionProgress(items)
-	return done, total
-}
-
-// conversionProgress also counts failed conversions, which wait for a manual
-// retry and so settle the stage like finished ones.
-func conversionProgress(items []TranslationBlock) (done, failed, total int) {
-	for _, item := range items {
-		status := ""
-		switch {
-		case item.OCRStatus != "":
-			status = item.OCRStatus
-		case item.Conversion != "":
-			status = item.Status
-		case item.Table != nil:
-			status = item.Table.Status
-		default:
-			continue
-		}
-		switch status {
-		case "", "idle":
-			continue
-		case "complete":
-			done++
-		case "failed":
-			failed++
-		}
-		total++
-	}
-	return done, failed, total
-}
-
 // Admit a layout in one transaction. An explicit request can redo a
 // finished crop or promote pending work, but never reset a running crop.
-func (s *Server) queueConversions(documentID string, blocks []PDFBlock, explicit bool) error {
-	s.translationMu.Lock()
-	defer s.translationMu.Unlock()
+func (s *processingService) queueConversions(documentID string, blocks []PDFBlock, explicit bool) error {
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
 	tx, err := s.Store.DB.Begin()
 	if err != nil {
 		return err
@@ -208,7 +172,7 @@ func (s *Server) queueConversions(documentID string, blocks []PDFBlock, explicit
 		return err
 	}
 	for _, item := range queued {
-		s.publishTranslation(documentID, item)
+		s.feed.publishTranslation(documentID, item)
 	}
 	return nil
 }
@@ -217,9 +181,9 @@ func (s *Server) queueConversions(documentID string, blocks []PDFBlock, explicit
 // or rewritten, so no merge with the caption is needed. A completed row
 // replaces the snapshot a retranslation kept, as saveTranslation does, or the
 // reader would go on showing the old result.
-func (s *Server) saveConversionRow(documentID string, t TranslationBlock) error {
-	s.translationMu.Lock()
-	defer s.translationMu.Unlock()
+func (s *processingService) saveConversionRow(documentID string, t TranslationBlock) error {
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
 	// The reader reads an entry's sentences unguarded: keep them an array.
 	t.Sentences, t.Table = []TranslationSentence{}, nil
 	body, err := json.Marshal(t)
@@ -249,43 +213,46 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.stat
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.publishTranslation(documentID, t)
+	s.feed.publishTranslation(documentID, t)
 	return nil
 }
 
+const conversionCandidates = `SELECT t.priority,t.rowid,t.document_id,t.body FROM translations t JOIN documents d ON d.id=t.document_id
+WHERE t.status='pending' AND d.deleted_at='' AND json_extract(t.body,'$.conversion') IN (?,?,?)
+`
+const conversionOrder = " ORDER BY t.priority DESC, t.rowid LIMIT 1"
+
 // Explicit requests take priority. Text translation preferences and provider
 // availability have no bearing on this local queue.
-func (s *Server) claimConversion(ctx context.Context) (string, PDFBlock, TranslationBlock, bool) {
-	s.translationMu.Lock()
-	defer s.translationMu.Unlock()
-	rows, err := s.Store.DB.QueryContext(ctx, `SELECT t.document_id,t.body FROM translations t JOIN documents d ON d.id=t.document_id
-WHERE t.status='pending' AND d.deleted_at='' AND json_extract(t.body,'$.conversion') IN (?,?,?)
-ORDER BY t.priority DESC, t.rowid`, conversionFormula, conversionTable, conversionOCR)
-	if err != nil {
-		return "", PDFBlock{}, TranslationBlock{}, false
-	}
-	type candidate struct {
-		doc string
-		row TranslationBlock
-	}
-	var candidates []candidate
-	for rows.Next() {
-		var c candidate
-		var body string
-		if rows.Scan(&c.doc, &body) == nil && json.Unmarshal([]byte(body), &c.row) == nil {
-			candidates = append(candidates, c)
-		}
-	}
-	rows.Close()
+func (s *processingService) claimConversion(ctx context.Context) (string, PDFBlock, TranslationBlock, bool) {
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
 	layouts := map[string][]PDFBlock{}
-	for _, c := range candidates {
-		blocks, read := layouts[c.doc]
+	// Release the DB connection before reading the layout (which may itself
+	// query OCR rows). Only seek past an entry when it cannot be claimed.
+	var priority, rowID int64
+	for ctx.Err() == nil {
+		query := conversionCandidates
+		args := []any{conversionFormula, conversionTable, conversionOCR}
+		if rowID != 0 {
+			query += " AND (t.priority < ? OR (t.priority = ? AND t.rowid > ?))"
+			args = append(args, priority, priority, rowID)
+		}
+		var doc, raw string
+		if err := s.Store.DB.QueryRowContext(ctx, query+conversionOrder, args...).Scan(&priority, &rowID, &doc, &raw); err != nil {
+			break
+		}
+		var row TranslationBlock
+		if json.Unmarshal([]byte(raw), &row) != nil {
+			continue
+		}
+		blocks, read := layouts[doc]
 		if !read {
 			// A document without a readable layout keeps its rows for later.
-			if m, err := s.readLayout(c.doc); err == nil {
+			if m, err := s.cachedLayout(doc); err == nil {
 				blocks = m.Blocks
 			}
-			layouts[c.doc] = blocks
+			layouts[doc] = blocks
 		}
 		if blocks == nil {
 			continue
@@ -293,32 +260,35 @@ ORDER BY t.priority DESC, t.rowid`, conversionFormula, conversionTable, conversi
 		var block PDFBlock
 		kind := ""
 		for _, b := range blocks {
-			if k, source, has := conversionWork(b); has && b.ID == c.row.BlockID && translationHash(source) == c.row.SourceHash {
+			if b.ID != row.BlockID {
+				continue
+			}
+			if k, source, has := conversionWork(b); has && translationHash(source) == row.SourceHash {
 				block, kind = b, k
 				break
 			}
 		}
 		if kind == "" {
 			// Reparsed away: retire it instead of retrying it every pass.
-			_, _ = s.Store.DB.Exec("UPDATE translations SET status='idle',body=json_set(body,'$.status','idle') WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'", c.doc, c.row.BlockID, c.row.SourceHash)
+			_, _ = s.Store.DB.Exec("UPDATE translations SET status='idle',body=json_set(body,'$.status','idle') WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'", doc, row.BlockID, row.SourceHash)
 			continue
 		}
-		c.row.Status, c.row.Conversion = "running", kind
-		body, _ := json.Marshal(c.row)
-		result, err := s.Store.DB.Exec("UPDATE translations SET status='running',body=? WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'", string(body), c.doc, c.row.BlockID, c.row.SourceHash)
+		row.Status, row.Conversion = "running", kind
+		body, _ := json.Marshal(row)
+		result, err := s.Store.DB.Exec("UPDATE translations SET status='running',body=? WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'", string(body), doc, row.BlockID, row.SourceHash)
 		if err != nil {
 			continue
 		}
 		if n, _ := result.RowsAffected(); n != 1 {
 			continue
 		}
-		return c.doc, block, c.row, true
+		return doc, block, row, true
 	}
 	return "", PDFBlock{}, TranslationBlock{}, false
 }
 
 // Feed the single GPU slot continuously while there is work.
-func (s *Server) conversionWorker(ctx context.Context) {
+func (s *processingService) conversionWorker(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for ctx.Err() == nil {
@@ -335,19 +305,18 @@ func (s *Server) conversionWorker(ctx context.Context) {
 	}
 }
 
-func unfenceOCR(raw string) string {
-	text := strings.TrimSpace(raw)
-	for _, fence := range []string{"```", "~~~"} {
-		if strings.HasPrefix(text, fence) && strings.HasSuffix(text, fence) {
-			if _, body, ok := strings.Cut(text, "\n"); ok {
-				return strings.TrimSpace(strings.TrimSuffix(body, fence))
-			}
-		}
+func (s *processingService) recognizeCrop(ctx context.Context, b PDFBlock, crop []byte, ready func()) (string, error) {
+	switch {
+	case b.OCR && !isImageAsset(b):
+		return s.vision.RecognizeText(ctx, crop, ready)
+	case isTable(b):
+		return s.vision.RecognizeTable(ctx, crop, ready)
+	default:
+		return s.vision.RecognizeFormula(ctx, crop, b.Text, b.Label == "display_formula", ready)
 	}
-	return text
 }
 
-func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock, row TranslationBlock) {
+func (s *processingService) convertImage(ctx context.Context, documentID string, b PDFBlock, row TranslationBlock) {
 	started := time.Now()
 	s.diagnosticEvent(slog.LevelInfo, "paddle_vl.recognition_start", "documentId", documentID, "blockId", b.ID, "phase", row.Conversion)
 	image, callErr := os.ReadFile(filepath.Join(s.analysisDir(documentID), b.Image))
@@ -356,8 +325,8 @@ func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock
 	if callErr == nil {
 		reason = "local_inference"
 		markdown, callErr = s.recognizeCrop(ctx, b, image, func() {
-			s.processingMu.Lock()
-			defer s.processingMu.Unlock()
+			s.queue.mu.Lock()
+			defer s.queue.mu.Unlock()
 			if p, err := s.Store.processing(documentID); err == nil && (p.Converting == nil || p.Converting.Status != "running") {
 				p.Converting = &ProcessingStage{Status: "running", Detail: "本地识别文字、公式与表格"}
 				p.convertingUpdate = true
@@ -403,13 +372,13 @@ func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock
 	}
 }
 
-func (s *Server) refreshConversions(documentID string, m layoutManifest) {
+func (s *processingService) refreshConversions(documentID string, m layoutManifest) {
 	s.updateConversionProgress(documentID, m, false)
 }
 
-func (s *Server) updateConversionProgress(documentID string, m layoutManifest, scanChanged bool) {
-	s.processingMu.Lock()
-	defer s.processingMu.Unlock()
+func (s *processingService) updateConversionProgress(documentID string, m layoutManifest, scanChanged bool) {
+	s.queue.mu.Lock()
+	defer s.queue.mu.Unlock()
 	p, err := s.Store.processing(documentID)
 	if err == nil {
 		err = s.conversionProgress(&p, m)
@@ -427,12 +396,27 @@ func (s *Server) updateConversionProgress(documentID string, m layoutManifest, s
 	}
 }
 
-func (s *Server) conversionProgress(p *Processing, m layoutManifest) error {
-	items, err := s.translations(p.DocumentID, m)
-	if err != nil {
-		return err
+const conversionProgressSQL = `SELECT
+ count(*) FILTER (WHERE t.status='complete'),count(*) FILTER (WHERE t.status='failed'),count(*)
+ FROM json_each(?) k CROSS JOIN translations t
+ WHERE t.document_id=? AND t.block_id=json_extract(k.value,'$[0]') AND t.source_hash=json_extract(k.value,'$[1]')
+ AND t.status NOT IN ('idle','')`
+
+func (s *processingService) conversionProgress(p *Processing, m layoutManifest) error {
+	// The manifest defines the current source hashes. Older revisions and
+	// captions can share a block ID, so count only exact conversion keys.
+	var keys [][2]string
+	for _, block := range m.Blocks {
+		if item, ok := conversionItem(block); ok {
+			keys = append(keys, [2]string{block.ID, item.SourceHash})
+		}
 	}
-	done, failed, total := conversionProgress(items)
+	var done, failed, total int
+	if len(keys) > 0 {
+		if err := s.Store.DB.QueryRow(conversionProgressSQL, jsonText(keys), p.DocumentID).Scan(&done, &failed, &total); err != nil {
+			return err
+		}
+	}
 	p.ConversionsDone, p.ConversionsTotal = done, total
 	switch {
 	case total == 0:
@@ -450,9 +434,9 @@ func (s *Server) conversionProgress(p *Processing, m layoutManifest) error {
 }
 
 // recoverConversions returns interrupted conversions to the queue at start-up.
-func (s *Server) recoverConversions() {
-	s.translationMu.Lock()
-	defer s.translationMu.Unlock()
+func (s *processingService) recoverConversions() {
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
 	rows, err := s.Store.DB.Query("SELECT document_id, body FROM translations WHERE status='running' AND json_extract(body,'$.conversion') IN (?,?,?)", conversionFormula, conversionTable, conversionOCR)
 	if err != nil {
 		return
@@ -480,7 +464,7 @@ func (s *Server) recoverConversions() {
 
 // requestConversions queues one block's image work immediately: it neither
 // starts nor waits for a translation run, and it leaves text rows untouched.
-func (s *Server) requestConversions(w http.ResponseWriter, r *http.Request) {
+func (s *processingService) requestConversions(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
 	if err != nil || d.Type != "pdf" || d.DeletedAt != "" {
 		fail(w, 404, "文档不存在")
@@ -537,7 +521,7 @@ func hasScanText(m layoutManifest) bool {
 
 // The conversion row is the single durable copy. Project it onto the matching
 // immutable crop when reading, without rewriting a book manifest per block.
-func (s *Server) applyScanText(doc string, blocks []PDFBlock) error {
+func (s *documentAccess) applyScanText(doc string, blocks []PDFBlock) error {
 	var scans map[string]*PDFBlock
 	for i := range blocks {
 		b := &blocks[i]

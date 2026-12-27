@@ -53,7 +53,7 @@ func processingFixture(t *testing.T) (*Server, Processing) {
 }
 func TestLearningWithoutTextCompletesWithoutAttachmentWork(t *testing.T) {
 	s, p := processingFixture(t)
-	if e := s.learnPDF(context.Background(), &p); e != nil {
+	if e := s.processing.learnPDF(context.Background(), &p); e != nil {
 		t.Fatal(e)
 	}
 	if p.Phase != "ready" || p.Status != "complete" || p.PagesDone != 2 || p.CompletedAt == "" {
@@ -102,13 +102,13 @@ func TestProcessingTranslatesWithoutConsolidatingAttachments(t *testing.T) {
 	}))
 	defer text.Close()
 	configureFormulaTest(t, s, text.URL, images.URL)
-	if err := s.learnPDF(context.Background(), &p); err != nil {
+	if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	if p.Phase != "translating" || p.Status != "queued" {
 		t.Fatalf("translation not queued after learning: %+v", p)
 	}
-	if err := s.processTranslation(context.Background(), &p); err != nil {
+	if err := s.processing.processTranslation(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	if p.Status != "complete" || p.Phase != "ready" || p.TranslationsDone != 1 {
@@ -169,7 +169,7 @@ func TestPagesWithoutTextCompleteWithoutOCRWarnings(t *testing.T) {
 	m := layoutManifest{Pages: 2, Blocks: []PDFBlock{}, Warnings: []string{"第 1 页无可提取文字；尚未接入 OCR，正文不完整。"}, IncompletePages: []int{1}}
 	data, _ := json.Marshal(m)
 	_ = os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), data, 0600)
-	if e := s.learnPDF(context.Background(), &p); e != nil {
+	if e := s.processing.learnPDF(context.Background(), &p); e != nil {
 		t.Fatal(e)
 	}
 	if p.Incomplete || p.Status != "complete" || p.Warning != "" || strings.Contains(p.Detail, "OCR") {

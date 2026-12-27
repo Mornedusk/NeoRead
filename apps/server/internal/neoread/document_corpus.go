@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"neoread.local/server/internal/runtimeenv"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"neoread.local/server/internal/fault"
+	"neoread.local/server/internal/runtimeenv"
 )
 
 const corpusVersion = "document-text-v3"
@@ -42,11 +44,11 @@ type documentCorpus struct {
 	Passages    []documentPassage `json:"passages"`
 }
 
-func (s *Server) corpusFingerprint(d Document) (string, error) {
+func (s *documentAccess) corpusFingerprint(d Document) (string, error) {
 	return s.corpusFingerprintAt(d, s.Store.Root)
 }
 
-func (s *Server) corpusFingerprintAt(d Document, logicalRoot string) (string, error) {
+func (s *documentAccess) corpusFingerprintAt(d Document, logicalRoot string) (string, error) {
 	paths := []string{s.Store.File(d)}
 	paths = append(paths, filepath.Join(s.analysisDir(d.ID), "manifest.json"))
 	var parts []string
@@ -65,13 +67,13 @@ func (s *Server) corpusFingerprintAt(d Document, logicalRoot string) (string, er
 	version := corpusVersion
 	return sourceKey(version + "\n" + strings.Join(parts, "\n")), nil
 }
-func (s *Server) documentCorpus(ctx context.Context, documentID string, preparing func() error) (*documentCorpus, error) {
+func (s *processingService) documentCorpus(ctx context.Context, documentID string, preparing func() error) (*documentCorpus, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	d, err := s.Store.Document(documentID)
 	if err != nil || d.Type != "pdf" || d.DeletedAt != "" {
-		return nil, generationError(ErrorCanceled, "文档已不可用")
+		return nil, fault.New(fault.ErrorCanceled, "文档已不可用")
 	}
 	fingerprint, err := s.corpusFingerprint(d)
 	if err != nil {
@@ -104,11 +106,11 @@ func (s *Server) documentCorpus(ctx context.Context, documentID string, preparin
 		return nil, ctx.Err()
 	}
 	if current, e := s.corpusFingerprint(d); e != nil || current != fingerprint {
-		return nil, generationError(ErrorProtocol, "原文已更新，请重试")
+		return nil, fault.New(fault.ErrorProtocol, "原文已更新，请重试")
 	}
 	raw, _ := json.Marshal(c)
 	if len(raw) > 32<<20 {
-		return nil, generationError(ErrorLimit, "文档原文索引超过限制")
+		return nil, fault.New(fault.ErrorLimit, "文档原文索引超过限制")
 	}
 	c.Revision = sourceKey(string(raw))
 	for i := range c.Passages {
@@ -145,7 +147,7 @@ func (s *Store) queueDocumentCorpus(documentID string) error {
 // Use the existing processing lifetime and document cancellation registry. Jobs
 // survive restart, but failed preparations are retried only on import, parsing
 // or a chat request, rather than spinning once a second.
-func (s *Server) corpusWorker(ctx context.Context) {
+func (s *processingService) corpusWorker(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -184,7 +186,7 @@ func (s *Server) corpusWorker(ctx context.Context) {
 			}
 			_, _ = s.Store.DB.Exec("UPDATE document_corpus_jobs SET status=? WHERE document_id=? AND status='running'", status, documentID)
 			if status == "failed" {
-				s.diagnosticEvent(slog.LevelWarn, "corpus.prepare.failed", "documentId", documentID, "errorCode", errorKind(err))
+				s.diagnosticEvent(slog.LevelWarn, "corpus.prepare.failed", "documentId", documentID, "errorCode", fault.KindOf(err))
 			}
 		}
 		finish()
@@ -233,11 +235,11 @@ type extractedPDF struct {
 	} `json:"outline"`
 }
 
-func (s *Server) pdfCorpus(ctx context.Context, d Document, c *documentCorpus) error {
+func (s *processingService) pdfCorpus(ctx context.Context, d Document, c *documentCorpus) error {
 	var extracted extractedPDF
 	layout, layoutErr := s.readLayout(d.ID)
 	if layoutErr == nil && layout.Pages > 1000 {
-		return generationError(ErrorProtocol, "已有解析的页数超过支持范围")
+		return fault.New(fault.ErrorProtocol, "已有解析的页数超过支持范围")
 	}
 	missingPages := []string{}
 	if layoutErr == nil {
@@ -269,11 +271,11 @@ func (s *Server) pdfCorpus(ctx context.Context, d Document, c *documentCorpus) e
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return generationError(ErrorConfiguration, "全文文字提取失败，请检查 PDF 或本地解析程序")
+			return fault.New(fault.ErrorConfiguration, "全文文字提取失败，请检查 PDF 或本地解析程序")
 		}
 		info, err := os.Stat(out)
 		if err != nil || info.Size() > 32<<20 {
-			return generationError(ErrorLimit, "PDF 原文索引不可用或过大")
+			return fault.New(fault.ErrorLimit, "PDF 原文索引不可用或过大")
 		}
 		data, err := os.ReadFile(out)
 		if err != nil {
@@ -284,12 +286,12 @@ func (s *Server) pdfCorpus(ctx context.Context, d Document, c *documentCorpus) e
 		}
 	}
 	if len(extracted.Pages) == 0 && layoutErr != nil {
-		return generationError(ErrorConfiguration, "全文检索需要本地 PDF 文字提取程序，请重新构建 NeoRead")
+		return fault.New(fault.ErrorConfiguration, "全文检索需要本地 PDF 文字提取程序，请重新构建 NeoRead")
 	}
 	if layoutErr == nil {
 		c.Coverage.TotalUnits = layout.Pages
 		if extracted.TotalPages > 0 && extracted.TotalPages != layout.Pages {
-			return generationError(ErrorProtocol, "已有解析与 PDF 页数不符，请重新解析")
+			return fault.New(fault.ErrorProtocol, "已有解析与 PDF 页数不符，请重新解析")
 		}
 	} else {
 		c.Coverage.TotalUnits = extracted.TotalPages

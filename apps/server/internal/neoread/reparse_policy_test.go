@@ -53,7 +53,7 @@ func TestReparseAutomaticPaperPolicy(t *testing.T) {
 			}
 			p = assistanceRequest(t, s, "pause")
 			p = assistanceRequest(t, s, "resume")
-			if err := s.processTranslation(t.Context(), &p); err != nil {
+			if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 				t.Fatal(err)
 			}
 			if p.PagesTotal != tc.pages || p.ManualTranslation != tc.manual || p.LayoutRevision == "" {
@@ -72,14 +72,14 @@ func TestReparseAutomaticPaperPolicy(t *testing.T) {
 			cancel()
 			s.StartProcessing(ctx)()
 			p, _ = s.Store.processing("doc")
-			if err := s.processTranslation(t.Context(), &p); err != nil || p.Status != "paused" || paragraphs.Load() != 0 {
+			if err := s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "paused" || paragraphs.Load() != 0 {
 				t.Fatal("restart bypassed manual policy", p, err)
 			}
 			p = assistanceRequest(t, s, "start")
-			if err := s.learnPDF(t.Context(), &p); err != nil {
+			if err := s.processing.learnPDF(t.Context(), &p); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.processTranslation(t.Context(), &p); err != nil || p.Status != "complete" || paragraphs.Load() != 2 {
+			if err := s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "complete" || paragraphs.Load() != 2 {
 				t.Fatal("manual start did not use prepared source", p, err)
 			}
 			if data, err := os.ReadFile(calls); err != nil || string(data) != "parse\n" {
@@ -120,13 +120,13 @@ func TestReparseManualPolicyQueuesOfflineFormulaWithoutCloudCalls(t *testing.T) 
 			defer provider.Close()
 			configureFormulaTest(t, s, provider.URL, provider.URL)
 			p := queueReparseForTest(t, s, "doc")
-			if err := s.processTranslation(t.Context(), &p); err != nil || calls.Load() != 0 || p.Status != "paused" {
+			if err := s.processing.processTranslation(t.Context(), &p); err != nil || calls.Load() != 0 || p.Status != "paused" {
 				t.Fatal("policy gate ran after a provider", p, calls.Load(), err)
 			}
 			if p.Converting == nil || p.ConversionsTotal != 1 {
 				t.Fatal(p)
 			}
-			if _, _, _, ok := s.claimConversion(t.Context()); !ok {
+			if _, _, _, ok := s.processing.claimConversion(t.Context()); !ok {
 				t.Fatal("reparse skipped image recognition")
 			}
 		})
@@ -145,7 +145,7 @@ func TestReparseBookChapterDoesNotExpandToWholeBook(t *testing.T) {
 	var paragraphs atomic.Int32
 	defer reparseTranslationProvider(t, s, &paragraphs)()
 	p := queueReparseForTest(t, s, "doc")
-	if err := s.processTranslation(t.Context(), &p); err != nil || paragraphs.Load() != 0 {
+	if err := s.processing.processTranslation(t.Context(), &p); err != nil || paragraphs.Load() != 0 {
 		t.Fatal(p, err)
 	}
 	response := request(t, s, "POST", "/api/documents/doc/translations/range", strings.NewReader(`{"fromPage":1,"toPage":1}`))
@@ -156,7 +156,7 @@ func TestReparseBookChapterDoesNotExpandToWholeBook(t *testing.T) {
 	if p.Retranslating {
 		t.Fatal("chapter inherited full restart mode", p)
 	}
-	if err := s.processTranslation(t.Context(), &p); err != nil {
+	if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
 	current, err := s.readLayout("doc")
@@ -178,7 +178,7 @@ func TestExplicitPaperRetranslationIgnoresAutomaticLimit(t *testing.T) {
 	var paragraphs atomic.Int32
 	defer reparseTranslationProvider(t, s, &paragraphs)()
 	p := assistanceRequest(t, s, "retranslate")
-	if err := s.processTranslation(t.Context(), &p); err != nil || paragraphs.Load() != 2 || p.Status != "complete" {
+	if err := s.processing.processTranslation(t.Context(), &p); err != nil || paragraphs.Load() != 2 || p.Status != "complete" {
 		t.Fatal("explicit manual authorization was gated", p, paragraphs.Load(), err)
 	}
 }

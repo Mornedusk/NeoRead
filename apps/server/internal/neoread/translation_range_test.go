@@ -179,7 +179,7 @@ func TestBookChapterParsesOnlyItsPagesThenTranslates(t *testing.T) {
 		if p.Phase != "learning" || p.Status != "queued" || p.Chapter == nil {
 			t.Fatalf("chapter not queued for parsing: %+v", p)
 		}
-		if err := s.learnPDF(context.Background(), &p); err != nil {
+		if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -198,7 +198,7 @@ func TestBookChapterParsesOnlyItsPagesThenTranslates(t *testing.T) {
 	items, _ := s.translations(d.ID, m)
 	for _, item := range items {
 		item.Status, item.Sentences = "complete", []TranslationSentence{{Source: "x", Target: "译"}}
-		if err := s.saveTranslation(d.ID, item); err != nil {
+		if err := s.translation.saveTranslation(d.ID, item); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -258,7 +258,7 @@ func TestBookChapterRetryReusesParsedBatches(t *testing.T) {
 	}
 	p, _ := s.Store.processing(d.ID)
 	p.Chapter = &PageRange{1, 65}
-	if err := s.learnPDF(t.Context(), &p); err == nil {
+	if err := s.processing.learnPDF(t.Context(), &p); err == nil {
 		t.Fatal("failed parser batch reported success")
 	}
 	m, err := s.readLayout(d.ID)
@@ -266,7 +266,7 @@ func TestBookChapterRetryReusesParsedBatches(t *testing.T) {
 		t.Fatalf("lost completed parsing or chapter request: %+v %v", m, err)
 	}
 	t.Setenv("FAKE_LAYOUT_FAIL_FROM", "")
-	if err := s.learnPDF(t.Context(), &p); err != nil {
+	if err := s.processing.learnPDF(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
 	calls, _ := os.ReadFile(log)
@@ -297,7 +297,7 @@ func TestBookTranslatesWholeRequestedChapterWithPaperWorkers(t *testing.T) {
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)
 
-	if err := s.learnPDF(context.Background(), &p); err != nil {
+	if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	if p.Status != "complete" || p.TranslationsTotal != 0 {
@@ -329,7 +329,7 @@ func TestBookTranslatesWholeRequestedChapterWithPaperWorkers(t *testing.T) {
 	if p.Status != "queued" || p.Phase != "translating" {
 		t.Fatalf("range request did not queue translation: %+v", p)
 	}
-	if err := s.processTranslation(context.Background(), &p); err != nil {
+	if err := s.processing.processTranslation(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	sort.Strings(translated)
@@ -355,7 +355,7 @@ func TestBookTranslatesWholeRequestedChapterWithPaperWorkers(t *testing.T) {
 
 func TestBookRangeRequestResumesPausedProcessing(t *testing.T) {
 	s, p, _ := bookFixture(t)
-	if err := s.learnPDF(context.Background(), &p); err != nil {
+	if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	if got := assistanceRequest(t, s, "pause"); got.Enabled {

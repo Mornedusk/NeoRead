@@ -286,7 +286,7 @@ func TestDraftSkillUsesCurrentAgentAndBoundedSession(t *testing.T) {
 
 	home := localSkillTestHome(t)
 	s, _ := originalDocumentFixture(t)
-	defaultID, err := s.ensureChatSession("doc", "api")
+	defaultID, err := s.chat.ensureChatSession("doc", "api")
 	if err != nil {
 		t.Fatal(err)
 	}

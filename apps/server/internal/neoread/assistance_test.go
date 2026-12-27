@@ -68,7 +68,7 @@ func TestAssistanceJoinsProcessingWithoutCancellingChat(t *testing.T) {
 	_ = s.Store.saveProcessing(p)
 	ctx, cancel := context.WithCancel(context.Background())
 	task := &documentTask{cancel: cancel, done: make(chan struct{})}
-	s.activeProcessing = map[string]*documentTask{"doc": task}
+	s.processing.queue.active = map[string]*documentTask{"doc": task}
 	chat, finish, e := s.beginDocumentTask(context.Background(), "doc")
 	if e != nil {
 		t.Fatal(e)
@@ -79,7 +79,7 @@ func TestAssistanceJoinsProcessingWithoutCancellingChat(t *testing.T) {
 		p.Status = "failed"
 		p.Enabled = true
 		_ = s.Store.saveProcessing(p)
-		s.finishProcessingTask("doc", task)
+		s.processing.queue.finish("doc", task)
 	}()
 	got := assistanceRequest(t, s, "pause")
 	if got.Enabled || got.Status != "paused" {
@@ -95,7 +95,7 @@ func TestStartingParsedPaperSkipsParseLane(t *testing.T) {
 	s, p := processingFixture(t)
 	limit := 0
 	p.AutoTranslateMaxPages = &limit
-	if err := s.learnPDF(context.Background(), &p); err != nil {
+	if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	if p.Phase != "translating" || p.Status != "paused" {
@@ -128,10 +128,10 @@ func TestWholeDocumentTranslationReusesCachedResults(t *testing.T) {
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)
 	p := assistanceRequest(t, s, "start")
-	if e := s.learnPDF(context.Background(), &p); e != nil {
+	if e := s.processing.learnPDF(context.Background(), &p); e != nil {
 		t.Fatal(e)
 	}
-	if e := s.processTranslation(context.Background(), &p); e != nil {
+	if e := s.processing.processTranslation(context.Background(), &p); e != nil {
 		t.Fatal(e)
 	}
 	before := calls.Load()
@@ -139,10 +139,10 @@ func TestWholeDocumentTranslationReusesCachedResults(t *testing.T) {
 		t.Fatalf("calls=%d", before)
 	}
 	p = assistanceRequest(t, s, "start")
-	if e := s.learnPDF(context.Background(), &p); e != nil {
+	if e := s.processing.learnPDF(context.Background(), &p); e != nil {
 		t.Fatal(e)
 	}
-	if e := s.processTranslation(context.Background(), &p); e != nil {
+	if e := s.processing.processTranslation(context.Background(), &p); e != nil {
 		t.Fatal(e)
 	}
 	if calls.Load() != before {
@@ -177,7 +177,7 @@ func TestFullProcessingIgnoresEarlierOCRWarnings(t *testing.T) {
 	m.Warnings = []string{"第 1 页无可提取文字；尚未接入 OCR，正文不完整。"}
 	data, _ := json.Marshal(m)
 	_ = os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), data, 0600)
-	if e := s.learnPDF(context.Background(), &p); e != nil {
+	if e := s.processing.learnPDF(context.Background(), &p); e != nil {
 		t.Fatal(e)
 	}
 	if p.Incomplete || p.Warning != "" {
@@ -232,7 +232,7 @@ func TestPausedParallelProgressCannotReenableProcessing(t *testing.T) {
 	if err := s.Store.saveProcessing(stale); err != nil {
 		t.Fatal(err)
 	}
-	s.wakeProcessing()
+	s.processing.queue.wakeProcessing()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	s.StartProcessing(ctx)()

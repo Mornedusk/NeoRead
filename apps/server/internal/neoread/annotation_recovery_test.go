@@ -38,7 +38,7 @@ func TestRecoverHistoricalTranslationAndSplitLegacy(t *testing.T) {
 	tx := newTranslation(b)
 	tx.Status = "complete"
 	tx.Sentences = []TranslationSentence{{Source: "First sentence.", Target: "这是一项重要的结论。"}, {Source: "Second sentence.", Target: "另一句。"}}
-	if err := s.saveTranslation("doc", tx); err != nil {
+	if err := s.translation.saveTranslation("doc", tx); err != nil {
 		t.Fatal(err)
 	}
 	items := recoveryRequest(t, s)
@@ -101,7 +101,7 @@ func TestRecoverySplitsSourceSentenceAndFallsBackToWholeSentence(t *testing.T) {
 	tx := newTranslation(b)
 	tx.Status = "complete"
 	tx.Sentences = []TranslationSentence{{Source: "First sentence.", Target: "新的一句。"}, {Source: "Second sentence.", Target: "另外一句。"}}
-	if err := s.saveTranslation("doc", tx); err != nil {
+	if err := s.translation.saveTranslation("doc", tx); err != nil {
 		t.Fatal(err)
 	}
 	items := recoveryRequest(t, s)
@@ -165,7 +165,7 @@ func TestRecoveryRefusesRetranslatingOrIncompleteData(t *testing.T) {
 }
 func TestRecoveryAndRetranslationAreMutuallyExclusive(t *testing.T) {
 	s, _, _ := completedTranslationFixture(t)
-	lock := s.annotationRecoveryLock("doc")
+	lock := s.annotation.annotationRecoveryLock("doc")
 	lock.Lock()
 	defer lock.Unlock()
 	for _, route := range []struct{ url, body string }{{"annotations/recover", `{}`}, {"assistance", `{"action":"retranslate"}`}} {
@@ -185,7 +185,7 @@ func TestRecoveryCancelledTransactionDoesNotPartiallyMigrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	translations := m.translationItems()
-	err = s.recoverAnnotationRows(ctx, tx, "doc", m, translations)
+	err = s.annotation.recoverAnnotationRows(ctx, tx, "doc", m, translations)
 	_ = tx.Rollback()
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
@@ -245,7 +245,7 @@ func TestRecoveryReparsedBlockUsesSourceEvidenceAndKeepsSingleSides(t *testing.T
 	current := newTranslation(m.Blocks[0])
 	current.Status = "complete"
 	current.Sentences = []TranslationSentence{{Source: "First sentence.", Target: "新的表达。"}, {Source: "Second sentence.", Target: "第二句。"}}
-	if err = s.saveTranslation("doc", current); err != nil {
+	if err = s.translation.saveTranslation("doc", current); err != nil {
 		t.Fatal(err)
 	}
 	items := recoveryRequest(t, s)
@@ -341,7 +341,7 @@ func TestRecoveryReanchorsWhenOnlyEarlierSentenceLengthChanges(t *testing.T) {
 	current := newTranslation(b)
 	current.Status = "complete"
 	current.Sentences = []TranslationSentence{{Source: "First sentence.", Target: "第一句现在变得更长。"}, {Source: "Second sentence.", Target: "重要"}}
-	if err = s.saveTranslation("doc", current); err != nil {
+	if err = s.translation.saveTranslation("doc", current); err != nil {
 		t.Fatal(err)
 	}
 	items := recoveryRequest(t, s)
@@ -372,8 +372,8 @@ func TestRecoveryUndoRestoringStaleMarkResetsCheck(t *testing.T) {
 func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 	s, _, _ := completedTranslationFixture(t)
 	recoveryRequest(t, s)
-	s.annotationMu.Lock()
-	s.translationMu.Lock()
+	s.annotation.annotationMu.Lock()
+	s.processing.feed.mu.Lock()
 	// Release after a deadline even if the handler regresses to blocking locks.
 	done := make(chan struct{})
 	out := httptest.NewRecorder()
@@ -386,8 +386,8 @@ func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 	case <-time.After(time.Second):
 		waited = true
 	}
-	s.translationMu.Unlock()
-	s.annotationMu.Unlock()
+	s.processing.feed.mu.Unlock()
+	s.annotation.annotationMu.Unlock()
 	<-done
 	if waited || out.Code != 200 {
 		t.Fatal("checked fast path waited for mutation locks", out.Code)
@@ -396,7 +396,7 @@ func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, lock := range []*sync.Mutex{&s.annotationMu, &s.translationMu} {
+	for _, lock := range []*sync.Mutex{&s.annotation.annotationMu, &s.processing.feed.mu} {
 		lock.Lock()
 		out = httptest.NewRecorder()
 		done = make(chan struct{})

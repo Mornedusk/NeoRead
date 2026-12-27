@@ -64,13 +64,13 @@ func TestReparseStreamRejectsReusedBlockFromNewSourceGeneration(t *testing.T) {
 			newItem := newTranslation(fresh.Blocks[0])
 			newItem.Status = "complete"
 			newItem.Sentences = []TranslationSentence{{Source: fresh.Blocks[0].Text, Target: "新版本译文"}}
-			if err := s.saveTranslation("doc", newItem); err != nil {
+			if err := s.translation.saveTranslation("doc", newItem); err != nil {
 				t.Fatal(err)
 			}
 			oldItem := newTranslation(old.Blocks[0])
 			oldItem.Status = "complete"
 			oldItem.Sentences = []TranslationSentence{{Source: old.Blocks[0].Text, Target: "同版本更新"}}
-			if err := s.saveTranslation("doc", oldItem); err != nil {
+			if err := s.translation.saveTranslation("doc", oldItem); err != nil {
 				t.Fatal(err)
 			}
 			var got TranslationBlock
@@ -81,7 +81,7 @@ func TestReparseStreamRejectsReusedBlockFromNewSourceGeneration(t *testing.T) {
 			added.ID = "p2-b1"
 			addedItem := newTranslation(added)
 			addedItem.Status = "running"
-			if err := s.saveTranslation("doc", addedItem); err != nil {
+			if err := s.translation.saveTranslation("doc", addedItem); err != nil {
 				t.Fatal(err)
 			}
 			if err := json.Unmarshal([]byte(nextReparseStreamData(t, scan)), &got); err != nil || got.BlockID != "p2-b1" {

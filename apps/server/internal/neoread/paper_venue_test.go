@@ -131,7 +131,7 @@ func TestVenueAgentCanceledSaveAndLookupAfterClearing(t *testing.T) {
 	d := venueTestDocument(t, s, PaperMetadata{})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, _ = s.applyFound(d.ID, PaperMetadata{Venue: "Wrong", VenueShort: "W"}, "", "venue-agent", "", ctx)
+	_, _ = s.library.applyFound(d.ID, PaperMetadata{Venue: "Wrong", VenueShort: "W"}, "", "venue-agent", "", ctx)
 	got, err := s.Store.Document(d.ID)
 	if err != nil || got.Metadata.Venue != "" || got.Metadata.VenueShort != "" {
 		t.Fatal(got, err)
@@ -139,7 +139,7 @@ func TestVenueAgentCanceledSaveAndLookupAfterClearing(t *testing.T) {
 	if w := request(t, s, "PATCH", "/api/documents/"+d.ID, strings.NewReader(`{"metadata":{"venue":""}}`)); w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	got, err = s.applyFound(d.ID, PaperMetadata{Venue: "Published Venue", VenueShort: "PV"}, "", "venue-agent", "")
+	got, err = s.library.applyFound(d.ID, PaperMetadata{Venue: "Published Venue", VenueShort: "PV"}, "", "venue-agent", "")
 	if err != nil || got.Metadata.Venue != "Published Venue" || got.Metadata.VenueShort != "PV" {
 		t.Fatal(got, err)
 	}

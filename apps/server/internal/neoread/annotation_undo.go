@@ -83,7 +83,7 @@ func annotationDiff(before, after map[string]string) annotationChange {
 
 // Serialize all annotation HTTP mutations, including clients without history.
 // Diffs include every mark absorbed by the merge transaction.
-func (s *Server) recordAnnotation(next http.HandlerFunc) http.HandlerFunc {
+func (s *annotationService) recordAnnotation(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s.annotationMu.Lock()
 		defer s.annotationMu.Unlock()
@@ -126,7 +126,7 @@ func (s *Server) recordAnnotation(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (s *Server) undoAnnotation(w http.ResponseWriter, r *http.Request) {
+func (s *annotationService) undoAnnotation(w http.ResponseWriter, r *http.Request) {
 	session, document := r.Header.Get(annotationUndoHeader), r.PathValue("id")
 	if session == "" || len(session) > 128 {
 		fail(w, 400, "撤销会话无效")

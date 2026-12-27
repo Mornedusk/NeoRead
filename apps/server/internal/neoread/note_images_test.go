@@ -57,7 +57,7 @@ func addTestNoteImage(t *testing.T, s *Server, documentID string, data []byte, e
 func requireTestNoteImage(t *testing.T, s *Server, path string, data []byte, mediaType string) {
 	t.Helper()
 	w := request(t, s, "GET", noteImageURL(path), nil)
-	if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), data) || w.Header().Get("Content-Type") != mediaType || w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Cache-Control") != "no-store" {
+	if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), data) || w.Header().Get("Content-Type") != mediaType || w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Cache-Control") != immutableAsset {
 		t.Fatalf("read %s: status %d headers %v (%d bytes)", path, w.Code, w.Header(), w.Body.Len())
 	}
 }
@@ -409,11 +409,11 @@ func TestNoteImageOpenedBeforePurgeCanFinishReading(t *testing.T) {
 	doc := attachmentPaper(t, s, 1).ID
 	data := testNotePNG(t, 11)
 	path := addTestNoteImage(t, s, doc, data, "png")
-	f, _, err := s.openNoteImage(strings.TrimPrefix(path, "assets/"))
+	f, _, err := s.library.openNoteImage(strings.TrimPrefix(path, "assets/"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.closeAttachmentBlob(f)
+	defer s.library.closeAttachmentBlob(f)
 	assertNoteImageStatus(t, s, "DELETE", "/api/documents/"+doc, nil, 204)
 	assertNoteImageStatus(t, s, "GET", noteImageURL(path), nil, 404)
 	got, err := io.ReadAll(f)

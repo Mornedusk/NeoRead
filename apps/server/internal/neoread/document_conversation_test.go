@@ -15,7 +15,7 @@ func prepareConversationFixture(t *testing.T) (*Server, *documentAgent) {
 	if err := os.WriteFile(s.Store.File(d), []byte("original fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := s.documentCorpus(t.Context(), "doc", nil)
+	c, err := s.processing.documentCorpus(t.Context(), "doc", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

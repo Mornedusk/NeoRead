@@ -14,7 +14,7 @@ func TestFigurePanelConfidenceResetsSavedLegacyValue(t *testing.T) {
 	if _, err := s.Store.DB.Exec(`INSERT INTO settings VALUES('neoread','{"layoutPanelConfidence":0.35}') ON CONFLICT(key) DO UPDATE SET value=excluded.value`); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.layoutPanelConfidence(); got != 0.25 {
+	if got := s.processing.layoutPanelConfidence(); got != 0.25 {
 		t.Fatalf("legacy value applied: %v", got)
 	}
 	if w := request(t, s, "PUT", "/api/settings", strings.NewReader(`{"layoutPanelConfidence":0.35,"appearance":"dark"}`)); w.Code != 200 {
@@ -30,7 +30,7 @@ func TestFigurePanelConfidenceResetsSavedLegacyValue(t *testing.T) {
 	if w := request(t, s, "PUT", "/api/settings", strings.NewReader(`{"figurePanelConfidence":0.3}`)); w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	if got := s.layoutPanelConfidence(); got != 0.3 {
+	if got := s.processing.layoutPanelConfidence(); got != 0.3 {
 		t.Fatalf("new value ignored: %v", got)
 	}
 	if w := request(t, s, "PUT", "/api/settings", strings.NewReader(`{"figurePanelConfidence":0.1}`)); w.Code != 400 {

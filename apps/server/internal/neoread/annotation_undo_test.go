@@ -180,7 +180,7 @@ func TestAnnotationUndoSkipsNoOpFieldNormalization(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	if len(s.annotationHistory) != 1 {
+	if len(s.annotation.annotationHistory) != 1 {
 		t.Fatal("no-op edit consumed history")
 	}
 	undoLast(t, s, "client")

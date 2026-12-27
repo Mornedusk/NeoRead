@@ -14,7 +14,7 @@ func TestTranslationExportPlacesTranslatedMarks(t *testing.T) {
 		{Source: "First sentence.", Target: "第一句话包含 $x^2$ 公式。"},
 		{Source: "Second sentence.", Target: "第二句话结束。"},
 	}
-	if err := s.saveTranslation("doc", first); err != nil {
+	if err := s.translation.saveTranslation("doc", first); err != nil {
 		t.Fatal(err)
 	}
 	saveExportTranslation(t, s, m.Blocks[1], "另一段落。")

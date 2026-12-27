@@ -2,70 +2,14 @@ package neoread
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"sync"
 	"time"
+
+	"neoread.local/server/internal/fault"
+	"neoread.local/server/internal/harness"
 )
-
-type ErrorKind string
-
-const (
-	ErrorPermission     ErrorKind = "permission"
-	ErrorModel          ErrorKind = "model"
-	ErrorBilling        ErrorKind = "billing"
-	ErrorContext        ErrorKind = "context_limit"
-	ErrorContent        ErrorKind = "content_policy"
-	ErrorConfiguration  ErrorKind = "configuration"
-	ErrorAuthentication ErrorKind = "authentication"
-	ErrorCapability     ErrorKind = "capability"
-	ErrorBusy           ErrorKind = "busy"
-	ErrorProtocol       ErrorKind = "protocol"
-	ErrorUpstream       ErrorKind = "upstream"
-	ErrorLimit          ErrorKind = "limit"
-	ErrorNetwork        ErrorKind = "network"
-	ErrorTimeout        ErrorKind = "timeout"
-	ErrorCanceled       ErrorKind = "canceled"
-	ErrorSave           ErrorKind = "save"
-	// The local PDF parser failed; no provider was involved.
-	ErrorLocalParse ErrorKind = "local_parse"
-)
-
-type GenerationError struct {
-	Kind    ErrorKind
-	Message string
-}
-
-func (e *GenerationError) Error() string                   { return e.Message }
-func generationError(kind ErrorKind, message string) error { return &GenerationError{kind, message} }
-func errorKind(err error) ErrorKind {
-	if errors.Is(err, context.Canceled) {
-		return ErrorCanceled
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return ErrorTimeout
-	}
-	var e *GenerationError
-	if errors.As(err, &e) {
-		return e.Kind
-	}
-	return ErrorUpstream
-}
-
-type ProviderEvent struct {
-	Reasoning  string
-	Draft      string
-	ResetDraft bool
-	KeepDraft  bool
-	Text       string
-	Metrics    []ModelTokens
-}
-type GenerateResult struct {
-	Reasoning    string
-	Text         string
-	FinishReason string
-}
 
 type modelTask string
 
@@ -76,16 +20,16 @@ const (
 
 type GenerationService struct {
 	primary, model, effort  string
-	harness                 Harness
+	harness                 harness.Adapter
 	translationInstructions string
 	timeout                 time.Duration
 	usageSink               func(UsageCall) error
 }
 
-func (s *Server) generationService(c AIConfig) *GenerationService {
+func (s *serviceContext) generationService(c AIConfig) *GenerationService {
 	return s.taskGenerationService(c, taskChat)
 }
-func (s *Server) taskGenerationService(c AIConfig, task modelTask) *GenerationService {
+func (s *serviceContext) taskGenerationService(c AIConfig, task modelTask) *GenerationService {
 	p, models, efforts := c.Primary, c.Models, c.Efforts
 	g := &GenerationService{}
 	if task == taskTranslation {
@@ -95,18 +39,18 @@ func (s *Server) taskGenerationService(c AIConfig, task modelTask) *GenerationSe
 		}
 	}
 	g.primary = p
-	g.harness = GetHarness(p)
+	g.harness = harness.Default.Get(p)
 	g.model = models[p]
 	g.effort = efforts[p][g.model]
 	return g
 }
 func (g *GenerationService) ValidateInput(_ AIInput, _ bool) error {
 	if g.harness == nil {
-		return generationError(ErrorConfiguration, "请在设置中选择助手")
+		return fault.New(fault.ErrorConfiguration, "请在设置中选择助手")
 	}
 	return nil
 }
-func (g *GenerationService) Generate(ctx context.Context, in AIInput, interactive bool, emit func(ProviderEvent) error) (out AIResult, err error) {
+func (g *GenerationService) Generate(ctx context.Context, in AIInput, interactive bool, emit func(harness.Event) error) (out AIResult, err error) {
 	if err = g.ValidateInput(in, interactive); err != nil {
 		return
 	}
@@ -119,7 +63,7 @@ func (g *GenerationService) Generate(ctx context.Context, in AIInput, interactiv
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req := HarnessRequest{Input: in, Model: g.model, Effort: g.effort}
+	req := harness.Request{Prompt: in.Prompt, SystemPrompt: in.systemPrompt(), Images: in.images(), SourceOnly: in.SourceOnly, Chat: in.Chat != nil, Model: g.model, Effort: g.effort}
 	if in.Chat != nil {
 		req.WorkDirectory = in.Chat.WorkDirectory
 	}
@@ -130,13 +74,13 @@ func (g *GenerationService) Generate(ctx context.Context, in AIInput, interactiv
 	attemptID := id()
 	slog.Info("generation.start", "attemptId", attemptID, "requestId", requestID(ctx), "provider", g.primary)
 	defer func() {
-		level, kind := slog.LevelInfo, ErrorKind("")
+		level, kind := slog.LevelInfo, fault.Kind("")
 		if err != nil {
-			level, kind = slog.LevelError, errorKind(err)
+			level, kind = slog.LevelError, fault.KindOf(err)
 		}
 		slog.Log(ctx, level, "generation.finish", "attemptId", attemptID, "requestId", requestID(ctx), "provider", g.primary, "durationMs", time.Since(started).Milliseconds(), "errorCode", kind)
 	}()
-	result, err := trackModelUsage(UsageCall{ID: attemptID, Provider: g.primary}, g.usageSink, emit, func(send func(ProviderEvent) error) (GenerateResult, error) {
+	result, err := trackModelUsage(UsageCall{ID: attemptID, Provider: g.primary}, g.usageSink, emit, func(send func(harness.Event) error) (harness.Result, error) {
 		return runAttempt(ctx, g.harness, req, send)
 	})
 	if err == nil && in.Chat != nil && in.Chat.Agent != nil {
@@ -147,7 +91,7 @@ func (g *GenerationService) Generate(ctx context.Context, in AIInput, interactiv
 
 // Each attempt owns its accumulator. An emit error closes the gate immediately;
 // late callbacks cannot escape even if a faulty adapter ignores cancellation.
-func runAttempt(ctx context.Context, h Harness, req HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+func runAttempt(ctx context.Context, h harness.Adapter, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var mu sync.Mutex
@@ -155,11 +99,11 @@ func runAttempt(ctx context.Context, h Harness, req HarnessRequest, emit func(Pr
 	var reasoning strings.Builder
 	var emitErr error
 	closed := false
-	result, err := h.Stream(child, req, func(e ProviderEvent) error {
+	result, err := h.Stream(child, req, func(e harness.Event) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if closed {
-			return generationError(ErrorProtocol, "生成已结束")
+			return fault.New(fault.ErrorProtocol, "生成已结束")
 		}
 		if emitErr != nil {
 			return emitErr
@@ -168,9 +112,9 @@ func runAttempt(ctx context.Context, h Harness, req HarnessRequest, emit func(Pr
 			return child.Err()
 		}
 		if text.Len()+len(e.Text) > 1<<20 {
-			emitErr = generationError(ErrorLimit, "回答超过 1 MiB 限制")
+			emitErr = fault.New(fault.ErrorLimit, "回答超过 1 MiB 限制")
 		} else if reasoning.Len()+len(e.Reasoning) > 1<<20 {
-			emitErr = generationError(ErrorLimit, "思考内容超过 1 MiB 限制")
+			emitErr = fault.New(fault.ErrorLimit, "思考内容超过 1 MiB 限制")
 		} else if e.Text != "" || e.Draft != "" || e.Reasoning != "" || e.ResetDraft || len(e.Metrics) > 0 {
 			text.WriteString(e.Text)
 			reasoning.WriteString(e.Reasoning)
@@ -187,16 +131,16 @@ func runAttempt(ctx context.Context, h Harness, req HarnessRequest, emit func(Pr
 	defer mu.Unlock()
 	closed = true
 	if emitErr != nil {
-		return GenerateResult{}, emitErr
+		return harness.Result{}, emitErr
 	}
 	if ctx.Err() != nil {
-		return GenerateResult{}, ctx.Err()
+		return harness.Result{}, ctx.Err()
 	}
 	if err != nil {
-		return GenerateResult{}, err
+		return harness.Result{}, err
 	}
 	if result.FinishReason != "stop" || text.Len() == 0 || result.Text != text.String() {
-		return GenerateResult{}, generationError(ErrorProtocol, "完整回答与流式片段或成功终态不一致")
+		return harness.Result{}, fault.New(fault.ErrorProtocol, "完整回答与流式片段或成功终态不一致")
 	}
 	result.Reasoning = reasoning.String()
 	return result, nil

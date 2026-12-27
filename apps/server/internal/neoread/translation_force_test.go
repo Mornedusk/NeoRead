@@ -85,7 +85,7 @@ func TestForcedTranslationRunsOnlyRequestedUnitAcrossRestart(t *testing.T) {
 					if kind == "failed-paper" {
 						item.Status, item.Error = "failed", "之前翻译失败"
 					}
-					if err = s.saveTranslation("doc", item); err != nil {
+					if err = s.translation.saveTranslation("doc", item); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -118,7 +118,7 @@ func TestForcedTranslationRunsOnlyRequestedUnitAcrossRestart(t *testing.T) {
 				}
 				interrupted := items[1]
 				interrupted.Status = "running"
-				if err = s.saveTranslation("doc", interrupted); err != nil {
+				if err = s.translation.saveTranslation("doc", interrupted); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -195,7 +195,7 @@ func TestForcedCompletedReplacementPreservesAnnotationsAndOtherUnits(t *testing.
 		t.Fatal(cached.Code, cached.Body.String())
 	}
 	cachedProcessing, _ := s.Store.processing("doc")
-	if err := s.processTranslation(t.Context(), &cachedProcessing); err != nil {
+	if err := s.processing.processTranslation(t.Context(), &cachedProcessing); err != nil {
 		t.Fatal(err)
 	}
 	if calls.Load() != 0 {
@@ -205,7 +205,7 @@ func TestForcedCompletedReplacementPreservesAnnotationsAndOtherUnits(t *testing.
 	forceTranslationBlock(t, s, m.Blocks[0].ID)
 	assertVisibleOldTranslation(t, s)
 	p, _ := s.Store.processing("doc")
-	if err := s.processTranslation(t.Context(), &p); err != nil {
+	if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
 	got := visibleTranslationItems(t, s)
@@ -287,7 +287,7 @@ func TestForcedReplacementFailureRetainsLastSuccessForRetry(t *testing.T) {
 	configureTranslationTest(t, s, provider.URL)
 	forceTranslationBlock(t, s, m.Blocks[0].ID)
 	p, _ := s.Store.processing("doc")
-	if err := s.processTranslation(t.Context(), &p); err != nil {
+	if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
 	got := visibleTranslationItems(t, s)
@@ -298,7 +298,7 @@ func TestForcedReplacementFailureRetainsLastSuccessForRetry(t *testing.T) {
 	forceTranslationBlock(t, s, m.Blocks[0].ID)
 	assertVisibleOldTranslation(t, s)
 	p, _ = s.Store.processing("doc")
-	if err := s.processTranslation(t.Context(), &p); err != nil {
+	if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
 	got = visibleTranslationItems(t, s)

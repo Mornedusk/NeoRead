@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"neoread.local/server/internal/harness"
 )
 
 // WorkTimelinePart is a visible model block or a reference to an existing tool row.
@@ -81,7 +83,7 @@ func (t *workTimeline) snapshot() []WorkTimelinePart {
 	return parts
 }
 
-func (c *chatInput) recordWorkModel(e ProviderEvent) {
+func (c *chatInput) recordWorkModel(e harness.Event) {
 	if c == nil {
 		return
 	}

@@ -10,11 +10,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"neoread.local/server/internal/harness"
 )
 
-type adapterFunc func(context.Context, HarnessRequest, func(ProviderEvent) error) (GenerateResult, error)
+type adapterFunc func(context.Context, harness.Request, func(harness.Event) error) (harness.Result, error)
 
-func (f adapterFunc) Stream(c context.Context, r HarnessRequest, e func(ProviderEvent) error) (GenerateResult, error) {
+func (f adapterFunc) Stream(c context.Context, r harness.Request, e func(harness.Event) error) (harness.Result, error) {
 	return f(c, r, e)
 }
 func TestGenerationAttemptBoundaries(t *testing.T) {
@@ -27,18 +29,18 @@ func TestGenerationAttemptBoundaries(t *testing.T) {
 		{"match", "a", "stop", false}, {"rewrite", "b", "stop", true}, {"no-terminal", "a", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var late func(ProviderEvent) error
+			var late func(harness.Event) error
 			var text string
-			a := adapterFunc(func(ctx context.Context, req HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+			a := adapterFunc(func(ctx context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 				late = emit
-				_ = emit(ProviderEvent{Text: "a"})
-				return GenerateResult{Text: tc.returned, FinishReason: tc.reason}, nil
+				_ = emit(harness.Event{Text: "a"})
+				return harness.Result{Text: tc.returned, FinishReason: tc.reason}, nil
 			})
-			_, err := runAttempt(t.Context(), a, HarnessRequest{}, func(e ProviderEvent) error { text += e.Text; return nil })
+			_, err := runAttempt(t.Context(), a, harness.Request{}, func(e harness.Event) error { text += e.Text; return nil })
 			if (err != nil) != tc.wantError {
 				t.Fatal(err)
 			}
-			if late(ProviderEvent{Text: "late"}) == nil || text != "a" {
+			if late(harness.Event{Text: "late"}) == nil || text != "a" {
 				t.Fatal("late event escaped")
 			}
 		})
@@ -46,15 +48,15 @@ func TestGenerationAttemptBoundaries(t *testing.T) {
 	t.Run("consumer-error", func(t *testing.T) {
 		failure := errors.New("write failed")
 		calls := 0
-		a := adapterFunc(func(ctx context.Context, req HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
-			_ = emit(ProviderEvent{Text: "a"})
-			_ = emit(ProviderEvent{Text: "late"})
+		a := adapterFunc(func(ctx context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
+			_ = emit(harness.Event{Text: "a"})
+			_ = emit(harness.Event{Text: "late"})
 			if ctx.Err() == nil {
 				t.Error("not canceled")
 			}
-			return GenerateResult{Text: "alate", FinishReason: "stop"}, nil
+			return harness.Result{Text: "alate", FinishReason: "stop"}, nil
 		})
-		_, err := runAttempt(t.Context(), a, HarnessRequest{}, func(e ProviderEvent) error { calls++; return failure })
+		_, err := runAttempt(t.Context(), a, harness.Request{}, func(e harness.Event) error { calls++; return failure })
 		if !errors.Is(err, failure) || calls != 1 {
 			t.Fatal(calls, err)
 		}
@@ -139,13 +141,13 @@ func TestHTTPDisconnectCancelsGeneration(t *testing.T) {
 				t.Fatal("no first delta")
 			}
 			deadline := time.Now().Add(2 * time.Second)
-			for !s.aiMu.TryLock() {
+			for !s.chat.aiMu.TryLock() {
 				if time.Now().After(deadline) {
 					t.Fatal("interactive lock leaked")
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
-			s.aiMu.Unlock()
+			s.chat.aiMu.Unlock()
 			var count int
 			if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages").Scan(&count); err != nil || count != 1 {
 				t.Fatal("partial answer saved", count, err)
@@ -190,15 +192,15 @@ func TestChatRequiredFields(t *testing.T) {
 func TestChatGenerationDeadlineAppliesToAllProviders(t *testing.T) {
 	for _, provider := range []string{"agy", "codex", "claude", "dsh"} {
 		t.Run(provider, func(t *testing.T) {
-			adapter := adapterFunc(func(ctx context.Context, _ HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+			adapter := adapterFunc(func(ctx context.Context, _ harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 				deadline, ok := ctx.Deadline()
 				if !ok || time.Until(deadline) < 59*time.Minute || time.Until(deadline) > time.Hour {
 					t.Errorf("unexpected chat deadline %v", deadline)
 				}
-				if err := emit(ProviderEvent{Text: "complete"}); err != nil {
-					return GenerateResult{}, err
+				if err := emit(harness.Event{Text: "complete"}); err != nil {
+					return harness.Result{}, err
 				}
-				return GenerateResult{Text: "complete", FinishReason: "stop"}, nil
+				return harness.Result{Text: "complete", FinishReason: "stop"}, nil
 			})
 			service := &GenerationService{primary: provider, harness: adapter}
 			_, err := service.Generate(context.Background(), AIInput{Chat: &chatInput{}}, true, nil)

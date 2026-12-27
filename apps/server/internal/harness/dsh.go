@@ -1,4 +1,4 @@
-package neoread
+package harness
 
 import (
 	"context"
@@ -9,15 +9,17 @@ import (
 	"slices"
 	"strings"
 
+	"neoread.local/server/internal/fault"
+
 	"go.yaml.in/yaml/v3"
 )
 
 type dshHarness struct{}
 
-func init()                     { RegisterHarness(dshHarness{}) }
+func init()                     { register(dshHarness{}) }
 func (dshHarness) ID() string   { return "dsh" }
 func (dshHarness) Name() string { return "DeepSeek Harness (dsh)" }
-func (dshHarness) Detect(ctx context.Context) HarnessStatus {
+func (dshHarness) Detect(ctx context.Context) Status {
 	return detectCLI(ctx, "dsh", filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "DeepSeek Harness", "resources", "runtime", "cli", "bin", "dsh.cmd"))
 }
 
@@ -54,10 +56,10 @@ func readDSHProfile() (dshProfile, error) {
 		return p, nil
 	}
 	if err != nil {
-		return p, generationError(ErrorConfiguration, "无法读取 DeepSeek Harness 桌面配置")
+		return p, fault.New(fault.ErrorConfiguration, "无法读取 DeepSeek Harness 桌面配置")
 	}
 	var entries []yaml.Node
-	invalid := generationError(ErrorConfiguration, "DeepSeek Harness 桌面配置格式无效")
+	invalid := fault.New(fault.ErrorConfiguration, "DeepSeek Harness 桌面配置格式无效")
 	if yaml.Unmarshal(data, &entries) != nil {
 		return p, invalid
 	}
@@ -82,12 +84,12 @@ func readDSHProfile() (dshProfile, error) {
 	return p, nil
 }
 
-func (dshHarness) Models(context.Context) ([]AgentModel, error) {
+func (dshHarness) Models(context.Context) ([]Model, error) {
 	p, err := readDSHProfile()
 	if err != nil {
 		return nil, err
 	}
-	var models []AgentModel
+	var models []Model
 	seen := map[string]int{}
 	add := func(provider, id, name string, efforts []string) {
 		key := provider + "/" + id
@@ -99,9 +101,9 @@ func (dshHarness) Models(context.Context) ([]AgentModel, error) {
 		}
 		if _, ok := seen[key]; !ok {
 			seen[key] = len(models)
-			models = append(models, AgentModel{})
+			models = append(models, Model{})
 		}
-		models[seen[key]] = AgentModel{ID: key, Name: name, SupportedEfforts: efforts}
+		models[seen[key]] = Model{ID: key, Name: name, SupportedEfforts: efforts}
 	}
 	add(p.Default.Provider, p.Default.Model, "", nil)
 	// Bundled dsh-deepseek-account catalog. The CLI owns authenticated discovery.
@@ -113,7 +115,7 @@ func (dshHarness) Models(context.Context) ([]AgentModel, error) {
 			Config struct{ Providers map[string]dshProvider }
 		}
 		if p.Custom.Decode(&entry) != nil {
-			return nil, generationError(ErrorConfiguration, "DeepSeek Harness 自定义模型配置无效")
+			return nil, fault.New(fault.ErrorConfiguration, "DeepSeek Harness 自定义模型配置无效")
 		}
 		for _, provider := range slices.Sorted(maps.Keys(entry.Config.Providers)) {
 			for _, m := range entry.Config.Providers[provider].Models {
@@ -128,7 +130,7 @@ func (dshHarness) Models(context.Context) ([]AgentModel, error) {
 	return models, nil
 }
 
-func (p dshProfile) overlay(r HarnessRequest, platform string) ([]byte, error) {
+func (p dshProfile) overlay(r Request, platform string) ([]byte, error) {
 	if platform == "windows" {
 		platform = "win32"
 	}
@@ -144,7 +146,7 @@ func (p dshProfile) overlay(r HarnessRequest, platform string) ([]byte, error) {
 	if r.Model != "" {
 		provider, id, _ := strings.Cut(r.Model, "/")
 		if provider == "" || id == "" {
-			return nil, generationError(ErrorConfiguration, "DeepSeek Harness 模型应为 provider/model")
+			return nil, fault.New(fault.ErrorConfiguration, "DeepSeek Harness 模型应为 provider/model")
 		}
 		if provider != model.Provider || id != model.Model {
 			model = dshModel{Provider: provider, Model: id}
@@ -159,37 +161,37 @@ func (p dshProfile) overlay(r HarnessRequest, platform string) ([]byte, error) {
 	return yaml.Marshal(entries)
 }
 
-func (h dshHarness) Stream(ctx context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+func (h dshHarness) Stream(ctx context.Context, r Request, emit func(Event) error) (Result, error) {
 	p, err := readDSHProfile()
 	if err != nil {
-		return GenerateResult{}, err
+		return Result{}, err
 	}
 	data, err := p.overlay(r, runtime.GOOS)
 	if err != nil {
-		return GenerateResult{}, err
+		return Result{}, err
 	}
 	file, err := os.CreateTemp("", "neoread-dsh-*.yml")
 	if err != nil {
-		return GenerateResult{}, err
+		return Result{}, err
 	}
 	defer os.Remove(file.Name())
 	if !filepath.IsAbs(file.Name()) || strings.ContainsAny(file.Name(), "%\r\n") {
 		_ = file.Close()
-		return GenerateResult{}, generationError(ErrorConfiguration, "无法使用当前临时目录")
+		return Result{}, fault.New(fault.ErrorConfiguration, "无法使用当前临时目录")
 	}
 	_, err = file.Write(data)
 	closeErr := file.Close()
 	if err != nil || closeErr != nil {
-		return GenerateResult{}, generationError(ErrorConfiguration, "无法写入 DeepSeek Harness 临时配置")
+		return Result{}, fault.New(fault.ErrorConfiguration, "无法写入 DeepSeek Harness 临时配置")
 	}
 	args := []string{"--profile", "headless", "--patch", file.Name(), "--json", "--approval-policy", "never"}
 	args, cleanup, err := r.attachImageDirectory(args)
 	if err != nil {
-		return GenerateResult{}, err
+		return Result{}, err
 	}
 	defer cleanup()
 	args = append(args, "-")
-	return streamCLI(ctx, h, r, args, r.prompt(), parseDSH, emit)
+	return streamCLI(ctx, h, r, args, r.FullPrompt(), parseDSH, emit)
 }
 func parseDSH(s *cliStream, line []byte) error {
 	var e struct {
@@ -204,18 +206,18 @@ func parseDSH(s *cliStream, line []byte) error {
 	}
 	switch e.Type {
 	case "thinking":
-		return s.send(ProviderEvent{Reasoning: e.Text})
+		return s.send(Event{Reasoning: e.Text})
 	case "text":
-		return s.send(ProviderEvent{Text: e.Text})
+		return s.send(Event{Text: e.Text})
 	case "final":
 		switch e.Reason.Error.Code {
 		case "ACCOUNT_SIGN_IN_REQUIRED":
-			return generationError(ErrorAuthentication, "请先登录 DeepSeek Harness 桌面端")
+			return fault.New(fault.ErrorAuthentication, "请先登录 DeepSeek Harness 桌面端")
 		case "MISSING_CREDENTIAL":
-			return generationError(ErrorAuthentication, "请先在 DeepSeek Harness 中配置凭据")
+			return fault.New(fault.ErrorAuthentication, "请先在 DeepSeek Harness 中配置凭据")
 		}
 		if e.Reason.Kind != "completed" || e.Text == "" {
-			return generationError(ErrorUpstream, "DeepSeek Harness 未完成请求")
+			return fault.New(fault.ErrorUpstream, "DeepSeek Harness 未完成请求")
 		}
 		return s.finish(e.Text)
 	}

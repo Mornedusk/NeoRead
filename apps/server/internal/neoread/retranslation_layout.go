@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"neoread.local/server/internal/fault"
 )
 
 func validLayoutRun(run string) bool {
@@ -29,8 +31,8 @@ func validBlockImage(b PDFBlock) bool {
 // so publishing them never changes images referenced by the current manifest.
 // The manifest is the publication point; a run marker makes an interrupted
 // database update resumable without parsing the PDF a second time.
-func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) (err error) {
-	options, err := s.retranslationOptions(p)
+func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *Processing) (err error) {
+	options, err := s.translation.retranslationOptions(p)
 	if err != nil || options == nil {
 		return err
 	}
@@ -61,7 +63,7 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 				code = "save"
 			}
 			if ctx.Err() != nil {
-				level, outcome, code = slog.LevelInfo, "canceled", string(errorKind(ctx.Err()))
+				level, outcome, code = slog.LevelInfo, "canceled", string(fault.KindOf(ctx.Err()))
 			}
 		}
 		s.diagnosticEvent(level, "document.reparse.finish", "documentId", d.ID, "type", d.Type, "runId", options.LayoutRun, "durationMs", time.Since(started).Milliseconds(), "outcome", outcome, "count", units, "phase", phase, "errorCode", code)
@@ -110,6 +112,7 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 		if err = publishRetranslatedLayout(work, dir, options.LayoutRun, m); err != nil {
 			return err
 		}
+		s.manifests.invalidate(p.DocumentID)
 		m, err = s.readLayout(p.DocumentID)
 	}
 	if err != nil {
@@ -139,8 +142,8 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 	if p.ConversionsTotal > 0 {
 		p.Converting = &ProcessingStage{Status: "queued", Detail: "等待本地识别"}
 	}
-	s.translationMu.Lock()
-	defer s.translationMu.Unlock()
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
 	s.Store.processingWriteMu.Lock()
 	defer s.Store.processingWriteMu.Unlock()
 	tx, err := s.Store.DB.Begin()

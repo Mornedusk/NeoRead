@@ -7,48 +7,17 @@ import (
 	"testing"
 )
 
-func TestTableMarkdownRequiresHeaderDelimiter(t *testing.T) {
-	for response, want := range map[string]string{
-		"| A | B |\n|---|:--:|\n| 1 | 2 |":                     "| A | B |\n|---|:--:|\n| 1 | 2 |\n",
-		"```markdown\n| A |\n| --- |\n| x \\| y |\n```":        "| A |\n| --- |\n| x \\| y |\n",
-		"| A |\n| --- |\n\n| B | C |\n| - | - |\n\n* p < 0.05": "| A |\n| --- |\n\n| B | C |\n| - | - |\n\n* p < 0.05\n",
-		"| A | B | C |\n| - | - | - |\n| 1 || 3 |":             "| A | B | C |\n| - | - | - |\n| 1 || 3 |\n",
-	} {
-		if got, err := tableMarkdown(response); err != nil || got != want {
-			t.Errorf("tableMarkdown(%q) = %q, %v; want %q", response, got, err, want)
-		}
-	}
-	for _, invalid := range []string{
-		"Table 1 shows results.",
-		"| A | B |\n| 1 | 2 |",
-		"| A | B |\n| --- |\n| 1 | 2 |",
-		"| A |\n| --- |\n\n| B |\n| C |",
-		"| A |",
-		// Body rows wider or narrower than the header lose or pad values.
-		"| A | B |\n| --- | --- |\n| 1 | 2 | 3 |",
-		"| A | B |\n| --- | --- |\n| 1 |",
-		"| A |\n| --- |\n\n| B | C |\n| - | - |\n| 1 |",
-		"| A |\n| --- |\n```\ncode\n```",
-	} {
-		if _, err := tableMarkdown(invalid); err == nil {
-			t.Errorf("accepted %q", invalid)
-		}
-	}
-}
-
-// A captioned table owns two rows: its caption text and its conversion. Each
-// is written by its own queue, so neither can overwrite the other.
 func TestTableCaptionAndConversionAreSeparateRows(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	table := m.Blocks[1]
 	caption := newTranslation(table)
 	caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "表 5. 结果。"}}
-	if err := s.saveTranslation("doc", caption); err != nil {
+	if err := s.translation.saveTranslation("doc", caption); err != nil {
 		t.Fatal(err)
 	}
 	conv, _ := conversionItem(table)
 	conv.Status, conv.TableMarkdown = "complete", "| A |\n| --- |\n"
-	if err := s.saveConversionRow("doc", conv); err != nil {
+	if err := s.processing.saveConversionRow("doc", conv); err != nil {
 		t.Fatal(err)
 	}
 	items, err := s.translations("doc", m)
@@ -85,7 +54,7 @@ func TestCaptionlessTableConvertsAsOwnRecord(t *testing.T) {
 	if done, total := translationCounts(items); len(items) != 1 || items[0].Status != "idle" || total != 0 || done != 0 {
 		t.Fatalf("unrequested captionless table counted: %+v", items)
 	}
-	if err := s.queueConversions("doc", m.Blocks, true); err != nil {
+	if err := s.processing.queueConversions("doc", m.Blocks, true); err != nil {
 		t.Fatal(err)
 	}
 	if items, _ = s.translations("doc", m); items[0].Status != "pending" {
@@ -102,11 +71,11 @@ func TestCaptionlessTableConvertsAsOwnRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, _ := s.Store.Document("doc")
-	text, err := s.readDocumentText(d, true)
+	text, err := s.library.readDocumentText(d, true)
 	if err != nil || len(text.Blocks) != 1 || text.Blocks[0].Translation != "| A |\n| --- |\n| 1 |" {
 		t.Fatalf("%+v %v", text.Blocks, err)
 	}
-	if text, _ = s.readDocumentText(d, false); len(text.Blocks) != 0 {
+	if text, _ = s.library.readDocumentText(d, false); len(text.Blocks) != 0 {
 		t.Fatalf("empty source block listed: %+v", text.Blocks)
 	}
 }
@@ -118,10 +87,10 @@ func TestConversionRequestKeepsCaptionTranslation(t *testing.T) {
 	table := m.Blocks[1]
 	caption := newTranslation(table)
 	caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "表 5. 结果。"}}
-	if err := s.saveTranslation("doc", caption); err != nil {
+	if err := s.translation.saveTranslation("doc", caption); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.queueConversions("doc", []PDFBlock{table}, true); err != nil {
+	if err := s.processing.queueConversions("doc", []PDFBlock{table}, true); err != nil {
 		t.Fatal(err)
 	}
 	if row := conversionStatus(t, s, table); row.Status != "pending" || row.Priority != 1 {
@@ -143,37 +112,10 @@ func TestConversionRequestRunsWhilePaused(t *testing.T) {
 		t.Fatal(err)
 	}
 	table := m.Blocks[1]
-	if err := s.queueConversions("doc", []PDFBlock{table}, true); err != nil {
+	if err := s.processing.queueConversions("doc", []PDFBlock{table}, true); err != nil {
 		t.Fatal(err)
 	}
 	if row := conversionStatus(t, s, table); row.Status != "pending" || row.Priority != 1 {
 		t.Fatalf("%+v", row)
-	}
-}
-
-func TestPaddleVLTableNormalization(t *testing.T) {
-	raw := `<table><thead><tr><th rowspan="2">A | B</th><th colspan="2">C</th></tr><tr><td>D</td><td>E</td></tr></thead>
- <tbody><tr><td><b>a</b><br>b</td><td>1 &amp; 2</td></tr></tbody></table>`
-	want := "| A \\| B | C |  |\n| --- | --- | --- |\n|  | D | E |\n| a b | 1 & 2 |  |\n"
-	if got, err := normalizeTable(raw); err != nil || got != want {
-		t.Fatalf("%q %v", got, err)
-	}
-	if got, err := normalizeTable("```markdown\n" + tableResult + "```"); err != nil || got != tableResult {
-		t.Fatal(got, err)
-	}
-	for _, raw := range []string{"<table></table>", "<table><tr><td colspan=9000000000>x</td></tr></table>"} {
-		if _, err := normalizeTable(raw); err == nil {
-			t.Fatal(raw)
-		}
-	}
-}
-
-func TestPaddleVLTableOTSL(t *testing.T) {
-	raw := "<fcel>A<fcel>B<lcel><nl><ucel><fcel>C | D<ecel><nl>"
-	if got, err := normalizeTable(raw); err != nil || got != "| A | B |  |\n| --- | --- | --- |\n|  | C \\| D |  |\n" {
-		t.Fatal(got, err)
-	}
-	if _, err := normalizeTable("<fcel>x<fcel>y<nl><fcel>partial<nl>"); err == nil {
-		t.Fatal("accepted short row")
 	}
 }

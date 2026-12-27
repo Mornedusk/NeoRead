@@ -69,7 +69,7 @@ func TestBookImportParsesChaptersInTheBackgroundWithoutTranslating(t *testing.T)
 	d := uploadBook(t, s)
 	before, _ := s.Store.processing(d.ID)
 	for range 10 {
-		s.runBookLayoutBatch(context.Background(), d.ID)
+		s.processing.runBookLayoutBatch(context.Background(), d.ID)
 		jobs, err := s.Store.bookLayoutJobs()
 		if err != nil {
 			t.Fatal(err)
@@ -107,7 +107,7 @@ func TestBookChaptersSkipAnUnresolvedTitleBookmark(t *testing.T) {
 	fakeLayout(t)
 	fakeOutline(t, `[{"title":"Book","page":2,"depth":1},{"title":"One","page":2,"depth":2},{"title":"1.1","page":3,"depth":3},{"title":"Two","page":40,"depth":2}]`)
 	d := uploadBook(t, s)
-	if starts := s.bookChapterStarts(context.Background(), d); fmt.Sprint(starts) != "[2 40]" {
+	if starts := s.processing.bookChapterStarts(context.Background(), d); fmt.Sprint(starts) != "[2 40]" {
 		t.Fatalf("chapter starts %v", starts)
 	}
 }
@@ -118,7 +118,7 @@ func TestBookLayoutProgressAndChapterRequestShareParsedPages(t *testing.T) {
 	log := fakeLayout(t)
 	fakeOutline(t, `[]`)
 	d := uploadBook(t, s)
-	s.runBookLayoutBatch(context.Background(), d.ID)
+	s.processing.runBookLayoutBatch(context.Background(), d.ID)
 	w := request(t, s, "GET", "/api/processing", nil)
 	var jobs []struct {
 		DocumentID string              `json:"documentId"`
@@ -132,14 +132,14 @@ func TestBookLayoutProgressAndChapterRequestShareParsedPages(t *testing.T) {
 		t.Fatalf("chapter request: %d %+v", code, result)
 	}
 	p, _ := s.Store.processing(d.ID)
-	if err := s.learnPDF(context.Background(), &p); err != nil {
+	if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	calls, _ := os.ReadFile(log)
 	if string(calls) != "1-30\n31-60\n61-65\n" {
 		t.Fatalf("chapter reparsed background pages: %q", calls)
 	}
-	s.runBookLayoutBatch(context.Background(), d.ID)
+	s.processing.runBookLayoutBatch(context.Background(), d.ID)
 	calls, _ = os.ReadFile(log)
 	if !strings.HasSuffix(string(calls), "66-80\n") {
 		t.Fatalf("background parsing did not continue after the chapter: %q", calls)
@@ -154,10 +154,10 @@ func TestBackgroundParsingPublishesIdleBlocksToOpenReaders(t *testing.T) {
 	fakeOutline(t, `[]`)
 	d := uploadBook(t, s)
 	ch := make(chan TranslationBlock, 64)
-	s.translationMu.Lock()
-	s.translationSubscribers = map[string]map[chan TranslationBlock]struct{}{d.ID: {ch: {}}}
-	s.translationMu.Unlock()
-	s.runBookLayoutBatch(context.Background(), d.ID)
+	s.processing.feed.mu.Lock()
+	s.processing.feed.subscribers = map[string]map[chan TranslationBlock]struct{}{d.ID: {ch: {}}}
+	s.processing.feed.mu.Unlock()
+	s.processing.runBookLayoutBatch(context.Background(), d.ID)
 	if len(ch) != 30 {
 		t.Fatalf("published %d blocks, want the 30 new ones", len(ch))
 	}
@@ -180,7 +180,7 @@ func TestFinishedBookLayoutStaysVisibleWithItsPageCount(t *testing.T) {
 	fakeOutline(t, `[{"title":"One","page":1,"depth":0},{"title":"Two","page":31,"depth":0},{"title":"Three","page":61,"depth":0}]`)
 	d := uploadBook(t, s)
 	for range 5 {
-		s.runBookLayoutBatch(context.Background(), d.ID)
+		s.processing.runBookLayoutBatch(context.Background(), d.ID)
 	}
 	w := request(t, s, "GET", "/api/processing", nil)
 	var jobs []struct {
@@ -205,7 +205,7 @@ func TestBookOutlineOutcomeIsDiagnosed(t *testing.T) {
 	fakeLayout(t)
 	fakeOutline(t, "")
 	d := uploadBook(t, s)
-	if starts := s.bookChapterStarts(context.Background(), d); len(starts) != 0 {
+	if starts := s.processing.bookChapterStarts(context.Background(), d); len(starts) != 0 {
 		t.Fatalf("failed outline produced chapters %v", starts)
 	}
 	fakeOutline(t, `[]`)
@@ -214,7 +214,7 @@ func TestBookOutlineOutcomeIsDiagnosed(t *testing.T) {
 	if other.Code != 201 || json.Unmarshal(other.Body.Bytes(), &second) != nil {
 		t.Fatal(other.Body.String())
 	}
-	s.bookChapterStarts(context.Background(), second)
+	s.processing.bookChapterStarts(context.Background(), second)
 	files, _ := filepath.Glob(filepath.Join(directory, "*.jsonl"))
 	var all strings.Builder
 	for _, file := range files {
@@ -245,8 +245,8 @@ func TestBookLayoutFailureNamesTheChapter(t *testing.T) {
 	fakeOutline(t, `[{"title":"PRIVATE One","page":1,"depth":0},{"title":"PRIVATE Two","page":31,"depth":0},{"title":"Three","page":61,"depth":0}]`)
 	t.Setenv("FAKE_LAYOUT_FAIL_FROM", "31")
 	d := uploadBook(t, s)
-	s.runBookLayoutBatch(context.Background(), d.ID)
-	s.runBookLayoutBatch(context.Background(), d.ID)
+	s.processing.runBookLayoutBatch(context.Background(), d.ID)
+	s.processing.runBookLayoutBatch(context.Background(), d.ID)
 	files, _ := filepath.Glob(filepath.Join(directory, "*.jsonl"))
 	var all strings.Builder
 	for _, file := range files {
@@ -284,7 +284,7 @@ func TestBookLayoutFailureWaitsForTheReader(t *testing.T) {
 	fakeOutline(t, `[]`)
 	t.Setenv("FAKE_LAYOUT_FAIL_FROM", "1")
 	d := uploadBook(t, s)
-	s.runBookLayoutBatch(context.Background(), d.ID)
+	s.processing.runBookLayoutBatch(context.Background(), d.ID)
 	var status string
 	_ = s.Store.DB.QueryRow("SELECT status FROM book_layout_jobs WHERE document_id=?", d.ID).Scan(&status)
 	if status != "failed" {

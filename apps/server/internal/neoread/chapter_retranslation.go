@@ -5,9 +5,9 @@ import (
 	"log/slog"
 )
 
-// Callers hold processingMu. Save the old chapter and its annotation anchors
+// Callers hold queue.mu. Save the old chapter and its annotation anchors
 // before making completed units eligible for the shared translation queue.
-func (s *Server) prepareChapterRetranslation(documentID string, input layoutManifest) error {
+func (s *translationService) prepareChapterRetranslation(documentID string, input layoutManifest) error {
 	items, err := s.translationRecords(documentID, input, false, true)
 	if err != nil {
 		return err
@@ -21,8 +21,8 @@ func (s *Server) prepareChapterRetranslation(documentID string, input layoutMani
 			return errors.New("chapter translation is not finished")
 		}
 	}
-	s.translationMu.Lock()
-	defer s.translationMu.Unlock()
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
 	tx, err := s.Store.DB.Begin()
 	if err != nil {
 		return err

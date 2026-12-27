@@ -76,7 +76,7 @@ func TestFailedPDFReparseKeepsPublishedLayout(t *testing.T) {
 		t.Fatalf("expected parse failure: %d %s", response.Code, response.Body.String())
 	}
 	p, _ := s.Store.processing("doc")
-	if err := s.processTranslation(t.Context(), &p); err == nil || p.Status != "failed" {
+	if err := s.processing.processTranslation(t.Context(), &p); err == nil || p.Status != "failed" {
 		t.Fatal("parse failure was not persisted", p, err)
 	}
 	parsed, err := s.readLayout("doc")
@@ -91,7 +91,7 @@ func finishQueuedReparse(t *testing.T, s *Server, documentID string) {
 	if err != nil || !p.Retranslating || p.Status != "queued" {
 		t.Fatal("reparse did not persist a restart", p, err)
 	}
-	if err = s.refreshRetranslationLayout(t.Context(), &p); err != nil {
+	if err = s.processing.refreshRetranslationLayout(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
 	input, err := s.readLayout(documentID)

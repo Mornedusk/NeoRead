@@ -4,38 +4,40 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 )
 
-// translationMu makes the initial snapshot + subscription atomic with saves.
+// mu makes the initial snapshot + subscription atomic with saves.
 // A slow reader reconnects to a fresh snapshot instead of blocking generation.
-func (s *Server) publishTranslation(documentID string, block TranslationBlock) {
-	for ch := range s.translationSubscribers[documentID] {
+func (s *translationFeed) publishTranslation(documentID string, block TranslationBlock) {
+	for ch := range s.subscribers[documentID] {
 		select {
 		case ch <- block:
 		default:
-			delete(s.translationSubscribers[documentID], ch)
+			delete(s.subscribers[documentID], ch)
 			close(ch)
 		}
 	}
 }
-func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
+func (s *translationService) streamTranslations(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
 	if err != nil || d.Type != "pdf" {
 		fail(w, 404, "文档不存在")
 		return
 	}
 	m, sourceErr := s.readLayout(d.ID)
-	s.translationMu.Lock()
 	if sourceErr != nil {
 		m = layoutManifest{}
 	}
-	items, err := s.translationRecords(d.ID, m, true, false)
+	items, ch, unsubscribe, err := s.feed.subscribe(d.ID, func() ([]TranslationBlock, error) {
+		return s.translationRecords(d.ID, m, true)
+	})
 	if err != nil {
-		s.translationMu.Unlock()
 		fail(w, 500, "无法读取译文")
 		return
 	}
+	defer unsubscribe()
 	// Each block owns a text row and, for images, a conversion row. Track both
 	// by hash so a table's conversion and its caption each update the reader.
 	expected := map[string]map[string]bool{}
@@ -48,23 +50,6 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 	// Text and conversion rows of one block arrive separately; send each as
 	// the block's complete entry.
 	composer := newBlockComposer(m, items)
-	ch := make(chan TranslationBlock, 64)
-	if s.translationSubscribers == nil {
-		s.translationSubscribers = make(map[string]map[chan TranslationBlock]struct{})
-	}
-	if s.translationSubscribers[d.ID] == nil {
-		s.translationSubscribers[d.ID] = make(map[chan TranslationBlock]struct{})
-	}
-	s.translationSubscribers[d.ID][ch] = struct{}{}
-	s.translationMu.Unlock()
-	defer func() {
-		s.translationMu.Lock()
-		delete(s.translationSubscribers[d.ID], ch)
-		if len(s.translationSubscribers[d.ID]) == 0 {
-			delete(s.translationSubscribers, d.ID)
-		}
-		s.translationMu.Unlock()
-	}()
 	controller := http.NewResponseController(w)
 	defer controller.SetWriteDeadline(time.Time{})
 	send := func(event string, value any) error {
@@ -114,4 +99,35 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+type translationFeed struct {
+	mu          sync.Mutex
+	subscribers map[string]map[chan TranslationBlock]struct{}
+}
+
+func (s *translationFeed) subscribe(id string, snapshot func() ([]TranslationBlock, error)) ([]TranslationBlock, <-chan TranslationBlock, func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	items, err := snapshot()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	ch := make(chan TranslationBlock, 64)
+	if s.subscribers == nil {
+		s.subscribers = make(map[string]map[chan TranslationBlock]struct{})
+	}
+	if s.subscribers[id] == nil {
+		s.subscribers[id] = make(map[chan TranslationBlock]struct{})
+	}
+	s.subscribers[id][ch] = struct{}{}
+	unsubscribe := func() {
+		s.mu.Lock()
+		delete(s.subscribers[id], ch)
+		if len(s.subscribers[id]) == 0 {
+			delete(s.subscribers, id)
+		}
+		s.mu.Unlock()
+	}
+	return items, ch, unsubscribe, nil
 }

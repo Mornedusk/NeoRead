@@ -18,6 +18,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"neoread.local/server/internal/vision"
 )
 
 //go:embed local_models.json
@@ -72,16 +74,21 @@ type modelTransfer struct {
 	bytes   atomic.Int64
 	failure string
 }
-type localModels struct {
-	mu       sync.Mutex
-	closed   bool
-	jobs     map[string]*modelTransfer
-	wg       sync.WaitGroup
+type modelDownloads struct {
+	mu     sync.Mutex
+	closed bool
+	jobs   map[string]*modelTransfer
+	wg     sync.WaitGroup
+}
+
+// Resolution does not depend on downloads or runtime invalidation.
+type modelResolver struct {
+	*serviceContext
 	verifyMu sync.Mutex
 	verified map[string]os.FileInfo
 }
 
-func (m *localModels) close() {
+func (m *modelDownloads) close() {
 	m.mu.Lock()
 	m.closed = true
 	for _, job := range m.jobs {
@@ -93,7 +100,7 @@ func (m *localModels) close() {
 	m.wg.Wait()
 }
 
-func (s *Server) modelSetting(key string) (string, error) {
+func (s *modelResolver) modelSetting(key string) (string, error) {
 	var v string
 	if s.Store != nil {
 		err := s.Store.DB.QueryRow("SELECT value FROM settings WHERE key=?", "models."+key).Scan(&v)
@@ -109,7 +116,7 @@ func (s *Server) modelSetting(key string) (string, error) {
 
 // Cache only successful checks for unchanged file identities. Polling must
 // never read gigabytes of weights per tick.
-func (m *localModels) verify(path string, file modelFile) error {
+func (m *modelResolver) verify(path string, file modelFile) error {
 	m.verifyMu.Lock()
 	defer m.verifyMu.Unlock()
 	f, err := os.Open(path)
@@ -135,7 +142,7 @@ func (m *localModels) verify(path string, file modelFile) error {
 	return nil
 }
 
-func (m *localModels) validate(spec modelSpec, path string) (string, error) {
+func (m *modelResolver) validate(spec modelSpec, path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil || path == "" {
 		return "", errors.New("模型路径无效")
@@ -180,14 +187,14 @@ func (m *localModels) validate(spec modelSpec, path string) (string, error) {
 	return abs, nil
 }
 
-func (s *Server) modelDir(key string) string {
+func (s *modelResolver) modelDir(key string) string {
 	if s.Store == nil {
 		return ""
 	}
 	return filepath.Join(s.Store.Root, "models", key, catalog.Models[key].Revision)
 }
 
-func (s *Server) resolveLocalModel(key string) modelStatus {
+func (s *modelResolver) resolveLocalModel(key string) modelStatus {
 	spec := catalog.Models[key]
 	status := modelStatus{State: "missing", Origin: "missing"}
 	for _, f := range spec.Files {
@@ -220,7 +227,7 @@ func (s *Server) resolveLocalModel(key string) modelStatus {
 		if candidate.path == "" {
 			continue
 		}
-		path, err := s.models.validate(spec, candidate.path)
+		path, err := s.validate(spec, candidate.path)
 		if err != nil {
 			if candidate.origin == "custom" || candidate.path == env {
 				status.State, status.Error = "failed", err.Error()
@@ -235,11 +242,11 @@ func (s *Server) resolveLocalModel(key string) modelStatus {
 	return status
 }
 
-func (s *Server) localModelStatus(key string) modelStatus {
+func (s *modelService) localModelStatus(key string) modelStatus {
 	status := s.resolveLocalModel(key)
-	s.models.mu.Lock()
-	defer s.models.mu.Unlock()
-	if job := s.models.jobs[key]; job != nil {
+	s.downloads.mu.Lock()
+	defer s.downloads.mu.Unlock()
+	if job := s.downloads.jobs[key]; job != nil {
 		status.DownloadedBytes = job.bytes.Load()
 		status.Error = job.failure
 		status.State = "downloading"
@@ -250,7 +257,7 @@ func (s *Server) localModelStatus(key string) modelStatus {
 	return status
 }
 
-func (s *Server) getLocalModels(w http.ResponseWriter, r *http.Request) {
+func (s *modelService) getLocalModels(w http.ResponseWriter, r *http.Request) {
 	source, err := s.modelSetting("source")
 	if err != nil {
 		fail(w, 500, err.Error())
@@ -263,7 +270,7 @@ func (s *Server) getLocalModels(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, map[string]any{"source": source, "sources": sources, "layout": s.localModelStatus("layout"), "vision": s.localModelStatus("vision")})
 }
 
-func (s *Server) updateLocalModels(w http.ResponseWriter, r *http.Request) {
+func (s *modelService) updateLocalModels(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Source     string  `json:"source"`
 		ID         string  `json:"id"`
@@ -276,7 +283,7 @@ func (s *Server) updateLocalModels(w http.ResponseWriter, r *http.Request) {
 	if spec, ok := catalog.Models[req.ID]; ok && req.CustomPath != nil && req.Source == "" {
 		key, value = req.ID, strings.TrimSpace(*req.CustomPath)
 		if value != "" {
-			path, err := s.models.validate(spec, value)
+			path, err := s.validate(spec, value)
 			if err != nil {
 				fail(w, 400, err.Error())
 				return
@@ -292,18 +299,21 @@ func (s *Server) updateLocalModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if key != "source" {
-		s.models.mu.Lock()
-		if job := s.models.jobs[key]; job != nil && job.failure != "" {
-			delete(s.models.jobs, key)
+		s.downloads.mu.Lock()
+		if job := s.downloads.jobs[key]; job != nil && job.failure != "" {
+			delete(s.downloads.jobs, key)
 		}
-		s.models.mu.Unlock()
+		s.downloads.mu.Unlock()
 		s.refreshModel(key)
 	}
 	s.getLocalModels(w, r)
 }
 
-func (s *Server) refreshModel(key string) {
-	path := s.resolveLocalModel(key).Path
+func (s *modelService) refreshModel(key string) {
+	s.weightsChanged(key, s.resolveLocalModel(key).Path)
+}
+
+func (s *processingService) refreshWeights(key, path string) {
 	if key == "layout" {
 		w := &s.layoutWorkers
 		w.mu.Lock()
@@ -313,16 +323,21 @@ func (s *Server) refreshModel(key string) {
 			w.idle.stop()
 			w.idle = nil
 		}
-	} else if p := s.paddle; p != nil {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if p.weights != path {
-			p.stop()
-		}
+	} else if s.vision != nil {
+		s.vision.RefreshWeights(path)
 	}
 }
 
-func (s *Server) downloadLocalModel(w http.ResponseWriter, r *http.Request) {
+func (s *modelResolver) visionWeights() (vision.Weights, error) {
+	model := s.resolveLocalModel("vision")
+	if model.Error != "" {
+		return vision.Weights{}, errors.New(model.Error)
+	}
+	files := catalog.Models["vision"].Files
+	return vision.Weights{Directory: model.Path, Model: files[0].File, Projection: files[1].File}, nil
+}
+
+func (s *modelService) downloadLocalModel(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("id")
 	spec, ok := catalog.Models[key]
 	if !ok {
@@ -334,7 +349,7 @@ func (s *Server) downloadLocalModel(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "无法读取下载源")
 		return
 	}
-	m := &s.models
+	m := &s.downloads
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()

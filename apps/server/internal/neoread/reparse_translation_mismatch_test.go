@@ -68,14 +68,14 @@ func TestReparseMismatchDistinguishesQueuedPDFAndUntouchedBooks(t *testing.T) {
 			assertReparseMismatch(t, s, "doc", blockID, "pending")
 			current := newTranslation(m.Blocks[0])
 			current.Status = "running"
-			if err = s.saveTranslation("doc", current); err != nil {
+			if err = s.translation.saveTranslation("doc", current); err != nil {
 				t.Fatal(err)
 			}
 			assertReparseMismatch(t, s, "doc", blockID, "running")
 			if _, err = s.Store.DB.Exec("DELETE FROM translations WHERE document_id='doc' AND block_id=? AND source_hash=?", blockID, current.SourceHash); err != nil {
 				t.Fatal(err)
 			}
-			result, err := s.queueTranslationRange(Document{ID: "doc", Type: "pdf", ByChapter: library == "books"}, m, 1, m.Pages)
+			result, err := s.translation.queueTranslationRange(Document{ID: "doc", Type: "pdf", ByChapter: library == "books"}, m, 1, m.Pages)
 			if err != nil || result.Queued != 1 {
 				t.Fatal("chapter retry did not materialize mismatch", result, err)
 			}
@@ -98,7 +98,7 @@ func TestReparsePDFHistoryIsPerUnit(t *testing.T) {
 				old.Status = "idle"
 				old.Sentences = nil
 			}
-			if err := s.saveTranslation("doc", old); err != nil {
+			if err := s.translation.saveTranslation("doc", old); err != nil {
 				t.Fatal(err)
 			}
 			if history == "previous" {

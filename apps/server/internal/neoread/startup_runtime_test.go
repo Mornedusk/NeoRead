@@ -2,12 +2,13 @@ package neoread
 
 import (
 	"context"
-	"neoread.local/server/internal/runtimeenv"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"neoread.local/server/internal/runtimeenv"
 )
 
 func TestThemeAvailableBeforeRecovery(t *testing.T) {
@@ -17,7 +18,7 @@ func TestThemeAvailableBeforeRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	ready := make(chan struct{})
-	s.processingReady = ready
+	s.processing.processingReady = ready
 	if err := s.PrepareStartupSettings(); err != nil {
 		t.Fatal(err)
 	}

@@ -46,11 +46,11 @@ func pageImageFixture(t *testing.T, cached bool) (*Server, *documentAgent) {
 	if err := os.WriteFile(s.Store.File(d), visualPagesPDF(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := s.documentCorpus(t.Context(), "doc", nil)
+	c, err := s.processing.documentCorpus(t.Context(), "doc", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &documentAgent{server: s, corpus: c, ctx: t.Context(), ID: id(), canViewPages: true}
+	a := &documentAgent{server: s.chat, corpus: c, ctx: t.Context(), ID: id(), canViewPages: true}
 	if cached {
 		data, _, err := testPNG()
 		if err != nil {
@@ -104,7 +104,7 @@ func TestPDFPageToolScopeAndEvidence(t *testing.T) {
 	if !strings.Contains(coverage, `"readPassages":0`) || !strings.Contains(coverage, `"viewedPages":[2,1]`) {
 		t.Fatal("images counted as text passages", coverage)
 	}
-	if err = s.saveDocumentAgentAnswer(t.Context(), a, "图像说明 [S1] [S2]", "codex"); err != nil {
+	if err = s.chat.saveDocumentAgentAnswer(t.Context(), a, "图像说明 [S1] [S2]", "codex"); err != nil {
 		t.Fatal(err)
 	}
 	history, _ := s.Store.chatHistory("doc")
@@ -112,7 +112,7 @@ func TestPDFPageToolScopeAndEvidence(t *testing.T) {
 	if out := request(t, s, "GET", path, nil); out.Code != 200 {
 		t.Fatal("visual citation invalid", out.Code, out.Body.String())
 	}
-	data, _, err := s.cachedPageImage("doc", a.corpus.Revision, 1)
+	data, _, err := s.chat.cachedPageImage("doc", a.corpus.Revision, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestLivePDFPageRendering(t *testing.T) {
 		}
 	}
 	t.Setenv("NEOREAD_NODE", "")
-	if _, err = s.renderDocumentPages(context.Background(), a.corpus, []int{1, 2}); err != nil {
+	if _, err = s.chat.renderDocumentPages(context.Background(), a.corpus, []int{1, 2}); err != nil {
 		t.Fatal("cache did not bypass renderer", err)
 	}
 }

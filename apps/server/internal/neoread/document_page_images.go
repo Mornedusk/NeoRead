@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"image/png"
 	"io"
-	"neoread.local/server/internal/runtimeenv"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"neoread.local/server/internal/fault"
+	"neoread.local/server/internal/runtimeenv"
 )
 
 const pageImageVersion = "pdfjs-pages-v1"
@@ -32,11 +34,11 @@ type documentPageImage struct {
 func pageImageName(revision string, page int) (string, error) {
 	decoded, err := hex.DecodeString(revision)
 	if err != nil || len(decoded) != 32 || page < 1 {
-		return "", generationError(ErrorProtocol, "页面图片来源无效")
+		return "", fault.New(fault.ErrorProtocol, "页面图片来源无效")
 	}
 	return filepath.Join(pageImageVersion, revision, fmt.Sprintf("page-%d.png", page)), nil
 }
-func (s *Server) cachedPageImage(documentID, revision string, page int) ([]byte, documentPageImage, error) {
+func (s *chatService) cachedPageImage(documentID, revision string, page int) ([]byte, documentPageImage, error) {
 	var image documentPageImage
 	name, err := pageImageName(revision, page)
 	if err != nil {
@@ -54,20 +56,20 @@ func (s *Server) cachedPageImage(documentID, revision string, page int) ([]byte,
 	defer file.Close()
 	data, err := io.ReadAll(file)
 	if err != nil {
-		return nil, image, generationError(ErrorProtocol, "页面图片不可读")
+		return nil, image, fault.New(fault.ErrorProtocol, "页面图片不可读")
 	}
 	config, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil || config.Width < 1 || config.Height < 1 {
-		return nil, image, generationError(ErrorProtocol, "页面图片格式无效")
+		return nil, image, fault.New(fault.ErrorProtocol, "页面图片格式无效")
 	}
 	image = documentPageImage{Page: page, Width: config.Width, Height: config.Height, Bytes: len(data), Revision: revision, Hash: sourceKey(string(data))}
 	return data, image, nil
 }
 
-func (s *Server) renderDocumentPages(ctx context.Context, c *documentCorpus, pages []int) ([]documentPageImage, error) {
+func (s *chatService) renderDocumentPages(ctx context.Context, c *documentCorpus, pages []int) ([]documentPageImage, error) {
 	d, err := s.Store.Document(c.DocumentID)
 	if err != nil || d.Type != "pdf" || d.DeletedAt != "" {
-		return nil, generationError(ErrorCapability, "此工具只支持当前 PDF")
+		return nil, fault.New(fault.ErrorCapability, "此工具只支持当前 PDF")
 	}
 	missing := []string{}
 	for _, page := range pages {
@@ -78,7 +80,7 @@ func (s *Server) renderDocumentPages(ctx context.Context, c *documentCorpus, pag
 	if len(missing) > 0 {
 		node, processor := os.Getenv("NEOREAD_NODE"), os.Getenv("NEOREAD_PROCESSOR")
 		if node == "" || processor == "" {
-			return nil, generationError(ErrorConfiguration, "PDF 页面渲染程序不可用，请重新构建 NeoRead")
+			return nil, fault.New(fault.ErrorConfiguration, "PDF 页面渲染程序不可用，请重新构建 NeoRead")
 		}
 		work, err := os.MkdirTemp(filepath.Join(s.Store.Root, "ai-work"), "page-images-")
 		if err != nil {
@@ -94,10 +96,10 @@ func (s *Server) renderDocumentPages(ctx context.Context, c *documentCorpus, pag
 			if child.Err() != nil {
 				return nil, child.Err()
 			}
-			return nil, generationError(ErrorProtocol, "PDF 页面渲染失败")
+			return nil, fault.New(fault.ErrorProtocol, "PDF 页面渲染失败")
 		}
 		if fingerprint, err := s.corpusFingerprint(d); err != nil || fingerprint != c.Fingerprint {
-			return nil, generationError(ErrorProtocol, "原文已更新，请重新读取页面")
+			return nil, fault.New(fault.ErrorProtocol, "原文已更新，请重新读取页面")
 		}
 		for _, number := range missing {
 			page, _ := strconv.Atoi(number)
@@ -132,7 +134,7 @@ func pageEvidence(image documentPageImage) documentEvidence {
 func (a *documentAgent) pageImageData(image documentPageImage) ([]byte, error) {
 	data, actual, err := a.server.cachedPageImage(a.corpus.DocumentID, image.Revision, image.Page)
 	if err != nil || actual.Hash != image.Hash {
-		return nil, generationError(ErrorProtocol, "已读页面图片不可用，请重新读取")
+		return nil, fault.New(fault.ErrorProtocol, "已读页面图片不可用，请重新读取")
 	}
 	return data, nil
 }

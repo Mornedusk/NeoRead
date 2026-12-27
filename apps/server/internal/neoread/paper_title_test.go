@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"neoread.local/server/internal/harness"
 	"neoread.local/server/internal/scholar"
 )
 
@@ -24,10 +25,10 @@ func TestAutoPaperTitleFallback(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[{"title":"A Reliable Paper Title","venue":"Example Journal","authors":[{"name":"Alex Smith"}]}]}`))
 	}))
 	defer titles.Close()
-	s.scholar.SemanticScholar = titles.URL + "/"
-	var captured []HarnessRequest
-	calls := func() []HarnessRequest { return captured }
-	installHarness(t, "codex", func(_ context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+	s.library.scholar.SemanticScholar = titles.URL + "/"
+	var captured []harness.Request
+	calls := func() []harness.Request { return captured }
+	installHarness(t, "codex", func(_ context.Context, r harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 		captured = append(captured, r)
 		return harnessReply(emit, `{"title":"A Reliable Paper Title","translatedTitle":"可靠的论文标题"}`)
 	})
@@ -41,7 +42,7 @@ func TestAutoPaperTitleFallback(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.lookupDocument(context.Background(), d.ID, false)
+	got, err := s.library.lookupDocument(context.Background(), d.ID, false)
 	if err != nil || got.Title != "A Reliable Paper Title" || got.Metadata.TranslatedTitle != "可靠的论文标题" || got.Metadata.SuggestedTitle != "" || got.Metadata.Lookup != "done" || got.Metadata.Venue != "Example Journal" || got.Author != "Alex Smith" {
 		t.Fatalf("suggested-title lookup: %+v err=%v", got, err)
 	}
@@ -49,7 +50,7 @@ func TestAutoPaperTitleFallback(t *testing.T) {
 		t.Fatalf("unexpected calls: %+v", calls())
 	}
 	request(t, s, "PATCH", "/api/documents/"+d.ID, strings.NewReader(`{"title":"Manual title","metadata":{"translatedTitle":"手填译名"}}`))
-	got, err = s.lookupDocument(context.Background(), d.ID, false)
+	got, err = s.library.lookupDocument(context.Background(), d.ID, false)
 	if err != nil || got.Title != "A Reliable Paper Title" || got.Metadata.SuggestedTitle != "" || got.Metadata.TranslatedTitle != "手填译名" {
 		t.Fatalf("lookup did not replace edited title: %q %v", got.Title, err)
 	}
@@ -70,7 +71,7 @@ func TestAutoPaperTitleSkipsUnconfiguredAI(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.lookupDocument(context.Background(), d.ID, false)
+	got, err := s.library.lookupDocument(context.Background(), d.ID, false)
 	if err != errNoIdentifier || got.Title != "random" {
 		t.Fatalf("got %q, %v", got.Title, err)
 	}
@@ -88,13 +89,13 @@ func TestExtractedTitleLooksUpPaperMetadata(t *testing.T) {
 	client := scholar.New(maxImportBytes)
 	client.AllowPrivateHosts = true
 	client.SemanticScholar = server.URL + "/"
-	s.scholar = client
+	s.library.scholar = client
 	w := upload(t, s, "random.pdf", testPDF(1))
 	var d Document
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
 	}
-	found, err := s.lookupScholarCandidates(context.Background(), d.ID, []scholar.Identifiers{{Title: "A Reliable Paper Title"}}, true)
+	found, err := s.library.lookupScholarCandidates(context.Background(), d.ID, []scholar.Identifiers{{Title: "A Reliable Paper Title"}}, true)
 	if err != nil || found.Venue != "Example Journal" {
 		t.Fatalf("metadata lookup: %+v %v", found, err)
 	}
@@ -107,11 +108,11 @@ func TestPaperTitleSuggestionApplyDismissAndEqual(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.applyFound(d.ID, PaperMetadata{}, "random", "ai", "notFound")
+	got, err := s.library.applyFound(d.ID, PaperMetadata{}, "random", "ai", "notFound")
 	if err != nil || got.Metadata.SuggestedTitle != "" {
 		t.Fatalf("equal title suggested: %+v %v", got, err)
 	}
-	got, err = s.applyFound(d.ID, PaperMetadata{}, "Suggested Title", "ai", "notFound")
+	got, err = s.library.applyFound(d.ID, PaperMetadata{}, "Suggested Title", "ai", "notFound")
 	if err != nil || got.Title != "random" || got.Metadata.SuggestedTitle != "Suggested Title" {
 		t.Fatalf("suggestion: %+v %v", got, err)
 	}
@@ -123,7 +124,7 @@ func TestPaperTitleSuggestionApplyDismissAndEqual(t *testing.T) {
 	if got.Title != "random" || got.Metadata.SuggestedTitle != "" {
 		t.Fatalf("dismiss: %+v", got)
 	}
-	_, _ = s.applyFound(d.ID, PaperMetadata{}, "Suggested Title", "ai", "notFound")
+	_, _ = s.library.applyFound(d.ID, PaperMetadata{}, "Suggested Title", "ai", "notFound")
 	w = request(t, s, "PATCH", "/api/documents/"+d.ID, strings.NewReader(`{"title":"Suggested Title","metadata":{"suggestedTitle":""}}`))
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())

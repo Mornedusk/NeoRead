@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"neoread.local/server/internal/fault"
 )
 
 type ProcessingStage struct {
@@ -92,6 +94,7 @@ type PDFBlock struct {
 	OCRLines []pdfOCRLine `json:"ocrLines,omitempty"`
 }
 type layoutManifest struct {
+	retranslated bool
 	// PDF document information (Title, Author, …) as read by PDF.js.
 	Metadata        map[string]any `json:"metadata"`
 	IncompletePages []int          `json:"incompletePages"`
@@ -213,7 +216,7 @@ func (s *Store) enqueueDocument(d Document) error {
 	}
 	return e
 }
-func (s *Server) processingList(w http.ResponseWriter, r *http.Request) {
+func (s *processingService) processingList(w http.ResponseWriter, r *http.Request) {
 	books, e := s.Store.bookLayoutJobs()
 	if e != nil {
 		fail(w, 500, "无法读取解析进度")
@@ -246,14 +249,14 @@ func (s *Server) processingList(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, out)
 }
-func (s *Server) retryProcessing(w http.ResponseWriter, r *http.Request) {
+func (s *processingService) retryProcessing(w http.ResponseWriter, r *http.Request) {
 	d, e := s.Store.Document(r.PathValue("id"))
 	if e != nil {
 		fail(w, 404, "文档不存在")
 		return
 	}
-	s.processingMu.Lock()
-	defer s.processingMu.Unlock()
+	s.queue.mu.Lock()
+	defer s.queue.mu.Unlock()
 	p, e := s.Store.processing(d.ID)
 	if e != nil {
 		e = s.Store.enqueueDocument(d)
@@ -276,7 +279,7 @@ func (s *Server) retryProcessing(w http.ResponseWriter, r *http.Request) {
 	p.Status = "queued"
 	p.Detail = "等待继续处理"
 	p.resetStages = true
-	if e = s.retryFailedTranslations(d.ID); e != nil {
+	if e = s.translation.retryFailedTranslations(d.ID); e != nil {
 		fail(w, 500, "无法恢复翻译任务")
 		return
 	}
@@ -291,7 +294,7 @@ func (s *Server) retryProcessing(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, latest)
 }
-func (s *Server) documentBlocks(w http.ResponseWriter, r *http.Request) {
+func (s *processingService) documentBlocks(w http.ResponseWriter, r *http.Request) {
 	d, e := s.Store.Document(r.PathValue("id"))
 	if e != nil {
 		fail(w, 404, "文档不存在")
@@ -317,12 +320,13 @@ func (s *Server) documentBlocks(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, blocks)
 }
-func (s *Server) analysisDir(id string) string {
+func (s *documentAccess) analysisDir(id string) string {
 	return filepath.Join(s.Store.Root, "cache", id, "analysis")
 }
-func (s *Server) readLayout(id string) (layoutManifest, error) {
-	m, err := readValidatedLayout(filepath.Join(s.analysisDir(id), "manifest.json"))
+func (s *documentAccess) readLayout(id string) (layoutManifest, error) {
+	m, err := s.cachedLayout(id)
 	if err == nil {
+		m = m.clone()
 		err = s.applyScanText(id, m.Blocks)
 	}
 	return m, err
@@ -336,7 +340,13 @@ func readValidatedLayout(path string) (layoutManifest, error) {
 	if len(b) > 32<<20 {
 		return m, errors.New("版面索引过大")
 	}
-	e = json.Unmarshal(b, &m)
+	var decoded struct {
+		*layoutManifest
+		Run json.RawMessage `json:"retranslationRun"`
+	}
+	decoded.layoutManifest = &m
+	e = json.Unmarshal(b, &decoded)
+	m.retranslated = len(decoded.Run) > 0
 	if e != nil || m.Pages < 1 {
 		return m, errors.New("版面索引无效")
 	}
@@ -362,7 +372,7 @@ func readValidatedLayout(path string) (layoutManifest, error) {
 func (s *Server) StartProcessingAsync(parent context.Context) func() {
 	ctx, cancel := context.WithCancel(parent)
 	ready, done := make(chan struct{}), make(chan struct{})
-	s.processingReady = ready
+	s.processing.processingReady = ready
 	go func() {
 		defer close(done)
 		started := time.Now()
@@ -377,7 +387,7 @@ func (s *Server) StartProcessingAsync(parent context.Context) func() {
 
 // A layout queue keeps imports responsive; the post-layout queue translates.
 // Stop waits for children before the library database is closed.
-func (s *Server) StartProcessing(parent context.Context) func() {
+func (s *processingService) start(parent context.Context, background ...func(context.Context)) func() {
 	ctx, cancel := context.WithCancel(parent)
 	if err := s.Store.recoverUsage(); err != nil {
 		log.Printf("cannot recover processing usage: %v", err)
@@ -439,36 +449,8 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 					return
 				case <-tick.C:
 				}
-				s.processingMu.Lock()
-				var body string
-				// Documents in the trash keep their queue position until restored.
-				e := s.Store.DB.QueryRow("SELECT p.body FROM document_processing p JOIN documents d ON d.id=p.document_id WHERE d.type='pdf' AND p.phase=? AND p.status='queued' AND (json_extract(p.body,'$.enabled')=1 OR json_array_length(json_extract(p.body,'$.translationBlocks'))>0) AND d.deleted_at='' ORDER BY p.rowid LIMIT 1", phase).Scan(&body)
-				var p Processing
-				if e == nil {
-					e = json.Unmarshal([]byte(body), &p)
-				}
-				if e == nil && (s.activeProcessing[p.DocumentID] != nil || s.blockedProcessing[p.DocumentID]) {
-					e = errors.New("processing still finishing")
-				}
-				var task *documentTask
-				workContext := ctx
-				if e == nil {
-					task = &documentTask{done: make(chan struct{})}
-					workContext, task.cancel = context.WithCancel(ctx)
-					if s.activeProcessing == nil {
-						s.activeProcessing = map[string]*documentTask{}
-					}
-					s.activeProcessing[p.DocumentID] = task
-					p.Status = "running"
-					if p.StartedAt == "" {
-						p.StartedAt = now()
-					}
-					p.CompletedAt = ""
-					e = s.Store.saveProcessing(p)
-				}
-				s.processingMu.Unlock()
+				p, workContext, task, e := s.queue.claim(ctx, phase)
 				if e != nil {
-					s.finishProcessingTask(p.DocumentID, task)
 					continue
 				}
 				work, finish, startErr := s.beginDocumentTask(workContext, p.DocumentID)
@@ -477,7 +459,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 					p.Status = "queued"
 					p.Detail = "等待继续处理"
 					_ = s.Store.saveProcessing(p)
-					s.finishProcessingTask(p.DocumentID, task)
+					s.queue.finish(p.DocumentID, task)
 					continue
 				}
 				taskID := id()
@@ -507,14 +489,14 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 					_ = s.Store.saveProcessing(p)
 				}
 				level := slog.LevelInfo
-				kind := ErrorKind("")
+				kind := fault.Kind("")
 				if e != nil {
 					level = slog.LevelError
-					kind = errorKind(e)
+					kind = fault.KindOf(e)
 				}
 				s.diagnosticEvent(level, "processing.finish", "taskId", taskID, "durationMs", time.Since(taskStarted).Milliseconds(), "documentId", p.DocumentID, "phase", phase, "errorCode", kind)
 				finish()
-				s.finishProcessingTask(p.DocumentID, task)
+				s.queue.finish(p.DocumentID, task)
 			}
 		}(phase)
 	}
@@ -522,52 +504,13 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	go func() { defer workers.Done(); s.corpusWorker(ctx) }()
 	workers.Add(1)
 	go func() { defer workers.Done(); s.bookLayoutWorker(ctx) }()
-	workers.Add(1)
-	go func() { defer workers.Done(); s.classificationWorker(ctx) }()
-	workers.Add(1)
-	go func() { defer workers.Done(); s.metadataWorker(ctx) }()
-	workers.Add(1)
-	go func() { defer workers.Done(); s.paperRefreshWorker(ctx) }()
+	for _, worker := range background {
+		workers.Go(func() { worker(ctx) })
+	}
 	return func() { cancel(); workers.Wait() }
 }
 
-// wakeProcessing resumes work that waited for a connection. Callers may hold
-// configMu (a config save wakes under it), so nothing here takes configMu.
-func (s *Server) wakeProcessing() {
-	s.wakeTranslations()
-}
-
-func (s *Server) wakeTranslations() {
-	s.processingMu.Lock()
-	defer s.processingMu.Unlock()
-	s.processingWakes.Add(1)
-	// Reset only jobs blocked on a missing connection, never interrupted/failed jobs.
-	rows, e := s.Store.DB.Query("SELECT body FROM document_processing WHERE status='waiting' OR json_extract(body,'$.translating.status')='waiting'")
-	if e != nil {
-		return
-	}
-	var pending []Processing
-	for rows.Next() {
-		var b string
-		var p Processing
-		if rows.Scan(&b) == nil && json.Unmarshal([]byte(b), &p) == nil {
-			pending = append(pending, p)
-		}
-	}
-	rows.Close()
-	for _, p := range pending {
-		if !p.Enabled && len(p.TranslationBlocks) == 0 {
-			continue
-		}
-		p.Status = "queued"
-		p.Detail = "等待继续处理"
-		p.WaitReason = ""
-		p.wakeStages = true
-		_ = s.Store.saveProcessing(p)
-	}
-}
-
-func (s *Server) learnPDF(ctx context.Context, p *Processing) error {
+func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 	d, e := s.Store.Document(p.DocumentID)
 	if e != nil {
 		return e
@@ -595,6 +538,7 @@ func (s *Server) learnPDF(ctx context.Context, p *Processing) error {
 		if e = os.Rename(work, s.analysisDir(d.ID)); e != nil {
 			return errors.New("无法保存解析附件")
 		}
+		s.manifests.invalidate(d.ID)
 		m, e = s.readLayout(d.ID)
 	}
 	if e != nil && d.ByChapter {
@@ -623,8 +567,8 @@ func (s *Server) learnPDF(ctx context.Context, p *Processing) error {
 		return e
 	}
 	p.TranslationsDone, p.TranslationsTotal = translationCounts(items)
-	s.processingMu.Lock()
-	defer s.processingMu.Unlock()
+	s.queue.mu.Lock()
+	defer s.queue.mu.Unlock()
 	if e = s.queueConversions(d.ID, m.Blocks, false); e != nil {
 		return e
 	}
@@ -653,4 +597,15 @@ func (s *Server) learnPDF(ctx context.Context, p *Processing) error {
 	}
 	aggregateProcessing(p)
 	return s.Store.saveProcessing(*p)
+}
+
+func (s *processingService) close() {
+	tasks := s.tasks.shutdown()
+	s.layoutWorkers.close()
+	for _, task := range tasks {
+		<-task.done
+	}
+	if s.vision != nil {
+		s.vision.Close()
+	}
 }

@@ -53,7 +53,7 @@ func TestChapterRequestsRejectReparseWithoutMutations(t *testing.T) {
 			items := m.translationItems()
 			items[0].Status = "failed"
 			items[0].Error = "previous failure"
-			if err := s.saveTranslation("doc", items[0]); err != nil {
+			if err := s.translation.saveTranslation("doc", items[0]); err != nil {
 				t.Fatal(err)
 			}
 			p, err := s.Store.processing("doc")
@@ -109,11 +109,11 @@ func TestChapterRequestsReadSourceAfterProcessingLock(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler := s.Handler()
 	done := make(chan struct{})
-	s.processingMu.Lock()
+	s.processing.queue.mu.Lock()
 	locked := true
 	defer func() {
 		if locked {
-			s.processingMu.Unlock()
+			s.processing.queue.mu.Unlock()
 		}
 		<-done
 	}()
@@ -123,8 +123,8 @@ func TestChapterRequestsReadSourceAfterProcessingLock(t *testing.T) {
 	}()
 	// The request owns the control lock and is waiting for the source update.
 	deadline := time.Now().Add(5 * time.Second)
-	for s.processingControlMu.TryLock() {
-		s.processingControlMu.Unlock()
+	for s.processing.queue.control.TryLock() {
+		s.processing.queue.control.Unlock()
 		if time.Now().After(deadline) {
 			t.Fatal("chapter request did not acquire the processing control lock")
 		}
@@ -133,7 +133,7 @@ func TestChapterRequestsReadSourceAfterProcessingLock(t *testing.T) {
 	if err := os.WriteFile(filename, replacement, 0600); err != nil {
 		t.Fatal(err)
 	}
-	s.processingMu.Unlock()
+	s.processing.queue.mu.Unlock()
 	locked = false
 	<-done
 	if w.Code != 202 {

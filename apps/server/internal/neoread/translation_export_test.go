@@ -19,7 +19,7 @@ func saveExportTranslation(t *testing.T, s *Server, b PDFBlock, target string) {
 	item := newTranslation(b)
 	item.Status = "complete"
 	item.Sentences = []TranslationSentence{{Source: b.Text, Target: target}}
-	if err := s.saveTranslation("doc", item); err != nil {
+	if err := s.translation.saveTranslation("doc", item); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -30,7 +30,7 @@ func TestTranslationExportUsesSavedResultsAndMarksGaps(t *testing.T) {
 	partial := newTranslation(m.Blocks[1])
 	partial.Status = "running"
 	partial.Sentences = []TranslationSentence{{Target: "未完成的临时输出"}}
-	if err := s.saveTranslation("doc", partial); err != nil {
+	if err := s.translation.saveTranslation("doc", partial); err != nil {
 		t.Fatal(err)
 	}
 	m.ParsedPages = []int{1}
@@ -163,7 +163,7 @@ func TestTranslationExportBundlesImagesAndPreservesFormulaAndCode(t *testing.T) 
 	formula.ID, formula.Label, formula.Image = "p1-b4", "display_formula", "assets/p1-b4.png"
 	f := newTranslation(formula)
 	f.Status, f.FormulaMarkdown = "complete", "$$\nx^2\n$$"
-	if err := s.saveTranslation("doc", f); err != nil {
+	if err := s.translation.saveTranslation("doc", f); err != nil {
 		t.Fatal(err)
 	}
 	algorithm := m.Blocks[0]
@@ -223,7 +223,7 @@ func TestTranslationArchiveRejectsEscapingImages(t *testing.T) {
 			t.Fatal("inline export escaped document root", source)
 		}
 		var out bytes.Buffer
-		if err := s.writeMarkdownArchive(&out, root, []markdownExportDocument{{"translation.md", "text"}}, []translationExportAsset{{source, "assets/image.png"}}, ""); err == nil || bytes.Contains(out.Bytes(), []byte("private contents")) {
+		if err := s.translation.writeMarkdownArchive(&out, root, []markdownExportDocument{{"translation.md", "text"}}, []translationExportAsset{{source, "assets/image.png"}}, ""); err == nil || bytes.Contains(out.Bytes(), []byte("private contents")) {
 			t.Fatal("escaped document root", source, err)
 		}
 	}

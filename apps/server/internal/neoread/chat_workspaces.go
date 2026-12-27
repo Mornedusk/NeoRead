@@ -20,7 +20,7 @@ type chatWorkspace struct {
 	Name      string `json:"name"`
 }
 
-func (s *Server) listChatWorkspaces(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) listChatWorkspaces(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.Store.DB.QueryContext(r.Context(), "SELECT id,directory FROM chat_workspace_registry ORDER BY rowid DESC")
 	if err != nil {
 		fail(w, 500, "无法读取工作目录列表")
@@ -47,7 +47,7 @@ func (s *Server) listChatWorkspaces(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, workspaces)
 }
 
-func (s *Server) selectChatWorkspace(ctx context.Context, workspaceID, pickedDirectory *string) (string, int, error) {
+func (s *chatService) selectChatWorkspace(ctx context.Context, workspaceID, pickedDirectory *string) (string, int, error) {
 	if pickedDirectory != nil {
 		if *pickedDirectory == "" {
 			return "", 200, nil
@@ -75,7 +75,7 @@ func (s *Server) selectChatWorkspace(ctx context.Context, workspaceID, pickedDir
 
 // The desktop bridge uses Electron's own dialog. This route gives the local
 // browser client a native dialog from the same host that runs the Agent.
-func (s *Server) chooseChatWorkspaceDirectory(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) chooseChatWorkspaceDirectory(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
 	directory, err := pickSystemWorkspaceDirectory(ctx)
@@ -92,12 +92,6 @@ func (s *Server) chooseChatWorkspaceDirectory(w http.ResponseWriter, r *http.Req
 func pickSystemWorkspaceDirectory(ctx context.Context) (string, error) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.CommandContext(ctx, "osascript", "-e", `try
-			return POSIX path of (choose folder with prompt "选择工作目录")
-		on error number -128
-			return ""
-		end try`)
 	case "windows":
 		cmd = exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command",
 			`$ErrorActionPreference = 'Stop'

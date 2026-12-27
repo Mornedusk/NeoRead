@@ -1,14 +1,17 @@
 package neoread
 
 import (
-	"slices"
 	"strings"
 )
 
 func selectTranslationBlocks(m layoutManifest, ids []string) layoutManifest {
+	selected := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		selected[id] = struct{}{}
+	}
 	blocks := make([]PDFBlock, 0, len(ids))
 	for _, block := range m.Blocks {
-		if slices.Contains(ids, block.ID) {
+		if _, ok := selected[block.ID]; ok {
 			blocks = append(blocks, block)
 		}
 	}

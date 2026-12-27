@@ -66,7 +66,7 @@ func journalKeyHash(key string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *Server) journalConfig() (journalRankConfig, string, error) {
+func (s *libraryService) journalConfig() (journalRankConfig, string, error) {
 	c := journalRankConfig{Enabled: true, FilterMode: "include", Selected: append([]string(nil), defaultJournalRankFields...), Available: []journalRankField{}}
 	var raw, key string
 	if err := s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='journal-rank:config'").Scan(&raw); err == nil {
@@ -96,7 +96,7 @@ func (s *Server) journalConfig() (journalRankConfig, string, error) {
 	return c, key, nil
 }
 
-func (s *Server) getJournalRankConfig(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) getJournalRankConfig(w http.ResponseWriter, r *http.Request) {
 	c, _, err := s.journalConfig()
 	if err != nil {
 		fail(w, 500, "无法读取期刊指标设置")
@@ -146,7 +146,7 @@ func (s *Server) getJournalRankConfig(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, c)
 }
 
-func (s *Server) putJournalRankConfig(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) putJournalRankConfig(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Enabled    *bool    `json:"enabled"`
 		FilterMode string   `json:"filterMode"`
@@ -362,7 +362,7 @@ func parseJournalRank(raw []byte) (journalRankResult, error) {
 	return result, nil
 }
 
-func (s *Server) cachedJournalRank(name, hash string, refresh bool) (journalRankResult, bool) {
+func (s *libraryService) cachedJournalRank(name, hash string, refresh bool) (journalRankResult, bool) {
 	var raw, checked string
 	err := s.Store.DB.QueryRow("SELECT body,checked_at FROM journal_rank_cache WHERE name=? AND key_hash=?", name, hash).Scan(&raw, &checked)
 	if err != nil {
@@ -382,7 +382,7 @@ func (s *Server) cachedJournalRank(name, hash string, refresh bool) (journalRank
 	return result, true
 }
 
-func (s *Server) fetchJournalRank(ctx context.Context, name, key string, upstreamTimeout time.Duration) (journalRankResult, error) {
+func (s *libraryService) fetchJournalRank(ctx context.Context, name, key string, upstreamTimeout time.Duration) (journalRankResult, error) {
 	s.journalRankMu.Lock()
 	defer s.journalRankMu.Unlock()
 	if wait := time.Until(s.journalRankLast.Add(550 * time.Millisecond)); wait > 0 {
@@ -431,7 +431,7 @@ func (s *Server) fetchJournalRank(ctx context.Context, name, key string, upstrea
 	return result, nil
 }
 
-func (s *Server) documentJournalRank(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) documentJournalRank(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	queryStatus := "error"
 	knownConference, cacheHit, shared := false, false, false

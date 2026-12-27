@@ -7,16 +7,18 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"neoread.local/server/internal/vision"
 )
 
 func drainConversions(t *testing.T, s *Server) {
 	t.Helper()
 	for i := 0; i < 10; i++ {
-		doc, b, row, ok := s.claimConversion(t.Context())
+		doc, b, row, ok := s.processing.claimConversion(t.Context())
 		if !ok {
 			return
 		}
-		s.convertImage(t.Context(), doc, b, row)
+		s.processing.convertImage(t.Context(), doc, b, row)
 	}
 	t.Fatal("conversion queue did not drain")
 }
@@ -44,21 +46,21 @@ func TestConversionOfflineAfterLayout(t *testing.T) {
 			limit := 0
 			p.AutoTranslateMaxPages = &limit
 		}
-		if err := s.learnPDF(t.Context(), &p); err != nil {
+		if err := s.processing.learnPDF(t.Context(), &p); err != nil {
 			t.Fatal(err)
 		}
 		if p.Converting == nil || p.Converting.Status != "queued" || p.ConversionsTotal != 2 {
 			t.Fatal(p)
 		}
 		if !manual {
-			if err := s.processTranslation(t.Context(), &p); err != nil || p.Status != "waiting" {
+			if err := s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "waiting" {
 				t.Fatal(p, err)
 			}
 		} else if p.Enabled || p.Status != "paused" {
 			t.Fatal(p)
 		}
 		status := p.Status
-		s.recognize = func(ctx context.Context, prompt string, crop []byte, ready func()) (string, error) {
+		s.processing.vision = vision.FromInference(func(ctx context.Context, prompt string, crop []byte, ready func()) (string, error) {
 			ready()
 			current, err := s.Store.processing("doc")
 			if err != nil || current.Converting.Status != "running" || current.Status != status || string(crop) != "fixture" {
@@ -72,7 +74,7 @@ func TestConversionOfflineAfterLayout(t *testing.T) {
 			}
 			t.Fatal(prompt)
 			return "", nil
-		}
+		})
 		drainConversions(t, s)
 		p, _ = s.Store.processing("doc")
 		if p.Status != status || p.Converting.Status != "complete" || p.ConversionsDone != 2 || p.ConversionsTotal != 2 {
@@ -86,26 +88,26 @@ func TestConversionOfflineAfterLayout(t *testing.T) {
 
 func TestConversionPauseDoesNotInterruptImage(t *testing.T) {
 	s, p, m := formulaFixture(t)
-	if err := s.learnPDF(t.Context(), &p); err != nil {
+	if err := s.processing.learnPDF(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
-	s.recognize = func(ctx context.Context, prompt string, crop []byte, ready func()) (string, error) {
+	s.processing.vision = vision.FromInference(func(ctx context.Context, prompt string, crop []byte, ready func()) (string, error) {
 		ready()
 		assistanceRequest(t, s, "pause")
 		return "x=1", ctx.Err()
-	}
-	doc, b, row, ok := s.claimConversion(t.Context())
+	})
+	doc, b, row, ok := s.processing.claimConversion(t.Context())
 	if !ok {
 		t.Fatal("missing conversion")
 	}
-	s.convertImage(t.Context(), doc, b, row)
+	s.processing.convertImage(t.Context(), doc, b, row)
 	if conversionStatus(t, s, m.Blocks[0]).Status != "complete" {
 		t.Fatal("text pause interrupted OCR")
 	}
-	if _, _, _, ok = s.claimConversion(t.Context()); !ok {
+	if _, _, _, ok = s.processing.claimConversion(t.Context()); !ok {
 		t.Fatal("text pause blocked OCR")
 	}
-	s.recoverConversions()
+	s.processing.recoverConversions()
 	if conversionStatus(t, s, m.Blocks[1]).Status != "pending" {
 		t.Fatal("interrupted recognition not recovered")
 	}
@@ -113,16 +115,18 @@ func TestConversionPauseDoesNotInterruptImage(t *testing.T) {
 
 func TestConversionFailureDoesNotWaitForAgent(t *testing.T) {
 	s, _, m := formulaFixture(t)
-	s.recognize = func(context.Context, string, []byte, func()) (string, error) { return "", errors.New("unavailable") }
-	if err := s.queueConversions("doc", []PDFBlock{m.Blocks[0]}, true); err != nil {
+	s.processing.vision = vision.FromInference(func(context.Context, string, []byte, func()) (string, error) {
+		return "", errors.New("unavailable")
+	})
+	if err := s.processing.queueConversions("doc", []PDFBlock{m.Blocks[0]}, true); err != nil {
 		t.Fatal(err)
 	}
 	drainConversions(t, s)
-	s.wakeProcessing()
+	s.processing.queue.wakeProcessing()
 	if got := conversionStatus(t, s, m.Blocks[0]); got.Status != "failed" || got.Error != "unavailable" {
 		t.Fatal(got)
 	}
-	if _, _, _, ok := s.claimConversion(t.Context()); ok {
+	if _, _, _, ok := s.processing.claimConversion(t.Context()); ok {
 		t.Fatal("unexpected retry")
 	}
 }
@@ -135,14 +139,14 @@ func TestConversionScanOCR(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s.recognize = func(ctx context.Context, prompt string, data []byte, ready func()) (string, error) {
+	s.processing.vision = vision.FromInference(func(ctx context.Context, prompt string, data []byte, ready func()) (string, error) {
 		if prompt != "OCR:" || string(data) != "fixture" {
 			t.Fatal(prompt)
 		}
 		ready()
 		return "  扫描正文  ", nil
-	}
-	if err := s.queueConversions("doc", m.Blocks, false); err != nil {
+	})
+	if err := s.processing.queueConversions("doc", m.Blocks, false); err != nil {
 		t.Fatal(err)
 	}
 	drainConversions(t, s)

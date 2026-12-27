@@ -8,7 +8,7 @@ import (
 
 // Protected by annotationMu. Tokens change across server restarts as well as
 // committed recovery/migration updates; they contain no annotation content.
-func (s *Server) annotationRevision(document string) string {
+func (s *annotationService) annotationRevision(document string) string {
 	if s.annotationRevisions == nil {
 		s.annotationRevisions = map[string]string{}
 	}
@@ -17,7 +17,7 @@ func (s *Server) annotationRevision(document string) string {
 	}
 	return s.annotationRevisions[document]
 }
-func (s *Server) publishAnnotationChange(document string) {
+func (s *annotationService) publishAnnotationChange(document string) {
 	s.annotationRevision(document)
 	s.annotationRevisions[document] = id()
 	for ch := range s.annotationSubscribers[document] {
@@ -27,7 +27,7 @@ func (s *Server) publishAnnotationChange(document string) {
 		} // Coalesce; readers fetch the latest revision.
 	}
 }
-func (s *Server) streamAnnotationChanges(w http.ResponseWriter, r *http.Request) {
+func (s *annotationService) streamAnnotationChanges(w http.ResponseWriter, r *http.Request) {
 	document := r.PathValue("id")
 	if _, err := s.Store.Document(document); err != nil {
 		fail(w, 404, "文档不存在")
