@@ -71,7 +71,6 @@ beforeEach(() => {
     saveProxySettings: save,
     checkProxy: check,
     restart,
-    checkForUpdates: vi.fn(),
     writeClipboardText: vi.fn(),
     writeClipboardImage: vi.fn(),
     setAppearance: vi.fn(),

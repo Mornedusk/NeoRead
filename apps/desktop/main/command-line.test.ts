@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readlink, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -36,6 +37,12 @@ async function bundle(name: string, id?: string) {
     );
   return join(directory, name, "Contents", "Resources", "bin", "neoread");
 }
+
+it("uses the packaged NeoRead app ID for command line links", () => {
+  const config = createRequire(import.meta.url)("../builder.config.cjs");
+  expect(config.appId).toBe("io.github.mornedusk.neoread");
+  expect(neoreadBundleId).toBe(config.appId);
+});
 
 describe.skipIf(process.platform === "win32")("macOS link", () => {
   it("installs, recognises and removes its own link", async () => {

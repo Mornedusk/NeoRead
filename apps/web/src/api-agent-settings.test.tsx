@@ -278,7 +278,6 @@ it("groups proxy settings and log export under diagnostics without a network tab
     checkProxy: vi.fn(),
     restart: vi.fn(),
     exportDiagnostics: exportLogs,
-    checkForUpdates: vi.fn(),
     writeClipboardText: vi.fn(),
     writeClipboardImage: vi.fn(),
     setAppearance: vi.fn(),

@@ -135,7 +135,6 @@ beforeEach(async ({ task }) => {
   showMessageBox = vi.fn().mockResolvedValue({ response: 0 });
   vi.doMock("electron", () => ({
     app,
-    autoUpdater: new EventEmitter(),
     ipcMain: ipc,
     dialog: { showOpenDialog, showMessageBox, showErrorBox: vi.fn() },
     session: {
@@ -244,9 +243,6 @@ beforeEach(async ({ task }) => {
     },
     electronProxyConfiguration: () => ({}),
   }));
-  vi.doMock("./update-service", () => ({
-    startUpdateService: async () => ({ stop() {} }),
-  }));
   diagnostics = {
     record: vi.fn(),
     failure: vi.fn().mockResolvedValue(undefined),
@@ -299,9 +295,7 @@ beforeEach(async ({ task }) => {
     await vi.waitFor(() => expect(diagnostics.failure).toHaveBeenCalledOnce());
     return;
   }
-  await vi.waitFor(() =>
-    expect(handlers.has("neoread:check-updates")).toBe(true),
-  );
+  await vi.waitFor(() => expect(exitAnimation).toHaveBeenCalledWith(true));
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -623,16 +617,6 @@ it("macOS: normal shutdown does not report a server failure", () => {
   expect(diagnostics.failure).not.toHaveBeenCalled();
 });
 
-it("macOS: updating follows the explicit quit path even before app before-quit", async () => {
-  const { autoUpdater } = await import("electron");
-  autoUpdater.emit("before-quit-for-update");
-  auxiliaryWindowOpen = true;
-  window.close();
-  expect(stop).not.toHaveBeenCalled();
-  ipc.emit("neoread:flushed", event(), null);
-  expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
-});
-
 it("keeps loading feedback on top when activated during the minimum display interval", async () => {
   await vi.waitFor(() => expect(minimumDisplay).toHaveBeenCalledOnce());
   const mainWindow = window as typeof window & {
@@ -651,6 +635,7 @@ it("shows the themed window while proxy and PATH discovery are still pending", a
   handlers.clear();
   serverSpawn.mockClear();
   loadURL.mockClear();
+  exitAnimation.mockClear();
   let finishProxy!: (value: unknown) => void;
   openProxy.mockImplementationOnce(
     () =>
@@ -666,9 +651,7 @@ it("shows the themed window while proxy and PATH discovery are still pending", a
     ),
   );
   await import("./index");
-  await vi.waitFor(() =>
-    expect(handlers.has("neoread:check-updates")).toBe(true),
-  );
+  await vi.waitFor(() => expect(exitAnimation).toHaveBeenCalledWith(true));
   expect(serverSpawn).toHaveBeenCalledOnce();
   expect(serverSpawn.mock.calls[0][1]).toContain("--desktop-runtime");
   expect(loadURL).toHaveBeenCalledOnce();
@@ -789,8 +772,7 @@ it("returns to reading after cancelling quit while preparing startup exit", asyn
   ipc.emit("neoread:flushed", event(), "save failed");
   await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalled());
   finishPreparation();
-  await vi.waitFor(() => expect(handlers.has("neoread:check-updates")).toBe(true));
-  expect(exitAnimation).toHaveBeenCalledWith(true);
+  await vi.waitFor(() => expect(exitAnimation).toHaveBeenCalledWith(true));
   expect(diagnostics.failure).not.toHaveBeenCalled();
 });
 

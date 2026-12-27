@@ -4,7 +4,6 @@ import { startupAppearanceArgument } from "../startup-appearance";
 import { saveStartupAppearance } from "./startup-appearance-cache";
 import {
   app,
-  autoUpdater,
   BrowserWindow,
   dialog,
   ipcMain,
@@ -44,7 +43,6 @@ import {
   ProxySettingsService,
   electronProxyConfiguration,
 } from "./proxy-settings";
-import { startUpdateService } from "./update-service";
 import { devIsolation } from "./dev-isolation";
 import { documentArguments, documentFile } from "./open-files";
 import { startDiagnosticService } from "./diagnostic-service";
@@ -59,7 +57,6 @@ if (isolation.userDataDirectory)
     "userData",
     join(app.getPath("appData"), isolation.userDataDirectory),
   );
-let updateService: Awaited<ReturnType<typeof startUpdateService>> | undefined;
 let diagnostics: ReturnType<typeof startDiagnosticService> | undefined;
 let child: ChildProcess | undefined;
 let serverStop: Promise<void> | undefined;
@@ -117,10 +114,6 @@ function showMainWindow() {
   }
 }
 app.on("activate", showMainWindow);
-// Updating closes windows before app's before-quit event.
-autoUpdater.on("before-quit-for-update", () => {
-  quitRequested = true;
-});
 let quitting = false;
 let closing = false;
 let flushed = false;
@@ -665,8 +658,6 @@ app
       );
       window.once("closed", () => {
         window = undefined;
-        updateService?.stop();
-        updateService = undefined;
         linksClaimed = false;
         openedClaimed = false;
       });
@@ -738,7 +729,6 @@ app
             const move = pendingLibraryMove;
             pendingLibraryMove = undefined;
             quitting = true; // This server exit is intentional.
-            updateService?.stop();
             proxySettings?.stop();
             try {
               if (move.existing) {
@@ -866,29 +856,6 @@ app
         if (canShow()) diagnostics?.record("startup.exit_failed", error);
       }
       startupStage("startup.renderer_loaded");
-      if (window === createdWindow && !createdWindow.isDestroyed()) {
-        void proxyReady
-          .then(async () => {
-            if (
-              quitting ||
-              window !== createdWindow ||
-              createdWindow.isDestroyed()
-            )
-              return;
-            const updates = await startUpdateService(createdWindow);
-            if (
-              quitting ||
-              window !== createdWindow ||
-              createdWindow.isDestroyed()
-            )
-              updates.stop();
-            else updateService = updates;
-          })
-          .catch((error) => {
-            if (!quitting)
-              diagnostics?.record("startup.updates_deferred_failed", error);
-          });
-      }
     };
     ipcMain.handle("neoread:clipboard-write", (event, text: unknown) =>
       writeClipboardText(event, text, window?.webContents, url),
@@ -1231,14 +1198,6 @@ app
     mainWindowOpening = undefined;
     if (quitRequested || quitting) return;
     if (!recoveryServer) await flushFiles();
-    ipcMain.handle("neoread:check-updates", (event) => {
-      if (
-        event.sender !== window?.webContents ||
-        event.senderFrame !== window.webContents.mainFrame
-      )
-        throw new Error("Invalid sender");
-      return updateService?.check();
-    });
   })
   .catch(async (error) => {
     if (quitting) return;
@@ -1302,7 +1261,6 @@ app.on("before-quit", (event) => {
     app.relaunch();
   }
   diagnostics?.record("desktop.stopping");
-  updateService?.stop();
   proxySettings?.stop();
   recoveryServer?.stop();
 });

@@ -27,7 +27,6 @@ vi.mock("./shortcuts/shortcuts", () => ({
   loadBindings: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("./ProcessingStatus", () => ({ useProcessing: () => ({ jobs: [] }) }));
-vi.mock("./update-progress", () => ({ useUpdateProgress: vi.fn() }));
 vi.mock("./appearance", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./appearance")>()),
   useResolvedTheme: () => defaultTheme,

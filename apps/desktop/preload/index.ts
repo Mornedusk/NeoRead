@@ -1,7 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { startupAppearanceFromArguments } from "../startup-appearance";
 import type { ProxySettings } from "../../../packages/neoread-core/src/proxy-settings";
-import type { UpdateProgress } from "../../../packages/neoread-core/src/update-progress";
 async function proxyRequest(channel: string, ...args: unknown[]) {
   try {
     return await ipcRenderer.invoke(channel, ...args);
@@ -30,14 +29,6 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
     ipcRenderer.send("neoread:diagnostic-event", event),
   diagnosticSettings: (settings: unknown) =>
     ipcRenderer.send("neoread:diagnostic-settings", settings),
-  checkForUpdates: () => ipcRenderer.invoke("neoread:check-updates"),
-  onUpdateProgress: (callback: (progress: UpdateProgress | null) => void) => {
-    const listener = (_event: unknown, progress: UpdateProgress | null) =>
-      callback(progress);
-    ipcRenderer.on("neoread:update-progress", listener);
-    return () =>
-      ipcRenderer.removeListener("neoread:update-progress", listener);
-  },
   proxySettings: () => proxyRequest("neoread:proxy-settings"),
   saveProxySettings: (settings: ProxySettings) =>
     proxyRequest("neoread:save-proxy-settings", settings),

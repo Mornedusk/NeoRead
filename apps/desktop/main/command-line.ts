@@ -19,7 +19,7 @@ import type { CommandLineStatus } from "../../../packages/neoread-core/src/comma
 const run = promisify(execFile);
 export const macLink = "/usr/local/bin/neoread";
 
-export const neoreadBundleId = "io.github.cynicalight.neoread";
+export const neoreadBundleId = "io.github.mornedusk.neoread";
 
 /**
  * Whether a link target is the command of some copy of NeoRead.app, so a new

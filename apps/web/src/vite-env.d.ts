@@ -12,12 +12,6 @@ interface Window {
       event: import("../../../packages/neoread-core/src/diagnostics").DiagnosticEvent,
     ) => void;
     diagnosticSettings?: (settings: unknown) => void;
-    checkForUpdates: () => Promise<void>;
-    onUpdateProgress?: (
-      callback: (
-        progress: import("@neoread/core").UpdateProgress | null,
-      ) => void,
-    ) => () => void;
     proxySettings?: () => Promise<import("@neoread/core").ProxySettingsState>;
     saveProxySettings?: (
       settings: import("@neoread/core").ProxySettings,

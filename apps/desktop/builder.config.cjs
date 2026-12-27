@@ -1,5 +1,5 @@
 module.exports = {
-  appId: "io.github.cynicalight.neoread",
+  appId: "io.github.mornedusk.neoread",
   productName: "NeoRead",
   directories: { output: "../../release" },
   files: ["dist/**/*", "package.json"],

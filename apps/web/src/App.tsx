@@ -83,7 +83,6 @@ import { useProcessing } from "./ProcessingStatus";
 import { observeReparsedLayouts } from "./reparse-document";
 import { OCRHost } from "./OCRHost";
 import { refreshOCR, useOCRStore } from "./ocr";
-import { useUpdateProgress } from "./update-progress";
 import { applyDocumentTheme, useResolvedTheme } from "./appearance";
 import { LibraryFilterBar, LibraryTagFilters } from "./DocumentManagement";
 import { TagBoards } from "./TagBoards";
@@ -124,7 +123,6 @@ export function App() {
   const resolvedTheme = useResolvedTheme(theme);
   const { jobs, error: processingError } = useProcessing(pollOCR);
   useEffect(() => observeReparsedLayouts(jobs), [jobs]);
-  useUpdateProgress();
   const jobsById = useMemo(
     () => new Map(jobs.map((job) => [job.documentId, job])),
     [jobs],
@@ -140,7 +138,6 @@ export function App() {
   useEffect(() => {
     if (ocrSettingsRequest) openSettings(sectionTarget("ocr"));
   }, [ocrSettingsRequest]);
-  const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [about, setAbout] = useState(false);
   const {
     view: bookView,
@@ -955,21 +952,6 @@ export function App() {
                 </dd>
               </div>
             </dl>
-            {window.neoreadDesktop?.checkForUpdates && (
-              <Button
-                variant="outline"
-                disabled={checkingUpdates}
-                onClick={() => {
-                  setCheckingUpdates(true);
-                  void window
-                    .neoreadDesktop!.checkForUpdates()
-                    .catch((error) => toast.error(String(error)))
-                    .finally(() => setCheckingUpdates(false));
-                }}
-              >
-                {checkingUpdates ? "正在检查更新…" : "检查更新"}
-              </Button>
-            )}
           </DialogContent>
         </Dialog>
         <Dialog open={command} onOpenChange={setCommand}>
