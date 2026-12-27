@@ -54,9 +54,11 @@ export const isAsset = (label: string) =>
     "display_formula",
     "inline_formula",
   ].includes(label);
+const horizontalOverlap = (a: Box, b: Box) =>
+  Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
 export function intersection(a: Box, b: Box) {
   return (
-    Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) *
+    horizontalOverlap(a, b) *
     Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
   );
 }
@@ -224,12 +226,14 @@ function partitionText(regions: Region[], spans: TextSpan[]) {
   return { groups, unmatched, nests };
 }
 
+function regionText(region: Region, group: TextSpan[]) {
+  return region.label === "algorithm" ? joinLines(group) : joinSpans(group);
+}
+
 export function assignText(regions: Region[], spans: TextSpan[]) {
   const { groups, unmatched } = partitionText(regions, spans);
   return {
-    texts: groups.map((group, i) =>
-      regions[i].label === "algorithm" ? joinLines(group) : joinSpans(group),
-    ),
+    texts: groups.map((group, i) => regionText(regions[i], group)),
     unmatched: joinSpans(unmatched),
   };
 }
@@ -517,7 +521,80 @@ function retainOcrLines(
     if (ocr.has(span)) (block.ocrLines ??= []).push(span);
   }
 }
-const mainCaption = /^(?:figure|fig\.?|table)\s*\d+[\s:.]/i;
+const mainCaption =
+  /^(?:[Ff]ig(?:ure|\.)?|[Tt]able|FIG(?:URE|\.)?|TABLE|[图表])\s*(?:\d+(?:\.\d+)*|[IVXLCDM]+)(?=[\s:.：]|$)/;
+const tableCaption = /^(?:table|表)/i;
+
+// A centered label such as "Table I" may be detected separately from its
+// description. Use geometry, since V4 need not rank the two lines consecutively.
+function mergeBareCaptions(regions: Region[], spans: TextSpan[]) {
+  const { groups } = partitionText(regions, spans);
+  const entries: ReadingRegion[] = regions.map((r, i) => ({
+    ...r,
+    text: regionText(r, groups[i]),
+  }));
+  const absorbed = new Set<ReadingRegion>();
+  const discarded = new Set<TextSpan>();
+  for (const [i, caption] of entries.entries()) {
+    if (caption.label !== "figure_title" && caption.label !== "footnote")
+      continue;
+    const number = mainCaption.exec(caption.text);
+    if (!number || !/^[.:：]?$/.test(caption.text.slice(number[0].length)))
+      continue;
+    const box = caption.bounds;
+    const title = entries
+      .filter((r) => {
+        if (
+          r.label !== "figure_title" ||
+          !r.text ||
+          mainCaption.test(r.text) ||
+          absorbed.has(r)
+        )
+          return false;
+        const gap = r.bounds.y - (box.y + box.height);
+        return (
+          gap >= -0.005 &&
+          gap <= 0.015 &&
+          horizontalOverlap(r.bounds, box) >=
+            0.5 * Math.min(r.bounds.width, box.width)
+        );
+      })
+      .sort((a, b) => a.bounds.y - b.bounds.y)[0];
+    if (!title) {
+      // Do not reintroduce bare labels as unmatched text or loose OCR lines
+      // when assigning spans again after grouping the figures.
+      groups[i].forEach((span) => discarded.add(span));
+      absorbed.add(caption);
+      continue;
+    }
+    caption.label = "figure_title";
+    caption.bounds = union([box, title.bounds]);
+    absorbed.add(title);
+  }
+  return {
+    entries: entries.filter((r) => !absorbed.has(r)),
+    spans: discarded.size ? spans.filter((s) => !discarded.has(s)) : spans,
+  };
+}
+
+function isSubfigureLabel(label: Box, figure: Box, withCaption?: Box) {
+  const area = label.width * label.height;
+  if (area <= 0) return false;
+  // Between the panels and the caption, or straddling the figure itself.
+  if (withCaption && intersection(label, withCaption) > 0.8 * area) return true;
+  if (intersection(label, figure) >= 0.3 * area) return true;
+  // A narrow single line just above the figure, e.g. "(a)" or "(b)".
+  const gap = figure.y - (label.y + label.height);
+  return (
+    gap >= -0.005 &&
+    gap <= 0.015 &&
+    label.x >= figure.x - 0.02 &&
+    label.x + label.width <= figure.x + figure.width + 0.02 &&
+    label.height <= 0.025 &&
+    label.width < figure.width * 0.5
+  );
+}
+
 function union(boxes: Box[]): Box {
   const x = Math.min(...boxes.map((b) => b.x)),
     y = Math.min(...boxes.map((b) => b.y));
@@ -696,36 +773,31 @@ function attachFormulaNumbers<T extends ReadingRegion>(
 // stacked above the caption join through their adjacent grouped neighbours.
 export function readingRegions(
   raw: Region[],
-  spans: TextSpan[],
+  rawSpans: TextSpan[],
   ocr?: ReadonlySet<TextSpan>,
 ) {
   const regions = raw.filter((r) => r.label !== "inline_formula");
-  const assigned = assignText(regions, spans);
-  const entries: ReadingRegion[] = regions.map((r, i) => ({
-    ...r,
-    text: assigned.texts[i],
-  }));
+  const { entries, spans } = mergeBareCaptions(regions, rawSpans);
   const captions = entries.filter(
     (r) => r.label === "figure_title" && mainCaption.test(r.text),
   );
-  // Two-column captions continue in an unnumbered title on the same row.
-  const continuations = new Map(
-    captions.map((c) => [
-      c,
-      entries.filter(
-        (r) =>
-          r.label === "figure_title" &&
-          !mainCaption.test(r.text) &&
-          Math.abs(r.bounds.y - c.bounds.y) < 0.02,
-      ),
-    ]),
+  // A continuation lies in a different column on the same row. Reserve
+  // those titles before assigning subfigure labels to any of the panels.
+  const titles = entries.filter(
+    (r) => r.label === "figure_title" && !mainCaption.test(r.text),
   );
-  const extent = new Map(
-    captions.map((c) => [
-      c,
-      union([c.bounds, ...continuations.get(c)!.map((r) => r.bounds)]),
-    ]),
-  );
+  const continuations = new Set<ReadingRegion>();
+  const extent = new Map<ReadingRegion, Box>();
+  for (const c of captions) {
+    const columns = titles.filter(
+      (r) =>
+        r.bounds.y >= c.bounds.y - 0.005 &&
+        r.bounds.y <= c.bounds.y + 0.015 &&
+        horizontalOverlap(r.bounds, c.bounds) <= 0.01,
+    );
+    columns.forEach((r) => continuations.add(r));
+    extent.set(c, union([c.bounds, ...columns.map((r) => r.bounds)]));
+  }
   const tolerance = (c: ReadingRegion) => Math.min(0.12, c.bounds.width / 4);
   // Prose or another numbered caption separates figures.
   const separators = entries.filter(
@@ -741,7 +813,8 @@ export function readingRegions(
     const b = asset.bounds;
     const eligible = captions
       .filter((c) => {
-        if ((asset.label === "table") !== /^table/i.test(c.text)) return false;
+        if ((asset.label === "table") !== tableCaption.test(c.text))
+          return false;
         const cb = c.bounds;
         const gap =
           asset.label === "table"
@@ -814,27 +887,35 @@ export function readingRegions(
     groups.set(caption, [...(groups.get(caption) ?? []), asset]);
   const consumed = new Set<ReadingRegion>();
   const merged: (ReadingRegion & { members: number[] })[] = [];
-  for (const [caption, assets] of groups) {
-    let bounds = union([caption.bounds, ...assets.map((a) => a.bounds)]);
-    // Subfigure captions inside the figure, not the caption's next column.
-    const parts = entries.filter(
-      (r) =>
-        r.label === "figure_title" &&
-        !mainCaption.test(r.text) &&
-        !continuations.get(caption)!.includes(r) &&
-        intersection(r.bounds, bounds) / (r.bounds.width * r.bounds.height) >
-          0.8,
-    );
+  const panelLabels = titles.filter((r) => !continuations.has(r));
+  function mergeAssets(assets: ReadingRegion[], caption?: ReadingRegion) {
+    const figure = union(assets.map((a) => a.bounds));
+    const withCaption = caption && union([caption.bounds, figure]);
+    // A table can enclose a caption continuation. Only images and charts
+    // have panel labels, including when the legend is on another page.
+    const parts = isPanel(assets[0].label)
+      ? panelLabels.filter(
+          (r) =>
+            !consumed.has(r) && isSubfigureLabel(r.bounds, figure, withCaption),
+        )
+      : [];
+    if (!caption && !parts.length) return;
     const members = [...assets, ...parts];
-    bounds = union(members.map((r) => r.bounds));
     members.forEach((r) => consumed.add(r));
     merged.push({
       ...assets[0],
-      bounds,
+      bounds: parts.length
+        ? union([figure, ...parts.map((r) => r.bounds)])
+        : figure,
       order: Math.min(...members.map((r) => r.order)),
-      confidence: Math.min(...assets.map((r) => r.confidence)),
+      confidence: Math.min(...members.map((r) => r.confidence)),
       members: members.map((r) => r.order),
     });
+  }
+  for (const [caption, assets] of groups) mergeAssets(assets, caption);
+  for (const panel of panels) {
+    if (!owner.has(panel) && panel.confidence >= minimumConfidence)
+      mergeAssets([panel]);
   }
   const composed = attachFormulaNumbers(
     orderPageBlocks(
