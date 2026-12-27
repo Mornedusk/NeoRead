@@ -56,13 +56,13 @@ func TestAnnotationStreamUpdatesOutsideTranslationScopeAndRecoversAfterDisconnec
 	read, closeStream := openAnnotationStream(t, s, host.URL)
 	defer closeStream()
 	initial := read()
-	if len(initial) != 32 || len(s.translationSubscribers) != 0 {
+	if len(initial) != 32 || len(s.processing.feed.subscribers) != 0 {
 		t.Fatal("invalid or coupled subscription")
 	}
 	current := newTranslation(m.Blocks[1])
 	current.Status = "complete"
 	current.Sentences = []TranslationSentence{{Source: m.Blocks[1].Text, Target: "更新第二段"}}
-	if err := s.saveTranslation("doc", current, m); err != nil {
+	if err := s.translation.saveTranslation("doc", current, m); err != nil {
 		t.Fatal(err)
 	}
 	updated := read()
@@ -81,7 +81,7 @@ func TestAnnotationStreamUpdatesOutsideTranslationScopeAndRecoversAfterDisconnec
 	}
 	closeAgain()
 	current.Sentences[0].Target = "断线期间更新"
-	if err := s.saveTranslation("doc", current, m); err != nil {
+	if err := s.translation.saveTranslation("doc", current, m); err != nil {
 		t.Fatal(err)
 	}
 	read, closeFinal := openAnnotationStream(t, s, host.URL)
@@ -93,17 +93,17 @@ func TestAnnotationStreamUpdatesOutsideTranslationScopeAndRecoversAfterDisconnec
 func TestAnnotationRevisionDoesNotAdvanceAfterRolledBackRecovery(t *testing.T) {
 	s, _, m := completedTranslationFixture(t)
 	scopedAnnotationFixture(t, s, m)
-	before := s.annotationRevision("doc")
+	before := s.annotation.annotationRevision("doc")
 	if _, err := s.Store.DB.Exec("CREATE TRIGGER reject_annotation BEFORE UPDATE ON annotations BEGIN SELECT RAISE(ABORT, 'test rollback'); END"); err != nil {
 		t.Fatal(err)
 	}
 	current := newTranslation(m.Blocks[0])
 	current.Status = "complete"
 	current.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "新译文"}}
-	if err := s.saveTranslation("doc", current, m); err == nil {
+	if err := s.translation.saveTranslation("doc", current, m); err == nil {
 		t.Fatal("expected rollback")
 	}
-	if s.annotationRevision("doc") != before {
+	if s.annotation.annotationRevision("doc") != before {
 		t.Fatal("published an uncommitted revision")
 	}
 }

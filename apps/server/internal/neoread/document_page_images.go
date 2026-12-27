@@ -38,7 +38,7 @@ func pageImageName(revision string, page int) (string, error) {
 	}
 	return filepath.Join(pageImageVersion, revision, fmt.Sprintf("page-%d.png", page)), nil
 }
-func (s *Server) cachedPageImage(documentID, revision string, page int) ([]byte, documentPageImage, error) {
+func (s *chatService) cachedPageImage(documentID, revision string, page int) ([]byte, documentPageImage, error) {
 	var image documentPageImage
 	name, err := pageImageName(revision, page)
 	if err != nil {
@@ -66,7 +66,7 @@ func (s *Server) cachedPageImage(documentID, revision string, page int) ([]byte,
 	return data, image, nil
 }
 
-func (s *Server) renderDocumentPages(ctx context.Context, c *documentCorpus, pages []int) ([]documentPageImage, error) {
+func (s *chatService) renderDocumentPages(ctx context.Context, c *documentCorpus, pages []int) ([]documentPageImage, error) {
 	d, err := s.Store.Document(c.DocumentID)
 	if err != nil || d.Type != "pdf" || d.DeletedAt != "" {
 		return nil, fault.New(fault.ErrorCapability, "此工具只支持当前 PDF")

@@ -87,7 +87,7 @@ func TestLocalSkillsScanPrecedenceAndRefresh(t *testing.T) {
 	resolve := func(name string) string {
 		t.Helper()
 		w := httptest.NewRecorder()
-		skill, ok := s.resolveRequestedSkill(w, httptest.NewRequest(http.MethodPost, "/", nil), name)
+		skill, ok := s.chat.resolveRequestedSkill(w, httptest.NewRequest(http.MethodPost, "/", nil), name)
 		if !ok || skill == nil || skill.name != name {
 			t.Fatalf("cannot resolve %s: %s", name, w.Body.String())
 		}
@@ -160,11 +160,11 @@ func TestLocalSkillsCapAndRedactedDiagnostics(t *testing.T) {
 		t.Fatalf("size boundary not enforced: %+v", got)
 	}
 	w := httptest.NewRecorder()
-	skill, ok := s.resolveRequestedSkill(w, httptest.NewRequest(http.MethodPost, "/", nil), "exact")
+	skill, ok := s.chat.resolveRequestedSkill(w, httptest.NewRequest(http.MethodPost, "/", nil), "exact")
 	if !ok || skill == nil || string(skill.body) != body {
 		t.Fatal("skill at the size boundary was truncated or rejected")
 	}
-	s.logSkillAttachment(t.Context(), skill)
+	s.chat.logSkillAttachment(t.Context(), skill)
 	files, err := filepath.Glob(filepath.Join(directory, "*.jsonl"))
 	if err != nil {
 		t.Fatal(err)

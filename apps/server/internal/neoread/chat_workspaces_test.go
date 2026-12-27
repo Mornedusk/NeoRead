@@ -39,11 +39,11 @@ func TestChatWorkspaceBindingAndReusableSelection(t *testing.T) {
 			t.Fatal(out.Code, out.Body.String())
 		}
 	}
-	s.chatReservations = map[string]bool{first.ID: true}
+	s.chat.chatReservations = map[string]bool{first.ID: true}
 	if out := patch(first, map[string]string{"workDirectory": ""}); out.Code != 409 {
 		t.Fatal(out.Code, out.Body.String())
 	}
-	delete(s.chatReservations, first.ID)
+	delete(s.chat.chatReservations, first.ID)
 	if out := patch(first, map[string]string{"title": "Renamed"}); out.Code != 200 {
 		t.Fatal(out.Code, out.Body.String())
 	}

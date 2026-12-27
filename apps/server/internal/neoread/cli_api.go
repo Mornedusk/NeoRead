@@ -40,7 +40,7 @@ func libraryPDFText(block PDFBlock) string {
 }
 
 // readDocumentText returns the readable blocks of a document in reading order.
-func (s *Server) readDocumentText(d Document, translations bool) (documentText, error) {
+func (s *libraryService) readDocumentText(d Document, translations bool) (documentText, error) {
 	out := documentText{DocumentID: d.ID, Type: d.Type, Blocks: []textBlock{}}
 	if d.Type != "pdf" {
 		return out, libraryFailure("read_source", "unsupported_document_type", "这个文档格式无法读取正文。")
@@ -110,7 +110,7 @@ func (s *Server) readDocumentText(d Document, translations bool) (documentText, 
 	return out, nil
 }
 
-func (s *Server) documentText(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) documentText(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
 	if err != nil || d.DeletedAt != "" {
 		fail(w, 404, "文档不存在")
@@ -227,7 +227,7 @@ type librarySearchCoverage struct {
 
 // searchLibrary scans the text of every document in reading order. Documents
 // are scanned on demand; there is no index for PDF layout text yet.
-func (s *Server) searchLibrary(ctx context.Context, docs []Document, terms []string, offset, limit int, coverage *librarySearchCoverage) ([]searchHit, error) {
+func (s *libraryService) searchLibrary(ctx context.Context, docs []Document, terms []string, offset, limit int, coverage *librarySearchCoverage) ([]searchHit, error) {
 	hits := []searchHit{}
 	for _, d := range docs {
 		if err := ctx.Err(); err != nil {
@@ -283,7 +283,7 @@ func (s *Server) searchLibrary(ctx context.Context, docs []Document, terms []str
 	return hits, nil
 }
 
-func (s *Server) librarySearch(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) librarySearch(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	terms := searchTerms(query.Get("q"))
 	if len(terms) == 0 {

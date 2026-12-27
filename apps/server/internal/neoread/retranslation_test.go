@@ -21,7 +21,7 @@ func completedTranslationFixture(t *testing.T) (*Server, Processing, layoutManif
 		tx := newTranslation(b)
 		tx.Status = "complete"
 		tx.Sentences = []TranslationSentence{{Source: b.Text, Target: "旧译文"}}
-		if err := s.saveTranslation("doc", tx); err != nil {
+		if err := s.translation.saveTranslation("doc", tx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -60,7 +60,7 @@ func TestRetranslationPreservesTextFormulasAndSnapshotAcrossRestart(t *testing.T
 	}
 	f := newTranslation(formula)
 	f.Status, f.FormulaMarkdown = "complete", "$$x$$"
-	if err := s.saveTranslation("doc", f); err != nil {
+	if err := s.translation.saveTranslation("doc", f); err != nil {
 		t.Fatal(err)
 	}
 	oldPrompt := "自然中文，保留术语"
@@ -93,7 +93,7 @@ func TestRetranslationPreservesTextFormulasAndSnapshotAcrossRestart(t *testing.T
 	defer store.DB.Close()
 	reopened := NewServer(store, "test-secret", "")
 	assertVisibleOldTranslation(t, reopened)
-	options, err := reopened.retranslationOptions(&p)
+	options, err := reopened.translation.retranslationOptions(&p)
 	if err != nil || options.Prompt != oldPrompt || options.Model != "chosen-model" {
 		t.Fatal(options, err)
 	}
@@ -117,7 +117,7 @@ func TestRetranslationWaitsForProviderCompletionAndRetainsFailedOutput(t *testin
 			prepareReparseDocument(t, s)
 			reparseFixture(t, m)
 			p := assistanceRequest(t, s, "retranslate")
-			if err := s.refreshRetranslationLayout(t.Context(), &p); err != nil {
+			if err := s.processing.refreshRetranslationLayout(t.Context(), &p); err != nil {
 				t.Fatal(err)
 			}
 			doc, _ := s.Store.Document("doc")
@@ -142,7 +142,7 @@ func TestRetranslationWaitsForProviderCompletionAndRetainsFailedOutput(t *testin
 				}
 				return harness.Result{Text: text, FinishReason: "stop"}, nil
 			})}
-			attempt, err := s.translationAttempt(ctx, doc, m, batch, stream, func() {})
+			attempt, err := s.translation.translationAttempt(ctx, doc, m, batch, stream, func() {})
 			if !invoked {
 				t.Fatal("provider path was not exercised")
 			}
@@ -159,7 +159,7 @@ func TestRetranslationWaitsForProviderCompletionAndRetainsFailedOutput(t *testin
 				if attempt.err != nil || visible[0].Sentences[0].Target != "译文。" {
 					t.Fatal(attempt.err, visible)
 				}
-				previous, _ := s.translationPrevious("doc")
+				previous, _ := s.translation.translationPrevious("doc")
 				if len(previous) != 0 {
 					t.Fatal("successful replacement retained stale overlay")
 				}
@@ -173,11 +173,11 @@ func TestRetranslationQueueRollsBackAndJoinsOldWorker(t *testing.T) {
 	if _, err := s.Store.DB.Exec(`CREATE TRIGGER reject_restart BEFORE INSERT ON translation_restarts BEGIN SELECT RAISE(FAIL,'disk failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.queueRetranslation(p, m, snapshotTranslationOptions(s.aiConfig())); err == nil {
+	if err := s.translation.queueRetranslation(p, m, snapshotTranslationOptions(s.aiConfig())); err == nil {
 		t.Fatal("transaction failure not returned")
 	}
 	items, _ := s.translations("doc", m)
-	previous, _ := s.translationPrevious("doc")
+	previous, _ := s.translation.translationPrevious("doc")
 	if items[0].Status != "complete" || len(previous) != 0 {
 		t.Fatal("partially committed restart", items, previous)
 	}
@@ -186,8 +186,8 @@ func TestRetranslationQueueRollsBackAndJoinsOldWorker(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	task := &documentTask{cancel: cancel, done: make(chan struct{})}
-	s.activeProcessing = map[string]*documentTask{"doc": task}
-	go func() { <-ctx.Done(); s.finishProcessingTask("doc", task) }()
+	s.processing.queue.active = map[string]*documentTask{"doc": task}
+	go func() { <-ctx.Done(); s.processing.queue.finish("doc", task) }()
 	assistanceRequest(t, s, "retranslate")
 	select {
 	case <-task.done:
@@ -211,7 +211,7 @@ func TestRetranslationRunsThroughExistingLaneAndClearsRestartState(t *testing.T)
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)
 	p := assistanceRequest(t, s, "retranslate")
-	if err := s.processTranslation(t.Context(), &p); err != nil {
+	if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
 	if p.Status != "complete" || p.Retranslating || p.TranslationsDone != 2 {
@@ -229,10 +229,10 @@ func TestRetranslationFailureVisibleWithPreviousTranslationPreserved(t *testing.
 	item := newTranslation(m.Blocks[0])
 	item.Status, item.Error = "failed", "原文句子未完整对应"
 	events := make(chan TranslationBlock, 1)
-	s.translationMu.Lock()
-	s.translationSubscribers = map[string]map[chan TranslationBlock]struct{}{"doc": {events: {}}}
-	s.translationMu.Unlock()
-	if err := s.saveTranslation("doc", item); err != nil {
+	s.processing.feed.mu.Lock()
+	s.processing.feed.subscribers = map[string]map[chan TranslationBlock]struct{}{"doc": {events: {}}}
+	s.processing.feed.mu.Unlock()
+	if err := s.translation.saveTranslation("doc", item); err != nil {
 		t.Fatal(err)
 	}
 	visible, err := s.visibleTranslations("doc", m)
@@ -254,7 +254,7 @@ func TestRetranslationFailureVisibleWithPreviousTranslationPreserved(t *testing.
 	if err != nil || current[0].Status != "failed" {
 		t.Fatalf("failed replacement no longer retryable: %+v %v", current, err)
 	}
-	previous, err := s.translationPrevious("doc")
+	previous, err := s.translation.translationPrevious("doc")
 	if err != nil || !previous[item.BlockID+":"+item.SourceHash] {
 		t.Fatal("previous translation lost", err)
 	}

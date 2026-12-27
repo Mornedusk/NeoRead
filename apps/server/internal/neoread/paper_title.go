@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"neoread.local/server/internal/runtimeenv"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"neoread.local/server/internal/runtimeenv"
 )
 
 type quickPaperMetadata struct {
@@ -17,7 +18,7 @@ type quickPaperMetadata struct {
 	Pages    []string       `json:"pages"`
 }
 
-func (s *Server) quickPaperMetadata(ctx context.Context, d Document) (quickPaperMetadata, error) {
+func (s *libraryService) quickPaperMetadata(ctx context.Context, d Document) (quickPaperMetadata, error) {
 	var result quickPaperMetadata
 	worker, node := os.Getenv("NEOREAD_PROCESSOR"), os.Getenv("NEOREAD_NODE")
 	if worker == "" || node == "" {
@@ -45,7 +46,7 @@ func (s *Server) quickPaperMetadata(ctx context.Context, d Document) (quickPaper
 }
 
 // lookupDocument resolves the suggested title before saving its translation.
-func (s *Server) suggestPaperTitle(ctx context.Context, id string, quick quickPaperMetadata) (title, translated string) {
+func (s *libraryService) suggestPaperTitle(ctx context.Context, id string, quick quickPaperMetadata) (title, translated string) {
 	config := s.aiConfig()
 	if !harnessReady(config.translationProvider()) || len(quick.Pages) == 0 || strings.TrimSpace(quick.Pages[0]) == "" {
 		return "", ""

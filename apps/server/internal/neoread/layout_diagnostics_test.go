@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"neoread.local/server/internal/fault"
 	"neoread.local/server/internal/diagnostics"
+	"neoread.local/server/internal/fault"
 )
 
 // Run the actual subprocess boundary without a platform-specific shell or DLL.
@@ -93,7 +93,7 @@ func TestLayoutDisablesTelemetry(t *testing.T) {
 	t.Setenv("NEOREAD_LAYOUT_TEST_CHILD", "telemetry")
 	// Override even an inherited setting that enables telemetry.
 	t.Setenv("ORT_DISABLE_TELEMETRY", "0")
-	if err := s.runLayout(context.Background(), Document{ID: "test-document"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{}); err != nil {
+	if err := s.processing.runLayout(context.Background(), Document{ID: "test-document"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{}); err != nil {
 		t.Fatalf("PDF child did not receive disabled telemetry: %v", err)
 	}
 }
@@ -113,7 +113,7 @@ func TestLayoutFailureDiagnostics(t *testing.T) {
 	t.Setenv("NEOREAD_NODE", executable)
 	t.Setenv("NEOREAD_PROCESSOR", "unused-worker")
 	t.Setenv("NEOREAD_LAYOUT_TEST_CHILD", "1")
-	err = s.runLayout(context.Background(), Document{ID: "test-document"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{})
+	err = s.processing.runLayout(context.Background(), Document{ID: "test-document"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{})
 	if err == nil {
 		t.Fatal("child failure was lost")
 	}
@@ -155,7 +155,7 @@ func TestLayoutRecordsTheSignalThatEndedTheParser(t *testing.T) {
 	t.Setenv("NEOREAD_NODE", executable)
 	t.Setenv("NEOREAD_PROCESSOR", "unused-worker")
 	t.Setenv("NEOREAD_LAYOUT_TEST_CHILD", "killed")
-	err = s.runLayout(context.Background(), Document{ID: "test-document"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{})
+	err = s.processing.runLayout(context.Background(), Document{ID: "test-document"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{})
 	if kind := fault.KindOf(err); kind != fault.ErrorLocalParse {
 		t.Fatalf("a killed parser was classified as %q (%v)", kind, err)
 	}
@@ -197,7 +197,7 @@ func TestLayoutSkipsPagesWhoseRenderingKillsTheParser(t *testing.T) {
 			t.Setenv("NEOREAD_NODE", executable)
 			t.Setenv("NEOREAD_PROCESSOR", "unused-worker")
 			t.Setenv("NEOREAD_LAYOUT_TEST_RENDER_CRASH", c.bad)
-			err = s.runLayout(context.Background(), Document{ID: "test-document"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{})
+			err = s.processing.runLayout(context.Background(), Document{ID: "test-document"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{})
 			if c.finishes && err != nil {
 				t.Fatalf("the parse did not recover: %v", err)
 			}
@@ -309,11 +309,11 @@ func TestLayoutFallsBackToCPUWhenGPUStageFails(t *testing.T) {
 			t.Setenv("NEOREAD_LAYOUT_TEST_GPU_CALLS", calls)
 
 			work := filepath.Join(s.Store.Root, "work")
-			if err := s.runLayout(context.Background(), Document{ID: "doc-1"}, work, 0, 0, &Processing{}); err != nil {
+			if err := s.processing.runLayout(context.Background(), Document{ID: "doc-1"}, work, 0, 0, &Processing{}); err != nil {
 				t.Fatalf("parse did not recover via CPU fallback on %s: %v", stage, err)
 			}
 			// Subsequent parses in the same server session go straight to CPU.
-			if err := s.runLayout(context.Background(), Document{ID: "doc-2"}, work, 0, 0, &Processing{}); err != nil {
+			if err := s.processing.runLayout(context.Background(), Document{ID: "doc-2"}, work, 0, 0, &Processing{}); err != nil {
 				t.Fatalf("subsequent CPU parse failed: %v", err)
 			}
 			recorded, err := os.ReadFile(calls)

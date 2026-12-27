@@ -59,7 +59,7 @@ type documentAgent struct {
 	turnRead           map[string]bool
 	historicalEvidence map[string]documentEvidence
 	mu                 sync.Mutex
-	server             *Server
+	server             *chatService
 	run                *chatRun
 	corpus             *documentCorpus
 	ctx                context.Context

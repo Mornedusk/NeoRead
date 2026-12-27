@@ -66,7 +66,7 @@ func decodeSkillJSON(r io.Reader, v any) bool {
 	return d.Decode(v) == nil && d.Decode(new(json.RawMessage)) == io.EOF
 }
 
-func (s *Server) saveSkill(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) saveSkill(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		skillDraft
 		Overwrite bool `json:"overwrite"`
@@ -201,7 +201,7 @@ func validSkillDraftID(id string) bool {
 	})
 }
 
-func (s *Server) draftSkill(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) draftSkill(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		DocumentID string `json:"documentId"`
 		SessionID  string `json:"sessionId"`

@@ -30,7 +30,7 @@ func translationFixture(t *testing.T) (*Server, Processing, layoutManifest) {
 	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.learnPDF(context.Background(), &p); err != nil {
+	if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	return s, p, m
@@ -76,7 +76,7 @@ func TestTranslationPartialFailureAndRetryPreservesCompletedBlocks(t *testing.T)
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)
-	if err := s.processTranslation(context.Background(), &p); err != nil {
+	if err := s.processing.processTranslation(context.Background(), &p); err != nil {
 		t.Fatalf("individual paragraph failure interrupted processing: %v", err)
 	}
 	if p.Phase != "ready" || p.Status != "complete" || p.TranslationsDone != 1 || p.TranslationsTotal != 2 {
@@ -92,7 +92,7 @@ func TestTranslationPartialFailureAndRetryPreservesCompletedBlocks(t *testing.T)
 		t.Fatal(response.Body.String())
 	}
 	p, _ = s.Store.processing("doc")
-	if err := s.processTranslation(context.Background(), &p); err != nil {
+	if err := s.processing.processTranslation(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	if calls.Load() != 3 || p.Status != "complete" {
@@ -109,7 +109,7 @@ func TestTranslationResumesInterruptedWithoutPrioritizingRequestedParagraph(t *t
 	s, p, m := translationFixture(t)
 	first := newTranslation(m.Blocks[0])
 	first.Status = "running"
-	_ = s.saveTranslation("doc", first)
+	_ = s.translation.saveTranslation("doc", first)
 	response := request(t, s, "POST", "/api/documents/doc/translations", strings.NewReader(`{"blockId":"p1-b2"}`))
 	if response.Code != 202 {
 		t.Fatal(response.Body.String())
@@ -126,7 +126,7 @@ func TestTranslationResumesInterruptedWithoutPrioritizingRequestedParagraph(t *t
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)
-	if err := s.processTranslation(context.Background(), &p); err != nil {
+	if err := s.processing.processTranslation(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	if len(order) != 2 || order[0] != m.Blocks[0].ID {
@@ -147,7 +147,7 @@ func TestTranslationStageResumesPersistedProgressAfterRestart(t *testing.T) {
 			second := newTranslation(m.Blocks[1])
 			second.Status = "running"
 			for _, item := range []TranslationBlock{first, second} {
-				if err := s.saveTranslation("doc", item); err != nil {
+				if err := s.translation.saveTranslation("doc", item); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -205,13 +205,13 @@ func TestTranslationStageResumesPersistedProgressAfterRestart(t *testing.T) {
 
 func TestTranslationStageWaitsForTextCapabilityAndResumes(t *testing.T) {
 	s, p, _ := translationFixture(t)
-	if err := s.processTranslation(context.Background(), &p); err != nil {
+	if err := s.processing.processTranslation(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	if p.Phase != "translating" || p.Status != "waiting" || p.TranslationsDone != 0 || p.TranslationsTotal != 2 {
 		t.Fatalf("wrong translation waiting state: %+v", p)
 	}
-	s.wakeProcessing()
+	s.processing.queue.wakeProcessing()
 	saved, err := s.Store.processing("doc")
 	if err != nil || saved.Phase != "translating" || saved.Status != "queued" || saved.TranslationsTotal != 2 {
 		t.Fatalf("configuration wake lost translation stage: %+v, %v", saved, err)

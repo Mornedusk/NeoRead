@@ -165,7 +165,7 @@ type annotationMigrationResult struct {
 	Failed   int `json:"failed"`
 }
 
-func (s *Server) migrateLegacyAnnotations(w http.ResponseWriter, r *http.Request) {
+func (s *annotationService) migrateLegacyAnnotations(w http.ResponseWriter, r *http.Request) {
 	s.diagnosticEvent(slog.LevelInfo, "annotation.legacy_migration.start")
 	rows, err := s.Store.DB.QueryContext(r.Context(), `SELECT DISTINCT document_id FROM annotations a JOIN documents d ON d.id=a.document_id WHERE d.type='pdf' AND d.deleted_at='' AND `+manualAnnotationMigrationSQL)
 	if err != nil {
@@ -204,7 +204,7 @@ func (s *Server) migrateLegacyAnnotations(w http.ResponseWriter, r *http.Request
 	s.diagnosticEvent(slog.LevelInfo, "annotation.legacy_migration.finish", "migrated", result.Migrated, "skipped", result.Skipped, "failed", result.Failed)
 	respond(w, 200, result)
 }
-func (s *Server) migrateLegacyDocument(ctx context.Context, document string) (int, int, error) {
+func (s *annotationService) migrateLegacyDocument(ctx context.Context, document string) (int, int, error) {
 	var pending int
 	if err := s.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM annotations WHERE document_id=? AND `+manualAnnotationMigrationSQL, document).Scan(&pending); err != nil {
 		return 0, 0, err
@@ -224,8 +224,8 @@ func (s *Server) migrateLegacyDocument(ctx context.Context, document string) (in
 	defer s.annotationMu.Unlock()
 	var source translationInput
 	var translations []TranslationBlock
-	if s.translationMu.TryLock() {
-		defer s.translationMu.Unlock()
+	if s.feed.mu.TryLock() {
+		defer s.feed.mu.Unlock()
 		input, err := s.readLayout(document)
 		if err == nil {
 			source = input

@@ -67,7 +67,7 @@ type translationMarkSpan struct {
 
 func utf16Length(s string) int { return len(utf16.Encode([]rune(s))) }
 
-func (s *Server) translationExportMarks(documentID string) (*translationExportMarks, error) {
+func (s *translationService) translationExportMarks(documentID string) (*translationExportMarks, error) {
 	rows, err := s.Store.DB.Query("SELECT body FROM annotations WHERE document_id=? AND json_type(body,'$.location.translation')='object' ORDER BY rowid", documentID)
 	if err != nil {
 		return nil, err
@@ -593,7 +593,7 @@ var noteImageReference = regexp.MustCompile(`\]\(assets/([0-9a-f]{64}\.(?:png|jp
 
 // The print document has no library credentials; pasted note images travel as
 // data URIs. A missing image keeps its reference and prints as a placeholder.
-func (s *Server) inlineNoteImages(markdown string) (string, error) {
+func (s *translationService) inlineNoteImages(markdown string) (string, error) {
 	if !strings.Contains(markdown, "](assets/") {
 		return markdown, nil
 	}
@@ -603,7 +603,7 @@ func (s *Server) inlineNoteImages(markdown string) (string, error) {
 			return match
 		}
 		name := noteImageReference.FindStringSubmatch(match)[1]
-		file, mediaType, err := s.openNoteImage(name)
+		file, mediaType, err := s.library.openNoteImage(name)
 		if errors.Is(err, os.ErrNotExist) {
 			return match
 		}
@@ -611,7 +611,7 @@ func (s *Server) inlineNoteImages(markdown string) (string, error) {
 			failure = err
 			return match
 		}
-		defer s.closeAttachmentBlob(file)
+		defer s.library.closeAttachmentBlob(file)
 		data, err := io.ReadAll(io.LimitReader(file, 16<<20+1))
 		if err != nil || len(data) > 16<<20 {
 			failure = errors.Join(err, errors.New("note image exceeds export limit"))

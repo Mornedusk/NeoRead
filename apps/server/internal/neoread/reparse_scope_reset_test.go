@@ -42,7 +42,7 @@ func TestWholeReparseReplacesWaitingParagraphScope(t *testing.T) {
 			if len(p.TranslationBlocks) != 0 || p.TranslationScopeKind != "" {
 				t.Fatal("whole reparse retained paragraph execution scope", p)
 			}
-			if err := s.processTranslation(t.Context(), &p); err != nil {
+			if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 				t.Fatal(err)
 			}
 			if paragraphs.Load() != tc.paragraphs {

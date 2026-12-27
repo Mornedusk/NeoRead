@@ -9,7 +9,7 @@ import (
 
 var chatMessageIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
-func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) chat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		UserMessageID   string          `json:"userMessageId"`
 		Provider        string          `json:"provider"`

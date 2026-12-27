@@ -45,7 +45,7 @@ func scholarFixture(t *testing.T, s *Server, pageCounts ...int) *atomic.Int32 {
 	c.AllowPrivateHosts = true
 	c.ArXivAPI, c.ArXivPDF = server.URL+"/api", server.URL+"/pdf/"
 	c.Crossref, c.SemanticScholar = server.URL+"/none/", server.URL+"/none/"
-	s.scholar = c
+	s.library.scholar = c
 	return &hits
 }
 func TestResolveImportsPaperWithMetadata(t *testing.T) {
@@ -79,8 +79,8 @@ func TestLookupReplacesExistingValuesAndKeepsMissingFields(t *testing.T) {
 		_, _ = w.Write([]byte(strings.Replace(lookupAtom, "</entry>", `<journal_ref xmlns="http://arxiv.org/schemas/atom">Published Venue</journal_ref></entry>`, 1)))
 	}))
 	defer published.Close()
-	s.scholar.ArXivAPI = published.URL
-	s.scholar.SemanticScholar = published.URL + "/titles/"
+	s.library.scholar.ArXivAPI = published.URL
+	s.library.scholar.SemanticScholar = published.URL + "/titles/"
 	w := upload(t, s, "paper.pdf", testPDF(2))
 	var d Document
 	_ = json.Unmarshal(w.Body.Bytes(), &d)
@@ -102,7 +102,7 @@ func TestLookupDetectsIdentifierOnFirstPage(t *testing.T) {
 	w := upload(t, s, "paper.pdf", testPDF(2))
 	var d Document
 	_ = json.Unmarshal(w.Body.Bytes(), &d)
-	if _, err := s.lookupDocument(context.Background(), d.ID, false); err != errNoIdentifier || hits.Load() != 0 {
+	if _, err := s.library.lookupDocument(context.Background(), d.ID, false); err != errNoIdentifier || hits.Load() != 0 {
 		t.Fatalf("lookup without identifiers: %v hits=%d", err, hits.Load())
 	}
 	dir := s.analysisDir(d.ID)
@@ -113,7 +113,7 @@ func TestLookupDetectsIdentifierOnFirstPage(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.lookupDocument(context.Background(), d.ID, false)
+	got, err := s.library.lookupDocument(context.Background(), d.ID, false)
 	if err != nil || got.Title != "Attention Is All You Need" || got.Metadata.ArXiv != "1706.03762v7" {
 		t.Fatalf("detected lookup: %+v %v", got, err)
 	}
@@ -145,7 +145,7 @@ func TestLookupTimeoutAndCancellationState(t *testing.T) {
 				cancel()
 			}
 			defer cancel()
-			got, err := s.lookupDocument(ctx, d.ID, false)
+			got, err := s.library.lookupDocument(ctx, d.ID, false)
 			if !errors.Is(err, tc.cause) {
 				t.Fatalf("expected %v, got %v", tc.cause, err)
 			}
@@ -184,11 +184,11 @@ func TestFileTitleOnlyFillsAPlainTitle(t *testing.T) {
 func TestAutoLookupPreference(t *testing.T) {
 	s := testServer(t)
 	scholarFixture(t, s)
-	if !s.autoLookupEnabled() {
+	if !s.library.autoLookupEnabled() {
 		t.Fatal("automatic lookup should default on")
 	}
 	request(t, s, "PUT", "/api/preferences/library", strings.NewReader(`{"papers":{"autoLookup":false}}`))
-	if s.autoLookupEnabled() {
+	if s.library.autoLookupEnabled() {
 		t.Fatal("preference ignored")
 	}
 	w := request(t, s, "POST", "/api/documents/resolve", strings.NewReader(`{"ref":"arXiv:1706.03762"}`))
@@ -203,14 +203,14 @@ func TestAutoLookupPreference(t *testing.T) {
 
 func TestCrossrefEmailPreferences(t *testing.T) {
 	s := testServer(t)
-	initial := s.scholarClient()
+	initial := s.library.scholarClient()
 	for _, email := range []string{" reader+papers@example.com ", ""} {
 		body, _ := json.Marshal(map[string]any{"crossrefEmail": email, "papers": map[string]bool{"autoLookup": false}})
 		w := request(t, s, "PUT", "/api/preferences/library", strings.NewReader(string(body)))
 		if w.Code != 200 {
 			t.Fatal(w.Body.String())
 		}
-		if got := s.scholarClient().CrossrefEmail; got != strings.TrimSpace(email) {
+		if got := s.library.scholarClient().CrossrefEmail; got != strings.TrimSpace(email) {
 			t.Fatalf("email = %q", got)
 		}
 		w = request(t, s, "GET", "/api/preferences/library", nil)
@@ -279,7 +279,7 @@ func TestManualLookupUsesCurrentTitle(t *testing.T) {
 	c := scholar.New(maxImportBytes)
 	c.AllowPrivateHosts = true
 	c.SemanticScholar = upstream.URL + "/"
-	s.scholar = c
+	s.library.scholar = c
 	w := upload(t, s, "random.pdf", testPDF(1))
 	var d Document
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {

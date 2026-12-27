@@ -10,7 +10,7 @@ import (
 
 func validAgent(id string) bool { return harness.Default.Get(id) != nil }
 
-func (s *Server) providers(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) providers(w http.ResponseWriter, r *http.Request) {
 	type provider struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
@@ -22,7 +22,7 @@ func (s *Server) providers(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, out)
 }
-func (s *Server) agentModels(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) agentModels(w http.ResponseWriter, r *http.Request) {
 	list := harness.Default.All()
 	if p := r.URL.Query().Get("provider"); p != "" {
 		h := harness.Default.Get(p)
@@ -48,7 +48,7 @@ func (s *Server) agentModels(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, out)
 }
-func (s *Server) testConnection(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) testConnection(w http.ResponseWriter, r *http.Request) {
 	p := r.PathValue("provider")
 	if !validAgent(p) {
 		fail(w, 400, "未知助手")
@@ -68,6 +68,6 @@ func (s *Server) testConnection(w http.ResponseWriter, r *http.Request) {
 		fail(w, 502, err.Error())
 		return
 	}
-	s.wakeProcessing()
+	s.queue.wakeProcessing()
 	respond(w, 200, map[string]string{"text": result.Text})
 }

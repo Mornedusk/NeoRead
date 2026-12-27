@@ -25,7 +25,7 @@ type manifestEntry struct {
 	load     func() (layoutManifest, error)
 }
 
-func (s *Server) cachedLayout(id string) (layoutManifest, error) {
+func (s *documentAccess) cachedLayout(id string) (layoutManifest, error) {
 	return s.manifests.read(id, filepath.Join(s.analysisDir(id), "manifest.json"))
 }
 

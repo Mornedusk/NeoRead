@@ -70,7 +70,7 @@ func TestChapterPreemptsAndJoinsParagraphBeforeGeneration(t *testing.T) {
 				}
 				item.Status = "complete"
 				item.Sentences = []TranslationSentence{{Source: "saved source", Target: "saved translation"}}
-				if err := s.saveTranslation("doc", item); err != nil {
+				if err := s.translation.saveTranslation("doc", item); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -130,14 +130,14 @@ func TestChapterPreemptsAndJoinsParagraphBeforeGeneration(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			task := &documentTask{cancel: cancel, done: make(chan struct{})}
-			s.activeProcessing = map[string]*documentTask{"doc": task}
+			s.processing.queue.active = map[string]*documentTask{"doc": task}
 			workerErr := make(chan error, 1)
 			go func() {
-				workerErr <- s.processTranslation(ctx, &p)
+				workerErr <- s.processing.processTranslation(ctx, &p)
 				close(returned)
 				<-releaseJoin
 				close(joined)
-				s.finishProcessingTask("doc", task)
+				s.processing.queue.finish("doc", task)
 			}()
 			awaitChapterSignal(t, started)
 			response := make(chan int, 1)
@@ -167,7 +167,7 @@ func TestChapterPreemptsAndJoinsParagraphBeforeGeneration(t *testing.T) {
 			if state.TranslationScopeKind != "chapter" || !slices.Equal(state.TranslationBlocks, want) {
 				t.Fatal("chapter inherited the old paragraph scope", state)
 			}
-			if err := s.processTranslation(t.Context(), &state); err != nil {
+			if err := s.processing.processTranslation(t.Context(), &state); err != nil {
 				t.Fatal(err)
 			}
 			sentMu.Lock()
@@ -199,7 +199,7 @@ func TestChapterReplacesQueuedWaitingAndRestartedParagraphScopes(t *testing.T) {
 				items, _ := s.translations("doc", source)
 				old := items[len(items)-1]
 				old.Status = "failed"
-				if err := s.saveTranslation("doc", old); err != nil {
+				if err := s.translation.saveTranslation("doc", old); err != nil {
 					t.Fatal(err)
 				}
 				p, _ := s.Store.processing("doc")
@@ -217,7 +217,7 @@ func TestChapterReplacesQueuedWaitingAndRestartedParagraphScopes(t *testing.T) {
 				if code := chapter(); code != 202 {
 					t.Fatal(code)
 				}
-				s.wakeProcessing()
+				s.processing.queue.wakeProcessing()
 				p, _ = s.Store.processing("doc")
 				if p.TranslationScopeKind != "chapter" || !slices.Equal(p.TranslationBlocks, want) {
 					t.Fatal("queued or restored paragraph contaminated chapter scope", p)
@@ -240,7 +240,7 @@ func TestChapterRejectsInvalidOrReparsingRequestsWithoutPreemption(t *testing.T)
 		p.Translating = &ProcessingStage{Status: "running"}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		s.activeProcessing = map[string]*documentTask{"doc": {cancel: cancel, done: make(chan struct{})}}
+		s.processing.queue.active = map[string]*documentTask{"doc": {cancel: cancel, done: make(chan struct{})}}
 		for _, reparsing := range []bool{false, true} {
 			p.Retranslating = reparsing
 			if err := s.Store.saveProcessing(p); err != nil {
@@ -277,7 +277,7 @@ func TestChapterRequestsExtendEqualPriorityScopes(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	s.activeProcessing = map[string]*documentTask{"doc": {cancel: cancel, done: make(chan struct{})}}
+	s.processing.queue.active = map[string]*documentTask{"doc": {cancel: cancel, done: make(chan struct{})}}
 	code, _ := requestRange(t, s, 2, 3)
 	if code != 202 || ctx.Err() != nil {
 		t.Fatal("equal-priority chapter preempted the running chapter", code)
@@ -304,13 +304,13 @@ func TestChapterRequestsExtendEqualPriorityScopes(t *testing.T) {
 	configureTranslationTest(t, s, provider.URL)
 	first := p
 	first.TranslationBlocks = slices.Clone(want[:2])
-	if err := s.processTranslation(t.Context(), &first); err != nil {
+	if err := s.processing.processTranslation(t.Context(), &first); err != nil {
 		t.Fatal(err)
 	}
 	if first.Status != "queued" || !slices.Equal(first.TranslationBlocks, want[2:]) {
 		t.Fatal("old chapter completion discarded the extended scope", first)
 	}
-	if err := s.processTranslation(t.Context(), &first); err != nil {
+	if err := s.processing.processTranslation(t.Context(), &first); err != nil {
 		t.Fatal(err)
 	}
 	sentMu.Lock()
@@ -342,7 +342,7 @@ func TestPartialPDFChapterPreemptsParagraphBeforeLayout(t *testing.T) {
 	if p.Chapter == nil || p.Phase != "learning" || len(p.TranslationBlocks) != 0 || p.TranslationScopeKind != "chapter" {
 		t.Fatal("layout inherited old paragraph execution IDs", p)
 	}
-	if err := s.learnPDF(t.Context(), &p); err != nil {
+	if err := s.processing.learnPDF(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(p.TranslationBlocks, []string{"p2-b1", "p3-b1"}) || p.Chapter != nil || p.TranslationScopeKind != "chapter" {
@@ -367,7 +367,7 @@ func TestPartialPDFChapterPreemptsParagraphBeforeLayout(t *testing.T) {
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)
-	if err := s.processTranslation(t.Context(), &p); err != nil {
+	if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
 	sentMu.Lock()
@@ -447,11 +447,11 @@ func TestChapterRetractsCanceledParagraphRowsAndPublishesVisibleState(t *testing
 				old.Status, old.Error = status, "unfinished error"
 				old.Sentences = []TranslationSentence{{Source: "partial source", Target: "partial target"}}
 				old.FormulaMarkdown = "unfinished formula"
-				if err := s.saveTranslation("doc", old); err != nil {
+				if err := s.translation.saveTranslation("doc", old); err != nil {
 					t.Fatal(err)
 				}
 				unrelated.Status, unrelated.Error = "failed", "unrelated saved error"
-				if err := s.saveTranslation("doc", unrelated); err != nil {
+				if err := s.translation.saveTranslation("doc", unrelated); err != nil {
 					t.Fatal(err)
 				}
 				p, _ := s.Store.processing("doc")
@@ -462,9 +462,9 @@ func TestChapterRetractsCanceledParagraphRowsAndPublishesVisibleState(t *testing
 					t.Fatal(err)
 				}
 				events := make(chan TranslationBlock, 16)
-				s.translationMu.Lock()
-				s.translationSubscribers = map[string]map[chan TranslationBlock]struct{}{"doc": {events: {}}}
-				s.translationMu.Unlock()
+				s.processing.feed.mu.Lock()
+				s.processing.feed.subscribers = map[string]map[chan TranslationBlock]struct{}{"doc": {events: {}}}
+				s.processing.feed.mu.Unlock()
 				if chapter() != 202 {
 					t.Fatal("chapter rejected")
 				}

@@ -40,7 +40,7 @@ func TestPartialCorpusDisclosesGapsWithoutBudgetStop(t *testing.T) {
 	fixtureHarness(t, s, "codex", "")
 	writeCorpusPDF(t, s, "doc", []string{"Definition", "The cobalt protocol uses the nonce COBALT-19.", "It applies only to serial transactions."}, nil)
 	var err error
-	a.corpus, err = s.documentCorpus(t.Context(), "doc", nil)
+	a.corpus, err = s.processing.documentCorpus(t.Context(), "doc", nil)
 	if err != nil || a.corpus.Coverage.Status != "partial" {
 		t.Fatal("fixture did not lose a page", err)
 	}

@@ -22,7 +22,7 @@ func validPrimaryLanguage(value string) bool { return primaryLanguages[value] }
 // primaryLanguage returns the saved first language; Chinese until it is chosen.
 // The settings snapshot is read without locks so it stays usable while a
 // translation or processing lock is already held.
-func (s *Server) primaryLanguage() string {
+func (s *documentAccess) primaryLanguage() string {
 	var value string
 	_ = s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='neoread'").Scan(&value)
 	var settings struct {
@@ -188,7 +188,7 @@ func pdfLanguageSamples(m layoutManifest) [][]string {
 }
 
 // sameLanguagePDF reports whether a parsed PDF is written in the first language.
-func (s *Server) sameLanguagePDF(metadata string, m layoutManifest) bool {
+func (s *documentAccess) sameLanguagePDF(metadata string, m layoutManifest) bool {
 	return estimateLanguage(pdfLanguageSamples(m), metadata, s.primaryLanguage()).SameLanguage
 }
 
@@ -222,7 +222,7 @@ func cachedLanguage(path, signature string) (languageEstimate, bool) {
 
 // documentLanguage decides whether the reader can drop translation modes for
 // this document. Missing or mixed evidence always answers false.
-func (s *Server) documentLanguage(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) documentLanguage(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
 	if err != nil || d.Type != "pdf" {
 		fail(w, 404, "文档不存在")

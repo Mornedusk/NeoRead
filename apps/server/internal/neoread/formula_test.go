@@ -50,7 +50,7 @@ func formulaFixture(t *testing.T) (*Server, Processing, layoutManifest) {
 			t.Fatal(err)
 		}
 	}
-	s.vision = vision.FromInference(func(ctx context.Context, prompt string, image []byte, ready func()) (string, error) {
+	s.processing.vision = vision.FromInference(func(ctx context.Context, prompt string, image []byte, ready func()) (string, error) {
 		ready()
 		if prompt == "Table Recognition:" {
 			return tableResult, nil
@@ -78,7 +78,7 @@ func TestConversionDoesNotBlockCaptionTranslation(t *testing.T) {
 	}))
 	defer text.Close()
 	configureTranslationTest(t, s, text.URL)
-	if err := s.learnPDF(context.Background(), &p); err != nil {
+	if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
 	// Only prose counts as translation work; images have their own counters.
@@ -86,7 +86,7 @@ func TestConversionDoesNotBlockCaptionTranslation(t *testing.T) {
 		t.Fatalf("wrong translation total: %+v", p)
 	}
 	done := make(chan error, 1)
-	go func() { done <- s.processTranslation(context.Background(), &p) }()
+	go func() { done <- s.processing.processTranslation(context.Background(), &p) }()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
@@ -138,10 +138,10 @@ func TestProviderRejectionWaitsAndResumesAfterConnection(t *testing.T) {
 			}))
 			defer text.Close()
 			configureTranslationTest(t, s, text.URL)
-			if err := s.learnPDF(context.Background(), &p); err != nil {
+			if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.processTranslation(context.Background(), &p); err != nil {
+			if err := s.processing.processTranslation(context.Background(), &p); err != nil {
 				t.Fatal(err)
 			}
 			items, err := s.translations("doc", m)
@@ -149,14 +149,14 @@ func TestProviderRejectionWaitsAndResumesAfterConnection(t *testing.T) {
 				t.Fatalf("rejection did not wait: %+v %+v %v", p, items, err)
 			}
 			accepted.Store(true)
-			s.wakeProcessing()
+			s.processing.queue.wakeProcessing()
 			if p, err = s.Store.processing("doc"); err != nil {
 				t.Fatal(err)
 			}
 			if p.WaitReason != "" {
 				t.Fatalf("wake kept the wait reason: %+v", p)
 			}
-			if err := s.processTranslation(context.Background(), &p); err != nil {
+			if err := s.processing.processTranslation(context.Background(), &p); err != nil {
 				t.Fatal(err)
 			}
 			items, _ = s.translations("doc", m)
@@ -169,7 +169,7 @@ func TestProviderRejectionWaitsAndResumesAfterConnection(t *testing.T) {
 func TestFormulaFailurePreservesCaptionAndCanRetry(t *testing.T) {
 	s, p, m := formulaFixture(t)
 	var valid atomic.Bool
-	s.vision = vision.FromInference(func(ctx context.Context, prompt string, crop []byte, ready func()) (string, error) {
+	s.processing.vision = vision.FromInference(func(ctx context.Context, prompt string, crop []byte, ready func()) (string, error) {
 		ready()
 		if valid.Load() {
 			return "x=1", nil
@@ -186,16 +186,16 @@ func TestFormulaFailurePreservesCaptionAndCanRetry(t *testing.T) {
 	}))
 	defer text.Close()
 	configureTranslationTest(t, s, text.URL)
-	if err := s.learnPDF(context.Background(), &p); err != nil {
+	if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.processTranslation(context.Background(), &p); err != nil {
+	if err := s.processing.processTranslation(context.Background(), &p); err != nil {
 		t.Fatalf("individual formula failure interrupted processing: %v", err)
 	}
 	if p.Status != "complete" || p.Phase != "ready" {
 		t.Fatalf("a failed conversion should not fail the document: %+v", p)
 	}
-	if err := s.queueConversions("doc", m.Blocks, false); err != nil {
+	if err := s.processing.queueConversions("doc", m.Blocks, false); err != nil {
 		t.Fatal(err)
 	}
 	drainConversions(t, s)
@@ -230,19 +230,19 @@ func TestFormulaCancellationResumesWithoutSavingPartialResult(t *testing.T) {
 	m.Blocks = m.Blocks[:1]
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	s.vision = vision.FromInference(func(ctx context.Context, prompt string, crop []byte, ready func()) (string, error) {
+	s.processing.vision = vision.FromInference(func(ctx context.Context, prompt string, crop []byte, ready func()) (string, error) {
 		ready()
 		cancel()
 		return "x=1", nil
 	})
-	if err := s.queueConversions("doc", []PDFBlock{m.Blocks[0]}, false); err != nil {
+	if err := s.processing.queueConversions("doc", []PDFBlock{m.Blocks[0]}, false); err != nil {
 		t.Fatal(err)
 	}
-	doc, b, row, ok := s.claimConversion(ctx)
+	doc, b, row, ok := s.processing.claimConversion(ctx)
 	if !ok {
 		t.Fatal("not claimed")
 	}
-	s.convertImage(ctx, doc, b, row)
+	s.processing.convertImage(ctx, doc, b, row)
 	if item := conversionStatus(t, s, b); item.Status != "pending" || item.FormulaMarkdown != "" {
 		t.Fatal(item)
 	}

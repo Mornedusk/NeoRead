@@ -211,7 +211,7 @@ func TestClassificationCompletionAndManualRace(t *testing.T) {
 			if _, err := s.Store.DB.Exec("UPDATE documents SET category_source='default',classification_status='pending' WHERE id=?", d.ID); err != nil {
 				t.Fatal(err)
 			}
-			s.classifyDocument(ctx, d.ID, service)
+			s.library.classifyDocument(ctx, d.ID, service)
 			got, err := s.Store.Document(d.ID)
 			if err != nil {
 				t.Fatal(err)
@@ -252,7 +252,7 @@ func TestClassificationCompletionAndManualRace(t *testing.T) {
 func TestClassificationEvidenceRequiresParsedPDF(t *testing.T) {
 	s := testServer(t)
 	d := organizationDoc(t, s)
-	if _, err := s.classificationInput(d); err == nil {
+	if _, err := s.library.classificationInput(d); err == nil {
 		t.Fatal("classified a PDF without extracted text")
 	}
 	s, _, _ = translationFixture(t)
@@ -260,7 +260,7 @@ func TestClassificationEvidenceRequiresParsedPDF(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := s.classificationInput(d)
+	input, err := s.library.classificationInput(d)
 	if err != nil {
 		t.Fatal(err)
 	}

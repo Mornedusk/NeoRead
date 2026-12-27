@@ -19,7 +19,7 @@ func estimateDocumentTokens(text string) int {
 	}
 	return (ascii+2)/3 + other
 }
-func (s *Server) documentContextOverride() int {
+func (s *chatService) documentContextOverride() int {
 	var body string
 	var settings struct {
 		DocumentContextTokens int `json:"documentContextTokens"`

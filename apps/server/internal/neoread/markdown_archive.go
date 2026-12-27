@@ -57,7 +57,7 @@ func originalArchiveMarkdown(title string, source layoutManifest, assets *export
 	return out.String(), hasContent
 }
 
-func (s *Server) writeMarkdownArchive(file io.Writer, rootPath string, docs []markdownExportDocument, assets []translationExportAsset, notes string) (archiveErr error) {
+func (s *translationService) writeMarkdownArchive(file io.Writer, rootPath string, docs []markdownExportDocument, assets []translationExportAsset, notes string) (archiveErr error) {
 	z := zip.NewWriter(file)
 	defer func() {
 		if err := z.Close(); archiveErr == nil {
@@ -93,11 +93,11 @@ func (s *Server) writeMarkdownArchive(file io.Writer, rootPath string, docs []ma
 				return ast.WalkContinue, nil
 			}
 			seen[name] = struct{}{}
-			imageFile, _, err := s.openNoteImage(name)
+			imageFile, _, err := s.library.openNoteImage(name)
 			if err != nil {
 				return ast.WalkStop, err
 			}
-			defer s.closeAttachmentBlob(imageFile)
+			defer s.library.closeAttachmentBlob(imageFile)
 			entry, err := z.CreateHeader(&zip.FileHeader{Name: path, Method: zip.Store})
 			if err == nil {
 				_, err = io.Copy(entry, imageFile)

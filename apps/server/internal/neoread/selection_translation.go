@@ -54,7 +54,7 @@ func generateSelectionTranslation(ctx context.Context, g *GenerationService, inp
 	return text, nil
 }
 
-func (s *Server) translateSelection(w http.ResponseWriter, r *http.Request) {
+func (s *translationService) translateSelection(w http.ResponseWriter, r *http.Request) {
 	var input selectionTranslationInput
 	if !decode(w, r, &input) {
 		return

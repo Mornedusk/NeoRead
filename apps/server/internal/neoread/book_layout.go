@@ -30,7 +30,7 @@ type PageRange struct {
 
 // runLayout parses the PDF into work. from and to bound a book chapter; zero
 // parses the whole document. A nil p runs without reporting page progress.
-func (s *Server) runLayout(ctx context.Context, d Document, work string, from, to int, p *Processing) error {
+func (s *processingService) runLayout(ctx context.Context, d Document, work string, from, to int, p *Processing) error {
 	return s.runLayoutWithIdleTimeout(ctx, d, work, from, to, p, layoutIdleTimeout)
 }
 
@@ -42,7 +42,7 @@ const (
 	maxLayoutPanelConfidence     = 0.5
 )
 
-func (s *Server) layoutPanelConfidence() float64 {
+func (s *processingService) layoutPanelConfidence() float64 {
 	var body string
 	var settings struct {
 		FigurePanelConfidence *float64 `json:"figurePanelConfidence"`
@@ -61,7 +61,7 @@ func (s *Server) layoutPanelConfidence() float64 {
 // its text. A document gets at most this many such pages.
 const maxLayoutSkippedPages = 3
 
-func (s *Server) layoutORTProvider() string {
+func (s *processingService) layoutORTProvider() string {
 	if os.Getenv("NEOREAD_ORT_EP") == "cpu" || s.layoutCPUOnly.Load() {
 		return "cpu"
 	}
@@ -83,7 +83,7 @@ func layoutNeedsCPU(stage string, stderr *layoutStderr) bool {
 	return false
 }
 
-func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration) error {
+func (s *processingService) runLayoutWithIdleTimeout(ctx context.Context, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration) error {
 	skip := []int{}
 	for {
 		ortProvider := s.layoutORTProvider()
@@ -101,7 +101,7 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 // runLayoutOnce runs the parser process once. crashed is the page whose
 // rendering killed it, or zero for any other outcome; fallbackCPU reports
 // whether a GPU session/inference failure switched the server to CPU-only.
-func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration, skip []int, ortProvider string) (crashed int, fallbackCPU bool, result error) {
+func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration, skip []int, ortProvider string) (crashed int, fallbackCPU bool, result error) {
 	runID := id()
 	started := time.Now()
 	lastStage := "prepare"
@@ -268,7 +268,7 @@ func unparsedPages(m *layoutManifest, start, end int) []int {
 
 // learnBookChapter parses the missing pages of a requested chapter, merges
 // them into the manifest and queues the chapter's translation.
-func (s *Server) learnBookChapter(ctx context.Context, d Document, p *Processing) error {
+func (s *processingService) learnBookChapter(ctx context.Context, d Document, p *Processing) error {
 	if p.Chapter == nil {
 		return nil
 	}
@@ -322,12 +322,12 @@ func (s *Server) learnBookChapter(ctx context.Context, d Document, p *Processing
 	if err != nil {
 		return err
 	}
-	s.processingMu.Lock()
-	_, err = s.queueTranslationRange(d, m, p.Chapter.From, p.Chapter.To)
+	s.queue.mu.Lock()
+	_, err = s.translation.queueTranslationRange(d, m, p.Chapter.From, p.Chapter.To)
 	if err == nil {
 		*p, err = s.Store.processing(d.ID)
 	}
-	s.processingMu.Unlock()
+	s.queue.mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -360,7 +360,7 @@ func blockOrder(id string) int {
 // mergeLayout adds the pages parsed into work to the document's manifest. The
 // first chapter publishes the work directory; later chapters replace their
 // pages' blocks and keep every other field of the manifest.
-func (s *Server) mergeLayout(id, work string) error {
+func (s *processingService) mergeLayout(id, work string) error {
 	added, _, err := readLayoutFile(filepath.Join(work, "manifest.json"))
 	if err != nil || added.Pages < 1 {
 		return errors.New("本章版面索引无效")

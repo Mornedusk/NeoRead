@@ -31,8 +31,8 @@ func validBlockImage(b PDFBlock) bool {
 // so publishing them never changes images referenced by the current manifest.
 // The manifest is the publication point; a run marker makes an interrupted
 // database update resumable without parsing the PDF a second time.
-func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) (err error) {
-	options, err := s.retranslationOptions(p)
+func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *Processing) (err error) {
+	options, err := s.translation.retranslationOptions(p)
 	if err != nil || options == nil {
 		return err
 	}
@@ -142,8 +142,8 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 	if p.ConversionsTotal > 0 {
 		p.Converting = &ProcessingStage{Status: "queued", Detail: "等待本地识别"}
 	}
-	s.translationMu.Lock()
-	defer s.translationMu.Unlock()
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
 	s.Store.processingWriteMu.Lock()
 	defer s.Store.processingWriteMu.Unlock()
 	tx, err := s.Store.DB.Begin()

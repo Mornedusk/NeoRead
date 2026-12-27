@@ -83,7 +83,7 @@ func TestMalformedDocumentCitationPreservesSavedAnswer(t *testing.T) {
 	}
 	source := a.Evidence[0].SourceID
 	text := "answer [" + source + "] unknown [S999] broken cite and bad citeforeign" + source + ""
-	if err := s.saveDocumentAgentAnswer(t.Context(), a, text, "codex"); err != nil {
+	if err := s.chat.saveDocumentAgentAnswer(t.Context(), a, text, "codex"); err != nil {
 		t.Fatal(err)
 	}
 	history, err := s.Store.chatHistory("doc")

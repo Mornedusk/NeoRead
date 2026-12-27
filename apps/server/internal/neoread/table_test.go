@@ -12,12 +12,12 @@ func TestTableCaptionAndConversionAreSeparateRows(t *testing.T) {
 	table := m.Blocks[1]
 	caption := newTranslation(table)
 	caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "表 5. 结果。"}}
-	if err := s.saveTranslation("doc", caption); err != nil {
+	if err := s.translation.saveTranslation("doc", caption); err != nil {
 		t.Fatal(err)
 	}
 	conv, _ := conversionItem(table)
 	conv.Status, conv.TableMarkdown = "complete", "| A |\n| --- |\n"
-	if err := s.saveConversionRow("doc", conv); err != nil {
+	if err := s.processing.saveConversionRow("doc", conv); err != nil {
 		t.Fatal(err)
 	}
 	items, err := s.translations("doc", m)
@@ -54,7 +54,7 @@ func TestCaptionlessTableConvertsAsOwnRecord(t *testing.T) {
 	if done, total := translationCounts(items); len(items) != 1 || items[0].Status != "idle" || total != 0 || done != 0 {
 		t.Fatalf("unrequested captionless table counted: %+v", items)
 	}
-	if err := s.queueConversions("doc", m.Blocks, true); err != nil {
+	if err := s.processing.queueConversions("doc", m.Blocks, true); err != nil {
 		t.Fatal(err)
 	}
 	if items, _ = s.translations("doc", m); items[0].Status != "pending" {
@@ -71,11 +71,11 @@ func TestCaptionlessTableConvertsAsOwnRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, _ := s.Store.Document("doc")
-	text, err := s.readDocumentText(d, true)
+	text, err := s.library.readDocumentText(d, true)
 	if err != nil || len(text.Blocks) != 1 || text.Blocks[0].Translation != "| A |\n| --- |\n| 1 |" {
 		t.Fatalf("%+v %v", text.Blocks, err)
 	}
-	if text, _ = s.readDocumentText(d, false); len(text.Blocks) != 0 {
+	if text, _ = s.library.readDocumentText(d, false); len(text.Blocks) != 0 {
 		t.Fatalf("empty source block listed: %+v", text.Blocks)
 	}
 }
@@ -87,10 +87,10 @@ func TestConversionRequestKeepsCaptionTranslation(t *testing.T) {
 	table := m.Blocks[1]
 	caption := newTranslation(table)
 	caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "表 5. 结果。"}}
-	if err := s.saveTranslation("doc", caption); err != nil {
+	if err := s.translation.saveTranslation("doc", caption); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.queueConversions("doc", []PDFBlock{table}, true); err != nil {
+	if err := s.processing.queueConversions("doc", []PDFBlock{table}, true); err != nil {
 		t.Fatal(err)
 	}
 	if row := conversionStatus(t, s, table); row.Status != "pending" || row.Priority != 1 {
@@ -112,7 +112,7 @@ func TestConversionRequestRunsWhilePaused(t *testing.T) {
 		t.Fatal(err)
 	}
 	table := m.Blocks[1]
-	if err := s.queueConversions("doc", []PDFBlock{table}, true); err != nil {
+	if err := s.processing.queueConversions("doc", []PDFBlock{table}, true); err != nil {
 		t.Fatal(err)
 	}
 	if row := conversionStatus(t, s, table); row.Status != "pending" || row.Priority != 1 {

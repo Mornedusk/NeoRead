@@ -14,7 +14,7 @@ import (
 	"neoread.local/server/internal/scholar"
 )
 
-func (s *Server) scholarClient() *scholar.Client {
+func (s *libraryService) scholarClient() *scholar.Client {
 	s.scholarMu.Lock()
 	defer s.scholarMu.Unlock()
 	if s.scholar == nil {
@@ -66,11 +66,11 @@ func retryPaperLookup(ctx context.Context, interval time.Duration, lookup func(c
 	return found, paperLookupAttempts, err
 }
 
-func (s *Server) lookupScholar(ctx context.Context, id string, ids scholar.Identifiers) (scholar.Metadata, error) {
+func (s *libraryService) lookupScholar(ctx context.Context, id string, ids scholar.Identifiers) (scholar.Metadata, error) {
 	return s.lookupScholarCandidates(ctx, id, []scholar.Identifiers{ids}, false)
 }
 
-func (s *Server) lookupScholarCandidates(ctx context.Context, id string, candidates []scholar.Identifiers, requireTitle bool) (scholar.Metadata, error) {
+func (s *libraryService) lookupScholarCandidates(ctx context.Context, id string, candidates []scholar.Identifiers, requireTitle bool) (scholar.Metadata, error) {
 	client := s.scholarClient()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -111,7 +111,7 @@ func fromScholar(m scholar.Metadata) PaperMetadata {
 
 // applyFound saves validated lookup values. Conditional writes preserve unrelated
 // concurrent edits while returned fields use the latest completed lookup.
-func (s *Server) applyFound(id string, found PaperMetadata, title, source, lookup string, contexts ...context.Context) (Document, error) {
+func (s *libraryService) applyFound(id string, found PaperMetadata, title, source, lookup string, contexts ...context.Context) (Document, error) {
 	ctx := context.Background()
 	if len(contexts) > 0 {
 		ctx = contexts[0]
@@ -170,7 +170,7 @@ func (s *Server) applyFound(id string, found PaperMetadata, title, source, looku
 
 // firstPagesText returns text from the first two parsed pages, where papers
 // print their DOI or arXiv stamp.
-func (s *Server) firstPagesText(id string) (string, layoutManifest) {
+func (s *libraryService) firstPagesText(id string) (string, layoutManifest) {
 	m, err := s.readLayout(id)
 	if err != nil {
 		return "", m
@@ -209,7 +209,7 @@ var errNoIdentifier = errors.New("没有可用的论文标题、DOI 或 arXiv �
 
 // lookupDocument shares the metadata pipeline across imports and user actions.
 // User actions search the current title; automatic work first establishes a title.
-func (s *Server) lookupDocument(ctx context.Context, id string, useCurrentTitle bool) (result Document, resultErr error) {
+func (s *libraryService) lookupDocument(ctx context.Context, id string, useCurrentTitle bool) (result Document, resultErr error) {
 	d, err := s.Store.Document(id)
 	if err != nil {
 		return d, err
@@ -386,7 +386,7 @@ func lookupMessage(err error) string {
 	return "查找论文信息失败，请检查网络后重试"
 }
 
-func (s *Server) lookupMetadata(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) lookupMetadata(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
 	if err != nil {
 		fail(w, 404, "文档不存在")
@@ -407,7 +407,7 @@ func (s *Server) lookupMetadata(w http.ResponseWriter, r *http.Request) {
 }
 
 // resolveDocument imports a paper from an arXiv ID, DOI, link or title.
-func (s *Server) resolveDocument(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) resolveDocument(w http.ResponseWriter, r *http.Request) {
 	var v struct {
 		Ref           string `json:"ref"`
 		Folder        string `json:"folder"`
@@ -428,7 +428,7 @@ func (s *Server) resolveDocument(w http.ResponseWriter, r *http.Request) {
 	respond(w, status, d)
 }
 
-func (s *Server) resolveAndImportPaper(ctx context.Context, ref, folder, smartCategory string) (Document, int, error) {
+func (s *libraryService) resolveAndImportPaper(ctx context.Context, ref, folder, smartCategory string) (Document, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	result, err := s.scholarClient().Resolve(ctx, ref)
@@ -471,7 +471,7 @@ func (s *Server) resolveAndImportPaper(ctx context.Context, ref, folder, smartCa
 	return d, status, nil
 }
 
-func (s *Server) autoLookupEnabled() bool {
+func (s *libraryService) autoLookupEnabled() bool {
 	var value string
 	if s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='preferences:library'").Scan(&value) != nil {
 		return true
@@ -488,7 +488,7 @@ func (s *Server) autoLookupEnabled() bool {
 }
 
 // metadataWorker processes pending paper lookups independently of full parsing.
-func (s *Server) metadataWorker(ctx context.Context) {
+func (s *libraryService) metadataWorker(ctx context.Context) {
 	tick := time.NewTicker(3 * time.Second)
 	defer tick.Stop()
 	for {

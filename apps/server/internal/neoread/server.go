@@ -3,86 +3,54 @@ package neoread
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
-	"time"
 
 	"neoread.local/server/internal/runtimeenv"
 	"neoread.local/server/internal/vision"
-
-	"golang.org/x/sync/singleflight"
-
-	"neoread.local/server/internal/diagnostics"
-	"neoread.local/server/internal/scholar"
 )
 
+// Server assembles the domain services and owns the HTTP boundary. Services
+// depend only on their collaborators and never retain a reference to Server.
 type Server struct {
-	startupSettings        json.RawMessage
-	processingReady        <-chan struct{}
-	chatReservations       map[string]bool
-	chatMu                 sync.Mutex
-	chatRuns               map[string]*chatRun
-	Diagnostics            *diagnostics.Store
-	annotationCheckLocks   sync.Map
-	annotationMu           sync.Mutex
-	annotationRevisions    map[string]string
-	annotationSubscribers  map[string]map[chan struct{}]struct{}
-	annotationHistory      []annotationChange
-	corpusMu               sync.Mutex
-	Store                  *Store
-	Token                  string
-	Web                    string
-	aiMu                   sync.Mutex
-	documentMu             sync.Mutex
-	documentClosed         bool
-	documentTasks          map[string]map[*documentTask]struct{}
-	deletingDocuments      map[string]bool
-	importMu               sync.Mutex
-	configMu               sync.Mutex
-	translationMu          sync.Mutex
-	translationSubscribers map[string]map[chan TranslationBlock]struct{}
-	vision                 *vision.Recognizer
-	processingMu           sync.Mutex
-	// processingWakes counts wakeProcessing runs, so work that hit a provider
-	// rejection can tell whether the user changed a connection meanwhile.
-	processingWakes     atomic.Uint64
-	bookLayout          bookLayoutState
-	layoutCPUOnly       atomic.Bool
-	manifests           manifestCache
-	layoutWorkers       layoutWorkers
-	models              localModels
-	processingControlMu sync.Mutex
-	activeProcessing    map[string]*documentTask
-	blockedProcessing   map[string]bool
-	paperRefresh        paperRefreshState
-	paperTitleBackfill  atomic.Bool
-	scholarMu           sync.Mutex
-	scholar             *scholar.Client
-	journalRankMu       sync.Mutex
-	journalRankLast     time.Time
-	journalRankRequests singleflight.Group
+	*documentAccess
+	Web         string
+	model       *modelService
+	processing  *processingService
+	translation *translationService
+	chat        *chatService
+	annotation  *annotationService
+	library     *libraryService
 }
 
-func NewServer(s *Store, token, web string) *Server {
-	srv := &Server{Store: s, Token: token, Web: web}
-	srv.vision = vision.New(srv.visionWeights, srv.diagnosticEvent)
-	return srv
+func NewServer(store *Store, token, web string) *Server {
+	base := &serviceContext{Store: store, Token: token}
+	docs := &documentAccess{serviceContext: base}
+	queue := &processingQueue{serviceContext: base, active: make(map[string]*documentTask), blocked: make(map[string]bool)}
+	feed := &translationFeed{}
+	library := &libraryService{documentAccess: docs, queue: queue}
+	marks := &annotationService{documentAccess: docs, feed: feed}
+	translation := &translationService{documentAccess: docs, queue: queue, feed: feed, annotation: marks, library: library}
+	processing := &processingService{documentAccess: docs, queue: queue, feed: feed, translation: translation}
+	resolver := &modelResolver{serviceContext: base}
+	processing.resolveLocalModel = resolver.resolveLocalModel
+	processing.vision = vision.New(resolver.visionWeights, base.diagnosticEvent)
+	model := &modelService{modelResolver: resolver, weightsChanged: processing.refreshWeights}
+	chat := &chatService{documentAccess: docs, library: library, queue: queue, documentCorpus: processing.documentCorpus}
+	return &Server{
+		documentAccess: docs, Web: web,
+		model: model, processing: processing, translation: translation,
+		chat: chat, annotation: marks, library: library,
+	}
 }
+
 func id() string { b := make([]byte, 16); _, _ = rand.Read(b); return hex.EncodeToString(b) }
 func respond(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -125,186 +93,14 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux.HandleFunc("POST /api/diagnostics/events", s.recordDiagnostic)
 	mux.HandleFunc("GET /api/diagnostics/export", s.exportDiagnostics)
-	mux.HandleFunc("GET /api/diagnostics/paper-refresh", s.paperRefreshStatus)
-	mux.HandleFunc("POST /api/diagnostics/paper-refresh", s.startPaperRefresh)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]string{"status": "ok"}) })
-	mux.HandleFunc("GET /api/documents", func(w http.ResponseWriter, r *http.Request) {
-		v, e := s.Store.Documents()
-		if e != nil {
-			s.diagnosticEvent(slog.LevelError, "database.read_failed", "requestId", requestID(r.Context()), "cause", e.Error())
-			fail(w, 500, "无法读取文献库")
-			return
-		}
-		respond(w, 200, v)
-	})
-	mux.HandleFunc("GET /api/journal-ranks/config", s.getJournalRankConfig)
-	mux.HandleFunc("PUT /api/journal-ranks/config", s.putJournalRankConfig)
-	mux.HandleFunc("GET /api/documents/{id}/journal-rank", s.documentJournalRank)
-	mux.HandleFunc("POST /api/documents", s.importDocument)
-	mux.HandleFunc("POST /api/documents/{id}/reparse", s.reparseDocument)
-	mux.HandleFunc("POST /api/documents/resolve", s.resolveDocument)
-	mux.HandleFunc("GET /api/documents/{id}/navigation", s.documentNavigation)
-	mux.HandleFunc("PUT /api/documents/{id}/navigation", s.saveDocumentNavigation)
-	mux.HandleFunc("GET /api/documents/{id}/note", s.documentNote)
-	mux.HandleFunc("GET /api/documents/{id}/attachments", s.listPaperAttachments)
-	mux.HandleFunc("POST /api/documents/{id}/attachments", s.addPaperAttachment)
-	mux.HandleFunc("PATCH /api/documents/{id}/attachments/{attachment}", s.updatePaperAttachment)
-	mux.HandleFunc("DELETE /api/documents/{id}/attachments/{attachment}", s.deletePaperAttachment)
-	mux.HandleFunc("GET /api/documents/{id}/attachments/{attachment}/file", s.downloadPaperAttachment)
-	mux.HandleFunc("PUT /api/documents/{id}/note", s.saveDocumentNote)
-	mux.HandleFunc("POST /api/documents/{id}/note-images", s.uploadNoteImage)
-	mux.HandleFunc("GET /api/note-images/{name}", s.downloadNoteImage)
-	mux.HandleFunc("POST /api/documents/{id}/metadata/lookup", s.lookupMetadata)
-	mux.HandleFunc("POST /api/library/title-translations", s.backfillPaperTitles)
-	mux.HandleFunc("GET /api/processing", s.processingList)
-	mux.HandleFunc("POST /api/translate-selection", s.translateSelection)
-	mux.HandleFunc("POST /api/documents/{id}/processing", s.retryProcessing)
-	mux.HandleFunc("GET /api/documents/{id}/assistance", s.getAssistance)
-	mux.HandleFunc("POST /api/documents/{id}/assistance", s.setAssistance)
-	mux.HandleFunc("POST /api/documents/{id}/translations/range", s.requestTranslationRange)
-	mux.HandleFunc("POST /api/documents/{id}/translations/page-range-status", s.translationChapterState)
-	mux.HandleFunc("GET /api/documents/{id}/blocks", s.documentBlocks)
-	mux.HandleFunc("GET /api/documents/{id}/language", s.documentLanguage)
-	mux.HandleFunc("GET /api/documents/{id}/translations", s.documentTranslations)
-	mux.HandleFunc("GET /api/documents/{id}/translations/export", s.exportTranslation)
-	mux.HandleFunc("POST /api/documents/{id}/translations/export", s.exportTranslation)
-	mux.HandleFunc("GET /api/documents/{id}/translations/stream", s.streamTranslations)
-	mux.HandleFunc("POST /api/documents/{id}/translations", s.requestTranslation)
-	mux.HandleFunc("POST /api/documents/{id}/conversions", s.requestConversions)
-	mux.HandleFunc("PATCH /api/documents/{id}", s.updateDocument)
-	mux.HandleFunc("PUT /api/documents/{id}/cover", s.saveDocumentCover)
-	mux.HandleFunc("DELETE /api/documents/{id}", s.deleteDocument)
-	mux.HandleFunc("POST /api/documents/{id}/trash", s.trashDocument)
-	mux.HandleFunc("POST /api/documents/{id}/merge", s.mergeDocuments)
-	mux.HandleFunc("PUT /api/documents/{id}/related/{other}", s.relateDocuments)
-	mux.HandleFunc("DELETE /api/documents/{id}/related/{other}", s.unrelateDocuments)
-	mux.HandleFunc("POST /api/documents/{id}/restore", s.restoreDocument)
-	mux.HandleFunc("GET /api/trash", s.trashList)
-	mux.HandleFunc("DELETE /api/trash", s.emptyTrash)
-	mux.HandleFunc("POST /api/documents/{id}/classification", s.retryClassification)
-	mux.HandleFunc("POST /api/documents/{id}/annotations/undo", s.undoAnnotation)
-	mux.HandleFunc("GET /api/documents/{id}/annotations", s.annotations)
-	mux.HandleFunc("GET /api/documents/{id}/annotations/stream", s.streamAnnotationChanges)
-	mux.HandleFunc("POST /api/documents/{id}/annotations/recover", s.recoverAnnotations)
-	mux.HandleFunc("POST /api/annotations/migrate-legacy", s.migrateLegacyAnnotations)
-	mux.HandleFunc("POST /api/documents/{id}/annotations", s.recordAnnotation(s.saveAnnotation))
-	mux.HandleFunc("PATCH /api/documents/{id}/annotations/{annotation}", s.recordAnnotation(s.updateAnnotationNote))
-	mux.HandleFunc("DELETE /api/documents/{id}/annotations/{annotation}", s.recordAnnotation(func(w http.ResponseWriter, r *http.Request) {
-		_, err := s.Store.DB.Exec("DELETE FROM annotations WHERE id=? AND document_id=?", r.PathValue("annotation"), r.PathValue("id"))
-		if err != nil {
-			fail(w, 500, "删除失败")
-			return
-		}
-		w.WriteHeader(204)
-	}))
-	mux.HandleFunc("GET /api/documents/{id}/text", s.documentText)
-	mux.HandleFunc("POST /api/documents/{id}/library-passage", s.resolveLibraryPassage)
-	mux.HandleFunc("GET /api/search", s.librarySearch)
-	mux.HandleFunc("GET /api/skills", s.listSkills)
-	mux.HandleFunc("POST /api/skills", s.saveSkill)
-	mux.HandleFunc("POST /api/skills/draft", s.draftSkill)
-	mux.HandleFunc("GET /api/documents/{id}/messages", s.messages)
-	mux.HandleFunc("GET /api/documents/{id}/messages/{message}/sources/{source}", s.validateChatEvidence)
-	mux.HandleFunc("POST /api/documents/{id}/chat", s.chat)
-	mux.HandleFunc("GET /api/chat-workspaces", s.listChatWorkspaces)
-	mux.HandleFunc("POST /api/chat-workspaces/choose-directory", s.chooseChatWorkspaceDirectory)
-	mux.HandleFunc("GET /api/documents/{id}/chat-sessions", s.listChatSessions)
-	mux.HandleFunc("POST /api/documents/{id}/chat-sessions", s.createChatSession)
-	mux.HandleFunc("PATCH /api/documents/{id}/chat-sessions/{session}", s.updateChatSession)
-	mux.HandleFunc("DELETE /api/documents/{id}/chat-sessions/{session}", s.deleteChatSession)
-	mux.HandleFunc("GET /api/documents/{id}/chat-sessions/{session}/messages", s.sessionMessages)
-	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/chat", s.chat)
-	mux.HandleFunc("GET /api/documents/{id}/chat-sessions/{session}/runs/{run}/events", s.sessionRunEvents)
-	mux.HandleFunc("GET /api/documents/{id}/chat-sessions/{session}/runs/{run}/read-sources/{attempt}/{source}", s.sessionRunReadSource)
-	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/runs/{run}/cancel", s.cancelSessionRun)
-	mux.HandleFunc("GET /api/providers", s.providers)
-	mux.HandleFunc("GET /api/documents/{id}/processing-usage", s.processingUsage)
-	mux.HandleFunc("GET /api/documents/{id}/chat-usage", s.chatUsage)
-	mux.HandleFunc("GET /api/ai/config", s.getAIConfig)
-	mux.HandleFunc("GET /api/ai/models", s.agentModels)
-	mux.HandleFunc("PUT /api/ai/config", s.putAIConfig)
-	mux.HandleFunc("POST /api/ai/test/{provider}", s.testConnection)
-	mux.HandleFunc("POST /api/library/tags", s.changeLibraryLabels("tags"))
-	mux.HandleFunc("POST /api/library/folders", s.changeLibraryLabels("folders"))
-	mux.HandleFunc("GET /api/preferences/{key}", s.preferences)
-	mux.HandleFunc("PUT /api/preferences/{key}", s.savePreferences)
-
-	mux.HandleFunc("GET /api/local-models", s.getLocalModels)
-	mux.HandleFunc("PUT /api/local-models", s.updateLocalModels)
-	mux.HandleFunc("POST /api/local-models/{id}/download", s.downloadLocalModel)
-	mux.HandleFunc("DELETE /api/local-models/{id}/download", s.downloadLocalModel)
-	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("startup") == "1" && len(s.startupSettings) > 0 {
-			respond(w, 200, s.startupSettings)
-			return
-		}
-		var value string
-		err := s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='neoread'").Scan(&value)
-		if err != nil {
-			respond(w, 200, map[string]any{})
-			return
-		}
-		respond(w, 200, json.RawMessage(value))
-	})
-	mux.HandleFunc("PUT /api/settings", func(w http.ResponseWriter, r *http.Request) {
-		var v map[string]any
-		if !decode(w, r, &v) {
-			return
-		}
-		if value, exists := v["documentContextTokens"]; exists {
-			n, ok := value.(float64)
-			if !ok || (n != 0 && n < 8192) || n > 1048576 || n != float64(int(n)) {
-				fail(w, 400, "文档上下文上限须为 0（自动）或 8192—1048576 的整数")
-				return
-			}
-		}
-		if value, exists := v["autoTranslatePDF"]; exists {
-			if _, ok := value.(bool); !ok {
-				fail(w, 400, "自动翻译设置必须为布尔值")
-				return
-			}
-		}
-		if value, exists := v["autoTranslateMaxPages"]; exists {
-			n, ok := value.(float64)
-			if !ok || n < 0 || n > 150 || n != float64(int(n)) || int(n)%10 != 0 {
-				fail(w, 400, "自动翻译页数须为 0—150 之间的 10 的整数倍")
-				return
-			}
-		}
-		if value, exists := v["primaryLanguage"]; exists {
-			language, ok := value.(string)
-			if !ok || !validPrimaryLanguage(language) {
-				fail(w, 400, "首语言须为 zh 或 en")
-				return
-			}
-		}
-		// Confidence saved under the old key predates the 0.25 default.
-		delete(v, "layoutPanelConfidence")
-		// Documents always open in tabs; the old switch is no longer read.
-		delete(v, "documentTabs")
-		if value, exists := v["figurePanelConfidence"]; exists {
-			n, ok := value.(float64)
-			if !ok || n < minLayoutPanelConfidence || n > maxLayoutPanelConfidence {
-				fail(w, 400, "子图置信度须在 0.2—0.5 之间")
-				return
-			}
-		}
-		if value, exists := v["textTranslationConcurrency"]; exists {
-			n, ok := value.(float64)
-			if !ok || n < minTextConcurrency || n > maxTextConcurrency || n != float64(int(n)) {
-				fail(w, 400, "文本翻译并发数须为 1—5 的整数")
-				return
-			}
-		}
-		b, _ := json.Marshal(v)
-		_, err := s.Store.DB.Exec("INSERT INTO settings VALUES('neoread',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", string(b))
-		if err != nil {
-			fail(w, 500, "设置保存失败")
-			return
-		}
-		respond(w, 200, v)
-	})
-	mux.HandleFunc("GET /pub/{cap}/{id}/{resource...}", s.resource)
+	s.registerSettings(mux)
+	s.model.registerRoutes(mux)
+	s.processing.registerRoutes(mux)
+	s.translation.registerRoutes(mux)
+	s.chat.registerRoutes(mux)
+	s.annotation.registerRoutes(mux)
+	s.library.registerRoutes(mux)
 	if s.Web != "" {
 		mux.Handle("/", webAssets(s.Web))
 	}
@@ -336,11 +132,11 @@ func (s *Server) Handler() http.Handler {
 		}
 		// Recovery may update queued jobs. Keep mutations from racing recovery;
 		// local reads and independent environment delivery remain available.
-		if s.processingReady != nil && r.Method != http.MethodGet && r.Method != http.MethodHead && strings.HasPrefix(r.URL.Path, "/api/") &&
+		if s.processing.processingReady != nil && r.Method != http.MethodGet && r.Method != http.MethodHead && strings.HasPrefix(r.URL.Path, "/api/") &&
 			r.URL.Path != "/api/settings" && r.URL.Path != "/api/health" &&
 			r.URL.Path != "/api/diagnostics/events" && !strings.HasPrefix(r.URL.Path, "/api/desktop-runtime/") {
 			select {
-			case <-s.processingReady:
+			case <-s.processing.processingReady:
 			case <-r.Context().Done():
 				return
 			}
@@ -349,491 +145,11 @@ func (s *Server) Handler() http.Handler {
 	}))
 }
 
-// webAssets serves the built renderer. Chromium only runs an ES module or a
-// module worker when the response carries a JavaScript MIME type, and host MIME
-// databases map ".mjs" to "text/plain" often enough that Go special-cases ".js"
-// alone (golang/go#32350), so the types the bundle depends on are pinned here
-// instead of being looked up.
-func webAssets(root string) http.Handler {
-	files := http.FileServer(http.Dir(root))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if contentType := webContentType(r.URL.Path); contentType != "" {
-			w.Header().Set("Content-Type", contentType)
-		}
-		files.ServeHTTP(w, r)
-	})
-}
-func webContentType(name string) string {
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".css":
-		return "text/css; charset=utf-8"
-	case ".html":
-		return "text/html; charset=utf-8"
-	case ".js", ".mjs":
-		return "text/javascript; charset=utf-8"
-	case ".wasm":
-		return "application/wasm"
-	}
-	return ""
-}
-func (s *Server) importDocument(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxImportBytes+(1<<20))
-	if err := r.ParseMultipartForm(8 << 20); err != nil {
-		fail(w, 400, "文件超过 512 MB 或上传无效")
-		return
-	}
-	defer r.MultipartForm.RemoveAll()
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		fail(w, 400, "请选择 PDF")
-		return
-	}
-	defer file.Close()
-	kind := strings.TrimPrefix(strings.ToLower(filepath.Ext(header.Filename)), ".")
-	if kind != "pdf" {
-		fail(w, 400, "仅支持 PDF")
-		return
-	}
-	temp, err := os.CreateTemp(s.Store.Root, "import-*")
-	if err != nil {
-		fail(w, 500, "无法保存文件")
-		return
-	}
-	defer os.Remove(temp.Name())
-	defer temp.Close()
-	if _, err = io.Copy(temp, file); err != nil {
-		fail(w, 400, "上传未完成")
-		return
-	}
-	if err = temp.Close(); err != nil {
-		fail(w, 500, "保存失败")
-		return
-	}
-	d, status, err := s.importFileToCategory(r.Context(), temp.Name(), header.Filename, r.FormValue("folder"), r.FormValue("smartCategory"))
-	if err != nil {
-		fail(w, status, err.Error())
-		return
-	}
-	respond(w, status, d)
-}
-
-type documentImportFailure struct{ message, phase, reason string }
-
-func (e documentImportFailure) Error() string { return e.message }
-
-// importFile moves a completed temporary file into the library.
-func (s *Server) importFile(ctx context.Context, temp, filename string) (Document, int, error) {
-	return s.importFileToCategory(ctx, temp, filename, "", "")
-}
-
-func (s *Server) importFileToCategory(ctx context.Context, temp, filename string, folder, smartCategory string) (Document, int, error) {
-	s.importMu.Lock()
-	defer s.importMu.Unlock()
-	kind := strings.TrimPrefix(strings.ToLower(filepath.Ext(filename)), ".")
-	failure := func(status int, phase, reason, message string) (Document, int, error) {
-		return Document{}, status, documentImportFailure{message, phase, reason}
-	}
-	if kind != "pdf" {
-		return failure(400, "validate", "unsupported_document_type", "仅支持 PDF")
-	}
-	if err := ctx.Err(); err != nil {
-		return Document{}, http.StatusRequestTimeout, err
-	}
-	tags, categoryErr := s.importCategoryTags(folder, smartCategory)
-	if categoryErr != nil {
-		return failure(400, "validate", "invalid_category", categoryErr.Error())
-	}
-	f, err := os.Open(temp)
-	if err != nil {
-		return failure(500, "validate", "staged_open_failed", "无法验证文件")
-	}
-	info, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return failure(500, "validate", "staged_stat_failed", "无法验证文件大小")
-	}
-	if info.Size() > maxImportBytes {
-		f.Close()
-		return failure(400, "validate", "file_too_large", "文件超过 512 MB")
-	}
-	head := make([]byte, 5)
-	if _, err = f.ReadAt(head, 0); err != nil || string(head) != "%PDF-" {
-		f.Close()
-		return failure(400, "validate", "invalid_pdf", "文件不是有效的 PDF")
-	}
-	hash := sha256.New()
-	size, err := io.Copy(hash, f)
-	f.Close()
-	if err != nil {
-		return failure(500, "validate", "staged_hash_read_failed", "无法验证文件")
-	}
-	docID := hex.EncodeToString(hash.Sum(nil))[:32]
-	if d, e := s.Store.Document(docID); e == nil {
-		// Importing a file again brings it back from the trash.
-		if d, err = s.restore(docID); err != nil {
-			return failure(500, "restore", "document_restore_failed", "无法恢复回收站中的文档")
-		}
-		if err = s.Store.enqueueDocument(d); err != nil {
-			return failure(500, "restore", "existing_job_queue_failed", "无法创建解析任务")
-		}
-		return d, 200, nil
-	} else if !errors.Is(e, sql.ErrNoRows) {
-		return failure(500, "lookup", "existing_document_lookup_failed", "无法核对文献库中的已有文档")
-	}
-	pages, _ := pdfPageCount(temp)
-	d := Document{ID: docID, Type: kind, Title: strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename)), Size: size, CreatedAt: now(), LastOpenedAt: "", ByChapter: pages > chapterPageThreshold}
-	d.Category, d.CategorySource, d.ClassificationStatus, d.Tags, d.Folders = "paper", "manual", "done", tags, []string{}
-	if folder != "" {
-		d.Folders = []string{folder}
-	}
-	metadata := `{"lookup":"pending"}`
-	dest := s.Store.File(d)
-	if err = os.Rename(temp, dest); err != nil {
-		return failure(500, "save_original", "original_rename_failed", "无法保存原文件")
-	}
-	tx, err := s.Store.DB.Begin()
-	if err != nil {
-		_ = os.Remove(dest)
-		return failure(500, "persist", "transaction_begin_failed", "无法写入文献库")
-	}
-	defer tx.Rollback()
-	folders, _ := json.Marshal(d.Folders)
-	tagJSON, _ := json.Marshal(d.Tags)
-	persistReason := "document_insert_failed"
-	_, err = tx.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,category,category_source,classification_status,by_chapter,metadata,folders,tags) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", d.ID, d.Type, d.Title, d.Author, d.Size, d.CreatedAt, d.LastOpenedAt, d.Category, d.CategorySource, d.ClassificationStatus, d.ByChapter, metadata, string(folders), string(tagJSON))
-	if err == nil {
-		persistReason = "processing_job_write_failed"
-		var settings string
-		_ = tx.QueryRow("SELECT value FROM settings WHERE key='neoread'").Scan(&settings)
-		p := initialDocumentProcessing(d, settings)
-		b, _ := json.Marshal(p)
-		_, err = tx.Exec("INSERT INTO document_processing(document_id,phase,status,body) VALUES(?,?,?,?)", d.ID, p.Phase, p.Status, b)
-	}
-	if err == nil {
-		persistReason = "corpus_job_write_failed"
-		_, err = tx.Exec("INSERT INTO document_corpus_jobs(document_id,status) VALUES(?,'queued')", d.ID)
-	}
-	if err == nil {
-		persistReason = "transaction_commit_failed"
-		err = tx.Commit()
-	}
-	if err != nil {
-		_ = os.Remove(dest)
-		return failure(500, "persist", persistReason, "文献库保存失败")
-	}
-	s.sealOriginal(dest)
-	if saved, e := s.Store.Document(d.ID); e == nil {
-		d = saved
-	}
-	return d, 201, nil
-}
-func validLocation(data json.RawMessage, kind string) bool {
-	var l struct {
-		Type string `json:"type"`
-		Page int    `json:"page"`
-	}
-	if json.Unmarshal(data, &l) != nil || l.Type != kind {
-		return false
-	}
-	return kind == "pdf" && l.Page > 0
-}
-func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil {
-		fail(w, 404, "文档不存在")
-		return
-	}
-	var v struct {
-		Title           json.RawMessage            `json:"title"`
-		Author          json.RawMessage            `json:"author"`
-		Category        json.RawMessage            `json:"category"`
-		Tags            json.RawMessage            `json:"tags"`
-		Folders         json.RawMessage            `json:"folders"`
-		ExpectedFolders []string                   `json:"expectedFolders"`
-		Favorite        *bool                      `json:"favorite"`
-		Progress        json.RawMessage            `json:"progress"`
-		Percentage      *float64                   `json:"percentage"`
-		Metadata        map[string]json.RawMessage `json:"metadata"`
-		Status          *string                    `json:"readingStatus"`
-	}
-	if !decode(w, r, &v) {
-		return
-	}
-	var title, author, category, tags, folders, metadata, status any
-	if v.Title != nil {
-		title, err = metadataText(v.Title, 300, false)
-		if err != nil {
-			fail(w, 400, "标题须为 1–300 个字符，不能包含控制字符")
-			return
-		}
-	}
-	if v.Author != nil {
-		author, err = metadataText(v.Author, 200, true)
-		if err != nil {
-			fail(w, 400, "作者最多 200 个字符，不能包含控制字符")
-			return
-		}
-	}
-	if v.Metadata != nil || v.Title != nil {
-		m := d.Metadata
-		if err = m.ApplyManual(v.Metadata); err != nil {
-			fail(w, 400, err.Error())
-			return
-		}
-		if v.Title != nil {
-			if title == m.SuggestedTitle {
-				m.SuggestedTitle = ""
-			}
-			if m.Sources == nil {
-				m.Sources = map[string]string{}
-			}
-			m.Sources["title"] = "manual"
-		}
-		if _, ok := v.Metadata["creators"]; ok && v.Author == nil {
-			author = CreatorNames(m.Creators)
-		}
-		b, _ := json.Marshal(m)
-		metadata = string(b)
-	}
-	if v.Status != nil {
-		if !validReadingStatus(*v.Status) {
-			fail(w, 400, "阅读状态须为未读、在读或已读")
-			return
-		}
-		status = *v.Status
-	} else if v.Percentage != nil && *v.Percentage > 0 && d.ReadingStatus == "unread" {
-		// Reading starts on the first progress; finishing stays a user decision.
-		status = "reading"
-	}
-	if v.Category != nil {
-		var c string
-		if json.Unmarshal(v.Category, &c) != nil || !validCategory(c) {
-			fail(w, 400, "类型必须为书籍、文章或论文")
-			return
-		}
-		category = c
-	}
-	if v.Tags != nil {
-		normalized, e := normalizeTags(v.Tags)
-		if e != nil {
-			fail(w, 400, e.Error())
-			return
-		}
-		b, _ := json.Marshal(normalized)
-		tags = string(b)
-	}
-	if v.Folders != nil {
-		normalized, e := normalizeTags(v.Folders)
-		if e != nil {
-			fail(w, 400, "分类必须为数组，最多 30 个，每个 1–40 个字符")
-			return
-		}
-		b, _ := json.Marshal(normalized)
-		folders = string(b)
-	}
-	if v.Progress != nil {
-		if !validLocation(v.Progress, d.Type) {
-			fail(w, 400, "无效阅读位置")
-			return
-		}
-		d.Progress = v.Progress
-	}
-	if v.Percentage != nil {
-		if *v.Percentage < 0 || *v.Percentage > 1 {
-			fail(w, 400, "无效进度")
-			return
-		}
-		d.Percentage = *v.Percentage
-	}
-	if v.Favorite != nil {
-		d.Favorite = *v.Favorite
-	}
-	var openedAt any
-	// Organization and favorites must not move a document into recent reading.
-	if v.Progress != nil || v.Percentage != nil || (v.Favorite == nil && v.Category == nil && v.Tags == nil && v.Folders == nil && v.Title == nil && v.Author == nil && v.Metadata == nil && v.Status == nil) {
-		openedAt = now()
-	}
-	var progress any
-	if v.Progress != nil {
-		progress = string(v.Progress)
-	}
-	query := "UPDATE documents SET title=COALESCE(?,title),author=COALESCE(?,author),favorite=COALESCE(?,favorite),progress=COALESCE(?,progress),percentage=COALESCE(?,percentage),last_opened_at=COALESCE(?,last_opened_at),category=COALESCE(?,category),tags=COALESCE(?,tags),folders=COALESCE(?,folders),metadata=COALESCE(?,metadata),reading_status=COALESCE(?,reading_status),category_source=CASE WHEN ? IS NOT NULL THEN 'manual' ELSE category_source END,classification_status=CASE WHEN ? IS NOT NULL THEN 'done' ELSE classification_status END,classification_error=CASE WHEN ? IS NOT NULL THEN '' ELSE classification_error END WHERE id=?"
-	args := []any{title, author, v.Favorite, progress, v.Percentage, openedAt, category, tags, folders, metadata, status, category, category, category, d.ID}
-	if v.ExpectedFolders != nil {
-		if v.Folders == nil {
-			fail(w, 400, "须同时指定分类")
-			return
-		}
-		// Compare the membership snapshot in the write itself: a folder migration
-		// may commit between loading the document and updating it.
-		expected, _ := json.Marshal(v.ExpectedFolders)
-		query += " AND (SELECT json_group_array(value) FROM json_each(folders)) = (SELECT json_group_array(value) FROM json_each(?))"
-		args = append(args, string(expected))
-	}
-	result, err := s.Store.DB.Exec(query, args...)
-	if err != nil {
-		fail(w, 500, "保存失败")
-		return
-	}
-	if v.ExpectedFolders != nil {
-		changed, err := result.RowsAffected()
-		if err != nil {
-			fail(w, 500, "无法确认分类更新")
-			return
-		}
-		if changed == 0 {
-			fail(w, 409, "论文归属已变更，请按最新分类重试")
-			return
-		}
-	}
-	d, err = s.Store.Document(d.ID)
-	if err != nil {
-		fail(w, 500, "无法读取文档")
-		return
-	}
-	respond(w, 200, d)
-}
-func (s *Server) annotations(w http.ResponseWriter, r *http.Request) {
-	items, err := s.Store.documentAnnotations(r.Context(), r.PathValue("id"))
-	if err != nil {
-		fail(w, 500, "无法读取批注")
-		return
-	}
-	respond(w, 200, items)
-}
-
-func (s *Store) documentAnnotations(ctx context.Context, documentID string) ([]json.RawMessage, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT body FROM annotations WHERE document_id=? ORDER BY rowid", documentID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []json.RawMessage{}
-	for rows.Next() {
-		var b string
-		if err = rows.Scan(&b); err != nil {
-			return nil, err
-		}
-		items = append(items, json.RawMessage(b))
-	}
-	return items, rows.Err()
-}
-
-func (s *Server) saveAnnotation(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil {
-		fail(w, 404, "文档不存在")
-		return
-	}
-	var a Annotation
-	if !decode(w, r, &a) {
-		return
-	}
-	if !validLocation(a.Location, d.Type) || (a.Kind != "highlight" && a.Kind != "underline" && a.Kind != "note" && a.Kind != "question" && a.Kind != "bookmark") {
-		fail(w, 400, "批注类型或位置无效")
-		return
-	}
-	a.ID = id()
-	a.DocumentID = d.ID
-	a.CreatedAt = now()
-	a.AnswerID, a.Resolved = "", false
-	var location struct {
-		Translation *translationMark `json:"translation"`
-	}
-	json.Unmarshal(a.Location, &location)
-	if location.Translation != nil {
-		if m, e := s.readLayout(d.ID); e == nil {
-			if translations, e := s.visibleTranslations(d.ID, m); e == nil {
-				a = enrichTranslationAnnotation(a, translations)
-			}
-		}
-	}
-	result, err := s.Store.saveAnnotation(a)
-	if err != nil {
-		fail(w, 500, "批注保存失败")
-		return
-	}
-	respond(w, 201, result)
-}
-func (s *Server) resource(w http.ResponseWriter, r *http.Request) {
-	if subtle.ConstantTimeCompare([]byte(r.PathValue("cap")), []byte(s.Token)) != 1 {
-		fail(w, 403, "invalid capability")
-		return
-	}
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil {
-		fail(w, 404, "文档不存在")
-		return
-	}
-	name := r.PathValue("resource")
-	if name == coverResource {
-		s.documentCover(w, r, d)
-		return
-	}
-	if strings.HasPrefix(name, "assets/") && strings.HasSuffix(name, ".png") {
-		blockID := strings.TrimSuffix(strings.TrimPrefix(name, "assets/"), ".png")
-		s.blockImage(w, r, d.ID, blockID)
-		return
-	}
-	if name != "original.pdf" {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "application/pdf")
-	http.ServeFile(w, r, s.Store.File(d))
-}
-func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
-	var defaultID string
-	if s.Store.DB.QueryRow("SELECT id FROM chat_sessions WHERE document_id=? ORDER BY rowid LIMIT 1", r.PathValue("id")).Scan(&defaultID) == nil {
-		r.SetPathValue("session", defaultID)
-		s.sessionMessages(w, r)
-		return
-	}
-	rows, err := s.Store.DB.Query("SELECT body FROM messages WHERE document_id=? ORDER BY created_at", r.PathValue("id"))
-	if err != nil {
-		fail(w, 500, "读取对话失败")
-		return
-	}
-	defer rows.Close()
-	out := []json.RawMessage{}
-	for rows.Next() {
-		var b string
-		if rows.Scan(&b) == nil {
-			out = append(out, json.RawMessage(b))
-		}
-	}
-	respond(w, 200, out)
-}
-func (s *Store) saveMessage(m Message) error {
-	if m.ID == "" {
-		m.ID = id()
-	}
-	m.CreatedAt = now()
-	b, err := json.Marshal(m)
-	if err != nil {
-		return err
-	}
-	_, err = s.DB.Exec("INSERT INTO messages VALUES(?,?,?,?)", m.ID, m.DocumentID, string(b), m.CreatedAt)
-	return err
+func (s *Server) StartProcessing(ctx context.Context) func() {
+	return s.processing.start(ctx, s.library.classificationWorker, s.library.metadataWorker, s.library.paperRefreshWorker)
 }
 
 func (s *Server) Close() {
-	s.documentMu.Lock()
-	s.documentClosed = true
-	var tasks []*documentTask
-	for _, group := range s.documentTasks {
-		for task := range group {
-			task.cancel()
-			tasks = append(tasks, task)
-		}
-	}
-	s.documentMu.Unlock()
-	s.layoutWorkers.close()
-	for _, task := range tasks {
-		<-task.done
-	}
-	if s.vision != nil {
-		s.vision.Close()
-	}
-	s.models.close()
+	s.processing.close()
+	s.model.downloads.close()
 }

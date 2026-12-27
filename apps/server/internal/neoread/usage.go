@@ -83,7 +83,7 @@ type UsageReport struct {
 	ElapsedMs       int64               `json:"elapsedMs"`
 }
 
-func (s *Server) processingUsageSink(documentID, stage, target string) func(UsageCall) error {
+func (s *serviceContext) processingUsageSink(documentID, stage, target string) func(UsageCall) error {
 	return func(call UsageCall) error {
 		call.Stage = stage
 		call.Target = target
@@ -95,7 +95,7 @@ func (s *Server) processingUsageSink(documentID, stage, target string) func(Usag
 		return err
 	}
 }
-func (s *Server) startUsageStage(documentID, stage string) (func() error, error) {
+func (s *serviceContext) startUsageStage(documentID, stage string) (func() error, error) {
 	key := id()
 	_, err := s.Store.DB.Exec("INSERT INTO processing_intervals(id,document_id,stage,started_at) VALUES(?,?,?,?)", key, documentID, stage, now())
 	if err != nil {
@@ -260,7 +260,7 @@ func (s *Store) scopedUsageReport(documentID string, chat bool) (UsageReport, er
 	}
 	return report, rows.Err()
 }
-func (s *Server) processingUsage(w http.ResponseWriter, r *http.Request) {
+func (s *processingService) processingUsage(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("id")
 	if _, err := s.Store.Document(key); err != nil {
 		fail(w, 404, "文档不存在")
@@ -273,7 +273,7 @@ func (s *Server) processingUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, report)
 }
-func (s *Server) chatUsage(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) chatUsage(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("id")
 	if _, err := s.Store.Document(key); err != nil {
 		fail(w, 404, "文档不存在")

@@ -37,7 +37,7 @@ func TestRetranslationRecoversOnlyCompletedParagraphRanges(t *testing.T) {
 	current := newTranslation(m.Blocks[0])
 	current.Status = "complete"
 	current.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "新的译文"}}
-	if err := s.saveTranslation("doc", current, m); err != nil {
+	if err := s.translation.saveTranslation("doc", current, m); err != nil {
 		t.Fatal(err)
 	}
 	var updated Annotation
@@ -60,12 +60,12 @@ func TestRetranslationRecoversOnlyCompletedParagraphRanges(t *testing.T) {
 	if _, err := s.Store.DB.Exec("DELETE FROM annotations WHERE id='unrelated'"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.queueRetranslation(p, m, translationRunOptions{}); err != nil {
+	if err := s.translation.queueRetranslation(p, m, translationRunOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	saved := storedAnnotationBody(t, s, a.ID)
 	current.Status = "failed"
-	if err := s.saveTranslation("doc", current, m); err != nil {
+	if err := s.translation.saveTranslation("doc", current, m); err != nil {
 		t.Fatal(err)
 	}
 	if storedAnnotationBody(t, s, a.ID) != saved {
@@ -75,14 +75,14 @@ func TestRetranslationRecoversOnlyCompletedParagraphRanges(t *testing.T) {
 func TestRetranslationMatchesReparsedBlockWithoutTouchingOtherRanges(t *testing.T) {
 	s, p, m := completedTranslationFixture(t)
 	a := scopedAnnotationFixture(t, s, m)
-	if err := s.queueRetranslation(p, m, translationRunOptions{}); err != nil {
+	if err := s.translation.queueRetranslation(p, m, translationRunOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	m.Blocks[0].ID = "p1-b99"
 	current := newTranslation(m.Blocks[0])
 	current.Status = "complete"
 	current.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "新译文"}}
-	if err := s.saveTranslation("doc", current, m); err != nil {
+	if err := s.translation.saveTranslation("doc", current, m); err != nil {
 		t.Fatal(err)
 	}
 	var updated Annotation
@@ -140,7 +140,7 @@ func TestScopedRecoveryAndTranslationCommitAtomically(t *testing.T) {
 	current := newTranslation(m.Blocks[0])
 	current.Status = "complete"
 	current.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "新译文"}}
-	if err := s.saveTranslation("doc", current, m); err == nil {
+	if err := s.translation.saveTranslation("doc", current, m); err == nil {
 		t.Fatal("expected rollback")
 	}
 	if storedAnnotationBody(t, s, a.ID) != before {

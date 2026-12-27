@@ -64,18 +64,18 @@ func TestDeleteChatSessionRemovesTranscriptAndKeepsOthers(t *testing.T) {
 func TestDeleteChatSessionRejectsActiveRun(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	session := createSessionTest(t, s)
-	s.chatMu.Lock()
-	if s.chatReservations == nil {
-		s.chatReservations = map[string]bool{}
+	s.chat.chatMu.Lock()
+	if s.chat.chatReservations == nil {
+		s.chat.chatReservations = map[string]bool{}
 	}
-	s.chatReservations[session.ID] = true
-	s.chatMu.Unlock()
+	s.chat.chatReservations[session.ID] = true
+	s.chat.chatMu.Unlock()
 	if out := request(t, s, "DELETE", "/api/documents/doc/chat-sessions/"+session.ID, nil); out.Code != 409 {
 		t.Fatal(out.Code, out.Body.String())
 	}
-	s.chatMu.Lock()
-	delete(s.chatReservations, session.ID)
-	s.chatMu.Unlock()
+	s.chat.chatMu.Lock()
+	delete(s.chat.chatReservations, session.ID)
+	s.chat.chatMu.Unlock()
 	if out := request(t, s, "DELETE", "/api/documents/doc/chat-sessions/"+session.ID, nil); out.Code != 200 {
 		t.Fatal(out.Code, out.Body.String())
 	}

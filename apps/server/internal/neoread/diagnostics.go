@@ -15,9 +15,9 @@ import (
 	"neoread.local/server/internal/diagnostics"
 )
 
-func requestID(ctx context.Context) string                { return diagnostics.RequestID(ctx) }
-func (s *Server) SetDiagnostics(store *diagnostics.Store) { s.Diagnostics = store }
-func (s *Server) diagnosticEvent(level slog.Level, event string, attrs ...any) {
+func requestID(ctx context.Context) string                        { return diagnostics.RequestID(ctx) }
+func (s *serviceContext) SetDiagnostics(store *diagnostics.Store) { s.Diagnostics = store }
+func (s *serviceContext) diagnosticEvent(level slog.Level, event string, attrs ...any) {
 	if s.Diagnostics != nil {
 		s.Diagnostics.Event(level, event, attrs...)
 	}
@@ -26,7 +26,7 @@ func (s *Server) diagnosticEvent(level slog.Level, event string, attrs ...any) {
 type diagnosticResponse struct {
 	http.ResponseWriter
 	status    int
-	server    *Server
+	server    *serviceContext
 	requestID string
 }
 
@@ -43,7 +43,7 @@ func (w *diagnosticResponse) Write(b []byte) (int, error) {
 	}
 	return w.ResponseWriter.Write(b)
 }
-func (s *Server) diagnosticHTTP(next http.Handler) http.Handler {
+func (s *serviceContext) diagnosticHTTP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		rid := id()
@@ -77,7 +77,7 @@ func (s *Server) diagnosticHTTP(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) recordDiagnostic(w http.ResponseWriter, r *http.Request) {
+func (s *serviceContext) recordDiagnostic(w http.ResponseWriter, r *http.Request) {
 	if s.Diagnostics == nil {
 		fail(w, 503, "本地日志尚未启用")
 		return
@@ -144,7 +144,7 @@ func (s *Server) recordDiagnostic(w http.ResponseWriter, r *http.Request) {
 }
 
 // Only reproducibility-related scalars and bounded appearance colors. Never serialize the complete settings or AI config.
-func (s *Server) diagnosticSettings() map[string]any {
+func (s *serviceContext) diagnosticSettings() map[string]any {
 	result := map[string]any{}
 	for _, item := range []struct {
 		key     string
@@ -188,7 +188,7 @@ func (s *Server) diagnosticSettings() map[string]any {
 	result["ai"] = map[string]any{"provider": config.Primary, "chatModel": config.Models[config.Primary], "translationModel": config.TranslationModels[config.translationProvider()]}
 	return result
 }
-func (s *Server) exportDiagnostics(w http.ResponseWriter, r *http.Request) {
+func (s *serviceContext) exportDiagnostics(w http.ResponseWriter, r *http.Request) {
 	if s.Diagnostics == nil {
 		fail(w, 503, "本地日志尚未启用")
 		return

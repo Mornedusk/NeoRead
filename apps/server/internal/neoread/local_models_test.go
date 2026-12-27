@@ -73,15 +73,15 @@ func TestLocalModelOfflineSettings(t *testing.T) {
 	t.Setenv("NEOREAD_LAYOUT_MODEL", path)
 	reopened := NewServer(s.Store, "test-secret", "")
 	defer reopened.Close()
-	if status := reopened.localModelStatus("layout"); status.Path != path || status.Origin != "custom" {
+	if status := reopened.model.localModelStatus("layout"); status.Path != path || status.Origin != "custom" {
 		t.Fatal(status)
 	}
-	if source, _ := reopened.modelSetting("source"); source != "hf-mirror" {
+	if source, _ := reopened.model.modelSetting("source"); source != "hf-mirror" {
 		t.Fatal(source)
 	}
 	custom["customPath"] = ""
 	put(custom, 200)
-	if s.localModelStatus("layout").Origin != "env" {
+	if s.model.localModelStatus("layout").Origin != "env" {
 		t.Fatal("override not restored")
 	}
 	vision := tinyModel(t, "vision")
@@ -93,7 +93,7 @@ func TestLocalModelOfflineSettings(t *testing.T) {
 		}
 	}
 	put(custom, 200)
-	weights, err := s.visionWeights()
+	weights, err := s.model.visionWeights()
 	if err != nil || weights.Directory != dir || weights.Model != vision.Files[0].File || weights.Projection != vision.Files[1].File {
 		t.Fatal(weights, err)
 	}
@@ -164,18 +164,18 @@ func TestLocalModelDownloadLifecycle(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("download not started")
 			}
-			if st := s.localModelStatus("vision"); st.State != "downloading" || st.DownloadedBytes != 4 {
+			if st := s.model.localModelStatus("vision"); st.State != "downloading" || st.DownloadedBytes != 4 {
 				t.Fatal(st)
 			}
 			if action == "cancel" {
 				if w := request(t, s, "DELETE", path, nil); w.Code != 200 {
 					t.Fatal(w.Body)
 				}
-				s.models.wg.Wait()
+				s.model.downloads.wg.Wait()
 			} else {
 				s.Close()
 			}
-			entries, err := os.ReadDir(s.modelDir("vision"))
+			entries, err := os.ReadDir(s.model.modelDir("vision"))
 			if err != nil || len(entries) != 0 {
 				t.Fatal(entries, err)
 			}
@@ -198,20 +198,20 @@ func TestLocalModelWorkerSwitch(t *testing.T) {
 		return p
 	}
 	t.Setenv("NEOREAD_LAYOUT_MODEL", "")
-	cache := write(s.modelDir("layout"))
+	cache := write(s.model.modelDir("layout"))
 	run := func(path string) {
-		if err := s.runLayout(t.Context(), Document{ID: "doc"}, filepath.Join(s.Store.Root, "work"), 0, 0, nil); err != nil {
+		if err := s.processing.runLayout(t.Context(), Document{ID: "doc"}, filepath.Join(s.Store.Root, "work"), 0, 0, nil); err != nil {
 			t.Fatal(err)
 		}
-		if s.layoutWorkers.idle.config.model != path {
-			t.Fatal("worker model", s.layoutWorkers.idle.config)
+		if s.processing.layoutWorkers.idle.config.model != path {
+			t.Fatal("worker model", s.processing.layoutWorkers.idle.config)
 		}
 	}
 	run(cache)
-	prev := s.layoutWorkers.idle
+	prev := s.processing.layoutWorkers.idle
 	custom := write(t.TempDir())
 	w := request(t, s, "PUT", "/api/local-models", strings.NewReader(jsonText(map[string]string{"id": "layout", "customPath": custom})))
-	if w.Code != 200 || s.layoutWorkers.idle != nil {
+	if w.Code != 200 || s.processing.layoutWorkers.idle != nil {
 		t.Fatal(w.Body)
 	}
 	select {

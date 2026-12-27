@@ -39,7 +39,7 @@ func TestDocumentCorpusPreparedAfterImportWithoutChat(t *testing.T) {
 	stop := s.StartProcessing(ctx)
 	defer func() { cancel(); stop() }()
 	waitPreparedCorpus(t, s, d.ID)
-	corpus, err := s.documentCorpus(t.Context(), d.ID, func() error {
+	corpus, err := s.processing.documentCorpus(t.Context(), d.ID, func() error {
 		t.Error("cached import index displayed a preparation activity")
 		return nil
 	})
@@ -52,7 +52,7 @@ func TestDocumentCorpusPreparedDuringPDFParsing(t *testing.T) {
 	s, p := processingFixture(t)
 	t.Setenv("NEOREAD_NODE", "/nonexistent-node")
 	t.Setenv("NEOREAD_CORPUS_PROCESSOR", "/nonexistent-worker")
-	if err := s.learnPDF(t.Context(), &p); err != nil {
+	if err := s.processing.learnPDF(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
 	var count int
@@ -60,9 +60,9 @@ func TestDocumentCorpusPreparedDuringPDFParsing(t *testing.T) {
 		t.Fatal("PDF parsing did not publish its original-text index", err)
 	}
 	// An unrelated import preparing its index must not block a cached document.
-	s.corpusMu.Lock()
-	defer s.corpusMu.Unlock()
-	if _, err := s.documentCorpus(t.Context(), "doc", func() error {
+	s.processing.corpusMu.Lock()
+	defer s.processing.corpusMu.Unlock()
+	if _, err := s.processing.documentCorpus(t.Context(), "doc", func() error {
 		t.Error("cached PDF displayed preparation or attempted to rebuild")
 		return nil
 	}); err != nil {

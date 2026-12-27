@@ -63,7 +63,7 @@ func TestTranslationPromptAppliesToTextButNotChatOrSource(t *testing.T) {
 	if err := s.writeAIConfig(c); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.processTranslation(t.Context(), &p); err != nil {
+	if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
 	g := s.taskGenerationService(c, taskTranslation)

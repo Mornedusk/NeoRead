@@ -161,7 +161,7 @@ func TestTranslationRunsThreeBatchesAndSavesBeforeProviderCompletes(t *testing.T
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- s.settleTranslations(ctx, &p, m) }()
+	go func() { done <- s.translation.settleTranslations(ctx, &p, m) }()
 	first, second, third := waitTranslationSignal(t, started), waitTranslationSignal(t, started), waitTranslationSignal(t, started)
 	if first == second || first == third || second == third || first == "p1-b4" || second == "p1-b4" || third == "p1-b4" {
 		t.Fatalf("bad batch scheduling: %s %s %s", first, second, third)
@@ -230,7 +230,7 @@ func TestTranslationSubscriptionSnapshotAndLiveLine(t *testing.T) {
 	t1 := newTranslation(m.Blocks[0])
 	t1.Status = "complete"
 	t1.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "译文"}}
-	if err = s.saveTranslation("doc", t1); err != nil {
+	if err = s.translation.saveTranslation("doc", t1); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(next(), `"complete"`) {
@@ -270,7 +270,7 @@ func TestTranslationTruncatedBatchRetainsRowsAndRetriesOnlyMissing(t *testing.T)
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)
-	if err := s.settleTranslations(context.Background(), &p, m); err != nil {
+	if err := s.translation.settleTranslations(context.Background(), &p, m); err != nil {
 		t.Fatalf("individual failure interrupted processing: %v", err)
 	}
 	items, _ := s.translations("doc", m)
@@ -283,7 +283,7 @@ func TestTranslationTruncatedBatchRetainsRowsAndRetriesOnlyMissing(t *testing.T)
 		t.Fatal(res.Body.String())
 	}
 	configureTranslationTest(t, s, provider.URL)
-	if err := s.settleTranslations(context.Background(), &p, m); err != nil {
+	if err := s.translation.settleTranslations(context.Background(), &p, m); err != nil {
 		t.Fatal(err)
 	}
 	items, _ = s.translations("doc", m)
@@ -310,7 +310,7 @@ func TestTranslateBatchUsesBatchDeadline(t *testing.T) {
 		}
 		return harness.Result{Text: text.String(), FinishReason: "stop"}, nil
 	})
-	if err := s.translateBatch(t.Context(), Document{ID: "doc"}, m, batch, service, func() {}); err != nil {
+	if err := s.translation.translateBatch(t.Context(), Document{ID: "doc"}, m, batch, service, func() {}); err != nil {
 		t.Fatal(err)
 	}
 	if observed < translationBatchTimeout-time.Second || observed > translationBatchTimeout {
@@ -415,7 +415,7 @@ func TestTranslationAsksOnceMoreForParagraphsTheModelSkipped(t *testing.T) {
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)
-	if err := s.settleTranslations(context.Background(), &p, m); err != nil {
+	if err := s.translation.settleTranslations(context.Background(), &p, m); err != nil {
 		t.Fatal(err)
 	}
 	items, _ := s.translations("doc", m)
@@ -438,7 +438,7 @@ func TestTranslationFailureNamesTheCauseAndKeepsTheOutput(t *testing.T) {
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)
-	if err := s.settleTranslations(context.Background(), &p, m); err != nil {
+	if err := s.translation.settleTranslations(context.Background(), &p, m); err != nil {
 		t.Fatalf("individual failure interrupted processing: %v", err)
 	}
 	items, _ := s.translations("doc", m)
@@ -465,7 +465,7 @@ func TestTranslationFailureNamesTheCauseAndKeepsTheOutput(t *testing.T) {
 	batch := translationBatch{Paragraphs: []translationParagraph{{BlockID: "p1-b2"}}}
 	attempt := &translationAttempt{decoder: newTranslationJSONL(batch, nil)}
 	for i := 0; i < translationFailureLogs+2; i++ {
-		s.recordTranslationFailure("doc", batch, []*translationAttempt{attempt}, []TranslationBlock{{BlockID: "p1-b2", Error: "x"}})
+		s.translation.recordTranslationFailure("doc", batch, []*translationAttempt{attempt}, []TranslationBlock{{BlockID: "p1-b2", Error: "x"}})
 	}
 	if entries, _ = os.ReadDir(dir); len(entries) != translationFailureLogs {
 		t.Fatalf("kept %d diagnostics", len(entries))

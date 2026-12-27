@@ -409,11 +409,11 @@ func TestNoteImageOpenedBeforePurgeCanFinishReading(t *testing.T) {
 	doc := attachmentPaper(t, s, 1).ID
 	data := testNotePNG(t, 11)
 	path := addTestNoteImage(t, s, doc, data, "png")
-	f, _, err := s.openNoteImage(strings.TrimPrefix(path, "assets/"))
+	f, _, err := s.library.openNoteImage(strings.TrimPrefix(path, "assets/"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.closeAttachmentBlob(f)
+	defer s.library.closeAttachmentBlob(f)
 	assertNoteImageStatus(t, s, "DELETE", "/api/documents/"+doc, nil, 204)
 	assertNoteImageStatus(t, s, "GET", noteImageURL(path), nil, 404)
 	got, err := io.ReadAll(f)

@@ -25,7 +25,7 @@ func (s *Store) TrashedDocuments() ([]Document, error) {
 	return docs, rows.Err()
 }
 
-func (s *Server) trashDocument(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) trashDocument(w http.ResponseWriter, r *http.Request) {
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
 	d, status, message := s.moveToTrash(r.Context(), r.PathValue("id"))
@@ -38,23 +38,23 @@ func (s *Server) trashDocument(w http.ResponseWriter, r *http.Request) {
 
 // moveToTrash marks a document deleted and stops its background work. The
 // caller holds importMu. A non-zero status is an HTTP error for message.
-func (s *Server) moveToTrash(ctx context.Context, id string) (Document, int, string) {
-	s.documentMu.Lock()
-	if s.deletingDocuments[id] {
-		s.documentMu.Unlock()
+func (s *libraryService) moveToTrash(ctx context.Context, id string) (Document, int, string) {
+	s.tasks.mu.Lock()
+	if s.tasks.deleting[id] {
+		s.tasks.mu.Unlock()
 		return Document{}, 409, "文档正在删除"
 	}
 	d, err := s.Store.Document(id)
 	if errors.Is(err, sql.ErrNoRows) {
-		s.documentMu.Unlock()
+		s.tasks.mu.Unlock()
 		return Document{}, 404, "文档不存在"
 	}
 	if err != nil {
-		s.documentMu.Unlock()
+		s.tasks.mu.Unlock()
 		return Document{}, 500, "无法读取文档"
 	}
 	if d.DeletedAt != "" {
-		s.documentMu.Unlock()
+		s.tasks.mu.Unlock()
 		return d, 0, ""
 	}
 	interrupted := false
@@ -63,15 +63,11 @@ func (s *Server) moveToTrash(ctx context.Context, id string) (Document, int, str
 	}
 	// Marking first rejects new work; running work is then cancelled and joined.
 	if _, err = s.Store.DB.Exec("UPDATE documents SET deleted_at=? WHERE id=?", now(), id); err != nil {
-		s.documentMu.Unlock()
+		s.tasks.mu.Unlock()
 		return Document{}, 500, "无法移到回收站"
 	}
-	tasks := []*documentTask{}
-	for task := range s.documentTasks[id] {
-		task.cancel()
-		tasks = append(tasks, task)
-	}
-	s.documentMu.Unlock()
+	tasks := s.tasks.cancelLocked(id)
+	s.tasks.mu.Unlock()
 	for _, task := range tasks {
 		select {
 		case <-task.done:
@@ -81,7 +77,7 @@ func (s *Server) moveToTrash(ctx context.Context, id string) (Document, int, str
 		}
 	}
 	if interrupted {
-		s.requeueInterrupted(id, "已暂停，恢复后继续")
+		s.queue.requeueInterrupted(id, "已暂停，恢复后继续")
 	}
 	if d, err = s.Store.Document(id); err != nil {
 		return Document{}, 500, "无法读取文档"
@@ -90,9 +86,9 @@ func (s *Server) moveToTrash(ctx context.Context, id string) (Document, int, str
 }
 
 // requeueInterrupted returns work stopped by the trash to the queue.
-func (s *Server) requeueInterrupted(id, detail string) {
-	s.processingMu.Lock()
-	defer s.processingMu.Unlock()
+func (s *processingQueue) requeueInterrupted(id, detail string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	p, err := s.Store.processing(id)
 	if err != nil || p.Status == "complete" {
 		return
@@ -102,7 +98,7 @@ func (s *Server) requeueInterrupted(id, detail string) {
 	_ = s.Store.saveProcessing(p)
 }
 
-func (s *Server) restoreDocument(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) restoreDocument(w http.ResponseWriter, r *http.Request) {
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
 	d, err := s.restore(r.PathValue("id"))
@@ -118,7 +114,7 @@ func (s *Server) restoreDocument(w http.ResponseWriter, r *http.Request) {
 }
 
 // restore is idempotent; the caller holds importMu.
-func (s *Server) restore(id string) (Document, error) {
+func (s *libraryService) restore(id string) (Document, error) {
 	d, err := s.Store.Document(id)
 	if err != nil || d.DeletedAt == "" {
 		return d, err
@@ -128,12 +124,12 @@ func (s *Server) restore(id string) (Document, error) {
 	}
 	// A task that was starting when the document moved to the trash may have left "running".
 	if p, e := s.Store.processing(id); e == nil && (p.Status == "running" || (p.Translating != nil && p.Translating.Status == "running")) {
-		s.requeueInterrupted(id, "继续上次的处理")
+		s.queue.requeueInterrupted(id, "继续上次的处理")
 	}
 	return s.Store.Document(id)
 }
 
-func (s *Server) trashList(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) trashList(w http.ResponseWriter, r *http.Request) {
 	docs, err := s.Store.TrashedDocuments()
 	if err != nil {
 		fail(w, 500, "无法读取回收站")
@@ -142,7 +138,7 @@ func (s *Server) trashList(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, docs)
 }
 
-func (s *Server) emptyTrash(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) emptyTrash(w http.ResponseWriter, r *http.Request) {
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
 	defer s.Store.drainAttachmentCleanup()

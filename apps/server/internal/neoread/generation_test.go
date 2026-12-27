@@ -141,13 +141,13 @@ func TestHTTPDisconnectCancelsGeneration(t *testing.T) {
 				t.Fatal("no first delta")
 			}
 			deadline := time.Now().Add(2 * time.Second)
-			for !s.aiMu.TryLock() {
+			for !s.chat.aiMu.TryLock() {
 				if time.Now().After(deadline) {
 					t.Fatal("interactive lock leaked")
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
-			s.aiMu.Unlock()
+			s.chat.aiMu.Unlock()
 			var count int
 			if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages").Scan(&count); err != nil || count != 1 {
 				t.Fatal("partial answer saved", count, err)

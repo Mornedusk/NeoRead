@@ -15,7 +15,7 @@ func relationPair(x, y string) (string, string) {
 }
 
 // relateDocuments links two documents as related; the link shows on both.
-func (s *Server) relateDocuments(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) relateDocuments(w http.ResponseWriter, r *http.Request) {
 	id, other := r.PathValue("id"), r.PathValue("other")
 	if id == other {
 		fail(w, 400, "不能关联自己")
@@ -40,7 +40,7 @@ func (s *Server) relateDocuments(w http.ResponseWriter, r *http.Request) {
 	s.respondDocument(w, id)
 }
 
-func (s *Server) unrelateDocuments(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) unrelateDocuments(w http.ResponseWriter, r *http.Request) {
 	a, b := relationPair(r.PathValue("id"), r.PathValue("other"))
 	if _, err := s.Store.DB.Exec("DELETE FROM document_relations WHERE a=? AND b=?", a, b); err != nil {
 		fail(w, 500, "关联删除失败")
@@ -49,7 +49,7 @@ func (s *Server) unrelateDocuments(w http.ResponseWriter, r *http.Request) {
 	s.respondDocument(w, r.PathValue("id"))
 }
 
-func (s *Server) respondDocument(w http.ResponseWriter, id string) {
+func (s *libraryService) respondDocument(w http.ResponseWriter, id string) {
 	d, err := s.Store.Document(id)
 	if err != nil {
 		fail(w, 404, "文档不存在")

@@ -31,12 +31,12 @@ func harnessReady(id string) bool {
 	h := harness.Default.Get(id)
 	return h != nil && h.Detect(context.Background()).Available
 }
-func (s *Server) aiConfig() AIConfig {
+func (s *serviceContext) aiConfig() AIConfig {
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
 	return s.readAIConfig()
 }
-func (s *Server) readAIConfig() AIConfig {
+func (s *serviceContext) readAIConfig() AIConfig {
 	var c AIConfig
 	data, err := os.ReadFile(filepath.Join(s.Store.Root, "harnesses.json"))
 	if err != nil || json.Unmarshal(data, &c) != nil {
@@ -47,15 +47,17 @@ func (s *Server) readAIConfig() AIConfig {
 	}
 	return c
 }
-func (s *Server) writeAIConfig(c AIConfig) error {
+func (s *serviceContext) writeAIConfig(c AIConfig) error {
 	b, e := json.MarshalIndent(c, "", "  ")
 	if e != nil {
 		return e
 	}
 	return atomicFile(filepath.Join(s.Store.Root, "harnesses.json"), b)
 }
-func (s *Server) getAIConfig(w http.ResponseWriter, r *http.Request) { respond(w, 200, s.aiConfig()) }
-func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) getAIConfig(w http.ResponseWriter, r *http.Request) {
+	respond(w, 200, s.aiConfig())
+}
+func (s *chatService) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	var c AIConfig
 	if !decode(w, r, &c) {
 		return
@@ -102,7 +104,7 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, 200, c)
-	s.wakeProcessing()
+	s.queue.wakeProcessing()
 }
 func atomicFile(path string, b []byte) error {
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {

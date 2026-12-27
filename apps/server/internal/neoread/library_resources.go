@@ -95,7 +95,7 @@ func sessionToolLists(history []Message) [][]ToolActivity {
 	return lists
 }
 
-func (s *Server) resolveLibraryPassage(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) resolveLibraryPassage(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		BlockID     string `json:"blockId"`
 		Page        int    `json:"page,omitempty"`

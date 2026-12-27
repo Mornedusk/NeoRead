@@ -31,7 +31,7 @@ func TestPaddleVLGPU(t *testing.T) {
 		}
 		start := time.Now()
 		var ready time.Time
-		got, err := s.recognizeCrop(t.Context(), PDFBlock{Label: tc.label, Image: tc.file, OCR: tc.label == "text"}, data, func() { ready = time.Now() })
+		got, err := s.processing.recognizeCrop(t.Context(), PDFBlock{Label: tc.label, Image: tc.file, OCR: tc.label == "text"}, data, func() { ready = time.Now() })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -41,7 +41,7 @@ func TestPaddleVLGPU(t *testing.T) {
 		t.Logf("%s startup=%dms inference=%dms\n%s", filepath.Base(tc.file), ready.Sub(start).Milliseconds(), time.Since(ready).Milliseconds(), got)
 	}
 	s.Close()
-	if _, err := s.vision.RecognizeText(t.Context(), nil, nil); err != context.Canceled {
+	if _, err := s.processing.vision.RecognizeText(t.Context(), nil, nil); err != context.Canceled {
 		t.Fatal(err)
 	}
 }

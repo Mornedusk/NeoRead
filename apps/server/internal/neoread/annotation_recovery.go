@@ -48,12 +48,12 @@ type legacySentenceLink struct {
 	Parts  []legacySentencePart `json:"parts"`
 }
 
-func (s *Server) annotationRecoveryLock(document string) *sync.Mutex {
+func (s *annotationService) annotationRecoveryLock(document string) *sync.Mutex {
 	value, _ := s.annotationCheckLocks.LoadOrStore(document, &sync.Mutex{})
 	return value.(*sync.Mutex)
 }
 
-func (s *Server) recoverAnnotations(w http.ResponseWriter, r *http.Request) {
+func (s *annotationService) recoverAnnotations(w http.ResponseWriter, r *http.Request) {
 	document := r.PathValue("id")
 
 	ctx, cancel := context.WithTimeout(r.Context(), annotationRecoveryTimeout)
@@ -95,11 +95,11 @@ func (s *Server) recoverAnnotations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.annotationMu.Unlock()
-	if !s.translationMu.TryLock() {
+	if !s.feed.mu.TryLock() {
 		fail(w, 409, "正在更新译文，请稍后重试")
 		return
 	}
-	defer s.translationMu.Unlock()
+	defer s.feed.mu.Unlock()
 	if err = readCheck(); err != nil {
 		fail(w, 500, "无法读取批注检查状态")
 		return
@@ -154,7 +154,7 @@ func (s *Server) recoverAnnotations(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, map[string]bool{"checked": true})
 }
 
-func (s *Server) recoverAnnotationRows(ctx context.Context, tx *sql.Tx, document string, m translationInput, translations []TranslationBlock) error {
+func (s *annotationService) recoverAnnotationRows(ctx context.Context, tx *sql.Tx, document string, m translationInput, translations []TranslationBlock) error {
 	before, err := annotationSnapshot(tx, document)
 	if err != nil {
 		return err

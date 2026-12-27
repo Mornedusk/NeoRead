@@ -20,8 +20,8 @@ type translationRange struct {
 }
 
 // queueTranslationRange selects a chapter as the input to the shared queue.
-// Callers hold processingMu.
-func (s *Server) queueTranslationRange(d Document, m layoutManifest, from, to int) (translationRange, error) {
+// Callers hold queue.mu.
+func (s *translationService) queueTranslationRange(d Document, m layoutManifest, from, to int) (translationRange, error) {
 	chapter := m
 	chapter.Blocks = nil
 	for _, b := range m.Blocks {
@@ -34,8 +34,8 @@ func (s *Server) queueTranslationRange(d Document, m layoutManifest, from, to in
 
 // Queue every unfinished unit in the selected input. PDF chapters use
 // the same pending records and translation workers as papers; idle units outside
-// this input remain untouched. Callers hold processingMu.
-func (s *Server) queueTranslationInput(d Document, input layoutManifest) (translationRange, error) {
+// this input remain untouched. Callers hold queue.mu.
+func (s *translationService) queueTranslationInput(d Document, input layoutManifest) (translationRange, error) {
 	result := translationRange{}
 	items, err := s.translations(d.ID, input)
 	if err != nil {
@@ -102,16 +102,16 @@ func (s *Server) queueTranslationInput(d Document, input layoutManifest) (transl
 	return result, nil
 }
 
-// Callers hold processingMu. Snapshot and queue the replacement atomically so
+// Callers hold queue.mu. Snapshot and queue the replacement atomically so
 // readers and annotation reconciliation retain the last successful translation.
 // Only the text row is redone: a table's conversion has its own row and queue.
-func (s *Server) queueTranslationBlock(p Processing, item TranslationBlock) error {
+func (s *translationService) queueTranslationBlock(p Processing, item TranslationBlock) error {
 	active := p.Translating != nil && (p.Translating.Status == "running" || p.Translating.Status == "queued")
 	if active && (item.Status == "running" || item.Status == "pending") && (p.Enabled || slices.Contains(p.TranslationBlocks, item.BlockID)) {
 		return nil
 	}
-	s.translationMu.Lock()
-	defer s.translationMu.Unlock()
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
 	s.Store.processingWriteMu.Lock()
 	defer s.Store.processingWriteMu.Unlock()
 	tx, err := s.Store.DB.Begin()
@@ -161,13 +161,13 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.stat
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.publishTranslation(p.DocumentID, visible)
+	s.feed.publishTranslation(p.DocumentID, visible)
 	return nil
 }
 
 // Requesting a range is explicit consent, so it also resumes paused processing.
 // Book pages that were never parsed go through the layout lane first.
-func (s *Server) requestTranslationRange(w http.ResponseWriter, r *http.Request) {
+func (s *translationService) requestTranslationRange(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
 	if err != nil || d.Type != "pdf" {
 		fail(w, 404, "PDF 不存在")
@@ -181,10 +181,10 @@ func (s *Server) requestTranslationRange(w http.ResponseWriter, r *http.Request)
 	if !decode(w, r, &req) {
 		return
 	}
-	s.processingControlMu.Lock()
-	defer s.processingControlMu.Unlock()
-	s.processingMu.Lock()
-	defer s.processingMu.Unlock()
+	s.queue.control.Lock()
+	defer s.queue.control.Unlock()
+	s.queue.mu.Lock()
+	defer s.queue.mu.Unlock()
 	p, err := s.Store.processing(d.ID)
 	if err != nil {
 		p = initialProcessing(d.ID)
@@ -255,7 +255,7 @@ func (s *Server) requestTranslationRange(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if d.ByChapter && len(unparsedPages(known, start, end)) > 0 {
-		if s.activeProcessing[d.ID] != nil {
+		if s.queue.active[d.ID] != nil {
 			fail(w, 409, "正在处理其他章节，请稍后再试")
 			return
 		}
@@ -280,9 +280,9 @@ func (s *Server) requestTranslationRange(w http.ResponseWriter, r *http.Request)
 
 // The canceled worker has joined. Revoke only its unfinished current records,
 // restoring a successful replacement snapshot when one exists.
-func (s *Server) retractParagraphTranslations(documentID string, input translationInput) error {
-	s.translationMu.Lock()
-	defer s.translationMu.Unlock()
+func (s *translationService) retractParagraphTranslations(documentID string, input translationInput) error {
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
 	tx, err := s.Store.DB.Begin()
 	if err != nil {
 		return err
@@ -331,7 +331,7 @@ func (s *Server) retractParagraphTranslations(documentID string, input translati
 		return err
 	}
 	for _, item := range restored {
-		s.publishTranslation(documentID, item)
+		s.feed.publishTranslation(documentID, item)
 	}
 	return nil
 }

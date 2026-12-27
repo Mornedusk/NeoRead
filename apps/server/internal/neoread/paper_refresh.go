@@ -26,7 +26,7 @@ func paperRefreshEligible(d Document) bool {
 	return d.Type == "pdf" && d.DeletedAt == ""
 }
 
-func (s *Server) paperRefreshStatus(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) paperRefreshStatus(w http.ResponseWriter, r *http.Request) {
 	s.paperRefresh.Lock()
 	progress := s.paperRefresh.progress
 	s.paperRefresh.Unlock()
@@ -36,7 +36,7 @@ func (s *Server) paperRefreshStatus(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, progress)
 }
 
-func (s *Server) startPaperRefresh(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) startPaperRefresh(w http.ResponseWriter, r *http.Request) {
 	s.paperRefresh.Lock()
 	defer s.paperRefresh.Unlock()
 	if s.paperRefresh.progress.Status == "running" {
@@ -68,7 +68,7 @@ func (s *Server) startPaperRefresh(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusAccepted, s.paperRefresh.progress)
 }
 
-func (s *Server) paperRefreshWorker(ctx context.Context) {
+func (s *libraryService) paperRefreshWorker(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -86,7 +86,7 @@ func (s *Server) paperRefreshWorker(ctx context.Context) {
 	}
 }
 
-func (s *Server) runPaperRefresh(ctx context.Context) {
+func (s *libraryService) runPaperRefresh(ctx context.Context) {
 	started := time.Now()
 	s.paperRefresh.Lock()
 	ids := append([]string(nil), s.paperRefresh.ids...)

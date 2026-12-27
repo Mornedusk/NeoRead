@@ -33,7 +33,7 @@ func validImportFolder(folder string) bool {
 
 // Resolve smart category rules on the server so imports use the saved tags.
 // The returned tags are inserted in the same transaction as a new document.
-func (s *Server) importCategoryTags(folder, smartID string) ([]string, error) {
+func (s *libraryService) importCategoryTags(folder, smartID string) ([]string, error) {
 	if folder != "" && (!validImportFolder(folder) || smartID != "") {
 		return nil, errors.New("目标分类无效")
 	}
@@ -100,7 +100,7 @@ func pdfPageCount(path string) (pages int, err error) {
 // font pickers need not query the system again after a restart.
 var preferenceKeys = map[string]bool{"library": true, "shortcuts": true, "fonts": true, "chat-prompts": true}
 
-func (s *Server) preferences(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) preferences(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")
 	if !preferenceKeys[key] {
 		fail(w, 404, "未知偏好")
@@ -118,7 +118,7 @@ func (s *Server) preferences(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, json.RawMessage(value))
 }
-func (s *Server) savePreferences(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) savePreferences(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")
 	if !preferenceKeys[key] {
 		fail(w, 404, "未知偏好")
@@ -314,11 +314,11 @@ func (s *Store) changeLabels(column, from, to string, preferences json.RawMessag
 }
 
 // changeLibraryLabels serves the tag and folder rename/remove endpoints.
-func (s *Server) changeLibraryLabels(column string) http.HandlerFunc {
+func (s *libraryService) changeLibraryLabels(column string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { s.changeLibraryLabel(w, r, column) }
 }
 
-func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, column string) {
+func (s *libraryService) changeLibraryLabel(w http.ResponseWriter, r *http.Request, column string) {
 	var v struct {
 		From                string          `json:"from"`
 		To                  *string         `json:"to"`

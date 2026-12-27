@@ -47,7 +47,7 @@ func TestProviderCitationPersistsAndValidatesOriginalLocation(t *testing.T) {
 	}
 	source := a.Evidence[0].SourceID
 	text := "依据原文 cite" + source + ""
-	if err := s.saveDocumentAgentAnswer(t.Context(), a, text, "codex"); err != nil {
+	if err := s.chat.saveDocumentAgentAnswer(t.Context(), a, text, "codex"); err != nil {
 		t.Fatal(err)
 	}
 	history, _ := s.Store.chatHistory("doc")
@@ -120,7 +120,7 @@ func TestSearchOnlyCitationsPersistWithoutReadCoverage(t *testing.T) {
 		}
 	}
 	answer := "原文 [" + block + "]，对应 [S1] " + block + "\n正文 [S1]"
-	if err := s.saveDocumentAgentAnswer(t.Context(), a, answer, "api"); err != nil {
+	if err := s.chat.saveDocumentAgentAnswer(t.Context(), a, answer, "api"); err != nil {
 		t.Fatal(err)
 	}
 	history, err := s.Store.chatHistory("doc")
@@ -141,7 +141,7 @@ func TestSearchOnlyCitationsPersistWithoutReadCoverage(t *testing.T) {
 	if out := request(t, s, "GET", base+"unknown-123", nil); out.Code != 409 {
 		t.Fatal("unknown source accepted", out.Code)
 	}
-	next := &documentAgent{server: s, corpus: a.corpus, ctx: t.Context(), provider: "api"}
+	next := &documentAgent{server: s.chat, corpus: a.corpus, ctx: t.Context(), provider: "api"}
 	input.Chat.History = history
 	next.restoreHistoricalEvidence(input.Chat.History)
 	if refs, err := next.references("[" + block + "]"); err != nil || string(refs) == "[]" || len(next.Evidence) != 0 || len(next.turnRead) != 0 {
@@ -149,7 +149,7 @@ func TestSearchOnlyCitationsPersistWithoutReadCoverage(t *testing.T) {
 	}
 	staleCorpus := *a.corpus
 	staleCorpus.Revision = "changed"
-	stale := &documentAgent{server: s, corpus: &staleCorpus, ctx: t.Context(), provider: "api"}
+	stale := &documentAgent{server: s.chat, corpus: &staleCorpus, ctx: t.Context(), provider: "api"}
 	stale.restoreHistoricalEvidence(input.Chat.History)
 	if refs, err := stale.references("[" + block + "]"); err != nil || string(refs) != "[]" || len(stale.Searched) != 0 {
 		t.Fatalf("stale searched block revived: %s %v", refs, err)
@@ -221,7 +221,7 @@ func TestLegacySourceWithoutBlockIDStillValidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := a.Evidence[0]
-	if err := s.saveDocumentAgentAnswer(t.Context(), a, "["+source.SourceID+"]", "api"); err != nil {
+	if err := s.chat.saveDocumentAgentAnswer(t.Context(), a, "["+source.SourceID+"]", "api"); err != nil {
 		t.Fatal(err)
 	}
 	history, err := s.Store.chatHistory("doc")
@@ -249,7 +249,7 @@ func TestDescribedBlockCitationSavesValidatedSearchTarget(t *testing.T) {
 		source = ev
 	}
 	answer := "方法学问题 [S10 对应的摘要原文，blockId " + source.BlockID + "]。"
-	if err := s.saveDocumentAgentAnswer(t.Context(), a, answer, "claude"); err != nil {
+	if err := s.chat.saveDocumentAgentAnswer(t.Context(), a, answer, "claude"); err != nil {
 		t.Fatal(err)
 	}
 	history, err := s.Store.chatHistory("doc")

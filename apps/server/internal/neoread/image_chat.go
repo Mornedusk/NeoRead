@@ -25,7 +25,7 @@ type ImageAttachment struct {
 	Caption string `json:"caption,omitempty"`
 }
 
-func (s *Server) readBlockImage(documentID, blockID string) (PDFBlock, []byte, error) {
+func (s *documentAccess) readBlockImage(documentID, blockID string) (PDFBlock, []byte, error) {
 	if !blockIDPattern.MatchString(blockID) {
 		return PDFBlock{}, nil, errors.New("图片编号无效")
 	}
@@ -59,7 +59,7 @@ func (s *Server) readBlockImage(documentID, blockID string) (PDFBlock, []byte, e
 	}
 	return PDFBlock{}, nil, errors.New("这份文档中没有此图片")
 }
-func (s *Server) blockImage(w http.ResponseWriter, r *http.Request, documentID, blockID string) {
+func (s *libraryService) blockImage(w http.ResponseWriter, r *http.Request, documentID, blockID string) {
 	block, data, err := s.readBlockImage(documentID, blockID)
 	if err != nil {
 		fail(w, 404, err.Error())
@@ -107,7 +107,7 @@ func imageParagraphs(blocks []PDFBlock, id string) string {
 	return context.String()
 }
 
-func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document Document, provider, question, textContext string, references json.RawMessage, ids []string, readingLocation json.RawMessage, userMessageID string, skill *chatSkill) {
+func (s *chatService) chatDocument(w http.ResponseWriter, r *http.Request, document Document, provider, question, textContext string, references json.RawMessage, ids []string, readingLocation json.RawMessage, userMessageID string, skill *chatSkill) {
 	documentID := document.ID
 	if len(ids) > 4 {
 		fail(w, 400, "每次最多附加 4 张图片")
@@ -193,7 +193,7 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 		return
 	}
 	s.logSkillAttachment(ctx, skill)
-	chat := &chatInput{server: s, DocumentID: documentID, Title: document.Title, Summary: document.Metadata.Abstract, Question: question, CurrentText: textContext + descriptions.String(), History: history, ReadingLocation: readingLocation, Skill: skill}
+	chat := &chatInput{server: s.library, DocumentID: documentID, Title: document.Title, Summary: document.Metadata.Abstract, Question: question, CurrentText: textContext + descriptions.String(), History: history, ReadingLocation: readingLocation, Skill: skill}
 	s.streamChat(ctx, cancel, w, documentID, config, AIInput{Prompt: question, Images: images, Chat: chat})
 }
 

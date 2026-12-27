@@ -11,7 +11,7 @@ import (
 
 func TestLibraryResourceLinksResolvePDFAndStaleBlocks(t *testing.T) {
 	s := textFixture(t)
-	chat := &chatInput{server: s, DocumentID: "doc"}
+	chat := &chatInput{server: s.library, DocumentID: "doc"}
 	call := func(name, arguments string) []LibraryResource {
 		t.Helper()
 		result, err := chat.callLibraryTool(t.Context(), name, json.RawMessage(arguments), id())
@@ -61,7 +61,7 @@ func TestLibraryResourceLinksResolvePDFAndStaleBlocks(t *testing.T) {
 // reissue R1 for a different resource.
 func TestLibraryResourceIDsContinueAcrossSessionTurns(t *testing.T) {
 	s := textFixture(t)
-	first := &chatInput{server: s, DocumentID: "doc"}
+	first := &chatInput{server: s.library, DocumentID: "doc"}
 	call := func(chat *chatInput, name, arguments string) LibraryResource {
 		t.Helper()
 		result, err := chat.callLibraryTool(t.Context(), name, json.RawMessage(arguments), id())
@@ -76,7 +76,7 @@ func TestLibraryResourceIDsContinueAcrossSessionTurns(t *testing.T) {
 	}
 	doc := call(first, "library_list", `{"limit":1}`)
 	earlier := LibraryResource{ID: "R5", Kind: "annotation", DocumentID: "other", AnnotationID: "note"}
-	second := &chatInput{server: s, DocumentID: "doc", History: []Message{
+	second := &chatInput{server: s.library, DocumentID: "doc", History: []Message{
 		{Role: "user", Content: "first question"},
 		{Role: "assistant", Tools: []ToolActivity{{ID: "run:1", Title: "library_list", Resources: []LibraryResource{doc, earlier}}}},
 	}}

@@ -63,7 +63,7 @@ type mergeResult struct {
 // mergeDocuments folds duplicates into the document at {id}: tags, folders, star,
 // the furthest reading status and missing metadata move over; the longest note wins,
 // then the duplicates go to the trash with their files, annotations and chats.
-func (s *Server) mergeDocuments(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) mergeDocuments(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		From []string `json:"from"`
 	}

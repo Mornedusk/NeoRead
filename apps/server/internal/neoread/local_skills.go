@@ -43,7 +43,7 @@ func (skill *chatSkill) writePrompt(b *strings.Builder) {
 	b.WriteString("\n本轮技能指令结束。\n")
 }
 
-func (s *Server) listSkills(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) listSkills(w http.ResponseWriter, r *http.Request) {
 	skills := []skillMetadata{}
 	seen := map[string]bool{}
 	s.scanLocalSkills(r.Context(), func(meta skillMetadata, _ []byte) bool {
@@ -56,7 +56,7 @@ func (s *Server) listSkills(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, skills)
 }
 
-func (s *Server) resolveRequestedSkill(w http.ResponseWriter, r *http.Request, name string) (*chatSkill, bool) {
+func (s *chatService) resolveRequestedSkill(w http.ResponseWriter, r *http.Request, name string) (*chatSkill, bool) {
 	if name == "" {
 		return nil, true
 	}
@@ -76,7 +76,7 @@ func (s *Server) resolveRequestedSkill(w http.ResponseWriter, r *http.Request, n
 	return skill, true
 }
 
-func (s *Server) logSkillAttachment(ctx context.Context, skill *chatSkill) {
+func (s *chatService) logSkillAttachment(ctx context.Context, skill *chatSkill) {
 	if skill != nil {
 		s.diagnosticEvent(slog.LevelInfo, "chat.skill.attached", "requestId", requestID(ctx), "name", skill.name, "bytes", len(skill.body))
 	}
@@ -84,7 +84,7 @@ func (s *Server) logSkillAttachment(ctx context.Context, skill *chatSkill) {
 
 // A visitor returning true stops at the first match, using the same source and
 // directory order as listing. Neither operation caches the user's files.
-func (s *Server) scanLocalSkills(ctx context.Context, visit func(skillMetadata, []byte) bool) {
+func (s *chatService) scanLocalSkills(ctx context.Context, visit func(skillMetadata, []byte) bool) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		s.diagnosticEvent(slog.LevelWarn, "skills.scan.skipped", "requestId", requestID(ctx), "reasonCode", "home_unavailable", "count", 1)
@@ -97,7 +97,7 @@ func (s *Server) scanLocalSkills(ctx context.Context, visit func(skillMetadata, 
 	}
 }
 
-func (s *Server) scanLocalSkillSource(ctx context.Context, root, source string, visit func(skillMetadata, []byte) bool) bool {
+func (s *chatService) scanLocalSkillSource(ctx context.Context, root, source string, visit func(skillMetadata, []byte) bool) bool {
 	var skipped map[string]int
 	defer func() {
 		for reason, count := range skipped {

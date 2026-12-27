@@ -55,7 +55,7 @@ func (s *Store) paperAttachments(documentID string) ([]PaperAttachment, error) {
 	return items, rows.Err()
 }
 
-func (s *Server) attachmentDocument(w http.ResponseWriter, documentID string) bool {
+func (s *libraryService) attachmentDocument(w http.ResponseWriter, documentID string) bool {
 	d, err := s.Store.Document(documentID)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && d.DeletedAt != "" {
 		fail(w, 404, "论文不存在或已在回收站中")
@@ -72,7 +72,7 @@ func (s *Server) attachmentDocument(w http.ResponseWriter, documentID string) bo
 	return true
 }
 
-func (s *Server) listPaperAttachments(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) listPaperAttachments(w http.ResponseWriter, r *http.Request) {
 	if !s.attachmentDocument(w, r.PathValue("id")) {
 		return
 	}
@@ -99,7 +99,7 @@ func attachmentLink(raw string) (string, bool) {
 
 // The caller holds importMu, also used by trash, purge and merge. The parent is
 // checked again after uploading so a late upload cannot resurrect a deleted item.
-func (s *Server) insertPaperAttachment(w http.ResponseWriter, r *http.Request, a PaperAttachment) {
+func (s *libraryService) insertPaperAttachment(w http.ResponseWriter, r *http.Request, a PaperAttachment) {
 	if !s.attachmentDocument(w, a.DocumentID) {
 		return
 	}
@@ -120,7 +120,7 @@ func (s *Server) insertPaperAttachment(w http.ResponseWriter, r *http.Request, a
 	respond(w, 201, a)
 }
 
-func (s *Server) addPaperAttachment(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) addPaperAttachment(w http.ResponseWriter, r *http.Request) {
 	documentID := r.PathValue("id")
 	if !s.attachmentDocument(w, documentID) {
 		return
@@ -221,7 +221,7 @@ func (s *Server) addPaperAttachment(w http.ResponseWriter, r *http.Request) {
 	s.insertPaperAttachment(w, r, a)
 }
 
-func (s *Server) updatePaperAttachment(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) updatePaperAttachment(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Title string `json:"title"`
 	}
@@ -255,7 +255,7 @@ func (s *Server) updatePaperAttachment(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, a)
 }
 
-func (s *Server) deletePaperAttachment(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) deletePaperAttachment(w http.ResponseWriter, r *http.Request) {
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
 	if !s.attachmentDocument(w, r.PathValue("id")) {
@@ -280,7 +280,7 @@ func (s *Server) deletePaperAttachment(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
-func (s *Server) downloadPaperAttachment(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) downloadPaperAttachment(w http.ResponseWriter, r *http.Request) {
 	s.importMu.Lock()
 	if !s.attachmentDocument(w, r.PathValue("id")) {
 		s.importMu.Unlock()

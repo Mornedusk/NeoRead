@@ -285,7 +285,7 @@ func TestCopyLibraryPreservesCorpusAndReferences(t *testing.T) {
 					t.Fatal("corpus content/revision changed")
 				}
 				if !stale {
-					c, err := reopened.documentCorpus(t.Context(), "doc", func() error { return fmt.Errorf("unchanged corpus must not rebuild") })
+					c, err := reopened.processing.documentCorpus(t.Context(), "doc", func() error { return fmt.Errorf("unchanged corpus must not rebuild") })
 					if err != nil || c.Revision != a.corpus.Revision {
 						t.Fatal("cached corpus not reusable", err)
 					}

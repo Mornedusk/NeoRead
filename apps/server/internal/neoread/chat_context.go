@@ -38,7 +38,7 @@ type chatInput struct {
 	libraryResourceSeq int
 	SessionID          string
 	WorkDirectory      string
-	server             *Server
+	server             *libraryService
 	ReadingLocation    json.RawMessage
 	Skill              *chatSkill
 	History            []Message

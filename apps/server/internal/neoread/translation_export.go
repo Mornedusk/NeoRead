@@ -158,7 +158,7 @@ func translationExportMarkdown(title string, m layoutManifest, items []Translati
 	return out.String(), nil
 }
 
-func (s *Server) exportTranslation(w http.ResponseWriter, r *http.Request) {
+func (s *translationService) exportTranslation(w http.ResponseWriter, r *http.Request) {
 	var extra struct {
 		NotesMarkdown string   `json:"notesMarkdown"`
 		Sources       []string `json:"sources"`

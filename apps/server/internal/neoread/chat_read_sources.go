@@ -112,7 +112,7 @@ func (s *Store) completedReadSource(ctx context.Context, doc, session, run, atte
 	return scope, proof, err == nil
 }
 
-func (s *Server) sessionRunReadSource(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) sessionRunReadSource(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	ctx := r.Context()
 	docID, sessionID, runID := r.PathValue("id"), r.PathValue("session"), r.PathValue("run")

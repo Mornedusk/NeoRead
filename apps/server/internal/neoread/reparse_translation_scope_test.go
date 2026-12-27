@@ -18,7 +18,7 @@ func TestReparsePersistsUnchangedTextAndFormulaAsPending(t *testing.T) {
 	}
 	old := newTranslation(formula)
 	old.Status, old.FormulaMarkdown = "complete", "$$x$$"
-	if err := s.saveTranslation("doc", old); err != nil {
+	if err := s.translation.saveTranslation("doc", old); err != nil {
 		t.Fatal(err)
 	}
 	reparseFixture(t, m)
@@ -53,11 +53,11 @@ func TestReparsePublishesSourceThenWaitsForProviderConfiguration(t *testing.T) {
 				t.Fatal(err)
 			}
 			p := queueReparseForTest(t, s, "doc")
-			options, err := s.retranslationOptions(&p)
+			options, err := s.translation.retranslationOptions(&p)
 			if err != nil || options.Provider != "" || options.Model != "" {
 				t.Fatal("unverified provider was frozen into the restart", options, err)
 			}
-			if err := s.processTranslation(t.Context(), &p); err != nil {
+			if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 				t.Fatal(err)
 			}
 			if p.Status != "waiting" || p.LayoutRevision == "" || !p.Retranslating {
@@ -66,7 +66,7 @@ func TestReparsePublishesSourceThenWaitsForProviderConfiguration(t *testing.T) {
 			var paragraphs atomic.Int32
 			defer reparseTranslationProvider(t, s, &paragraphs)()
 			p = assistanceRequest(t, s, "resume")
-			if err := s.processTranslation(t.Context(), &p); err != nil {
+			if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 				t.Fatal(err)
 			}
 			if p.Status != "complete" || paragraphs.Load() != 2 {

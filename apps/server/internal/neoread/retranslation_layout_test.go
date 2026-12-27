@@ -109,7 +109,7 @@ func TestRetranslationReparsesBeforeSendingNewTextAndAlgorithmImage(t *testing.T
 	configureTranslationTest(t, s, provider.URL)
 	p := assistanceRequest(t, s, "retranslate")
 	assertVisibleOldTranslation(t, s)
-	if err := s.processTranslation(t.Context(), &p); err != nil {
+	if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
 	if p.Status != "complete" || p.Retranslating {
@@ -140,7 +140,7 @@ func TestRetranslationParseFailureOrCancellationPreservesOldContent(t *testing.T
 			if mode == "cancel" {
 				cancel()
 			}
-			if err := s.processTranslation(ctx, &p); err == nil {
+			if err := s.processing.processTranslation(ctx, &p); err == nil {
 				t.Fatal("unsuccessful parse reported success")
 			}
 			after, _ := os.ReadFile(path)
@@ -164,14 +164,14 @@ func TestRetranslationResumesPublishedLayoutWithoutParsingAgain(t *testing.T) {
 	if _, err := s.Store.DB.Exec(`CREATE TRIGGER reject_layout_ready BEFORE UPDATE ON translation_restarts BEGIN SELECT RAISE(FAIL,'disk failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.refreshRetranslationLayout(t.Context(), &p); err == nil {
+	if err := s.processing.refreshRetranslationLayout(t.Context(), &p); err == nil {
 		t.Fatal("checkpoint failure was lost")
 	}
 	_, _ = s.Store.DB.Exec("DROP TRIGGER reject_layout_ready")
-	if err := s.refreshRetranslationLayout(t.Context(), &p); err != nil {
+	if err := s.processing.refreshRetranslationLayout(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.refreshRetranslationLayout(t.Context(), &p); err != nil {
+	if err := s.processing.refreshRetranslationLayout(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(calls)

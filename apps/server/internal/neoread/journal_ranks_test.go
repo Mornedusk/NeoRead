@@ -66,7 +66,7 @@ func TestJournalRankConfigDefaultsAndNeverReturnsKey(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	config, key, err := s.journalConfig()
+	config, key, err := s.library.journalConfig()
 	if err != nil || config.Enabled || !config.HasKey || key != "private-test-key" || config.FilterMode != "exclude" || len(config.Selected) != 1 {
 		t.Fatalf("key-only settings lost: %+v %v", config, err)
 	}
@@ -106,7 +106,7 @@ func TestJournalRankRequestsRespectGlobalRateLimit(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := s.fetchJournalRank(context.Background(), name, "test-key", 20*time.Second); err != nil {
+			if _, err := s.library.fetchJournalRank(context.Background(), name, "test-key", 20*time.Second); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -133,8 +133,8 @@ func TestJournalRankRequestTimeoutStartsAfterRateWait(t *testing.T) {
 	}
 	defer store.DB.Close()
 	s := NewServer(store, "test-secret", "")
-	s.journalRankLast = time.Now().Add(200 * time.Millisecond)
-	result, err := s.fetchJournalRank(context.Background(), "Nature", "test-key", 500*time.Millisecond)
+	s.library.journalRankLast = time.Now().Add(200 * time.Millisecond)
+	result, err := s.library.fetchJournalRank(context.Background(), "Nature", "test-key", 500*time.Millisecond)
 	if err != nil || result.Status != "found" {
 		t.Fatalf("queued request spent upstream timeout before sending: %+v, %v", result, err)
 	}
@@ -195,7 +195,7 @@ func TestJournalRankLive(t *testing.T) {
 	defer store.DB.Close()
 	s := NewServer(store, "test-secret", "")
 	for _, name := range []string{"Nature", "Journal of Machine Learning Research"} {
-		result, err := s.fetchJournalRank(context.Background(), name, key, 20*time.Second)
+		result, err := s.library.fetchJournalRank(context.Background(), name, key, 20*time.Second)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

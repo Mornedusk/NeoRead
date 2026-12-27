@@ -82,7 +82,7 @@ func (s *Store) openAttachmentBlob(hash string) (*os.File, error) {
 	return os.Open(path)
 }
 
-func (s *Server) closeAttachmentBlob(f *os.File) {
+func (s *libraryService) closeAttachmentBlob(f *os.File) {
 	_ = f.Close()
 	// Windows can defer deletion until the last open download closes.
 	s.importMu.Lock()

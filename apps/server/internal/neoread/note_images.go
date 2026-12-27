@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func (s *Server) activeNoteImageDocument(w http.ResponseWriter, documentID string) bool {
+func (s *libraryService) activeNoteImageDocument(w http.ResponseWriter, documentID string) bool {
 	var active bool
 	err := s.Store.DB.QueryRow("SELECT deleted_at='' FROM documents WHERE id=?", documentID).Scan(&active)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !active {
@@ -28,7 +28,7 @@ func (s *Server) activeNoteImageDocument(w http.ResponseWriter, documentID strin
 	return true
 }
 
-func (s *Server) uploadNoteImage(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) uploadNoteImage(w http.ResponseWriter, r *http.Request) {
 	documentID := r.PathValue("id")
 	if !s.activeNoteImageDocument(w, documentID) {
 		return
@@ -139,7 +139,7 @@ func parseNoteImageName(name string) (hash, ext string, ok bool) {
 
 // openNoteImage also supplies portable exports with an immutable snapshot of
 // the bytes. Its caller must close the file with closeAttachmentBlob.
-func (s *Server) openNoteImage(name string) (*os.File, string, error) {
+func (s *libraryService) openNoteImage(name string) (*os.File, string, error) {
 	hash, ext, ok := parseNoteImageName(name)
 	if !ok {
 		return nil, "", os.ErrNotExist
@@ -158,7 +158,7 @@ func (s *Server) openNoteImage(name string) (*os.File, string, error) {
 	return f, noteImageContentType(ext), err
 }
 
-func (s *Server) downloadNoteImage(w http.ResponseWriter, r *http.Request) {
+func (s *libraryService) downloadNoteImage(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	f, mediaType, err := s.openNoteImage(name)
 	if errors.Is(err, os.ErrNotExist) {

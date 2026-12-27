@@ -44,11 +44,11 @@ type documentCorpus struct {
 	Passages    []documentPassage `json:"passages"`
 }
 
-func (s *Server) corpusFingerprint(d Document) (string, error) {
+func (s *documentAccess) corpusFingerprint(d Document) (string, error) {
 	return s.corpusFingerprintAt(d, s.Store.Root)
 }
 
-func (s *Server) corpusFingerprintAt(d Document, logicalRoot string) (string, error) {
+func (s *documentAccess) corpusFingerprintAt(d Document, logicalRoot string) (string, error) {
 	paths := []string{s.Store.File(d)}
 	paths = append(paths, filepath.Join(s.analysisDir(d.ID), "manifest.json"))
 	var parts []string
@@ -67,7 +67,7 @@ func (s *Server) corpusFingerprintAt(d Document, logicalRoot string) (string, er
 	version := corpusVersion
 	return sourceKey(version + "\n" + strings.Join(parts, "\n")), nil
 }
-func (s *Server) documentCorpus(ctx context.Context, documentID string, preparing func() error) (*documentCorpus, error) {
+func (s *processingService) documentCorpus(ctx context.Context, documentID string, preparing func() error) (*documentCorpus, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -147,7 +147,7 @@ func (s *Store) queueDocumentCorpus(documentID string) error {
 // Use the existing processing lifetime and document cancellation registry. Jobs
 // survive restart, but failed preparations are retried only on import, parsing
 // or a chat request, rather than spinning once a second.
-func (s *Server) corpusWorker(ctx context.Context) {
+func (s *processingService) corpusWorker(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -235,7 +235,7 @@ type extractedPDF struct {
 	} `json:"outline"`
 }
 
-func (s *Server) pdfCorpus(ctx context.Context, d Document, c *documentCorpus) error {
+func (s *processingService) pdfCorpus(ctx context.Context, d Document, c *documentCorpus) error {
 	var extracted extractedPDF
 	layout, layoutErr := s.readLayout(d.ID)
 	if layoutErr == nil && layout.Pages > 1000 {

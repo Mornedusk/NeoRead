@@ -8,7 +8,7 @@ import (
 	"neoread.local/server/internal/fault"
 )
 
-func (s *Server) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, text, provider string, reasoning ...string) error {
+func (s *chatService) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, text, provider string, reasoning ...string) error {
 	if e := a.check(ctx); e != nil {
 		return e
 	}
@@ -54,13 +54,13 @@ func (s *Server) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, 
 	}
 	return nil
 }
-func (s *Server) saveFailedDocumentRun(a *documentAgent, provider string, cause error) {
+func (s *chatService) saveFailedDocumentRun(a *documentAgent, provider string, cause error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	body, _ := json.Marshal(map[string]any{"id": a.ID, "provider": provider, "mode": a.Mode, "status": "failed", "errorCode": fault.KindOf(cause), "readingCoverage": a.readingCoverage(), "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.Evidence})
 	_, _ = s.Store.DB.Exec("INSERT OR IGNORE INTO chat_agent_runs VALUES(?,?,?)", a.ID, a.corpus.DocumentID, string(body))
 }
-func (s *Server) validateChatEvidence(w http.ResponseWriter, r *http.Request) {
+func (s *chatService) validateChatEvidence(w http.ResponseWriter, r *http.Request) {
 	d, e := s.Store.Document(r.PathValue("id"))
 	if e != nil || d.DeletedAt != "" {
 		fail(w, 404, "文档已不可用")

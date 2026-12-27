@@ -29,7 +29,7 @@ const (
 
 // textConcurrency is the number of text batches in flight; batches are
 // independent, so a paper's paragraphs translate in parallel.
-func (s *Server) textConcurrency() int {
+func (s *translationService) textConcurrency() int {
 	var body string
 	var settings struct {
 		TextConcurrency *int `json:"textTranslationConcurrency"`
@@ -285,7 +285,7 @@ const translationDiagnosticOutput = 1 << 20
 // Diagnostic files kept per document; older ones are removed.
 const translationFailureLogs = 10
 
-func (s *Server) translationAttempt(ctx context.Context, doc Document, m translationInput, batch translationBatch, service *GenerationService, progress func()) (*translationAttempt, error) {
+func (s *translationService) translationAttempt(ctx context.Context, doc Document, m translationInput, batch translationBatch, service *GenerationService, progress func()) (*translationAttempt, error) {
 	a := &translationAttempt{paragraphs: len(batch.Paragraphs)}
 	previous, err := s.translationPrevious(doc.ID)
 	if err != nil {
@@ -362,7 +362,7 @@ func (a *translationAttempt) reason(blockID string) string {
 	return reason
 }
 
-func (s *Server) translateBatch(ctx context.Context, doc Document, m translationInput, batch translationBatch, service *GenerationService, progress func()) error {
+func (s *translationService) translateBatch(ctx context.Context, doc Document, m translationInput, batch translationBatch, service *GenerationService, progress func()) error {
 	service.timeout = translationBatchTimeout
 	first, err := s.translationAttempt(ctx, doc, m, batch, service, progress)
 	if err != nil {
@@ -433,7 +433,7 @@ func (s *Server) translateBatch(ctx context.Context, doc Document, m translation
 
 // recordTranslationFailure keeps the raw provider output of a batch that left
 // paragraphs failed, so a failure can be attributed after the fact.
-func (s *Server) recordTranslationFailure(documentID string, batch translationBatch, attempts []*translationAttempt, failed []TranslationBlock) {
+func (s *translationService) recordTranslationFailure(documentID string, batch translationBatch, attempts []*translationAttempt, failed []TranslationBlock) {
 	span := batch.Paragraphs[0].BlockID + "…" + batch.Paragraphs[len(batch.Paragraphs)-1].BlockID
 	log.Printf("translation %s %s: %d/%d paragraphs failed after %d attempt(s): %s", documentID, span, len(failed), len(batch.Paragraphs), len(attempts), failed[0].Error)
 	var b strings.Builder
@@ -481,7 +481,7 @@ func (s *Server) recordTranslationFailure(documentID string, batch translationBa
 
 var translationFileID = regexp.MustCompile(`[^A-Za-z0-9_-]`)
 
-func (s *Server) settleTranslations(ctx context.Context, p *Processing, m translationInput) error {
+func (s *translationService) settleTranslations(ctx context.Context, p *Processing, m translationInput) error {
 	options, err := s.retranslationOptions(p)
 	if err != nil {
 		return err
@@ -490,7 +490,7 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 	if err != nil {
 		return err
 	}
-	s.processingMu.Lock()
+	s.queue.mu.Lock()
 	items, err := s.textTranslations(p.DocumentID, m)
 	if err == nil {
 		for i := range items {
@@ -502,7 +502,7 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 			}
 		}
 	}
-	s.processingMu.Unlock()
+	s.queue.mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -559,7 +559,7 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 					if work.Err() != nil {
 						return
 					}
-					s.processingMu.Lock()
+					s.queue.mu.Lock()
 					var startErr error
 					for _, paragraph := range batch.Paragraphs {
 						startErr = s.saveTranslation(doc.ID, TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "running", Sentences: []TranslationSentence{}})
@@ -567,7 +567,7 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 							break
 						}
 					}
-					s.processingMu.Unlock()
+					s.queue.mu.Unlock()
 					if startErr == nil {
 						startErr = s.translateBatch(work, doc, m, batch, service, progress)
 					}
@@ -601,7 +601,7 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 
 // Text batches never reset or count the image conversions: rows are matched by
 // block and source hash, so a table's conversion cannot stand in for its caption.
-func (s *Server) textTranslations(documentID string, m translationInput) ([]TranslationBlock, error) {
+func (s *translationService) textTranslations(documentID string, m translationInput) ([]TranslationBlock, error) {
 	items, err := s.translations(documentID, m)
 	out := []TranslationBlock{}
 	for _, t := range items {
@@ -612,7 +612,7 @@ func (s *Server) textTranslations(documentID string, m translationInput) ([]Tran
 	return out, err
 }
 
-func (s *Server) refreshTranslationCounts(p *Processing, m translationInput) error {
+func (s *translationService) refreshTranslationCounts(p *Processing, m translationInput) error {
 	items, err := s.translations(p.DocumentID, m)
 	if err != nil {
 		return err
@@ -643,13 +643,13 @@ func translationAgentReady(c AIConfig) bool {
 // translationAgentConfig returns the config translation work should use. When
 // no agent can serve it (no available CLI), the stage is saved
 // as waiting.
-func (s *Server) translationAgentConfig(p *Processing, options *translationRunOptions) (AIConfig, bool, error) {
+func (s *translationService) translationAgentConfig(p *Processing, options *translationRunOptions) (AIConfig, bool, error) {
 	return s.agentConfigOrWait(p, options, translationAgentReady, "text_capability", "请在设置中选择可用的翻译助手")
 }
 
 // The final check runs under configMu so a concurrent connection change still
 // wakes the saved waiting stage.
-func (s *Server) agentConfigOrWait(p *Processing, options *translationRunOptions, ready func(AIConfig) bool, reason, detail string) (AIConfig, bool, error) {
+func (s *translationService) agentConfigOrWait(p *Processing, options *translationRunOptions, ready func(AIConfig) bool, reason, detail string) (AIConfig, bool, error) {
 	config := options.apply(s.aiConfig())
 	if ready(config) {
 		return config, false, nil
@@ -660,8 +660,8 @@ func (s *Server) agentConfigOrWait(p *Processing, options *translationRunOptions
 	if ready(config) {
 		return config, false, nil
 	}
-	s.processingMu.Lock()
-	defer s.processingMu.Unlock()
+	s.queue.mu.Lock()
+	defer s.queue.mu.Unlock()
 	p.Status = "waiting"
 	p.Detail = detail
 	p.WaitReason = ""
@@ -688,10 +688,10 @@ func agentBlocked(err error) bool {
 // next connection change, test or membership refresh resumes it. If a wake
 // already ran since wakes was read, the user acted meanwhile: the job stays
 // runnable and its pending items are retried instead.
-func (s *Server) waitForBlockedAgent(p *Processing, blocked agentBlockedError, wakes uint64) error {
-	s.processingMu.Lock()
-	defer s.processingMu.Unlock()
-	if s.processingWakes.Load() != wakes {
+func (s *translationService) waitForBlockedAgent(p *Processing, blocked agentBlockedError, wakes uint64) error {
+	s.queue.mu.Lock()
+	defer s.queue.mu.Unlock()
+	if s.queue.wakes.Load() != wakes {
 		return nil
 	}
 	p.Status = "waiting"

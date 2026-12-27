@@ -11,12 +11,12 @@ func saveCompleteTable(t *testing.T, s *Server, table PDFBlock) {
 	t.Helper()
 	caption := newTranslation(table)
 	caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "表 5. 结果。"}}
-	if err := s.saveTranslation("doc", caption); err != nil {
+	if err := s.translation.saveTranslation("doc", caption); err != nil {
 		t.Fatal(err)
 	}
 	conv, _ := conversionItem(table)
 	conv.Status, conv.TableMarkdown = "complete", tableResult
-	if err := s.saveConversionRow("doc", conv); err != nil {
+	if err := s.processing.saveConversionRow("doc", conv); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -28,7 +28,7 @@ func TestRunKeepsFinishedCaptionedTableConversion(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	table := m.Blocks[1]
 	saveCompleteTable(t, s, table)
-	if err := s.queueConversions("doc", m.Blocks, false); err != nil {
+	if err := s.processing.queueConversions("doc", m.Blocks, false); err != nil {
 		t.Fatal(err)
 	}
 	if row := conversionStatus(t, s, table); row.Status != "complete" || row.TableMarkdown != tableResult {
@@ -46,13 +46,13 @@ func TestRunKeepsFinishedCaptionedTableConversion(t *testing.T) {
 func TestStaleConversionRowDoesNotBlockQueue(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	stale := TranslationBlock{BlockID: "p9-b9", SourceHash: translationHash("formula-image:v1:gone"), Status: "pending", Conversion: conversionFormula, Priority: 1}
-	if err := s.saveConversionRow("doc", stale); err != nil {
+	if err := s.processing.saveConversionRow("doc", stale); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.queueConversions("doc", []PDFBlock{m.Blocks[1]}, true); err != nil {
+	if err := s.processing.queueConversions("doc", []PDFBlock{m.Blocks[1]}, true); err != nil {
 		t.Fatal(err)
 	}
-	_, block, _, ok := s.claimConversion(t.Context())
+	_, block, _, ok := s.processing.claimConversion(t.Context())
 	if !ok || block.ID != m.Blocks[1].ID {
 		t.Fatalf("stale row blocked the queue: %v %s", ok, block.ID)
 	}
@@ -96,9 +96,9 @@ func TestChapterRequestDoesNotRedoFinishedConversions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.processingMu.Lock()
-	_, err = s.queueTranslationInput(d, m)
-	s.processingMu.Unlock()
+	s.processing.queue.mu.Lock()
+	_, err = s.translation.queueTranslationInput(d, m)
+	s.processing.queue.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,9 +113,9 @@ func TestChapterRetranslationKeepsCaptionedTable(t *testing.T) {
 	table := m.Blocks[1]
 	saveCompleteTable(t, s, table)
 	m.Blocks = m.Blocks[1:]
-	s.processingMu.Lock()
-	err := s.prepareChapterRetranslation("doc", m)
-	s.processingMu.Unlock()
+	s.processing.queue.mu.Lock()
+	err := s.translation.prepareChapterRetranslation("doc", m)
+	s.processing.queue.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,10 +141,10 @@ func TestLaneSaveKeepsConversionStage(t *testing.T) {
 // Asking again while a conversion runs does not start a second inference request.
 func TestConversionRequestKeepsRunningRow(t *testing.T) {
 	s, _, m := formulaFixture(t)
-	if err := s.queueConversions("doc", []PDFBlock{m.Blocks[1]}, true); err != nil {
+	if err := s.processing.queueConversions("doc", []PDFBlock{m.Blocks[1]}, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, ok := s.claimConversion(t.Context()); !ok {
+	if _, _, _, ok := s.processing.claimConversion(t.Context()); !ok {
 		t.Fatal("not claimed")
 	}
 	if w := request(t, s, "POST", "/api/documents/doc/conversions", strings.NewReader(`{"blockId":"p1-b2"}`)); w.Code != 202 {
@@ -153,7 +153,7 @@ func TestConversionRequestKeepsRunningRow(t *testing.T) {
 	if row := conversionStatus(t, s, m.Blocks[1]); row.Status != "running" {
 		t.Fatalf("running conversion reset: %+v", row)
 	}
-	if _, _, _, ok := s.claimConversion(t.Context()); ok {
+	if _, _, _, ok := s.processing.claimConversion(t.Context()); ok {
 		t.Fatal("running conversion claimed twice")
 	}
 }
@@ -183,7 +183,7 @@ func TestConversionStageSaveKeepsLaneProgress(t *testing.T) {
 func TestConversionRowsKeepSentenceArray(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	formula := m.Blocks[0]
-	if err := s.queueConversions("doc", []PDFBlock{formula}, true); err != nil {
+	if err := s.processing.queueConversions("doc", []PDFBlock{formula}, true); err != nil {
 		t.Fatal(err)
 	}
 	conv, _ := conversionItem(formula)
@@ -204,7 +204,7 @@ func TestCompletedConversionReplacesPreviousSnapshot(t *testing.T) {
 	formula := m.Blocks[0]
 	conv, _ := conversionItem(formula)
 	conv.Status, conv.FormulaMarkdown = "complete", "$$old$$"
-	if err := s.saveConversionRow("doc", conv); err != nil {
+	if err := s.processing.saveConversionRow("doc", conv); err != nil {
 		t.Fatal(err)
 	}
 	// The copy retranslation.go makes before a full retranslation.
@@ -212,11 +212,11 @@ func TestCompletedConversionReplacesPreviousSnapshot(t *testing.T) {
 SELECT document_id,block_id,source_hash,body FROM translations WHERE document_id='doc' AND status='complete'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.queueConversions("doc", []PDFBlock{formula}, true); err != nil {
+	if err := s.processing.queueConversions("doc", []PDFBlock{formula}, true); err != nil {
 		t.Fatal(err)
 	}
 	conv.FormulaMarkdown = "$$new$$"
-	if err := s.saveConversionRow("doc", conv); err != nil {
+	if err := s.processing.saveConversionRow("doc", conv); err != nil {
 		t.Fatal(err)
 	}
 	shown, err := s.visibleTranslations("doc", m)
@@ -234,7 +234,7 @@ func TestConvertedTableOutputBeforeCaption(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	conv, _ := conversionItem(m.Blocks[1])
 	conv.Status, conv.TableMarkdown = "complete", tableResult
-	if err := s.saveConversionRow("doc", conv); err != nil {
+	if err := s.processing.saveConversionRow("doc", conv); err != nil {
 		t.Fatal(err)
 	}
 	w := request(t, s, "GET", "/api/documents/doc/text?side=translation", nil)

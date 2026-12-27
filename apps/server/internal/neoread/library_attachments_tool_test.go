@@ -16,7 +16,7 @@ func TestLibraryAttachmentsListAndReadText(t *testing.T) {
 	if w := attachmentJSON(t, s, "/api/documents/"+d.ID+"/attachments", `{"title":"Project page","url":"https://example.org/supplement"}`); w.Code != 201 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	chat := &chatInput{server: s, DocumentID: d.ID}
+	chat := &chatInput{server: s.library, DocumentID: d.ID}
 	call := func(arguments string) string {
 		t.Helper()
 		result, err := chat.callLibraryTool(t.Context(), "library_attachments", json.RawMessage(arguments), id())

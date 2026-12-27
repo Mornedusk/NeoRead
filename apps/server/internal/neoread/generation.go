@@ -26,10 +26,10 @@ type GenerationService struct {
 	usageSink               func(UsageCall) error
 }
 
-func (s *Server) generationService(c AIConfig) *GenerationService {
+func (s *serviceContext) generationService(c AIConfig) *GenerationService {
 	return s.taskGenerationService(c, taskChat)
 }
-func (s *Server) taskGenerationService(c AIConfig, task modelTask) *GenerationService {
+func (s *serviceContext) taskGenerationService(c AIConfig, task modelTask) *GenerationService {
 	p, models, efforts := c.Primary, c.Models, c.Efforts
 	g := &GenerationService{}
 	if task == taskTranslation {

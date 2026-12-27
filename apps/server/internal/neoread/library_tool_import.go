@@ -31,7 +31,7 @@ type libraryImportResult struct {
 	Failed int                 `json:"failed"`
 }
 
-func (s *Server) importChatPaper(ctx context.Context, raw json.RawMessage, report *libraryToolReport) (any, error) {
+func (s *libraryService) importChatPaper(ctx context.Context, raw json.RawMessage, report *libraryToolReport) (any, error) {
 	var args struct {
 		Ref string `json:"ref"`
 	}
@@ -61,7 +61,7 @@ func (s *Server) importChatPaper(ctx context.Context, raw json.RawMessage, repor
 	return libraryImportResult{Items: []libraryImportItem{item}}, nil
 }
 
-func (s *Server) importChatFiles(ctx context.Context, raw json.RawMessage, report *libraryToolReport) (libraryImportResult, error) {
+func (s *libraryService) importChatFiles(ctx context.Context, raw json.RawMessage, report *libraryToolReport) (libraryImportResult, error) {
 	var in libraryImportRequest
 	if strictToolArguments(raw, &in) != nil || len(in.Paths) == 0 {
 		return libraryImportResult{}, invalidLibraryArgs("invalid_import_arguments", "请提供要导入的文件路径。")
@@ -102,7 +102,7 @@ func (s *Server) importChatFiles(ctx context.Context, raw json.RawMessage, repor
 	return result, nil
 }
 
-func (s *Server) importChatFile(ctx context.Context, path string) (item libraryImportItem) {
+func (s *libraryService) importChatFile(ctx context.Context, path string) (item libraryImportItem) {
 	item = libraryImportItem{File: filepath.Base(path), Status: "failed"}
 	fail := func(phase, reason, message string) libraryImportItem {
 		if ctx.Err() != nil {

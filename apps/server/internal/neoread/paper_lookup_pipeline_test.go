@@ -41,7 +41,7 @@ func TestPaperImportsCompleteMetadataWithoutFullParsing(t *testing.T) {
 				_, _ = w.Write([]byte(strings.Replace(lookupAtom, "</entry>", `<journal_ref xmlns="http://arxiv.org/schemas/atom">Conference on Neural Information Processing Systems</journal_ref></entry>`, 1)))
 			}))
 			defer api.Close()
-			s.scholar.ArXivAPI = api.URL
+			s.library.scholar.ArXivAPI = api.URL
 			paperMetadataFixture(t, quickPaperMetadata{Pages: []string{"arXiv:1706.03762"}})
 			var w *httptest.ResponseRecorder
 			if link {
@@ -59,7 +59,7 @@ func TestPaperImportsCompleteMetadataWithoutFullParsing(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			finished := make(chan struct{})
-			go func() { defer close(finished); s.metadataWorker(ctx) }()
+			go func() { defer close(finished); s.library.metadataWorker(ctx) }()
 			defer func() { cancel(); <-finished }()
 			deadline := time.Now().Add(12 * time.Second)
 			for time.Now().Before(deadline) {
@@ -97,9 +97,9 @@ func TestExistingSuggestedTitleUpdatesOnlyTheSamePaper(t *testing.T) {
 				_, _ = w.Write([]byte(`{"data":[{"title":"Attention Is All You Need","venue":"Conference on Neural Information Processing Systems","publicationDate":"2020","authors":[{"name":"Alternate Author"}],"externalIds":{"ArXiv":` + jsonText(extraID) + `}}]}`))
 			}))
 			defer titles.Close()
-			s.scholar.SemanticScholar = titles.URL + "/"
+			s.library.scholar.SemanticScholar = titles.URL + "/"
 			d := venueTestDocument(t, s, PaperMetadata{ArXiv: "1706.03762", SuggestedTitle: "Attention Is All You Need", Sources: map[string]string{"title": "manual"}})
-			if _, err := s.lookupDocument(context.Background(), d.ID, false); err != nil {
+			if _, err := s.library.lookupDocument(context.Background(), d.ID, false); err != nil {
 				t.Fatal(err)
 			}
 			got, err := s.Store.Document(d.ID)

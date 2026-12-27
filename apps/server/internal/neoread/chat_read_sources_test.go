@@ -200,8 +200,8 @@ func TestSessionReadSourcesSupersededAttempt(t *testing.T) {
 	if _, err := s.Store.DB.Exec("INSERT INTO chat_runs(id,session_id,body) VALUES(?,?,?)", run.record.ID, session.ID, jsonText(run.record)); err != nil {
 		t.Fatal(err)
 	}
-	s.chatRuns = map[string]*chatRun{session.ID: run}
-	t.Cleanup(func() { s.chatRuns = nil })
+	s.chat.chatRuns = map[string]*chatRun{session.ID: run}
+	t.Cleanup(func() { s.chat.chatRuns = nil })
 	a.run = run
 	passage := a.passageEvidence(0)
 	lookup := func(attempt string, want int) {

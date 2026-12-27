@@ -40,7 +40,7 @@ func TestPaperParsingRetryPreservesManualTranslation(t *testing.T) {
 			if !p.Enabled || p.Phase != "learning" || p.Status != "queued" || p.AutoTranslateMaxPages == nil || *p.AutoTranslateMaxPages != 0 {
 				t.Fatalf("retry changed translation preference: %+v", p)
 			}
-			if err := s.learnPDF(context.Background(), &p); err != nil {
+			if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 				t.Fatal(err)
 			}
 			if p.PagesDone != 2 || !p.ManualTranslation || p.Enabled {
@@ -106,7 +106,7 @@ func TestStartupRecoversPausedPaperParsingOnly(t *testing.T) {
 				if got.Status != "queued" || got.AutoTranslateMaxPages == nil || *got.AutoTranslateMaxPages != 0 {
 					t.Fatalf("recovery must queue parsing without translation: %+v", got)
 				}
-				if err := s.learnPDF(context.Background(), &got); err != nil {
+				if err := s.processing.learnPDF(context.Background(), &got); err != nil {
 					t.Fatal(err)
 				}
 				if got.PagesDone != 2 || !got.ManualTranslation || got.Enabled {
