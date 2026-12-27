@@ -6,28 +6,24 @@ export async function processPagePipeline<
 >(
   first: number,
   last: number,
-  step: number,
   prepare: (number: number, inferring?: number) => Promise<Page>,
   infer: (page: Page) => Promise<Result>,
-  output: (page: Page, result: Result) => Promise<void | boolean>,
-  probe: boolean,
+  output: (page: Page, result: Result) => Promise<void>,
 ) {
   let next: Page | undefined;
   try {
-    for (let number = first; number <= last; number += step) {
+    for (let number = first; number <= last; number++) {
       const page = next ?? (await prepare(number));
       next = undefined;
       try {
         const [result, prepared] = await Promise.allSettled([
           infer(page),
-          !probe && number + step <= last
-            ? prepare(number + step, number)
-            : undefined,
+          number + 1 <= last ? prepare(number + 1, number) : undefined,
         ]);
         if (prepared.status === "fulfilled") next = prepared.value;
         if (result.status === "rejected") throw result.reason;
         if (prepared.status === "rejected") throw prepared.reason;
-        if (await output(page, result.value)) break;
+        await output(page, result.value);
       } finally {
         page.dispose();
       }

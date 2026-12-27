@@ -1,5 +1,6 @@
+import { cropPNG } from "./crop";
 import { stage, startJob } from "./diagnostics";
-import { createCanvas, DOMMatrix, ImageData, Path2D } from "@napi-rs/canvas";
+import { DOMMatrix, ImageData, Path2D } from "@napi-rs/canvas";
 import { createInterface } from "node:readline";
 import { readFile, writeFile, mkdir, rename, readdir } from "node:fs/promises";
 import { resolve, join, dirname } from "node:path";
@@ -17,11 +18,7 @@ import { extractTextSpans } from "./text";
 import { digest, model } from "./model";
 import { PDFiumDocument } from "./pdfium";
 import { renderPage } from "./render-page";
-import { addScanText, hasScanImage, missingScanText } from "./scan-page";
-import type { TextSpan } from "./layout";
-import type { Canvas } from "@napi-rs/canvas";
-import { createAppleOCR } from "./apple-ocr";
-import { createPaddleOCR } from "./paddle-ocr";
+import { needsScanCrop, hasScanImage, missingScanText } from "./scan-page";
 import { openLayoutSession } from "./layout-session";
 
 Object.assign(globalThis, { DOMMatrix, ImageData, Path2D });
@@ -44,8 +41,6 @@ async function runJob(args: string[], resident = false) {
       input: { type: "string" },
       output: { type: "string" },
       model: { type: "string" },
-      // The probe only reports evidence; it never performs OCR or writes output.
-      "scan-only": { type: "boolean", default: false },
       // Books parse one chapter at a time; omitted bounds cover the document.
       "from-page": { type: "string" },
       "to-page": { type: "string" },
@@ -57,8 +52,7 @@ async function runJob(args: string[], resident = false) {
       "skip-render": { type: "string" },
     },
   });
-  const probe = values["scan-only"];
-  if (!values.input || (!probe && !values.output))
+  if (!values.input || !values.output)
     throw new Error(
       "Usage: --input PDF --output DIRECTORY [--from-page N] [--to-page N] [--skip-render 3,7] [--model FILE] [--panel-confidence 0.2-0.5] [--debug]",
     );
@@ -77,14 +71,13 @@ async function runJob(args: string[], resident = false) {
     toPage = pageBound(values["to-page"]);
   const skipRender = new Set(values["skip-render"]?.split(",").map(pageBound));
   const input = resolve(values.input),
-    output = resolve(values.output ?? ".");
-  if (!probe) {
-    stage("output_prepare");
-    await mkdir(output, { recursive: true, mode: 0o700 });
-    if ((await readdir(output)).length)
-      throw new Error("输出目录必须为空，避免覆盖已有解析稿或用户修订");
-    await mkdir(join(output, "assets"), { recursive: true, mode: 0o700 });
-  }
+    output = resolve(values.output);
+
+  stage("output_prepare");
+  await mkdir(output, { recursive: true, mode: 0o700 });
+  if ((await readdir(output)).length)
+    throw new Error("输出目录必须为空，避免覆盖已有解析稿或用户修订");
+  await mkdir(join(output, "assets"), { recursive: true, mode: 0o700 });
   if (resident && values.model) throw new Error("Resident model cannot change");
   const layout = (session ??= await openLayoutSession(
     values.model && resolve(values.model),
@@ -108,6 +101,7 @@ async function runJob(args: string[], resident = false) {
   interface Block extends ReadingRegion {
     id: string;
     page: number;
+    ocr?: true;
     image?: string;
   }
   const blocks: Block[] = [];
@@ -119,11 +113,6 @@ async function runJob(args: string[], resident = false) {
     regions: number;
     assets: number;
   }[] = [];
-  const engine = process.env.NEOREAD_OCR_ENGINE;
-  let recognizer:
-    | { recognize(canvas: Canvas): Promise<TextSpan[]>; close(): Promise<void> }
-    | undefined;
-  let notified = false;
   let pdfium: PDFiumDocument | undefined;
   const start = performance.now();
   async function processPages() {
@@ -135,9 +124,6 @@ async function runJob(args: string[], resident = false) {
     if (first > last) throw new Error("页码范围无效");
     stage("pdf_metadata");
     const metadata = await pdf.getMetadata();
-    // Old, textless manifests have no scan evidence. Probe the front matter
-    // and interior without rewriting the user's existing manifest or notes.
-    const step = probe ? Math.max(1, Math.floor((last - first) / 7)) : 1;
     const reportPage = (
       number: number,
       since: number,
@@ -188,8 +174,7 @@ async function runJob(args: string[], resident = false) {
     };
     await processPagePipeline(
       first,
-      probe ? Math.min(last, first + step * 7) : last,
-      step,
+      last,
       prepare,
       async ({ number, rgb }) => {
         if (!rgb) return [];
@@ -229,95 +214,22 @@ async function runJob(args: string[], resident = false) {
             OPS,
             (x1 - x0) * (y1 - y0),
           );
-        if (scanned && !notified) {
-          process.stdout.write(
-            JSON.stringify({
-              event: "scan",
-              page: number,
-              total: pdf.numPages,
-            }) + "\n",
-          );
-          notified = true;
-        }
-        if (probe) return scanned;
-        let recognized = false;
-        let ocrSpans: ReadonlySet<TextSpan> | undefined;
-        if (scanned && (engine === "system" || engine === "paddle")) {
-          stage("page_ocr", number);
-          if (!recognizer) {
-            if (engine === "system") {
-              recognizer = await createAppleOCR();
-            } else {
-              const directory = process.env.NEOREAD_OCR_MODEL_DIR;
-              if (!directory) throw new Error("未配置本地 OCR 模型目录");
-              recognizer = await createPaddleOCR(directory);
-            }
-          }
-          let pixels = canvas;
-          if (Math.max(canvas.width, canvas.height) < 1800) {
-            // A crash in this render must count as a rendering crash, so the
-            // parse can retry without drawing this page.
-            stage("page_render", number);
-            pixels = renderPage(page, pdfium!, 2000).canvas;
-            stage("page_ocr", number);
-          }
-          const lines = await recognizer.recognize(pixels).finally(() => {
-            if (pixels !== canvas) pixels.width = pixels.height = 1;
-          });
-          recognized = lines.length > 0;
-          const merged = addScanText(spans, lines);
-          spans = merged.spans;
-          ocrSpans = merged.ocrSpans;
-        }
-        const { blocks: composed, unmatched } = readingRegions(
-          regions,
-          spans,
-          ocrSpans,
-        );
+        const { blocks: composed, unmatched } = readingRegions(regions, spans);
         const pageBlocks: Block[] = composed.map((region, i) => ({
           ...region,
-          ...(recognized && region.text
-            ? {
-                ocr: true,
-                text: region.text.replace(
-                  /(\p{Script=Han}) +(?=\p{Script=Han})/gu,
-                  "$1",
-                ),
-              }
-            : {}),
           id: `p${number}-b${i + 1}`,
           page: number,
         }));
         stage("page_output", number);
         for (const block of pageBlocks) {
-          if (!isAsset(block.label)) continue;
-          const b = block.bounds;
-          const x = Math.max(0, Math.floor(b.x * canvas.width) - 3),
-            y = Math.max(0, Math.floor(b.y * canvas.height) - 3);
-          const width = Math.min(
-            canvas.width - x,
-            Math.ceil(b.width * canvas.width) + 6,
+          if (scanned && needsScanCrop(block)) block.ocr = true;
+          if (!block.ocr && !isAsset(block.label)) continue;
+          block.image = `assets/${block.id}.png`;
+          await writeFile(
+            join(output, block.image),
+            cropPNG(canvas, block.bounds),
+            { mode: 0o600 },
           );
-          const height = Math.min(
-            canvas.height - y,
-            Math.ceil(b.height * canvas.height) + 6,
-          );
-          const crop = createCanvas(width, height);
-          try {
-            crop
-              .getContext("2d")
-              .drawImage(canvas, x, y, width, height, 0, 0, width, height);
-            block.image = `assets/${block.id}.png`;
-            await writeFile(
-              join(output, block.image),
-              crop.toBuffer("image/png"),
-              {
-                mode: 0o600,
-              },
-            );
-          } finally {
-            crop.width = crop.height = 1;
-          }
         }
         blocks.push(...pageBlocks);
         sections.push(`<!-- page:${number} -->`);
@@ -372,13 +284,10 @@ async function runJob(args: string[], resident = false) {
           pageBlocks.filter((b) => b.image).length,
         );
       },
-      probe,
     );
-    if (probe) return;
     stage("manifest_write");
     const manifest = {
       schemaVersion: 1,
-      scanDetectionVersion: 1,
       textExtractionVersion: 2,
       inputSHA256: await digest(input),
       model,
@@ -425,12 +334,8 @@ async function runJob(args: string[], resident = false) {
   try {
     await processPages();
   } finally {
-    try {
-      await recognizer?.close();
-    } finally {
-      pdfium?.close();
-      await loading.destroy();
-    }
+    pdfium?.close();
+    await loading.destroy();
   }
 }
 

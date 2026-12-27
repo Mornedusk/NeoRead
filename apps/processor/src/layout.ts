@@ -505,22 +505,12 @@ function joinLines(spans: TextSpan[], lines?: TextSpan[][]) {
 
 export interface ReadingRegion extends Region {
   text: string;
-  ocrLines?: TextSpan[];
   members?: number[];
   caption?: string;
   /** Block text with scripts marked for the translation model, if different. */
   mathText?: string;
 }
 
-function retainOcrLines(
-  block: ReadingRegion,
-  ordered: TextSpan[],
-  ocr: ReadonlySet<TextSpan>,
-) {
-  for (const span of ordered) {
-    if (ocr.has(span)) (block.ocrLines ??= []).push(span);
-  }
-}
 const mainCaption =
   /^(?:[Ff]ig(?:ure|\.)?|[Tt]able|FIG(?:URE|\.)?|TABLE|[图表])\s*(?:\d+(?:\.\d+)*|[IVXLCDM]+)(?=[\s:.：]|$)/;
 const tableCaption = /^(?:table|表)/i;
@@ -561,7 +551,7 @@ function mergeBareCaptions(regions: Region[], spans: TextSpan[]) {
       })
       .sort((a, b) => a.bounds.y - b.bounds.y)[0];
     if (!title) {
-      // Do not reintroduce bare labels as unmatched text or loose OCR lines
+      // Do not reintroduce bare labels as unmatched text
       // when assigning spans again after grouping the figures.
       groups[i].forEach((span) => discarded.add(span));
       absorbed.add(caption);
@@ -771,11 +761,7 @@ function attachFormulaNumbers<T extends ReadingRegion>(
 // Inline symbols remain in their paragraph. Group panels only when a nearby
 // numbered caption provides evidence that they belong to one figure; panels
 // stacked above the caption join through their adjacent grouped neighbours.
-export function readingRegions(
-  raw: Region[],
-  rawSpans: TextSpan[],
-  ocr?: ReadonlySet<TextSpan>,
-) {
+export function readingRegions(raw: Region[], rawSpans: TextSpan[]) {
   const regions = raw.filter((r) => r.label !== "inline_formula");
   const { entries, spans } = mergeBareCaptions(regions, rawSpans);
   const captions = entries.filter(
@@ -949,7 +935,6 @@ export function readingRegions(
         };
         const mathText = scriptText([line]);
         if (mathText !== text) block.mathText = mathText;
-        if (ocr) retainOcrLines(block, line, ocr);
         return block;
       });
     }
@@ -970,20 +955,17 @@ export function readingRegions(
         };
         const mathText = scriptText(entry);
         if (mathText !== block.text) block.mathText = mathText;
-        if (ocr) retainOcrLines(block, ordered, ocr);
         return block;
       });
     }
     if (region.label === "algorithm") {
       const block: ReadingRegion = { ...region, text: joinLines(group, lines) };
-      if (ocr) retainOcrLines(block, lines.flat(), ocr);
       return [block];
     }
     const ordered = lines.flat();
     const block: ReadingRegion = { ...region, text: spanText(ordered) };
     const mathText = scriptText(lines);
     if (mathText !== block.text) block.mathText = mathText;
-    if (ocr) retainOcrLines(block, ordered, ocr);
     return [block];
   });
   // The model's reading order can swap neighbouring entries, and lines kept
@@ -1001,31 +983,14 @@ export function readingRegions(
             ? 1
             : a.bounds.y - b.bounds.y,
       );
+    // Without a text layer retain the outer bibliography for one scan crop.
+    if (!entries.length) {
+      for (const i of inner) pieces[i] = [];
+      continue;
+    }
     for (const i of members) pieces[i] = [];
     pieces[Math.min(...inner)] = entries;
   }
   const blocks = pieces.flat();
-  if (!ocr || !final.unmatched.length)
-    return { blocks, unmatched: joinSpans(final.unmatched) };
-
-  // Give unassigned OCR lines real text blocks without renumbering composed
-  // blocks or repeating the same text in the unmatched Markdown section.
-  const native: TextSpan[] = [];
-  for (const line of readingLines(final.unmatched).flat()) {
-    if (!ocr.has(line)) {
-      native.push(line);
-      continue;
-    }
-    const text = line.text.replace(/\s+/g, " ").trim();
-    if (!text) continue;
-    blocks.push({
-      label: "text",
-      confidence: 0,
-      order: blocks.length,
-      bounds: line.bounds,
-      text,
-      ocrLines: [line],
-    });
-  }
-  return { blocks, unmatched: spanText(native) };
+  return { blocks, unmatched: joinSpans(final.unmatched) };
 }

@@ -293,64 +293,6 @@ it("chains weak stacked panels above a two-column caption into one figure", () =
   expect(figures[0].bounds.height).toBeCloseTo(0.75);
 });
 
-it("keeps OCR geometry with final asset, caption, contents row and unmatched line assignment", () => {
-  const regions = rectangles(
-    [
-      3, 0.9, 15, 5, 40, 20, 0, 7, 0.9, 10, 21, 41, 25, 1, 7, 0.9, 15, 28, 40,
-      32, 2, 4, 0.9, 10, 35, 90, 60, 3,
-    ],
-    100,
-    100,
-  );
-  const span = (text: string, x: number, y: number, width: number) => ({
-    text,
-    bounds: { x, y, width, height: 0.02 },
-  });
-  const subcaption = span("(a) wide subcaption", 0.11, 0.22, 0.29);
-  const caption = span("Figure 1: main", 0.16, 0.29, 0.23);
-  const firstRow = span("Introduction", 0.1, 0.36, 0.2);
-  const firstNumber = span("1", 0.85, 0.36, 0.02);
-  const secondRow = span("System calls", 0.15, 0.5, 0.2);
-  const upperUnassigned = span("Outside every region", 0.6, 0.1, 0.25);
-  const lowerUnassigned = span("Still selectable", 0.15, 0.7, 0.25);
-  const nativeUnassigned = span("Native header", 0.16, 0.01, 0.23);
-  const ocr = [
-    lowerUnassigned,
-    secondRow,
-    firstNumber,
-    subcaption,
-    caption,
-    upperUnassigned,
-    firstRow,
-  ];
-  const spans = [nativeUnassigned, ...ocr];
-  const { blocks, unmatched } = readingRegions(regions, spans, new Set(ocr));
-  const withoutOcr = readingRegions(regions, spans);
-
-  expect(blocks.slice(0, 4).map((block) => block.text)).toEqual(
-    withoutOcr.blocks.map((block) => block.text),
-  );
-  expect(blocks.map((block) => block.ocrLines)).toEqual([
-    [subcaption],
-    [caption],
-    [firstRow, firstNumber],
-    [secondRow],
-    [upperUnassigned],
-    [lowerUnassigned],
-  ]);
-  expect(
-    blocks.slice(4).map(({ label, text, bounds }) => ({ label, text, bounds })),
-  ).toEqual(
-    [upperUnassigned, lowerUnassigned].map((line) => ({
-      label: "text",
-      text: line.text,
-      bounds: line.bounds,
-    })),
-  );
-  expect(unmatched).toBe(nativeUnassigned.text);
-  expect(withoutOcr.blocks.every((block) => !("ocrLines" in block))).toBe(true);
-});
-
 it("keeps the lines and indentation of algorithm blocks", () => {
   const region = (label: string, y: number) => ({
     label,
@@ -849,12 +791,11 @@ describe("subfigure labels and bare captions", () => {
       text: "∂Ω",
       bounds: { x: 0.15, y: 0.5, width: 0.02, height: 0.02 },
     };
-    for (const ocr of [undefined, new Set([label])]) {
-      expect(readingRegions(regions, [label, loose], ocr)).toEqual({
-        blocks: [],
-        unmatched: "∂Ω",
-      });
-    }
+
+    expect(readingRegions(regions, [label, loose])).toEqual({
+      blocks: [],
+      unmatched: "∂Ω",
+    });
   });
 
   it("absorbs panel letters inside or straddling a captionless figure and expands its bounds", () => {

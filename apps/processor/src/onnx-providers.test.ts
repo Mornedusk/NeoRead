@@ -10,17 +10,13 @@ afterEach(() => {
   resetONNXProviderFallbackForTest();
 });
 
-it("enables WebGPU on macOS and Windows only when bundled and not overridden", () => {
+it("enables WebGPU on Windows only when bundled and not overridden", () => {
   const withWebGPU = [
     { name: "cpu", bundled: true },
     { name: "webgpu", bundled: true },
   ];
   const cpuOnlyBackends = [{ name: "cpu", bundled: true }];
 
-  expect(preferredExecutionProviders({}, "darwin", withWebGPU, false)).toEqual([
-    "webgpu",
-    "cpu",
-  ]);
   expect(preferredExecutionProviders({}, "win32", withWebGPU, false)).toEqual([
     "webgpu",
     "cpu",
@@ -29,7 +25,7 @@ it("enables WebGPU on macOS and Windows only when bundled and not overridden", (
     "cpu",
   ]);
   expect(
-    preferredExecutionProviders({}, "darwin", cpuOnlyBackends, false),
+    preferredExecutionProviders({}, "win32", cpuOnlyBackends, false),
   ).toEqual(["cpu"]);
   expect(
     preferredExecutionProviders(
@@ -65,11 +61,9 @@ it("falls back in-process to CPU when WebGPU session creation throws and stays o
 
   // Subsequent sessions in the same worker skip WebGPU directly.
   expect(
-    preferredExecutionProviders(
-      {},
-      "darwin",
-      [{ name: "webgpu", bundled: true }],
-    ),
+    preferredExecutionProviders({}, "win32", [
+      { name: "webgpu", bundled: true },
+    ]),
   ).toEqual(["cpu"]);
 });
 

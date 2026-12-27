@@ -18,9 +18,7 @@ export function resetONNXProviderFallbackForTest() {
 }
 
 /**
- * Selects WebGPU + CPU on macOS/Windows when the installed onnxruntime-node
- * binary bundles the WebGPU provider (Metal on macOS, D3D12 high-performance
- * adapter on Windows). Falls back to CPU when NEOREAD_ORT_EP=cpu or after an
+ * Use bundled WebGPU on Windows. Falls back to CPU when NEOREAD_ORT_EP=cpu or after an
  * in-process WebGPU session failure.
  */
 export function preferredExecutionProviders(
@@ -31,7 +29,7 @@ export function preferredExecutionProviders(
 ): ("webgpu" | "cpu")[] {
   if (forceCPU || env.NEOREAD_ORT_EP === "cpu") return ["cpu"];
   if (
-    (platform === "darwin" || platform === "win32") &&
+    platform === "win32" &&
     supported.some((backend) => backend.name === "webgpu" && backend.bundled)
   ) {
     return ["webgpu", "cpu"];
