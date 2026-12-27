@@ -1,15 +1,14 @@
 import { app, dialog } from "electron";
-import type { EventEmitter } from "node:events";
+import { claimInstance } from "./app-lifecycle";
 import { join } from "node:path";
 import { devIsolation } from "./dev-isolation";
 import { readStartupAppearance } from "./startup-appearance-cache";
 import { createStartupWindow } from "./startup-window";
 
-type DesktopModule = Pick<typeof import("./index"), "adoptStartupWindow">;
+type DesktopModule = Pick<typeof import("./index"), "startDesktop">;
 
 /** Keep business modules out of the path to the first loading-window frame. */
 export async function bootstrapDesktop(loadDesktop: () => DesktopModule) {
-  const appEvents: EventEmitter = app;
   const startedAt = performance.now();
   const entryMs = Math.round(process.uptime() * 1000);
   const isolation = devIsolation({
@@ -21,34 +20,16 @@ export async function bootstrapDesktop(loadDesktop: () => DesktopModule) {
       "userData",
       join(app.getPath("appData"), isolation.userDataDirectory),
     );
-  if (!app.requestSingleInstanceLock()) {
-    app.quit();
-    return;
-  }
+  const instance = claimInstance();
+  if (!instance) return;
   let cancelled = false;
   const onQuit = () => {
     cancelled = true;
   };
   app.on("before-quit", onQuit);
-  const queued: Array<{ name: string; args: unknown[] }> = [];
-  const listeners = [
-    "open-file",
-    "open-url",
-    "second-instance",
-    "activate",
-  ].map((name) => {
-    const listener = (...args: unknown[]) => {
-      if (name === "open-file" || name === "open-url")
-        (args[0] as { preventDefault: () => void }).preventDefault();
-      queued.push({ name, args });
-    };
-    appEvents.on(name, listener);
-    return { name, listener };
-  });
   const detach = () => {
     app.removeListener("before-quit", onQuit);
-    for (const { name, listener } of listeners)
-      appEvents.removeListener(name, listener);
+    instance.detach();
   };
   let startup: ReturnType<typeof createStartupWindow> | undefined;
   try {
@@ -59,9 +40,13 @@ export async function bootstrapDesktop(loadDesktop: () => DesktopModule) {
     await startup.load();
     if (cancelled) return;
     const desktop = loadDesktop();
-    desktop.adoptStartupWindow(startup, startedAt, entryMs);
-    detach();
-    for (const { name, args } of queued) app.emit(name, ...args);
+    desktop.startDesktop({
+      startup,
+      startedAt,
+      entryMs,
+      registerProtocol: isolation.registerProtocol,
+      queued: instance.queued,
+    });
   } catch {
     if (!cancelled) {
       dialog.showErrorBox(

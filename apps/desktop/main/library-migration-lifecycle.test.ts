@@ -49,6 +49,17 @@ const event = () => ({
   senderFrame: window.webContents.mainFrame,
 });
 const move = () => handlers.get("neoread:move-library")!(event());
+async function launchDesktop() {
+  const { createStartupWindow } = await import("./startup-window");
+  const { startDesktop } = await import("./index");
+  startDesktop({
+    startup: createStartupWindow(() => app.quit()),
+    startedAt: performance.now(),
+    entryMs: 1,
+    registerProtocol: true,
+    queued: [],
+  });
+}
 
 beforeEach(async ({ task }) => {
   vi.resetModules();
@@ -186,7 +197,7 @@ beforeEach(async ({ task }) => {
       }
     },
   }));
-  serverSpawn = vi.fn(() => {
+  serverSpawn = vi.fn((_binary, _args, { env }) => {
     const child = Object.assign(new EventEmitter(), {
       stdin: new PassThrough(),
       stdout: new PassThrough(),
@@ -196,7 +207,13 @@ beforeEach(async ({ task }) => {
     queueMicrotask(() => {
       if (task.name.includes("server exits before readiness"))
         child.emit("exit", 1);
-      else child.stdout.write('{"url":"http://127.0.0.1:1234"}\n');
+      else
+        child.stdout.write(
+          JSON.stringify({
+            url: "http://127.0.0.1:1234",
+            token: env.NEOREAD_TOKEN,
+          }) + "\n",
+        );
     });
     return child;
   });
@@ -267,22 +284,13 @@ beforeEach(async ({ task }) => {
   );
   vi.stubGlobal(
     "process",
-    Object.assign(
-      Object.create(process, {
-        platform: {
-          value: task.name.startsWith("macOS:") ? "darwin" : "win32",
-        },
-      }),
-      {
-        execPath: task.name.startsWith("macOS:")
-          ? "/applications/NeoRead.app/Contents/MacOS/NeoRead"
-          : "/applications/NeoRead/NeoRead.exe",
-        resourcesPath: "/resources",
-        on: vi.fn(),
-      },
-    ),
+    Object.assign(Object.create(process), {
+      execPath: "/applications/NeoRead/NeoRead.exe",
+      resourcesPath: "/resources",
+      on: vi.fn(),
+    }),
   );
-  await import("./index");
+  await launchDesktop();
   if (task.name.includes("while preparing startup exit")) {
     await vi.waitFor(() => expect(prepareExit).toHaveBeenCalledOnce());
     return;
@@ -412,7 +420,6 @@ it.each([
   ["import", "/applications", importLibrary],
   ["import", "/applications/NeoRead/old-library", importLibrary],
   ["move", "/applications/NeoRead", move],
-  ["macOS: move", "/applications/NeoRead.app", move],
 ])(
   "%s rejects an unsafe destination selected at %s",
   async (_, selected, choose) => {
@@ -516,89 +523,31 @@ it("exits after saving the main window even with an auxiliary window open", asyn
   expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
 });
 
-it("macOS: destroys the main window, keeps services and recreates once on activation", async () => {
+it("server failure prompts then quits", async () => {
   const original = window;
-  window.close();
-  ipc.emit("neoread:flushed", event(), null);
-  expect(stop).not.toHaveBeenCalled();
-  app.emit("activate");
-  app.emit("activate");
-  await vi.waitFor(() => expect(window).not.toBe(original));
-  expect(loadURL).toHaveBeenCalledTimes(2);
-  // IPC is registered once; the new renderer still saves before explicit quit.
-  app.quit();
-  expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush");
-  expect(stop).not.toHaveBeenCalled();
-  ipc.emit("neoread:flushed", event(), null);
-  expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
-});
-
-it("macOS: reopens through second-instance and can cancel an explicit quit on save failure", async () => {
-  const original = window;
-  window.close();
-  ipc.emit("neoread:flushed", event(), null);
-  app.emit("second-instance", {}, []);
-  await vi.waitFor(() => expect(window).not.toBe(original));
-  app.quit();
-  ipc.emit("neoread:flushed", event(), "save failed");
-  await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalled());
-  expect(stop).not.toHaveBeenCalled();
-  window.close();
-  ipc.emit("neoread:flushed", event(), null);
-  expect(stop).not.toHaveBeenCalled();
-});
-
-it("macOS: explicit quit without a main window waits for the server to finish", async () => {
-  window.close();
-  ipc.emit("neoread:flushed", event(), null);
-  let stopped!: () => void;
-  // The workspace target's TypeScript lib is ES2022.
-  const closed = new Promise<void>((resolve) => {
-    stopped = resolve;
-  });
-  stop.mockReturnValueOnce(closed);
+  let dismiss!: () => void;
+  diagnostics.failure.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        dismiss = resolve;
+      }),
+  );
   const quit = vi.spyOn(app, "quit");
-  app.quit();
-  expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
-  expect(quit).toHaveBeenCalledOnce();
-  stopped();
-  await vi.waitFor(() => expect(quit).toHaveBeenCalledTimes(2));
-  expect(serverSpawn.mock.results[0].value.kill).not.toHaveBeenCalled();
+  const child = serverSpawn.mock.results[0].value;
+  child.emit("exit", 1);
+  expect(diagnostics.failure).toHaveBeenCalledWith(
+    "NeoRead 本地服务已停止",
+    expect.any(String),
+  );
+  expect(quit).not.toHaveBeenCalled();
+  app.emit("second-instance", {}, []);
+  await Promise.resolve();
+  expect(window).toBe(original);
+  expect(loadURL).toHaveBeenCalledOnce();
+  dismiss();
+  await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
+  expect(stop).not.toHaveBeenCalled();
 });
-
-it.each([false, true])(
-  "macOS: server failure prompts then quits (main window closed: %s)",
-  async (closeMain) => {
-    if (closeMain) {
-      window.close();
-      ipc.emit("neoread:flushed", event(), null);
-    }
-    const original = window;
-    let dismiss!: () => void;
-    diagnostics.failure.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          dismiss = resolve;
-        }),
-    );
-    const quit = vi.spyOn(app, "quit");
-    const child = serverSpawn.mock.results[0].value;
-    child.emit("exit", 1);
-    expect(diagnostics.failure).toHaveBeenCalledWith(
-      "NeoRead 本地服务已停止",
-      expect.any(String),
-    );
-    expect(quit).not.toHaveBeenCalled();
-    app.emit("activate");
-    app.emit("second-instance", {}, []);
-    await Promise.resolve();
-    expect(window).toBe(original);
-    expect(loadURL).toHaveBeenCalledOnce();
-    dismiss();
-    await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
-    expect(stop).not.toHaveBeenCalled();
-  },
-);
 
 it("server exits before readiness: reports only the startup failure", () => {
   expect(diagnostics.failure).toHaveBeenCalledWith(
@@ -609,7 +558,7 @@ it("server exits before readiness: reports only the startup failure", () => {
   expect(stop).not.toHaveBeenCalled();
 });
 
-it("macOS: normal shutdown does not report a server failure", () => {
+it("normal shutdown does not report a server failure", () => {
   app.quit();
   ipc.emit("neoread:flushed", event(), null);
   serverSpawn.mock.results[0].value.emit("exit", 0);
@@ -622,7 +571,6 @@ it("keeps loading feedback on top when activated during the minimum display inte
     show: ReturnType<typeof vi.fn>;
   };
   expect(mainWindow.show).not.toHaveBeenCalled();
-  app.emit("activate");
   app.emit("second-instance", {}, ["NeoRead.exe"], "/");
   expect(mainWindow.show).not.toHaveBeenCalled();
   finishMinimum();
@@ -649,7 +597,7 @@ it("shows the themed window while proxy and PATH discovery are still pending", a
       String(input).includes("/api/settings") ? { appearance: "dark" } : {},
     ),
   );
-  await import("./index");
+  await launchDesktop();
   await vi.waitFor(() => expect(exitAnimation).toHaveBeenCalledWith(true));
   expect(serverSpawn).toHaveBeenCalledOnce();
   expect(serverSpawn.mock.calls[0][1]).toContain("--desktop-runtime");
@@ -691,7 +639,7 @@ it("does not show the main window until its theme request completes", async () =
         })
       : Response.json({}),
   );
-  await import("./index");
+  await launchDesktop();
   await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
   expect(loadURL).not.toHaveBeenCalled();
   finish(Response.json({ appearance: "light" }));
@@ -710,7 +658,7 @@ it("reports a theme read failure without showing a fallback-themed window", asyn
       ? new Response("unavailable", { status: 503 })
       : Response.json({}),
   );
-  await import("./index");
+  await launchDesktop();
   await vi.waitFor(() => expect(diagnostics.failure).toHaveBeenCalledOnce());
   expect(loadURL).not.toHaveBeenCalled();
 });
@@ -789,4 +737,34 @@ it("acknowledges a discarded note warning and continues closing without a retry 
       buttons: ["知道了"],
     }),
   );
+});
+
+it("delivers each Windows protocol launch once, before or after renderer subscription", () => {
+  const id = "a".repeat(32);
+  const launch = () =>
+    app.emit(
+      "second-instance",
+      {},
+      ["NeoRead.exe", "neoread://open?id=" + id],
+      "/",
+    );
+  launch();
+  const take = handlers.get("neoread:take-links")!;
+  expect(take(event())).toEqual([{ id }]);
+  expect(take(event())).toEqual([]);
+  launch();
+  expect(window.webContents.send).toHaveBeenCalledExactlyOnceWith(
+    "neoread:open-link",
+    { id },
+  );
+  expect(take(event())).toEqual([]);
+});
+it("rejects foreign frames and origins before invoking desktop actions", () => {
+  const restart = handlers.get("neoread:restart")!;
+  expect(() =>
+    restart({ ...event(), senderFrame: { ...window.webContents.mainFrame } }),
+  ).toThrow("Invalid sender");
+  window.webContents.mainFrame.url = "https://example.org";
+  expect(() => restart(event())).toThrow("Invalid sender");
+  expect(window.webContents.send).not.toHaveBeenCalled();
 });

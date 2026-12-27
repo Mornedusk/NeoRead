@@ -40,23 +40,21 @@ it("creates themed feedback before importing business code and replays early ope
         ready = resolve;
       }),
   );
-  const events: string[] = [];
-  const adopt = vi.fn();
-  const loadBusiness = vi.fn(() => {
-    state.app.on("open-file", (_event: unknown, path: string) =>
-      events.push(path),
-    );
-    return { adoptStartupWindow: adopt };
-  });
+  const startDesktop = vi.fn();
+  const loadBusiness = vi.fn(() => ({ startDesktop }));
   const running = bootstrapDesktop(loadBusiness);
-  state.app.emit("open-file", { preventDefault: vi.fn() }, "example.pdf");
+  state.app.emit("second-instance", {}, ["NeoRead.exe", "example.pdf"], "D:/");
   await Promise.resolve();
   expect(state.create).toHaveBeenCalledWith(expect.any(Function), "dark");
   expect(loadBusiness).not.toHaveBeenCalled();
   ready();
   await running;
-  expect(adopt).toHaveBeenCalledOnce();
-  expect(events).toEqual(["example.pdf"]);
+  expect(startDesktop).toHaveBeenCalledOnce();
+  expect(startDesktop).toHaveBeenCalledWith(
+    expect.objectContaining({
+      queued: [{ argv: ["NeoRead.exe", "example.pdf"], cwd: "D:/" }],
+    }),
+  );
 });
 it("never starts business initialization after closing the loading window", async () => {
   let ready!: () => void;
@@ -73,7 +71,7 @@ it("never starts business initialization after closing the loading window", asyn
   ready();
   await running;
   expect(loadBusiness).not.toHaveBeenCalled();
-  expect(state.app.listenerCount("open-file")).toBe(0);
+  expect(state.app.listenerCount("second-instance")).toBe(0);
 });
 it("does not create a loading window for a second app instance", async () => {
   state.app.requestSingleInstanceLock = () => false;
