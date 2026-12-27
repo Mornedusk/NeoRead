@@ -7,6 +7,11 @@ const state = vi.hoisted(() => ({
   window: undefined as any,
 }));
 vi.mock("electron", () => ({
+  screen: {
+    getDisplayMatching: () => ({
+      workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+    }),
+  },
   nativeTheme: { shouldUseDarkColors: true },
   BrowserWindow: class extends EventEmitter {
     webContents = Object.assign(new EventEmitter(), {
@@ -16,6 +21,7 @@ vi.mock("electron", () => ({
     loadURL = vi.fn(async () => {
       this.emit("ready-to-show");
     });
+    maximize = vi.fn();
     destroy = vi.fn(() => {
       this.emit("closed");
     });
@@ -144,4 +150,19 @@ it("loads local feedback without a server or preload and preserves close cancell
   expect(state.window.destroy).toHaveBeenCalledOnce();
   state.window.emit("close");
   expect(quit).toHaveBeenCalledOnce();
+});
+
+it("restores a maximized window on a remaining display", () => {
+  const startup = createStartupWindow(vi.fn(), "system", {
+    bounds: { x: -2000, y: 200, width: 1440, height: 940 },
+    maximized: true,
+  });
+  expect(state.options).toMatchObject({
+    x: 0,
+    y: 140,
+    width: 1440,
+    height: 940,
+  });
+  expect(state.window.maximize).toHaveBeenCalledOnce();
+  startup.dispose();
 });

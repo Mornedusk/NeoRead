@@ -2,7 +2,7 @@ import { app, dialog } from "electron";
 import { claimInstance } from "./app-lifecycle";
 import { join } from "node:path";
 import { devIsolation } from "./dev-isolation";
-import { readStartupAppearance } from "./startup-appearance-cache";
+import { openStartupCache } from "./startup-appearance-cache";
 import { createStartupWindow } from "./startup-window";
 
 type DesktopModule = Pick<typeof import("./index"), "startDesktop">;
@@ -33,15 +33,20 @@ export async function bootstrapDesktop(loadDesktop: () => DesktopModule) {
   };
   let startup: ReturnType<typeof createStartupWindow> | undefined;
   try {
-    const appearance = readStartupAppearance(app.getPath("userData"));
+    const cache = openStartupCache(app.getPath("userData"));
     await app.whenReady();
     if (cancelled) return;
-    startup = createStartupWindow(() => app.quit(), appearance);
+    startup = createStartupWindow(
+      () => app.quit(),
+      cache.appearance,
+      cache.placement,
+    );
     await startup.load();
     if (cancelled) return;
     const desktop = loadDesktop();
     desktop.startDesktop({
       startup,
+      cache,
       startedAt,
       entryMs,
       registerProtocol: isolation.registerProtocol,

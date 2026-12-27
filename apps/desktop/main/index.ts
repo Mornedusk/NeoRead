@@ -1,3 +1,4 @@
+import type { openStartupCache } from "./startup-appearance-cache";
 import { app, session } from "electron";
 import {
   ProxySettingsService,
@@ -11,6 +12,7 @@ import { registerIpcHandlers } from "./ipc-handlers";
 import type { createStartupWindow } from "./startup-window";
 
 interface Startup {
+  cache: ReturnType<typeof openStartupCache>;
   startup: ReturnType<typeof createStartupWindow>;
   startedAt: number;
   entryMs: number;
@@ -27,6 +29,7 @@ export interface DesktopRuntime {
 // Bootstrap has already selected the isolated profile, acquired the lock and painted.
 export function startDesktop({
   startup,
+  cache,
   startedAt,
   entryMs,
   registerProtocol,
@@ -49,7 +52,7 @@ export function startDesktop({
     },
   };
   const { signal, startupStage } = runtime;
-  const windows = createWindowManager(runtime, startup);
+  const windows = createWindowManager(runtime, startup, cache);
   const server = createServerManager(runtime);
   let proxySettings: ProxySettingsService | undefined;
   const lifecycle = installLifecycle(runtime, windows, server, () => {

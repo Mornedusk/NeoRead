@@ -109,12 +109,16 @@ export function installLifecycle(
       app.quit();
     }
   }
-  function bindClose(window: BrowserWindow) {
+  function bindClose(
+    window: BrowserWindow,
+    savePlacement: () => Promise<void> | undefined,
+  ) {
     window.on("close", (event) => {
       if (phase !== "running" && phase !== "flushing") return;
       event.preventDefault();
       if (phase === "flushing") return;
       phase = "flushing";
+      const savingPlacement = savePlacement();
       // Close the visible UI immediately, but keep its renderer and local
       // server alive until the final save acknowledges completion.
       if (!pendingLibraryMove) window.hide();
@@ -170,6 +174,8 @@ export function installLifecycle(
             buttons: ["知道了"],
           });
         }
+        if (savingPlacement) await savingPlacement;
+        if (phase !== "flushing") return;
         if (pendingLibraryMove) {
           const move = pendingLibraryMove;
           pendingLibraryMove = undefined;

@@ -54,6 +54,12 @@ async function launchDesktop() {
   const { startDesktop } = await import("./index");
   startDesktop({
     startup: createStartupWindow(() => app.quit()),
+    cache: {
+      appearance: "system",
+      placement: undefined,
+      saveAppearance: vi.fn(async () => {}),
+      savePlacement: vi.fn(async () => {}),
+    },
     startedAt: performance.now(),
     entryMs: 1,
     registerProtocol: true,
@@ -80,9 +86,7 @@ beforeEach(async ({ task }) => {
         })
       : Promise.resolve(),
   );
-  vi.doMock("./startup-appearance-cache", () => ({
-    saveStartupAppearance: vi.fn(async () => {}),
-  }));
+
   vi.doMock("./startup-window", () => ({
     createStartupWindow: vi.fn(() => ({
       nativeWindow: {
@@ -92,7 +96,7 @@ beforeEach(async ({ task }) => {
           return false;
         },
         isMinimized: () => false,
-        getBounds: () => ({ x: 50, y: 60, width: 1440, height: 940 }),
+        getNormalBounds: () => ({ x: 50, y: 60, width: 1440, height: 940 }),
         show: vi.fn(),
         focus: vi.fn(),
       },
@@ -176,6 +180,8 @@ beforeEach(async ({ task }) => {
       }
       show = vi.fn();
       hide = vi.fn();
+      getNormalBounds = () => ({ x: 50, y: 60, width: 1440, height: 940 });
+      isMaximized = () => false;
       setBounds = vi.fn();
       maximize = vi.fn();
       focus = vi.fn();
@@ -492,11 +498,11 @@ it("recovery: opens settings without starting a library and can import an existi
   expect(saveLocation).toHaveBeenCalledWith("/userdata", "/destination");
   expect(app.relaunch).toHaveBeenCalledOnce();
 });
-it("recovery: restart retries without replacing the saved library", () => {
+it("recovery: restart retries without replacing the saved library", async () => {
   handlers.get("neoread:restart")!(event());
   ipc.emit("neoread:flushed", event(), null);
   expect(saveLocation).not.toHaveBeenCalled();
-  expect(app.relaunch).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(app.relaunch).toHaveBeenCalledOnce());
 });
 
 it("can select a replacement when the active library directory has disappeared", async () => {
@@ -558,9 +564,10 @@ it("server exits before readiness: reports only the startup failure", () => {
   expect(stop).not.toHaveBeenCalled();
 });
 
-it("normal shutdown does not report a server failure", () => {
+it("normal shutdown does not report a server failure", async () => {
   app.quit();
   ipc.emit("neoread:flushed", event(), null);
+  await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
   serverSpawn.mock.results[0].value.emit("exit", 0);
   expect(diagnostics.failure).not.toHaveBeenCalled();
 });

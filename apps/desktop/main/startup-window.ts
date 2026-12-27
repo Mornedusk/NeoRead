@@ -1,7 +1,7 @@
-import { BrowserWindow, nativeTheme } from "electron";
+import { BrowserWindow, nativeTheme, screen } from "electron";
 import { createHash } from "node:crypto";
 import { createStartupHTML, startupAnimationScript } from "./startup-animation";
-import type { StartupAppearance } from "./startup-appearance-cache";
+import type { StartupAppearance, Placement } from "./startup-appearance-cache";
 
 declare const NEOREAD_STARTUP_ASSETS: Parameters<typeof createStartupHTML>[0];
 
@@ -23,14 +23,29 @@ const firstContentPaint = `new Promise(resolve => {
 export function createStartupWindow(
   onClose: () => void,
   appearance: StartupAppearance = "system",
+  placement?: Placement,
 ) {
   const dark =
     appearance === "dark" ||
     (appearance === "system" && nativeTheme.shouldUseDarkColors);
   nativeTheme.themeSource = appearance === "sepia" ? "light" : appearance;
+  let restored: Electron.Rectangle | undefined;
+  if (placement) {
+    const { bounds } = placement;
+    const area = screen.getDisplayMatching(bounds).workArea;
+    const width = Math.min(bounds.width, area.width);
+    const height = Math.min(bounds.height, area.height);
+    restored = {
+      width,
+      height,
+      x: Math.max(area.x, Math.min(bounds.x, area.x + area.width - width)),
+      y: Math.max(area.y, Math.min(bounds.y, area.y + area.height - height)),
+    };
+  }
   const loading = new BrowserWindow({
     width: 1440,
     height: 940,
+    ...restored,
     minWidth: 1000,
     minHeight: 660,
     title: "NeoRead",
@@ -43,6 +58,7 @@ export function createStartupWindow(
       sandbox: true,
     },
   });
+  if (placement?.maximized) loading.maximize();
   loading.on("close", onClose);
   loading.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   loading.webContents.on("will-navigate", (event) => event.preventDefault());

@@ -1,15 +1,8 @@
-import {
-  app,
-  BrowserWindow,
-  dialog,
-  nativeTheme,
-  session,
-  shell,
-} from "electron";
+import { BrowserWindow, dialog, nativeTheme, session, shell } from "electron";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { startupAppearanceArgument } from "../startup-appearance";
-import { saveStartupAppearance } from "./startup-appearance-cache";
+import type { openStartupCache } from "./startup-appearance-cache";
 import { prepareStartupExit } from "./startup-exit";
 import { annotationUndoShortcut } from "../../../packages/neoread-core/src/undo-shortcut";
 import { zoomCommand } from "../../../packages/neoread-core/src/zoom-shortcut";
@@ -48,6 +41,7 @@ function windowBackground(appearance: unknown, palettes: unknown) {
 export function createWindowManager(
   { diagnostics, startupStage }: DesktopRuntime,
   startup: ReturnType<typeof createStartupWindow>,
+  cache: ReturnType<typeof openStartupCache>,
 ) {
   let startupWindow: typeof startup | undefined = startup;
   let main: BrowserWindow | undefined;
@@ -97,9 +91,11 @@ export function createWindowManager(
         : appearance === "sepia"
           ? "light"
           : "system";
-    void saveStartupAppearance(app.getPath("userData"), appearance).catch(
-      (error) => diagnostics.record("startup.appearance_cache_failed", error),
-    );
+    void cache
+      .saveAppearance(appearance)
+      .catch((error) =>
+        diagnostics.record("startup.appearance_cache_failed", error),
+      );
   }
   function setAppearance(appearance: unknown, palettes: unknown) {
     if (
@@ -156,7 +152,18 @@ export function createWindowManager(
     window.once("closed", () => {
       main = undefined;
     });
-    lifecycle.bindClose(window);
+    // Capture once per close, while the window still has its normal bounds.
+    lifecycle.bindClose(window, () => {
+      if (startupWindow) return;
+      return cache
+        .savePlacement({
+          bounds: window.getNormalBounds(),
+          maximized: window.isMaximized(),
+        })
+        .catch((error) =>
+          diagnostics.record("startup.placement_cache_failed", error),
+        );
+    });
     session.defaultSession.setPermissionRequestHandler(
       (contents, permission, callback, details) => {
         // Only NeoRead's own page may list installed fonts, for the
@@ -237,7 +244,7 @@ export function createWindowManager(
         try {
           // Paint the same loading surface over the real renderer before showing
           // it; a transparent native window would expose the desktop instead.
-          window.setBounds(feedback.nativeWindow.getBounds());
+          window.setBounds(feedback.nativeWindow.getNormalBounds());
           exitStartup = await prepareStartupExit(feedback.nativeWindow, window);
         } catch (error) {
           if (canShow())
