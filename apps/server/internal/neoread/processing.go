@@ -61,8 +61,7 @@ type Processing struct {
 	TranslationsDone  int    `json:"translationsDone"`
 	TranslationsTotal int    `json:"translationsTotal"`
 	Detail            string `json:"detail"`
-	// WaitReason names a provider rejection behind a waiting status:
-	// authentication, permission or billing. Empty for an unusable agent.
+	// WaitReason records the fault kind of a failed call. Empty for an unavailable agent.
 	WaitReason string `json:"waitReason,omitempty"`
 	Warning    string `json:"warning,omitempty"`
 	UpdatedAt  string `json:"updatedAt"`
