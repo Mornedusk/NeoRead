@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReaderSelection } from "@neoread/core";
 import { api } from "@neoread/api";
+import { texText } from "./chat/tex-text";
 import { SelectionTranslation } from "./SelectionTranslation";
 vi.mock("@neoread/api", () => ({ api: { translateSelection: vi.fn() } }));
 const first: ReaderSelection = {
@@ -64,11 +65,36 @@ it("shows failures and closes on scroll without action buttons", async () => {
     new Error("模型不可用"),
   );
   await render(first);
-  expect(document.body.textContent).toContain("模型不可用");
+  expect(document.querySelector('[role="status"]')?.textContent).toBe(
+    "模型不可用",
+  );
+  expect(document.querySelector(".message-markdown")).toBeNull();
   expect(
     document.querySelector("[data-selection-translation] button"),
   ).toBeNull();
   expect(api.translateSelection).toHaveBeenCalledTimes(1);
   await act(async () => window.dispatchEvent(new Event("scroll")));
   expect(close).toHaveBeenCalledOnce();
+});
+
+it("renders inline and display math and preserves TeX for copying", async () => {
+  vi.mocked(api.translateSelection).mockResolvedValueOnce({
+    text: "维度 $d_k$\n\n$$\n\\sqrt{d_k}\n$$",
+  });
+  await render(first);
+  // Markdown and its nested math renderer load in separate React commits.
+  await act(async () => vi.dynamicImportSettled());
+  await act(async () => vi.dynamicImportSettled());
+  const bubble = document.querySelector("[data-selection-translation]")!;
+  expect(
+    bubble.querySelector(".markdown-math:not(.display) .katex"),
+  ).not.toBeNull();
+  expect(bubble.querySelector(".katex-display")).not.toBeNull();
+  const range = document.createRange();
+  range.selectNodeContents(bubble);
+  const copy = texText(range);
+  expect(copy).toContain("$d_k$");
+  expect(copy).toContain("$$\\sqrt{d_k}$$");
+  await act(async () => bubble.dispatchEvent(new Event("scroll")));
+  expect(close).not.toHaveBeenCalled();
 });

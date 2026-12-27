@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import type { ReaderSelection } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Popover, PopoverContent } from "@neoread/ui/components/popover";
+import { LazyMessageMarkdown } from "./chat/LazyMessageMarkdown";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 export function SelectionTranslation({
   selection,
@@ -83,7 +85,13 @@ export function SelectionTranslation({
             aria-live="polite"
             className="whitespace-pre-wrap break-words text-sm leading-relaxed"
           >
-            {current?.error || current?.text || "正在翻译…"}
+            {current?.text ? (
+              <ErrorBoundary resetKey={selection} fallback={current.text}>
+                <LazyMessageMarkdown content={current.text} animated={false} />
+              </ErrorBoundary>
+            ) : (
+              current?.error || "正在翻译…"
+            )}
           </div>
         </PopoverContent>
       )}
