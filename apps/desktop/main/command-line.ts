@@ -109,12 +109,10 @@ export async function setCommandLine(
   host: CommandLineHost,
   installed: boolean,
 ): Promise<CommandLineStatus> {
-  const status = await commandLineStatus(host);
-  if (!status.supported) throw new Error("开发版不安装命令行工具");
+  if (!host.packaged) throw new Error("开发版不安装命令行工具");
+  const location = win32.dirname(host.binary);
   const raw = await windowsUserPath(host.env);
-  const next = installed
-    ? pathWith(raw, status.location)
-    : pathWithout(raw, status.location);
+  const next = installed ? pathWith(raw, location) : pathWithout(raw, location);
   if (next !== raw) await windowsUserPath(host.env, next);
-  return { ...status, installed };
+  return { supported: true, location, installed };
 }

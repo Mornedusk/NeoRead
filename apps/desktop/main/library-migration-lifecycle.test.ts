@@ -577,7 +577,7 @@ it("keeps loading feedback on top when activated during the minimum display inte
   await vi.waitFor(() => expect(mainWindow.show).toHaveBeenCalledOnce());
 });
 
-it("shows the themed window while proxy and PATH discovery are still pending", async () => {
+it("renders before proxy discovery and delivers the network without waiting on Chromium", async () => {
   vi.resetModules();
   handlers.clear();
   serverSpawn.mockClear();
@@ -614,6 +614,16 @@ it("shows the themed window while proxy and PATH discovery are still pending", a
       String(url).includes("/api/desktop-runtime/"),
     ),
   ).toBe(false);
+  const { session } = await import("electron");
+  let applied!: () => void;
+  const setProxy = vi
+    .spyOn(session.defaultSession, "setProxy")
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          applied = resolve;
+        }),
+    );
   finishProxy({
     activeEnvironment: { HTTPS_PROXY: "http://127.0.0.1:7890" },
     activeSettings: {},
@@ -626,6 +636,8 @@ it("shows the themed window while proxy and PATH discovery are still pending", a
       ),
     ).toBe(true),
   );
+  expect(setProxy).toHaveBeenCalledOnce();
+  applied();
 });
 it("does not show the main window until its theme request completes", async () => {
   vi.resetModules();

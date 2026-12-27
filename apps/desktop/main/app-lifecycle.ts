@@ -61,23 +61,28 @@ export function installLifecycle(
     // Windows permits foreground activation during this event.
     windows.focus();
   });
-  function startLaunches(registerProtocol: boolean, queued: Launch[]) {
-    // Development runs need the entry script registered beside Electron.
+  function startLaunches(queued: Launch[]) {
+    launch({ argv: process.argv, cwd: process.cwd() });
+    queued.forEach(launch);
+  }
+  function ready(
+    openFiles: NonNullable<typeof importFiles>,
+    registerProtocol: boolean,
+  ) {
+    if (phase !== "running") return;
+    importFiles = openFiles;
+    const opening = openFiles(pendingFiles.splice(0));
+    // Keep synchronous Windows registry access off the first-frame path.
     if (registerProtocol) {
-      for (const scheme of LINK_SCHEMES)
+      for (const scheme of LINK_SCHEMES) {
         if (process.defaultApp && process.argv.length >= 2)
           app.setAsDefaultProtocolClient(scheme, process.execPath, [
             resolve(process.argv[1]),
           ]);
         else app.setAsDefaultProtocolClient(scheme);
+      }
     }
-    launch({ argv: process.argv, cwd: process.cwd() });
-    queued.forEach(launch);
-  }
-  function ready(openFiles: NonNullable<typeof importFiles>) {
-    if (phase !== "running") return;
-    importFiles = openFiles;
-    return openFiles(pendingFiles.splice(0));
+    return opening;
   }
   function restart() {
     if (phase !== "running" || restartRequested) return;

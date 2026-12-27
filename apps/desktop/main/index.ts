@@ -69,29 +69,27 @@ export function startDesktop({
     const proxyReady = ProxySettingsService.open(
       app.getPath("userData"),
       process.env,
-    ).then(async (service) => {
-      proxySettings = service;
-      if (signal.aborted) {
-        service.stop();
-        return service;
-      }
-      await session.defaultSession.setProxy(
-        electronProxyConfiguration(service.activeSettings),
-      );
-      startupStage("startup.proxy_ready", proxyStarted);
-      return service;
-    });
-    void proxyReady.catch((error) =>
-      diagnostics.record("startup.proxy_failed", error),
     );
-    const connecting = server.start(proxyReady, () => {
+    void proxyReady
+      .then(async (service) => {
+        proxySettings = service;
+        if (signal.aborted) {
+          service.stop();
+          return;
+        }
+        await session.defaultSession.setProxy(
+          electronProxyConfiguration(service.activeSettings),
+        );
+        startupStage("startup.proxy_ready", proxyStarted);
+      })
+      .catch((error) => diagnostics.record("startup.proxy_failed", error));
+    lifecycle.startLaunches(queued);
+    const connection = await server.start(proxyReady, () => {
       void lifecycle.fail(
         "NeoRead 本地服务已停止",
         "已保存的文档和笔记仍保留在本地。可先导出诊断包，再重新打开 NeoRead。",
       );
     });
-    lifecycle.startLaunches(registerProtocol, queued);
-    const connection = await connecting;
     if (lifecycle.closing) return;
     const main = await windows.createMain(connection, lifecycle);
     if (!main) return;
@@ -106,7 +104,7 @@ export function startDesktop({
       proxyReady,
     });
     await main.reveal();
-    await lifecycle.ready(main.openFiles);
+    await lifecycle.ready(main.openFiles, registerProtocol);
   }
   void start().catch(async (error) => {
     if (signal.aborted || lifecycle.closing) return;

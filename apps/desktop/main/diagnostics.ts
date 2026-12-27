@@ -15,7 +15,6 @@ import { join, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { ZipFile } from "yazl";
 import {
   redact,
   redactLog,
@@ -139,6 +138,7 @@ export class DiagnosticLogs {
     environment: unknown,
     settings: unknown,
   ) {
+    const { ZipFile } = await import("yazl");
     const zip = new ZipFile();
     const files: Array<{ name: string; bytes: number; modified: string }> = [];
     const missing: string[] = [];
