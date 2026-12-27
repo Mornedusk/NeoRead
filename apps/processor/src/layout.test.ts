@@ -1,8 +1,113 @@
 import { describe, expect, it } from "vitest";
 import { assignText, decodeRegions, isAsset } from "./layout";
+
+function outputs(rows: number[][]) {
+  const count = rows.length;
+  return {
+    detections: Float32Array.from(rows.flat()),
+    queries: BigInt64Array.from(rows.map((_, i) => BigInt(i))),
+    relative: new Float32Array(count ** 2),
+    successor: new Float32Array(count ** 2),
+  };
+}
+
+// Compact fixtures: class, score, rectangle, desired relative rank.
+function rectangles(data: number[], width: number, height: number) {
+  const rows = [],
+    ranks: number[] = [];
+  for (let i = 0; i < data.length; i += 7) {
+    const [label, score, x, y, right, bottom, rank] = data.slice(i, i + 7);
+    rows.push([label, score, x, y, right, y, right, bottom, x, bottom]);
+    ranks.push(rank);
+  }
+  const result = outputs(rows);
+  result.relative.set(ranks.flatMap((a) => ranks.map((b) => b - a)));
+  return decodeRegions(result, width, height);
+}
+
+describe("PP-DocLayoutV4", () => {
+  it("clips the envelope of all four corners and uses post-sigmoid scores", () => {
+    const result = outputs([
+      [3, 0.25, 5, 20, 95, -1, 105, 90, -1, 110],
+      [22, 0.49, 0, 0, 50, 0, 50, 50, 0, 50],
+      [14, 0.7, 0, 0, 100, 0, 100, 200, 0, 200],
+      [25, 0.9, 5, 20, 95, 20, 95, 100, 5, 100],
+      [21, 0.9, 101, 5, 110, 5, 110, 100, 101, 100],
+    ]);
+    expect(decodeRegions(result, 100, 200)).toEqual([
+      {
+        label: "chart",
+        order: 0,
+        confidence: 0.25,
+        bounds: { x: 0, y: 0, width: 1, height: 0.55 },
+      },
+    ]);
+    expect(decodeRegions(result, 100, 200, 0.3)).toEqual([]);
+  });
+
+  it("maps sparse query IDs before cross-class suppression and ignores filtered queries", () => {
+    const result = outputs([
+      [22, 0.93, 0, 0, 50, 0, 50, 20, 0, 20],
+      [21, 0.85, 0, 0, 50, 0, 50, 20, 0, 20],
+      [6, 0.81, 0, 30, 50, 30, 50, 50, 0, 50],
+      [22, 0.1, 0, 60, 50, 60, 50, 70, 0, 70],
+    ]);
+    result.queries.set([1n, 1n, 3n, 0n]);
+    result.successor[3 * 4 + 1] = 5;
+    result.successor[1 * 4 + 0] = 8;
+    expect(
+      decodeRegions(result, 100, 100).map((r) => [r.label, r.order]),
+    ).toEqual([
+      ["doc_title", 0],
+      ["text", 1],
+    ]);
+  });
+
+  it("breaks the weakest cycle edge and keeps the chain together across component votes", () => {
+    const result = outputs(
+      [0, 1, 2, 3].map((i) => [22, 0.8, i, 0, i + 1, 0, i + 1, 1, i, 1]),
+    );
+    // 2 -> 0 -> 1 -> 2. Node 3 precedes the entire component.
+    result.successor[2 * 4] = 4;
+    result.successor[1] = 3;
+    result.successor[1 * 4 + 2] = 0.1;
+    for (let i = 0; i < 3; i++) {
+      result.relative[3 * 4 + i] = 10000;
+      result.relative[i * 4 + 3] = -10000;
+    }
+    expect(decodeRegions(result, 4, 1).map((r) => r.bounds.x)).toEqual([
+      0.75, 0.5, 0, 0.25,
+    ]);
+  });
+
+  it("uses relative Borda scores only among ready nodes, then query ID for ties", () => {
+    const result = outputs(
+      [0, 1, 2, 3].map((i) => [22, 0.8, i, 0, i + 1, 0, i + 1, 1, i, 1]),
+    );
+    for (let i = 0; i < 3; i++) result.successor[i * 4 + 3] = 1;
+    result.relative[2 * 4 + 0] = 2;
+    result.relative[0 * 4 + 2] = -2;
+    result.relative[2 * 4 + 1] = 2;
+    result.relative[1 * 4 + 2] = -2;
+    result.relative[0 * 4 + 3] = -10;
+    expect(decodeRegions(result, 4, 1).map((r) => r.bounds.x)).toEqual([
+      0.5, 0, 0.25, 0.75,
+    ]);
+  });
+
+  it("rejects inconsistent order tensors and invalid query indices", () => {
+    const result = outputs([[22, 0.9, 0, 0, 1, 0, 1, 1, 0, 1]]);
+    expect(() =>
+      decodeRegions({ ...result, relative: new Float32Array() }, 1, 1),
+    ).toThrow("尺寸");
+    result.queries[0] = 1n;
+    expect(() => decodeRegions(result, 1, 1)).toThrow("索引");
+  });
+});
+
 describe("layout boundary", () => {
   it("rejects invalid boxes, clips coordinates and retains logical reading order", () => {
-    const regions = decodeRegions(
+    const regions = rectangles(
       [
         22,
         0.9,
@@ -41,7 +146,7 @@ describe("layout boundary", () => {
   });
   it("suppresses duplicate detections without dropping separate nearby blocks", () => {
     expect(
-      decodeRegions(
+      rectangles(
         [
           21, 0.9, 0, 0, 80, 30, 0, 21, 0.8, 1, 1, 80, 30, 1, 21, 0.8, 0, 35,
           80, 70, 2,
@@ -52,7 +157,7 @@ describe("layout boundary", () => {
     ).toHaveLength(2);
   });
   it("preserves unmatched text and does not duplicate spans in overlapping blocks", () => {
-    const regions = decodeRegions(
+    const regions = rectangles(
       [22, 0.9, 0, 0, 50, 50, 0, 22, 0.8, 20, 20, 70, 70, 1],
       100,
       100,
@@ -68,7 +173,7 @@ describe("layout boundary", () => {
 
 import { readingRegions } from "./layout";
 it("keeps inline symbols in prose and groups panels under their shared numbered caption", () => {
-  const r = decodeRegions(
+  const r = rectangles(
     [
       3, 0.9, 10, 10, 30, 30, 0, 3, 0.9, 60, 10, 80, 30, 1, 7, 0.9, 8, 33, 83,
       40, 2, 22, 0.9, 10, 50, 80, 70, 3, 15, 0.9, 20, 55, 25, 60, 4,
@@ -92,7 +197,7 @@ it("keeps inline symbols in prose and groups panels under their shared numbered 
   expect(blocks[2].text).toBe("prose x");
 });
 it("does not merge neighboring figures with different captions", () => {
-  const r = decodeRegions(
+  const r = rectangles(
     [
       3, 0.9, 5, 5, 40, 20, 0, 3, 0.9, 60, 5, 90, 20, 1, 7, 0.9, 5, 23, 40, 30,
       2, 7, 0.9, 60, 23, 90, 30, 3,
@@ -117,7 +222,7 @@ it("does not merge neighboring figures with different captions", () => {
 });
 
 it("does not absorb an adjacent uncaptioned chart into a narrow caption", () => {
-  const r = decodeRegions(
+  const r = rectangles(
     [
       3, 0.9, 52, 10, 71, 20, 0, 3, 0.9, 72, 10, 91, 20, 1, 7, 0.9, 51, 22, 71,
       25, 2,
@@ -136,7 +241,7 @@ it("does not absorb an adjacent uncaptioned chart into a narrow caption", () => 
 });
 
 it("expands a grouped crop to include full subfigure captions", () => {
-  const r = decodeRegions(
+  const r = rectangles(
     [
       3, 0.9, 15, 5, 40, 20, 0, 7, 0.9, 10, 21, 41, 25, 1, 7, 0.9, 15, 28, 40,
       32, 2,
@@ -160,7 +265,7 @@ it("expands a grouped crop to include full subfigure captions", () => {
 });
 
 it("chains weak stacked panels above a two-column caption into one figure", () => {
-  const r = decodeRegions(
+  const r = rectangles(
     [
       // A, B (weak), C stacked; a weak whole-figure box; a stray weak image.
       3, 0.55, 15, 6, 85, 14, 0, 3, 0.45, 15, 15, 85, 39, 1, 14, 0.55, 15, 40,
@@ -189,7 +294,7 @@ it("chains weak stacked panels above a two-column caption into one figure", () =
 });
 
 it("keeps OCR geometry with final asset, caption, contents row and unmatched line assignment", () => {
-  const regions = decodeRegions(
+  const regions = rectangles(
     [
       3, 0.9, 15, 5, 40, 20, 0, 7, 0.9, 10, 21, 41, 25, 1, 7, 0.9, 15, 28, 40,
       32, 2, 4, 0.9, 10, 35, 90, 60, 3,
@@ -277,7 +382,7 @@ it("keeps the lines and indentation of algorithm blocks", () => {
 });
 
 it("keeps algorithm regions as standalone image assets with searchable text", () => {
-  const regions = decodeRegions([1, 0.886, 10, 10, 90, 70, 0], 100, 100);
+  const regions = rectangles([1, 0.886, 10, 10, 90, 70, 0], 100, 100);
   const { blocks } = readingRegions(regions, [
     {
       text: "Algorithm 1: Read phase",
@@ -295,7 +400,7 @@ it("keeps algorithm regions as standalone image assets with searchable text", ()
 });
 
 it("keeps a table caption above the table as a separate paragraph at its original bounds", () => {
-  const raw = decodeRegions(
+  const raw = rectangles(
     [7, 0.9, 10, 10, 90, 20, 0, 21, 0.9, 10, 22, 90, 65, 1],
     100,
     100,
@@ -325,7 +430,7 @@ it("keeps a table caption above the table as a separate paragraph at its origina
 });
 
 it("keeps subscripts after their character instead of the line end", () => {
-  const regions = decodeRegions([22, 0.9, 0, 0, 100, 100, 0], 100, 100);
+  const regions = rectangles([22, 0.9, 0, 0, 100, 100, 0], 100, 100);
   const span = (text: string, x: number, y: number, height = 0.02) => ({
     text,
     bounds: { x, y, width: 0.04, height },
@@ -344,7 +449,7 @@ it("keeps subscripts after their character instead of the line end", () => {
 });
 
 it("keeps each detected contents row and its page number in a separate reading block", () => {
-  const regions = decodeRegions(
+  const regions = rectangles(
     [4, 0.9, 10, 10, 90, 50, 0, 22, 0.9, 10, 52, 90, 90, 1],
     100,
     100,

@@ -4,8 +4,7 @@ import { decodeRegions, defaultPanelConfidence } from "./layout";
 import { model } from "./model";
 
 const size = 800;
-// The page is stretched to the square model input. The FP16 export reports
-// boxes in that input space and ignores scale_factor, so decode against it.
+// Stretch RGB to 800² and request coordinates in that same space.
 export async function detectRegions(
   session: ort.InferenceSession,
   page: Canvas,
@@ -32,11 +31,17 @@ export async function detectRegions(
       ),
       scale_factor: new ort.Tensor("float32", new Float32Array([1, 1]), [1, 2]),
     },
-    [model.output],
+    Object.values(model.outputs),
   );
   try {
+    const { detections, queries, relative, successor } = model.outputs;
     return decodeRegions(
-      result[model.output].data as Float32Array,
+      {
+        detections: result[detections].data as Float32Array,
+        queries: result[queries].data as BigInt64Array,
+        relative: result[relative].data as Float32Array,
+        successor: result[successor].data as Float32Array,
+      },
       size,
       size,
       panelConfidence,
