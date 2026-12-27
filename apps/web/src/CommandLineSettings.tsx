@@ -27,7 +27,7 @@ export function CommandLineSettings({ open }: { open: boolean }) {
     try {
       const next = await desktop.setCommandLine!(installed);
       setStatus(next);
-      if (installed && desktop.platform === "win32")
+      if (installed)
         setNotice("已加入 PATH，新打开的终端可以运行 reader。");
     } catch (error) {
       setNotice((error as Error).message);
@@ -67,9 +67,7 @@ export function CommandLineSettings({ open }: { open: boolean }) {
                 ? `${status.location} 已被其他程序占用`
                 : status.installed
                   ? `已安装：${status.location}`
-                  : desktop.platform === "darwin"
-                    ? "将安装到 /usr/local/bin，可能需要输入密码"
-                    : "将加入当前用户的 PATH"}
+                  : "将加入当前用户的 PATH"}
             </span>
           )}
         </div>

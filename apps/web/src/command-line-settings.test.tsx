@@ -10,12 +10,12 @@ let host: HTMLDivElement;
 const status = (value: Partial<CommandLineStatus>): CommandLineStatus => ({
   supported: true,
   installed: false,
-  location: "/usr/local/bin/neoread",
+  location: "C:/NeoRead/resources/bin",
   ...value,
 });
-function desktop(initial: CommandLineStatus, platform = "darwin") {
+function desktop(initial: CommandLineStatus) {
   const api = {
-    platform,
+    platform: "win32",
     commandLine: vi.fn(async () => initial),
     setCommandLine: vi.fn(async (installed: boolean) => ({
       ...initial,
@@ -48,10 +48,10 @@ it("is hidden outside the desktop app", async () => {
 it("installs and uninstalls the command", async () => {
   const api = desktop(status({}));
   await render();
-  expect(host.textContent).toContain("可能需要输入密码");
+  expect(host.textContent).toContain("将加入当前用户的 PATH");
   await act(async () => button().click());
   expect(api.setCommandLine).toHaveBeenCalledWith(true);
-  expect(host.textContent).toContain("已安装：/usr/local/bin/neoread");
+  expect(host.textContent).toContain("已安装：C:/NeoRead/resources/bin");
   expect(button().textContent).toContain("卸载 neoread 命令");
   await act(async () => button().click());
   expect(api.setCommandLine).toHaveBeenLastCalledWith(false);
@@ -80,7 +80,7 @@ it("shows the binary in development builds and errors in place", async () => {
   expect(host.querySelector("button")).toBeNull();
   expect(host.textContent).toContain("/repo/apps/desktop/bin/neoread");
 
-  const api = desktop(status({}), "win32");
+  const api = desktop(status({}));
   api.setCommandLine.mockRejectedValueOnce(new Error("已取消"));
   await render();
   await act(async () => button().click());
@@ -88,9 +88,8 @@ it("shows the binary in development builds and errors in place", async () => {
 });
 
 it("tells Windows users to open a new terminal", async () => {
-  desktop(status({ location: "C:\\NeoRead\\resources\\bin" }), "win32");
+  desktop(status({}));
   await render();
-  expect(host.textContent).toContain("将加入当前用户的 PATH");
   await act(async () => button().click());
   expect(host.textContent).toContain("新打开的终端");
 });

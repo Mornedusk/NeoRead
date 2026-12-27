@@ -27,7 +27,7 @@ it("hides the desktop-only setting in a browser", async () => {
 it("shows the active location and keeps editing blocked while moving", async () => {
   let finish!: (value: boolean) => void;
   const api = {
-    platform: "darwin",
+    platform: "win32",
     libraryLocation: vi.fn(async () => "/current/library"),
     moveLibrary: vi.fn(
       () =>
@@ -48,7 +48,7 @@ it("shows the active location and keeps editing blocked while moving", async () 
 });
 it("shows errors and allows retry without changing the displayed location", async () => {
   vi.stubGlobal("neoreadDesktop", {
-    platform: "darwin",
+    platform: "win32",
     libraryLocation: async () => "/current/library",
     moveLibrary: async () => {
       throw new Error("目标已存在");
@@ -66,7 +66,7 @@ it("lets recovery import a library while migration stays disabled, and reports i
     .fn()
     .mockRejectedValue(new Error("所选目录不是有效的 NeoRead 文献库"));
   vi.stubGlobal("neoreadDesktop", {
-    platform: "darwin",
+    platform: "win32",
     libraryLocation: async () => "",
     moveLibrary: vi.fn(),
     importLibrary,

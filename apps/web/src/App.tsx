@@ -257,7 +257,6 @@ export function App() {
     <TooltipProvider>
       <div
         className="app"
-        data-platform={window.neoreadDesktop?.platform}
         data-has-tabs={tabsShown || undefined}
         onDragOver={(e) => {
           e.preventDefault();
@@ -306,13 +305,10 @@ export function App() {
             aria-labelledby={tabsShown ? "reader-library-tab" : undefined}
             tabIndex={-1}
           >
-            {/* Outside the sidebar, which is transformed while collapsed. */}
-            <div className="window-top-drag" aria-hidden="true" />
             <aside
               className={`library-sidebar ${nav ? "" : "collapsed"}`}
               inert={!nav}
             >
-              <div className="window-drag-handle" aria-hidden="true" />
               <div className="library-sidebar-header">
                 <h1 className="text-sm font-medium">文献库</h1>
                 <Button

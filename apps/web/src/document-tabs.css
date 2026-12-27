@@ -308,19 +308,6 @@
 .app[data-has-tabs] .library-sidebar-resizer {
   top: 0;
 }
-.app[data-platform="darwin"][data-has-tabs] .document-tabbar {
-  padding-left: 104px;
-}
-.app[data-platform="darwin"][data-has-tabs]
-  :is(.window-top-drag, .window-drag-handle) {
-  display: none;
-}
-.app[data-platform="darwin"][data-has-tabs]
-  .library-sidebar.collapsed
-  + .library-main
-  .library-topbar {
-  padding-left: 17px;
-}
 
 .library-tab-panel {
   display: flex;

@@ -9,7 +9,6 @@ vi.mock("./LocalModelSettings", () => ({ LocalModelSettings: () => null }));
 
 vi.mock("@neoread/api", () => ({
   api: {
-    connectorStatus: vi.fn(async () => ({ available: true })),
     journalRankConfig: vi.fn(async () => ({
       enabled: true,
       hasKey: false,

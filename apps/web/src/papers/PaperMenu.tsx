@@ -301,9 +301,7 @@ export function PaperMenuItems({
           {window.neoreadDesktop?.showDocumentFile && (
             <K.Item onClick={() => revealFile(one)}>
               <FolderOpen />
-              {window.neoreadDesktop.platform === "darwin"
-                ? "在 Finder 中显示"
-                : "在文件夹中显示"}
+              在文件夹中显示
             </K.Item>
           )}
           <K.Item onClick={() => actions.export(one)}>

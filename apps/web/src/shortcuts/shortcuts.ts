@@ -21,9 +21,7 @@ export type Binding = { key: string; shift: boolean };
 export type Bindings = Record<ShortcutId, Binding>;
 
 export const isMac = () =>
-  window.neoreadDesktop?.platform
-    ? window.neoreadDesktop.platform === "darwin"
-    : /Mac|iPhone|iPad/.test(navigator.platform);
+  !window.neoreadDesktop?.platform && /Mac|iPhone|iPad/.test(navigator.platform);
 export const defaults = (): Bindings =>
   Object.fromEntries(
     shortcutActions.map((action) => [
