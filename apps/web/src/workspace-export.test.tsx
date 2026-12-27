@@ -349,16 +349,36 @@ it.each([
           }),
         );
       });
+    const reader = panels.reader;
     await toggle();
     expect(host.querySelector(".workspace[data-immersive]")).not.toBeNull();
-    expect(panels.reader!.sidebarsOpen).toEqual({ left: false, right: false });
+    expect(panels.reader).toBe(reader);
+    expect(
+      host.querySelectorAll('.workspace aside[data-open="true"]'),
+    ).toHaveLength(0);
     await act(async () => render(2, theme));
     await toggle();
     expect(host.querySelector(".workspace[data-immersive]")).toBeNull();
-    expect(panels.reader!.sidebarsOpen).toEqual({
-      left: navigationOpen,
-      right: assistantOpen,
-    });
+    expect(
+      host.querySelector(".neoread-sidebar")?.getAttribute("data-open"),
+    ).toBe(String(navigationOpen));
+    expect(
+      host.querySelector(".assistant-sidebar")?.getAttribute("data-open"),
+    ).toBe(String(assistantOpen));
     expect(useReaderStore.getState().theme.readerLayout).toEqual(readerLayout);
   },
 );
+
+it("keeps the PDF surface mounted without rendering on annotation hover", async () => {
+  await act(async () => render(0));
+  const reader = panels.reader!;
+  await act(async () =>
+    reader.events.annotationHover?.({
+      ids: ["hovered"],
+      anchor: { x: 10, top: 20, bottom: 30 },
+    }),
+  );
+  expect(panels.reader).toBe(reader);
+  await act(async () => reader.events.annotationHover?.(null));
+  expect(panels.reader).toBe(reader);
+});

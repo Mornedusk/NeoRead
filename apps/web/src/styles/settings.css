@@ -1,0 +1,159 @@
+.color-swatches {
+  display: inline-flex;
+  align-items: center;
+}
+.color-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%);
+  color: white;
+}
+.color-swatch svg {
+  width: 10px;
+  height: 10px;
+}
+/* Sized by the active tab's content, up to the former fixed height; longer
+   tabs scroll inside their panel. The top edge stays where the tallest
+   dialog would start, so shorter tabs only raise the bottom edge. */
+.settings-dialog {
+  --settings-dialog-max: min(620px, 85vh);
+  display: flex;
+  flex-direction: column;
+  max-height: var(--settings-dialog-max);
+  top: calc(50% - var(--settings-dialog-max) / 2);
+  --tw-translate-y: 0;
+}
+/* Panels scroll up under the nav into the same fading blur as the assistant
+   sidebar header (::before surface + 16px blur, ::after 4px blur). */
+.settings-tabs {
+  /* Fade ends just past where content rests (60px, as before the fade). */
+  --settings-header-height: 64px;
+  position: relative;
+  min-height: 0;
+  gap: 0;
+}
+.settings-tabs::before,
+.settings-tabs::after {
+  content: "";
+  position: absolute;
+  /* Span the dialog padding so the blur never ends beside the content. */
+  inset: 0 -24px auto;
+  height: var(--settings-header-height);
+  z-index: 1;
+  pointer-events: none;
+}
+.settings-tabs::before {
+  background: linear-gradient(
+    to bottom,
+    var(--popover) 0%,
+    var(--popover) 38%,
+    color-mix(in srgb, var(--popover) 82%, transparent) 56%,
+    color-mix(in srgb, var(--popover) 38%, transparent) 76%,
+    transparent 100%
+  );
+  backdrop-filter: blur(16px);
+  mask-image: linear-gradient(to bottom, #000 42%, #0009 70%, transparent);
+}
+.settings-tabs::after {
+  backdrop-filter: blur(4px);
+  mask-image: linear-gradient(to bottom, #000 55%, #000b 78%, transparent);
+}
+.settings-nav.settings-nav {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 38px;
+  flex-shrink: 0;
+}
+.settings-nav [data-slot="tabs-trigger"] {
+  height: 32px;
+  gap: 8px;
+  padding-inline: 10px;
+}
+#settings-task-models {
+  container-type: inline-size;
+}
+.task-model-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.15fr) 7rem;
+  align-items: center;
+  gap: 0.5rem;
+}
+.task-model-row [data-slot="select-trigger"] {
+  width: 100%;
+}
+@container (width < 30rem) {
+  .task-model-row {
+    grid-template-columns: auto minmax(0, 1fr) 6.5rem;
+  }
+  .task-model-row [data-slot="select-trigger"]:first-of-type {
+    grid-column: 2 / -1;
+  }
+  .task-model-row [data-slot="select-trigger"]:nth-of-type(2) {
+    grid-column: 2;
+  }
+}
+.settings-panel {
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 2px 4px 24px;
+  scrollbar-width: none;
+}
+/* Isolated so positioned cards inside never paint above the fade. */
+.settings-tabs > .settings-panel {
+  position: relative;
+  z-index: 0;
+  margin-top: -38px;
+  padding-top: 60px;
+}
+/* Every block in a settings tab is a titled section; dividers come from here. */
+.settings-panel > * + * {
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+.settings-panel::-webkit-scrollbar {
+  display: none;
+}
+/* Anchored blocks land below the sticky tab strip instead of behind it. */
+.settings-panel [data-settings-block] {
+  scroll-margin-top: 46px;
+  outline: none;
+}
+.highlight-color-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: calc(var(--radius) - 2px);
+}
+.highlight-color-row[data-dragging] {
+  z-index: 1;
+  background: var(--background);
+  box-shadow: 0 6px 16px -6px rgb(0 0 0 / 0.25);
+}
+:root:not([data-reduced-motion="true"]) {
+  .highlight-color-row[data-reordering]:not([data-dragging]) {
+    transition: transform 160ms ease;
+  }
+}
+.highlight-color-handle.highlight-color-handle {
+  margin-left: -6px;
+  cursor: grab;
+  touch-action: none;
+  color: var(--muted-foreground);
+}
+.highlight-color-row[data-dragging] .highlight-color-handle {
+  cursor: grabbing;
+}
+.highlight-color-picker.highlight-color-picker {
+  width: 36px;
+  height: 32px;
+  padding: 3px;
+  cursor: pointer;
+}

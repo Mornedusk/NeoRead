@@ -98,7 +98,7 @@ it("opens all overlapping records at the clicked line and removes only deleted m
 it("composites overlapping rectangles once per annotation, including on hover and repaint", () => {
   // Use the production rules: per-rectangle opacity would darken this overlap.
   const style = document.createElement("style");
-  style.textContent = readFileSync("apps/web/src/style.css", "utf8")
+  style.textContent = readFileSync("apps/web/src/styles/reader.css", "utf8")
     .match(/\.neoread-(?:annotation|highlight)[^{]*\{[^}]*\}/g)!
     .join("\n");
   document.head.append(style);
