@@ -49,14 +49,14 @@ Long-form books and shorter research literature are organized differently. NeoRe
 | --- | --- |
 | <img src="https://github.com/user-attachments/assets/28f238d3-c223-49c8-8c9b-5309e8e09a03" alt="Books" /> | <img src="https://github.com/user-attachments/assets/5e76feeb-115d-44db-b04f-95cb7a603b09" alt="Book Detail" /> |
 
-## Source-Grounded AI Assistance and Work Mode
+## Source-Grounded AI Assistance and Local Assistants
 
 AI in NeoRead is a tool for examining the text rather than replacing it. Whether explaining dense sentences, walking through equations, or outlining a chapter, answers carry inline source references — even while streaming, clicking a reference jumps straight back to and highlights the corresponding passage so you can verify it in context. What stays local and what is sent during translation or chat remains explicit throughout (see the [agent streaming contract (Chinese)](docs/agent-streaming-contract.md)).
 
 - **Grounded Q&A** includes selection translation, multi-selection questions, chapter or page summaries, and optional [web search](docs/web-search.md) through the CLI.
-- **Multi-session, skills, and Work mode**: run parallel chat sessions in the sidebar, type `/` to invoke saved prompts or attach and create local skills (`SKILL.md`), or switch to **[Work mode (Chinese)](docs/side-chat-sessions.md)** to bind a local workspace folder with `Read-only`, `Workspace write`, or `Full access` permissions, project extensions, and MCP servers.
+- **Sessions, skills, and [working directories](docs/side-chat-sessions.md)**. Run parallel sessions in the sidebar. Type `/` to use saved prompts or local skills. Use the folder button to bind a project directory to a session. Each unbound invocation starts in a fresh temporary directory.
 - **Local CLI assistants**. Install and configure Antigravity (agy), DeepSeek Harness (dsh), Codex or Claude Code in your terminal, then test the connection in Settings. Choose separate assistants, models and reasoning levels for chat and translation.
-- **Clear data boundaries**: PDFs parse locally on import and send text, captions, and formula/table crops only when translation starts (ordinary figures are not sent by default); EPUBs send only the chapter you translate; chat sends selected passages, retrieved context, and recent turns; Work mode accesses your chosen directory only when explicitly enabled.
+- **Clear data boundaries**: PDFs parse locally on import and send text, captions, and formula/table crops only when translation starts (ordinary figures are not sent by default); EPUBs send only the chapter you translate; chat sends selected passages, retrieved context, and recent turns. All four CLI assistants run with full permissions by default and may read and write files or execute commands without confirmation. The working directory does not limit access.
 
 | Grounded Citations | Agent Settings |
 | --- | --- |
