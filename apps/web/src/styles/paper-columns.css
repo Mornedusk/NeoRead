@@ -1,0 +1,181 @@
+/* Column labels support dragging independently from resize boundaries. */
+.paper-column-heading {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  white-space: nowrap;
+}
+.paper-column-heading > :last-child {
+  flex-shrink: 0;
+}
+:root:not([data-reduced-motion="true"]) {
+  .paper-table th {
+    transition:
+      opacity 140ms ease,
+      background-color 140ms ease;
+  }
+}
+
+.paper-column-drag-preview {
+  z-index: 10000;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 3px 12px #0002;
+}
+.paper-column-source {
+  opacity: 0.4;
+}
+
+.paper-drag-preview {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(280px, 80vw);
+  min-height: 40px;
+  padding: 10px 12px;
+  overflow: hidden;
+  contain: layout paint;
+  pointer-events: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  font-size: 12px;
+  line-height: 18px;
+  box-shadow: 0 3px 12px #0002;
+}
+.paper-drag-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.paper-drag-count {
+  flex: none;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Temporary paper tags share the current category and text search. */
+.paper-tag-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.paper-tag-match {
+  display: flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--muted);
+}
+.paper-tag-match > button {
+  flex: 1;
+}
+.paper-tag-match > button[aria-pressed="true"] {
+  background: var(--background);
+  box-shadow: 0 1px 3px #00000012;
+}
+.paper-tag-options {
+  align-content: flex-start;
+  max-height: 200px;
+  padding-block-start: 5px;
+  padding-inline-end: 5px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.paper-tag-options::-webkit-scrollbar {
+  display: none;
+}
+.paper-tag-actions {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.paper-tag-actions .paper-tag-option {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.paper-tag-remove {
+  position: absolute;
+  z-index: 20;
+  inset-block-start: -4px;
+  inset-inline-end: -4px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.paper-tag-remove::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--background);
+}
+.paper-tag-remove:is(:hover, :focus-visible) {
+  color: color-mix(in oklch, var(--destructive) 70%, var(--foreground));
+}
+.paper-tag-remove:is(:hover, :focus-visible)::before {
+  border-color: color-mix(in oklch, var(--destructive) 28%, var(--border));
+  background: color-mix(in oklch, var(--destructive) 12%, var(--background));
+}
+@media (hover: hover) {
+  .paper-tag-remove {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .paper-tag-actions:hover .paper-tag-remove,
+  .paper-tag-actions:focus-within .paper-tag-remove {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.paper-tag-summary {
+  -webkit-app-region: no-drag;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+:root:not([data-reduced-motion="true"]) {
+  .paper-tag-filter,
+  .paper-tag-summary {
+    animation: paper-tag-enter 150ms ease-out;
+  }
+  .paper-tag-option {
+    transition:
+      background-color 150ms ease,
+      color 150ms ease,
+      opacity 150ms ease,
+      transform 150ms ease;
+  }
+  .paper-tag-option:active {
+    transform: scale(0.98);
+  }
+}
+
+@keyframes paper-tag-enter {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

@@ -1,0 +1,167 @@
+@source "../../../../packages/ui/src";
+@custom-variant dark (&:is(.dark *));
+@custom-variant motion-reduce (&:where([data-reduced-motion="true"], [data-reduced-motion="true"] *));
+@custom-variant motion-safe (&:where(:root:not([data-reduced-motion="true"]), :root:not([data-reduced-motion="true"]) *));
+:root {
+  color-scheme: light;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.205 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.205 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.205 0 0);
+  --brand: oklch(0.235 0 0);
+  --primary: var(--brand);
+  --primary-5: color-mix(in srgb, var(--primary) 5%, transparent);
+  --primary-10: color-mix(in srgb, var(--primary) 10%, transparent);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.965 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.965 0 0);
+  --muted-foreground: oklch(0.54 0 0);
+  --accent: oklch(0.955 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.925 0 0);
+  --input: oklch(0.9 0 0);
+  --ring: oklch(0.708 0 0);
+  --radius: 0.6rem;
+}
+/* Graphite: a warm charcoal paper. Shell #211e21, surface #2f2c2f,
+   wear #777477. */
+.dark {
+  color-scheme: dark;
+  --background: #2f2c2f;
+  --foreground: #e4dfda;
+  --card: #2f2c2f;
+  --card-foreground: #e4dfda;
+  --popover: #383438;
+  --popover-foreground: #e4dfda;
+  --brand: #e4dfda;
+  --primary: var(--brand);
+  --primary-foreground: #2f2c2f;
+  --secondary: #3a363a;
+  --secondary-foreground: #e4dfda;
+  --muted: #3a363a;
+  --muted-foreground: #a39ea1;
+  --accent: #423e42;
+  --accent-foreground: #e4dfda;
+  --border: #423e42;
+  --input: #4d494d;
+  --ring: #777477;
+  --destructive: #f87171;
+}
+/* Pure black keeps the neutral dark palette, without paper texture. */
+.dark[data-dark-contrast="high"] {
+  --background: oklch(0.16 0 0);
+  --foreground: oklch(0.92 0 0);
+  --card: oklch(0.19 0 0);
+  --card-foreground: oklch(0.92 0 0);
+  --popover: oklch(0.22 0 0);
+  --popover-foreground: oklch(0.92 0 0);
+  --brand: oklch(0.92 0 0);
+  --primary: var(--brand);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.25 0 0);
+  --secondary-foreground: oklch(0.92 0 0);
+  --muted: oklch(0.25 0 0);
+  --muted-foreground: oklch(0.65 0 0);
+  --accent: oklch(0.27 0 0);
+  --accent-foreground: oklch(0.92 0 0);
+  --border: oklch(0.29 0 0);
+  --input: oklch(0.34 0 0);
+  --ring: oklch(0.55 0 0);
+}
+/* Distressed paper: fine grain, fibres and soft mottling on the shell, in one
+   tile of procedural noise below the app's opaque panels. */
+.dark .app {
+  position: relative;
+  isolation: isolate;
+  --app-chrome: #211e21;
+  background: var(--app-chrome);
+}
+.dark[data-dark-contrast="high"] .app {
+  --app-chrome: color-mix(in oklch, var(--muted) 60%, var(--background));
+  background: var(--app-chrome);
+}
+.dark .app::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='320'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 2.2 -1.25'/%3E%3C/filter%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.006 .32' numOctaves='2' seed='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 3 -1.9'/%3E%3C/filter%3E%3Cfilter id='m'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.012' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.4 -.62'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23m)' opacity='.5'/%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3Crect width='100%25' height='100%25' filter='url(%23f)' opacity='.7'/%3E%3C/svg%3E");
+  opacity: 0.1;
+  mix-blend-mode: soft-light;
+}
+.dark[data-dark-contrast="high"] .app::before {
+  content: none;
+}
+/* The dark input tone nearly matches the default tab track, hiding the
+   active tab. Sink the track and raise the active tab instead. */
+.dark {
+  --tab-active: #4d494d;
+  --tab-active-border: #5c585c;
+}
+.dark[data-dark-contrast="high"] {
+  --tab-active: oklch(0.33 0 0);
+  --tab-active-border: oklch(0.41 0 0);
+}
+.dark [data-slot="tabs-list"][data-variant="default"] {
+  background: rgb(0 0 0 / 22%);
+}
+.dark [data-slot="tabs-indicator"] {
+  border-color: var(--tab-active-border);
+  background: var(--tab-active);
+}
+/* Paper: a warm light theme for the whole window. Surfaces: primary
+   #f7f6f2, secondary #eeede7, tertiary #e2e1db. */
+:root[data-theme="sepia"] {
+  color-scheme: light;
+  --brand: #c2643e;
+  --background: #f7f6f2;
+  --foreground: #1f1e1d;
+  --card: #f7f6f2;
+  --card-foreground: #1f1e1d;
+  --popover: #f7f6f2;
+  --popover-foreground: #1f1e1d;
+  --primary: color-mix(in srgb, var(--brand) 90%, transparent);
+  --primary-foreground: #ffffff;
+  --secondary: #eeede7;
+  --secondary-foreground: #1f1e1d;
+  --muted: #eeede7;
+  --muted-foreground: #73726c;
+  --accent: #e2e1db;
+  --accent-foreground: #1f1e1d;
+  --border: #e2e1db;
+  --input: #e2e1db;
+  --ring: color-mix(in srgb, #c2643e 90%, transparent);
+}
+:root[data-theme="sepia"] .app {
+  --app-chrome: #eeede7;
+  background: var(--app-chrome);
+}
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}

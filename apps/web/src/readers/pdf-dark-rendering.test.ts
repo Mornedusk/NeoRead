@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { defaultTheme, type Document } from "@neoread/core";
 import { readFileSync } from "node:fs";
 
-const styles = readFileSync("apps/web/src/style.css", "utf8");
+const styles = readFileSync("apps/web/src/styles/reader.css", "utf8");
 
 const fixture = vi.hoisted(() => ({
   dispatch: undefined as ((name: string, event?: unknown) => void) | undefined,

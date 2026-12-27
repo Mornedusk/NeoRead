@@ -1,0 +1,43 @@
+.annotation-quote-pair,
+.annotation-quote-pair > span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  white-space: normal;
+  text-align: left;
+}
+.annotation-quote-pair {
+  gap: 0.75rem;
+}
+.annotation-quote-label {
+  font-size: 0.7rem;
+  color: var(--muted-foreground);
+}
+.note-quote:has(.annotation-quote-pair) {
+  height: auto;
+  display: block;
+}
+
+.reading-appearance-slider [data-slot="slider-track"] {
+  background: color-mix(in oklch, var(--foreground) 28%, var(--popover));
+}
+.reading-appearance-slider [data-slot="slider-range"] {
+  background: var(--foreground);
+}
+
+/* Navigation feedback is independent of the native selection and remains above
+   page canvases and saved marks in every reading appearance. */
+.neoread-location-highlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 8;
+}
+.neoread-location-highlight > div {
+  background: rgb(0 90 255 / 24%);
+  border-radius: 2px;
+}
+.pdf-container[data-theme="dark"] .neoread-location-highlight > div {
+  background: rgb(100 170 255 / 36%);
+}
