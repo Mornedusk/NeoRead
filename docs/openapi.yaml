@@ -2992,7 +2992,7 @@
     {
       "post":
         {
-          "description": "Queue one block's image conversion immediately, independent of any translation run. Only formulas and tables have conversions; text rows are untouched.",
+          "description": "Queue one block's image conversion immediately, independent of any translation run. Formulas, tables and scanned text have conversions; text rows are untouched.",
           "parameters":
             [
               {
@@ -6146,6 +6146,8 @@
                       "items":
                         { "$ref": "#/components/schemas/TranslationSentence" },
                     },
+                  "ocrText": { "type": "string" },
+                  "ocrStatus": { "type": "string" },
                   "formulaMarkdown":
                     {
                       "type": "string",

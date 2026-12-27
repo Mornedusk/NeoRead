@@ -11,6 +11,9 @@ import (
 // Store so lane progress and queue requests never overwrite each other.
 func mergeProcessing(current, update Processing) Processing {
 	if update.convertingUpdate {
+		if update.scanTextChanged {
+			current.LayoutRevision = id()
+		}
 		current.Converting = update.Converting
 		current.ConversionsDone, current.ConversionsTotal = update.ConversionsDone, update.ConversionsTotal
 		return current

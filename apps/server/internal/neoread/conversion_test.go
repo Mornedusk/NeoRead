@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -122,5 +124,46 @@ func TestConversionFailureDoesNotWaitForAgent(t *testing.T) {
 	}
 	if _, _, _, ok := s.claimConversion(t.Context()); ok {
 		t.Fatal("unexpected retry")
+	}
+}
+
+func TestConversionScanOCR(t *testing.T) {
+	s, _, m := formulaFixture(t)
+	b := m.Blocks[0]
+	b.OCR, b.Label, b.Text = true, "text", ""
+	m.Blocks = []PDFBlock{b}
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.recognize = func(ctx context.Context, prompt string, data []byte, ready func()) (string, error) {
+		if prompt != "OCR:" || string(data) != "fixture" {
+			t.Fatal(prompt)
+		}
+		ready()
+		return "  扫描正文  ", nil
+	}
+	if err := s.queueConversions("doc", m.Blocks, false); err != nil {
+		t.Fatal(err)
+	}
+	drainConversions(t, s)
+	p, err := s.Store.processing("doc")
+	if err != nil || p.LayoutRevision == "" {
+		t.Fatal("reader not notified", err)
+	}
+	w := request(t, s, "GET", "/api/documents/doc/blocks", nil)
+	var blocks []PDFBlock
+	if err = json.Unmarshal(w.Body.Bytes(), &blocks); err != nil || len(blocks) != 1 || blocks[0].Image != "" || blocks[0].Text != "扫描正文" {
+		t.Fatal(w.Code, w.Body)
+	}
+	got, err := s.readLayout("doc")
+	if err != nil || got.Blocks[0].Text != "扫描正文" || translationSource(got.Blocks[0]) != "扫描正文" || len(got.Blocks[0].OCRLines) != 1 {
+		t.Fatal(got, err)
+	}
+	rows, err := s.translations("doc", got)
+	if err != nil || len(rows) != 1 || rows[0].OCRText != "扫描正文" || rows[0].FormulaMarkdown != "" {
+		t.Fatal(rows, err)
+	}
+	if done, total := conversionCounts(rows); done != 1 || total != 1 {
+		t.Fatal(rows)
 	}
 }

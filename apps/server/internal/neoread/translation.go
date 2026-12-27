@@ -21,6 +21,8 @@ type TranslationSentence struct {
 	Anchor string `json:"anchor,omitempty"`
 }
 type TranslationBlock struct {
+	OCRText         string                `json:"ocrText,omitempty"`
+	OCRStatus       string                `json:"ocrStatus,omitempty"`
 	BlockID         string                `json:"blockId"`
 	SourceHash      string                `json:"sourceHash"`
 	Status          string                `json:"status"`

@@ -2824,7 +2824,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Queue one block's image conversion immediately, independent of any translation run. Only formulas and tables have conversions; text rows are untouched. */
+        /** @description Queue one block's image conversion immediately, independent of any translation run. Formulas, tables and scanned text have conversions; text rows are untouched. */
         post: {
             parameters: {
                 query?: never;
@@ -5052,6 +5052,8 @@ export interface components {
              */
             status: "idle" | "pending" | "running" | "complete" | "failed";
             sentences: components["schemas"]["TranslationSentence"][];
+            ocrText?: string;
+            ocrStatus?: string;
             /** @description Formula-only Markdown converted asynchronously from the original image during translation. */
             formulaMarkdown?: string;
             /** @description PDF table image converted to GitHub Flavored Markdown during translation. A captioned table's record status tracks its caption translation, so the conversion keeps its own status and error; a captionless table uses the record's. An empty status means the conversion has not been requested. */
