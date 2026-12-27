@@ -2,6 +2,7 @@ import { beginColumnReorder } from "./column-reorder";
 import { setColumnDragImage } from "./column-drag-image";
 import {
   useState,
+  useMemo,
   useEffect,
   useRef,
   type DragEvent,
@@ -21,7 +22,10 @@ import {
 /** Drag and keyboard reordering for the paper table headers. */
 export function usePaperColumns(prefs: PaperLibraryPreferences) {
   const order = columnOrder(prefs);
-  const visible = visibleColumns(prefs);
+  const visible = useMemo(
+    () => visibleColumns(prefs),
+    [prefs.columns, prefs.columnOrder, prefs.showTitle],
+  );
   const [dragging, setDragging] = useState<TableColumn | null>(null);
   const preview = useRef<ReturnType<typeof beginColumnReorder> | null>(null);
   const dragImage = useRef<(() => void) | undefined>(undefined);
