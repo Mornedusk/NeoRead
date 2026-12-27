@@ -8,11 +8,6 @@ import { useAgentWaitNotice } from "./agent-wait-notice";
 import { useReaderStore } from "./store";
 
 vi.mock("sonner", () => ({ toast: { warning: vi.fn(), dismiss: vi.fn() } }));
-// The real module pulls icon packs that need JSON import attributes under Vitest.
-vi.mock("./ProviderIdentity", () => ({
-  providerLabel: (provider: string) =>
-    ({ codex: "ChatGPT" })[provider] ?? provider,
-}));
 
 const job = (
   documentId: string,
@@ -78,11 +73,11 @@ describe("useAgentWaitNotice", () => {
 
   it("names a rejected login or exhausted quota of the connected agent", async () => {
     await render([job("a", true, "authentication")]);
-    expect(lastTitle()).toBe("ChatGPT 登录已失效");
+    expect(lastTitle()).toBe("codex 登录已失效");
     lastOptions().action.onClick();
     // A new document waiting reopens the notice with its own reason.
     await render([job("b", true, "billing")]);
-    expect(lastTitle()).toBe("ChatGPT 额度不足");
+    expect(lastTitle()).toBe("codex 额度不足");
   });
 
   it("stays closed after dismissal until another document waits, and closes on resume", async () => {

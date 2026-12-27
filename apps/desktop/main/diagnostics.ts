@@ -299,7 +299,7 @@ export class DiagnosticLogs {
                   droppedWrites: this.droppedWrites,
                   retention,
                   redactions: [
-                    "credentials, URLs and user paths (except verbatim authorization error bodies)",
+                    "credentials, URLs, user paths and upstream response bodies",
                     "legacy raw document/model output removed",
                     "settings allowlist; no library database or documents",
                   ],

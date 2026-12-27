@@ -461,7 +461,7 @@ func (s *Server) recordTranslationFailure(documentID string, batch translationBa
 		b.WriteString("\n")
 	}
 	dir := filepath.Join(s.Store.Root, "cache", documentID, "translation-failures")
-	name := time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + translationFileID.ReplaceAllString(batch.Paragraphs[0].BlockID, "_") + ".txt"
+	name := time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + translationFileID.ReplaceAllString(batch.Paragraphs[0].BlockID, "_") + "-" + id()[:8] + ".txt"
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		log.Printf("cannot record translation failure: %v", err)
 		return
@@ -638,20 +638,18 @@ func translationCounts(items []TranslationBlock) (done, total int) {
 }
 
 func translationAgentReady(c AIConfig) bool {
-	return validAgent(c.Primary) && (primaryCapable(c, taskTranslation) || capable(c, "text-api", false))
+	return harnessReady(c.translationProvider())
 }
 
 // translationAgentConfig returns the config translation work should use. When
-// no agent can serve it (signed out, untested connection), the stage is saved
+// no agent can serve it (no available CLI), the stage is saved
 // as waiting.
 func (s *Server) translationAgentConfig(p *Processing, options *translationRunOptions) (AIConfig, bool, error) {
-	return s.agentConfigOrWait(p, options, translationAgentReady, "text_capability", "请选择主 Agent 并完成文字能力测试，随后继续翻译")
+	return s.agentConfigOrWait(p, options, translationAgentReady, "text_capability", "请在设置中选择可用的翻译助手")
 }
 
-// Formula images need a vision-capable primary or image-api, exactly as the
-// generation service routes them.
 func (s *Server) formulaAgentReady(c AIConfig) bool {
-	return s.generationService(c).ValidateInput(AIInput{Image: []byte{0}}, false) == nil
+	return harnessReady(c.Primary)
 }
 
 // The final check runs under configMu so a concurrent connection change still

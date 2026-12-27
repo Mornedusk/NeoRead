@@ -78,7 +78,7 @@ func TestEPUBTranslationUsesSharedQueueAndPersistsAcrossRetries(t *testing.T) {
 			}
 			out.WriteString(line)
 		}
-		writeAPIReply(w, out.String())
+		writeTestReply(w, out.String())
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)

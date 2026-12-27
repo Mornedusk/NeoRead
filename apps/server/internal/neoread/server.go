@@ -64,37 +64,29 @@ type Server struct {
 	deletingDocuments      map[string]bool
 	importMu               sync.Mutex
 	configMu               sync.Mutex
-	piLogins               sync.Map
-	piWorker               piResidentWorker
-	workWorkers            piWorkWorkers
 	translationMu          sync.Mutex
 	translationSubscribers map[string]map[chan TranslationBlock]struct{}
 	// conversionMu guards conversionRuns, the image conversions in flight.
-	conversionMu           sync.Mutex
-	conversionRuns         map[string]map[*conversionRun]struct{}
-	processingMu           sync.Mutex
+	conversionMu   sync.Mutex
+	conversionRuns map[string]map[*conversionRun]struct{}
+	processingMu   sync.Mutex
 	// processingWakes counts wakeProcessing runs, so work that hit a provider
 	// rejection can tell whether the user changed a connection meanwhile.
-	processingWakes        atomic.Uint64
-	bookLayout             bookLayoutState
-	layoutCPUOnly          atomic.Bool
-	ocrDownload            ocrDownload
-	ocrProbes              ocrProbes
-	processingControlMu    sync.Mutex
-	activeProcessing       map[string]*documentTask
-	blockedProcessing      map[string]bool
-	modelMu                sync.Mutex
-	modelCache             map[string]modelCatalogEntry
-	modelLoads             map[string]*modelCatalogLoad
-	paperRefresh           paperRefreshState
-	paperTitleBackfill      atomic.Bool
-	scholarMu              sync.Mutex
-	scholar                *scholar.Client
-	journalRankMu          sync.Mutex
-	journalRankLast        time.Time
-	journalRankRequests    singleflight.Group
-	capabilityRecheckMu    sync.Mutex
-	capabilityRechecks     map[string]capabilityRecheck
+	processingWakes     atomic.Uint64
+	bookLayout          bookLayoutState
+	layoutCPUOnly       atomic.Bool
+	ocrDownload         ocrDownload
+	ocrProbes           ocrProbes
+	processingControlMu sync.Mutex
+	activeProcessing    map[string]*documentTask
+	blockedProcessing   map[string]bool
+	paperRefresh        paperRefreshState
+	paperTitleBackfill  atomic.Bool
+	scholarMu           sync.Mutex
+	scholar             *scholar.Client
+	journalRankMu       sync.Mutex
+	journalRankLast     time.Time
+	journalRankRequests singleflight.Group
 }
 
 func NewServer(s *Store, token, web string) *Server { return &Server{Store: s, Token: token, Web: web} }
@@ -257,15 +249,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions/{session}/runs/{run}/events", s.sessionRunEvents)
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions/{session}/runs/{run}/read-sources/{attempt}/{source}", s.sessionRunReadSource)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/runs/{run}/cancel", s.cancelSessionRun)
-	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/runs/{run}/continue", s.continueSessionRun)
 	mux.HandleFunc("GET /api/providers", s.providers)
-	mux.HandleFunc("POST /api/ai/auth/{provider}", s.loginPiProvider)
-	mux.HandleFunc("DELETE /api/ai/auth/{provider}", s.logoutPiProvider)
 	mux.HandleFunc("GET /api/documents/{id}/processing-usage", s.processingUsage)
 	mux.HandleFunc("GET /api/documents/{id}/chat-usage", s.chatUsage)
 	mux.HandleFunc("GET /api/ai/config", s.getAIConfig)
 	mux.HandleFunc("GET /api/ai/models", s.agentModels)
-	mux.HandleFunc("GET /api/ai/quota", s.agentQuota)
 	mux.HandleFunc("PUT /api/ai/config", s.putAIConfig)
 	mux.HandleFunc("POST /api/ai/test/{provider}", s.testConnection)
 	mux.HandleFunc("POST /api/libraries/{library}/tags", s.changeLibraryLabels("tags"))
@@ -1148,12 +1136,6 @@ func (s *Store) saveMessage(m Message) error {
 }
 
 func (s *Server) Close() {
-	s.piLogins.Range(func(_, value any) bool {
-		if login, ok := value.(*piLoginSession); ok && login.cancel != nil {
-			login.cancel()
-		}
-		return true
-	})
 	s.documentMu.Lock()
 	s.documentClosed = true
 	var tasks []*documentTask
@@ -1164,8 +1146,6 @@ func (s *Server) Close() {
 		}
 	}
 	s.documentMu.Unlock()
-	s.piWorker.close()
-	s.workWorkers.close()
 	for _, task := range tasks {
 		<-task.done
 	}

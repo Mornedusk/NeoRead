@@ -3,13 +3,9 @@ package neoread
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"image/png"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,7 +52,7 @@ func pageImageFixture(t *testing.T, cached bool) (*Server, *documentAgent) {
 	}
 	a := &documentAgent{server: s, corpus: c, ctx: t.Context(), ID: id(), canViewPages: true}
 	if cached {
-		data, _, err := visionProbe()
+		data, _, err := testPNG()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -139,108 +135,12 @@ func TestPDFPageToolScopeAndEvidence(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "vision_unavailable") {
 		t.Fatal("text model received image", err)
 	}
-	if strings.Contains(jsonText(documentAPITools()), "read_pdf_pages") || !strings.Contains(jsonText(documentAPITools(true)), "read_pdf_pages") {
-		t.Fatal("vision capability ignored")
-	}
+
 	if status, _ := s.purgeDocument(t.Context(), "doc"); status != 204 {
 		t.Fatal("document deletion failed", status)
 	}
 	if _, err := os.Stat(filepath.Join(s.Store.Root, "cache", "doc", "page-images")); !os.IsNotExist(err) {
 		t.Fatal("page image cache survived deletion", err)
-	}
-}
-
-func TestPiPageImagesPersistAndReplay(t *testing.T) {
-	s, _ := pageImageFixture(t, true)
-	calls := 0
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "GET" {
-			respond(w, 200, map[string]any{"data": []any{map[string]string{"id": "test"}}})
-			return
-		}
-		raw, _ := io.ReadAll(r.Body)
-		if bytes.Contains(raw, []byte("整理对话检查点")) {
-			if bytes.Contains(raw, []byte("data:image")) || bytes.Contains(raw, []byte(`"type":"image_url"`)) {
-				t.Error("compact received base64")
-			}
-			writeConversationReply(w, "已查看第1、2页图像，来源 S1、S2；细节需要时重新看图。", "")
-			return
-		}
-		calls++
-		if calls == 1 {
-			if !bytes.Contains(raw, []byte("read_pdf_pages")) {
-				t.Error("vision tool missing")
-			}
-			writeToolReply(w, "read_pdf_pages", `{"pages":[1,2]}`)
-			return
-		}
-		var payload struct {
-			Messages []struct {
-				Role    string          `json:"role"`
-				Content json.RawMessage `json:"content"`
-			} `json:"messages"`
-		}
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			t.Error(err)
-			return
-		}
-		count := 0
-		for _, m := range payload.Messages {
-			if !bytes.Contains(m.Content, []byte("data:image/png;base64,")) {
-				continue
-			}
-			if m.Role != "user" {
-				t.Error("Chat Completions tool role cannot carry images")
-			}
-			var parts []struct {
-				Type  string `json:"type"`
-				Image struct {
-					URL string `json:"url"`
-				} `json:"image_url"`
-			}
-			_ = json.Unmarshal(m.Content, &parts)
-			for _, part := range parts {
-				if part.Type == "image_url" {
-					count++
-					data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(part.Image.URL, "data:image/png;base64,"))
-					if err != nil {
-						t.Error(err)
-					}
-					if _, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
-						t.Error(err)
-					}
-				}
-			}
-		}
-		if count != 2 {
-			t.Errorf("received %d images", count)
-		}
-		if bytes.Contains(raw, []byte("readerPageImages")) {
-			t.Error("private image references leaked on wire")
-		}
-		writeConversationReply(w, "页面图像的说明 [S1] [S2]", "")
-	}))
-	defer upstream.Close()
-	config := AIConfig{Primary: "api", API: APIConnection{URL: upstream.URL}, Models: map[string]string{"api": "test"}, APIModels: []string{"test"}, Capabilities: map[string]Capability{}}
-	passModels(&config, map[string]bool{"test": true})
-	cap := config.Capabilities["api:test"]
-	cap.Tools = "passed"
-	cap.ToolSchemaVersion = documentToolSchemaVersion
-	config.Capabilities["api:test"] = cap
-	if err := s.writeAIConfig(config); err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{"请看第1和2页图片", "继续解释刚才的图"} {
-		out := conversationRequest(t, s, "api", q)
-		if !strings.Contains(out.Body.String(), "event: done") {
-			t.Fatal(out.Body.String())
-		}
-	}
-	var raw string
-	_ = s.Store.DB.QueryRow("SELECT body FROM document_conversations WHERE document_id='doc' AND provider='api'").Scan(&raw)
-	var state documentConversation
-	if err := json.Unmarshal([]byte(raw), &state); err != nil || len(state.ReadPages) != 2 || len(state.PiEntries) == 0 {
-		t.Fatal("visual evidence or Pi history was lost", err)
 	}
 }
 

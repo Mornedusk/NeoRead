@@ -175,8 +175,6 @@ const base: TourState = {
   settings: false,
   agentPanel: false,
   detecting: false,
-  apiDetails: false,
-  agents: [],
   primaryReady: false,
   taskModels: false,
   sidebar: true,
@@ -199,7 +197,6 @@ const inSettings = {
   settings: true,
   agentPanel: true,
 };
-const local = { ...inSettings, deckOpen: true, method: "local" };
 
 describe("tour steps", () => {
   it("waits for the welcome to be confirmed", () => {
@@ -215,106 +212,10 @@ describe("tour steps", () => {
     });
     expect(view?.click).toEqual(['[aria-label="切换侧栏"]']);
   });
-  it("offers built-in and custom API connection methods", () => {
+  it("shows local CLI detection and model selection together", () => {
     const { view } = at(1, inSettings);
-    expect(view?.title).toBe("选择连接方式");
-    expect(view?.options?.map((o) => [o.label, !!o.disabled])).toEqual([
-      ["内置模型连接", false],
-      ["API Key", false],
-    ]);
-  });
-  it("frames the full Agent section before expanding the stack", () => {
-    expect(at(1, inSettings).view?.focus).toEqual([
-      '[data-tour="agent-connection"]',
-    ]);
-    const view = at(1, { ...inSettings, method: "api" }).view;
-    expect(view?.title).toBe("展开 Agent 卡片");
-    expect(view?.click).toEqual(['[data-tour="agent-stack"]']);
-    expect(view?.focus).toEqual(['[data-tour="agent-connection"]']);
-  });
-  it("points at the lower-right blank area when collapsing the deck", () => {
-    const view = at(index("close-settings"), {
-      ...inSettings,
-      deckOpen: true,
-    }).view;
-    expect(view?.body).toContain("单击空白处");
-    expect(view?.focus).toEqual([]);
-    expect(view?.click).toEqual(['[data-tour="agent-deck-backdrop"]']);
-    expect(view?.pointer).toEqual({
-      gesture: "click",
-      target: '[data-tour="agent-deck-dismiss"]',
-    });
-  });
-  it("offers a return path if agent details are opened during onboarding", () => {
-    const view = at(index("agent"), { ...local, agentDetails: true }).view;
-    expect(view?.nextTarget).toBe(
-      '[data-tour="agent-detail"] [aria-label="返回卡片"]',
-    );
-  });
-  it("points at the API card once API Key is chosen", () => {
-    const { view } = at(1, {
-      ...inSettings,
-      method: "api",
-      deckOpen: true,
-      agents: [{ id: "codex", status: "ready" }],
-    });
-    expect(view?.pointer).toEqual({
-      gesture: "click",
-      target:
-        '[data-tour="agent-deck"][data-spread] [data-tour="agent-card"][data-agent="api"]',
-    });
-  });
-  it("points at the key field and DeepSeek inside the API settings", () => {
-    // The API settings hide the tabs, including the Agent panel.
-    const { view } = at(1, {
-      ...inSettings,
-      agentPanel: false,
-      method: "api",
-      apiDetails: true,
-    });
-    expect(view?.title).toBe("填写 API Key");
-    expect(view?.click).toEqual(['[data-tour="api-panel"]']);
-    expect(view?.pointer).toEqual({
-      gesture: "click",
-      target: '[data-tour="api-form"] input[aria-label="API Key"]',
-    });
-    expect(view?.link?.url).toContain("platform.deepseek.com");
-  });
-  it("tours the local agent cards while detecting", () => {
-    const { id, view } = at(1, { ...local, detecting: true });
-    expect(id).toBe("agent");
-    expect(view?.focus).toEqual(['[data-tour="agent-deck"][data-spread]']);
-  });
-  it("points at a detected agent card", () => {
-    const agents = [
-      { id: "codex", status: "missing" as const },
-      { id: "claude", status: "ready" as const },
-    ];
-    const view = at(1, { ...local, agents }).view;
-    expect(view?.title).toBe("选择 Claude");
-    expect(view?.click).toEqual(['[data-tour="agent-deck"][data-spread]']);
-    expect(view?.focus).toEqual([
-      '[data-tour="agent-deck"][data-spread] [data-tour="agent-card"][data-agent="claude"]',
-    ]);
-    expect(view?.pointer).toEqual({
-      gesture: "click",
-      target:
-        '[data-tour="agent-deck"][data-spread] [data-tour="agent-card"][data-agent="claude"]',
-    });
-  });
-  it("suggests logging in or an API key when nothing works", () => {
-    const failed = at(1, {
-      ...local,
-      agents: [{ id: "codex", status: "failed" }],
-    }).view;
-    expect(failed?.body).toContain("完成连接");
-
-    expect(at(1, { ...local, detecting: true }).view?.body).toContain(
-      "账号授权",
-    );
-    expect(failed?.click).toContain(
-      '[data-slot="agent-deck"] [aria-label="刷新全部状态"]',
-    );
+    expect(view?.title).toBe("选择本机助手");
+    expect(view?.focus).toContain('[data-tour="task-models"]');
   });
   it("moves on once the chosen agent works", () => {
     const ready = { ...inSettings, primaryReady: true, taskModels: true };

@@ -21,7 +21,7 @@ export async function createDocumentChatSession(
     if (!messages.length) return;
   }
 
-  const session = await api.createChatSession(documentId, provider || "api");
+  const session = await api.createChatSession(documentId, provider);
   await refresh();
   select(session.id);
 }

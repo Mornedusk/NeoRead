@@ -5,7 +5,6 @@ import {
 import { ToolActivities } from "./ToolActivities";
 import { lazy, Suspense, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowDown, BookOpen, LoaderCircle } from "lucide-react";
-import { ProviderGlyph } from "../ProviderIdentity";
 import type { Message, ToolActivity } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
@@ -182,16 +181,8 @@ export function AssistantPanel({
                       <TraceIcon>
                         {answer.activity ? (
                           <BookOpen size={16} strokeWidth={1.5} />
-                        ) : answer.fallback ||
-                          !["codex", "claude", "kimi", "api"].includes(
-                            answer.input.provider,
-                          ) ? (
-                          <LoaderCircle size={16} />
                         ) : (
-                          <ProviderGlyph
-                            provider={answer.input.provider}
-                            size={16}
-                          />
+                          <LoaderCircle size={16} />
                         )}
                       </TraceIcon>
                       <TraceTitle title={answer.notice}>
@@ -225,16 +216,21 @@ export function AssistantPanel({
                 {answer?.fallback && (
                   <p className="chat-status">{answer.fallback}</p>
                 )}
-                {answer?.notice && !waiting && !answer.activity && !regenerable && (
-                  <p role="status" className="chat-status">
-                    {answer.notice}
-                  </p>
-                )}
+                {answer?.notice &&
+                  !waiting &&
+                  !answer.activity &&
+                  !regenerable && (
+                    <p role="status" className="chat-status">
+                      {answer.notice}
+                    </p>
+                  )}
                 {assistant && (!!content || (answer && regenerable)) && (
                   <AnswerActions
                     content={content}
                     timestamp={timestamp}
-                    onRegenerate={answer && regenerable ? onRegenerate : undefined}
+                    onRegenerate={
+                      answer && regenerable ? onRegenerate : undefined
+                    }
                     regenerateDisabled={state.busy || regenerateDisabled}
                     status={answer && regenerable ? answer.notice : undefined}
                   />
@@ -249,8 +245,7 @@ export function AssistantPanel({
               size="sm"
               disabled={state.busy}
               onClick={() => {
-                if (retryAction === "continue") void session.continueRun();
-                else if (retryAction === "reconnect") void session.reconnect();
+                if (retryAction === "reconnect") void session.reconnect();
                 else void session.retrySync();
               }}
             >
@@ -258,7 +253,6 @@ export function AssistantPanel({
                 {
                   reload: "重新加载",
                   sync: "恢复回答",
-                  continue: "继续",
                   reconnect: "重新连接",
                 }[retryAction]
               }

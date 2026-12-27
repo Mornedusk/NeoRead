@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import type { Processing } from "@neoread/core";
-import { providerLabel } from "./ProviderIdentity";
 import { useReaderStore } from "./store";
 
 const toastId = "agent-waiting";
@@ -20,7 +19,7 @@ export function agentWaitNotice(
       ? `《${titles[0]}》`
       : `《${titles[0]}》等 ${titles.length} 份文档`;
   const paused = `${subject}的翻译已暂停`;
-  const name = providerLabel(provider);
+  const name = provider || "翻译助手";
   if (reason === "billing")
     return {
       title: `${name} 额度不足`,
@@ -29,7 +28,7 @@ export function agentWaitNotice(
   if (reason === "authentication")
     return {
       title: `${name} 登录已失效`,
-      description: `${paused}，重新登录后自动继续`,
+      description: `${paused}，请在终端重新登录并测试连接`,
     };
   if (reason === "permission")
     return {
@@ -53,7 +52,10 @@ export function useAgentWaitNotice(
   openSettings: () => void,
 ) {
   const documents = useReaderStore((s) => s.documents);
-  const primary = useReaderStore((s) => s.aiConfig?.primary) ?? "";
+  const primary =
+    useReaderStore(
+      (s) => s.aiConfig?.translationProvider || s.aiConfig?.primary,
+    ) ?? "";
   const announced = useRef(new Set<string>());
   const shown = useRef(false);
   const open = useRef(openSettings);

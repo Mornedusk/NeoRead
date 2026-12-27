@@ -283,7 +283,7 @@ func TestDraftSkillRequestValidation(t *testing.T) {
 }
 
 func TestDraftSkillUsesCurrentAgentAndBoundedSession(t *testing.T) {
-	piTestRuntime(t)
+
 	home := localSkillTestHome(t)
 	s, _ := originalDocumentFixture(t)
 	defaultID, err := s.ensureChatSession("doc", "api")
@@ -340,10 +340,10 @@ func TestDraftSkillUsesCurrentAgentAndBoundedSession(t *testing.T) {
 			t.Error("invalid prompt or extra private content")
 		}
 		seen <- in
-		writeAPIReply(w, jsonText(wantDraft))
+		writeTestReply(w, jsonText(wantDraft))
 	}))
 	defer api.Close()
-	configureDocumentAPI(t, s, api.URL)
+	configureTranslationTest(t, s, api.URL)
 	for _, sid := range []string{selected.ID, ""} {
 		out := request(t, s, "POST", "/api/skills/draft", strings.NewReader(jsonText(map[string]string{
 			"documentId": "doc", "sessionId": sid, "request": " 提炼成技能 ",

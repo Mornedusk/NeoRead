@@ -12,7 +12,6 @@ import (
 const maxConcurrentChats = 4
 
 type ChatRun struct {
-	Resumable     bool   `json:"resumable,omitempty"`
 	ID            string `json:"id"`
 	SessionID     string `json:"sessionId"`
 	DocumentID    string `json:"documentId"`
@@ -30,8 +29,6 @@ type chatRunEvent struct {
 type chatRunRecord struct {
 	ChatRun
 	Events          []chatRunEvent       `json:"events"`
-	Checkpoint      *piCheckpoint        `json:"piCheckpoint,omitempty"`
-	Input           *chatRunInput        `json:"input,omitempty"`
 	ReadSourceScope *chatReadSourceScope `json:"readSourceScope,omitempty"`
 }
 type chatRun struct {
@@ -85,7 +82,6 @@ func (s *Store) latestChatRun(sessionID string) (ChatRun, error) {
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &run)
 	}
-	run.Resumable = run.Status != "completed" && run.Status != "running" && run.Checkpoint != nil && run.Checkpoint.CanContinue
 	return run.ChatRun, err
 }
 func (s *Store) readChatRun(sessionID, runID string) (chatRunRecord, error) {
@@ -149,7 +145,7 @@ func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, docume
 		return
 	}
 	stamp := now()
-	record := chatRunRecord{ChatRun: ChatRun{ID: id(), SessionID: sessionID, DocumentID: document.ID, UserMessageID: user.ID, Provider: config.Primary, Status: "running", StartedAt: stamp}, Events: []chatRunEvent{}, Input: &chatRunInput{QuestionKey: chatRunQuestionKey(user), Text: text, Images: images, Skill: user.Skill, ConfigKey: chatRunConfigKey(config)}}
+	record := chatRunRecord{ChatRun: ChatRun{ID: id(), SessionID: sessionID, DocumentID: document.ID, UserMessageID: user.ID, Provider: config.Primary, Status: "running", StartedAt: stamp}, Events: []chatRunEvent{}}
 	tx, err := s.Store.DB.BeginTx(ctx, nil)
 	if err != nil {
 		abandon()
@@ -180,10 +176,8 @@ func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, docume
 	s.chatRuns[sessionID] = run
 	s.chatMu.Unlock()
 	s.logSkillAttachment(ctx, skill)
-	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: sessionID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
-	chat.piRunID = record.ID
-	chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
-	chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }
+	chat := &chatInput{WebSearch: user.WebSearch, server: s, SessionID: sessionID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
+	chat.runID = record.ID
 	go func() {
 		defer finish()
 		defer cancel()
@@ -222,10 +216,7 @@ func (s *Server) finishChatRun(ctx context.Context, run *chatRun) {
 			run.record.Status = "cancelled"
 		}
 	}
-	run.record.Resumable = run.record.Status != "completed" && run.record.Checkpoint != nil && run.record.Checkpoint.CanContinue
 	if run.record.Status == "completed" {
-		run.record.Checkpoint = nil
-		run.record.Input = nil
 		if run.readSources != nil && len(run.readSources.byKey) > 0 {
 			scope := run.readSources.scope
 			run.record.ReadSourceScope = &scope
@@ -272,9 +263,6 @@ func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 		if len(events) == 0 || (events[len(events)-1].Event != "done" && events[len(events)-1].Event != "error") {
 			event := "error"
 			message := "运行已中断，可重新生成"
-			if record.Checkpoint != nil && record.Checkpoint.CanContinue {
-				message = "运行已中断，可从已保存的位置继续"
-			}
 			data := map[string]any{"error": message}
 			if record.Status == "completed" {
 				event = "done"

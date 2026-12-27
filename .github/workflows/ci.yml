@@ -71,15 +71,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Test the Windows PATH installer
         run: pnpm exec vitest run apps/desktop/main/command-line.windows.test.ts
-      - name: Test Pi Work with native PowerShell
-        run: pnpm exec vitest run apps/agent/src/runtime.test.ts -t "Work exposes"
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: apps/server/go.mod
           cache-dependency-path: apps/server/go.sum
       - name: Test library migration and Windows directory junctions
         working-directory: apps/server
-        run: go test ./internal/neoread -run '^TestInstallLibrary' -count=1
+        run: go test ./internal/neoread -run '^Test(InstallLibrary|Harness)' -count=1
       - run: pnpm build:server
       - name: Exercise installer library migration on Windows
         run: node scripts/check-library-installer.mjs

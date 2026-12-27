@@ -193,12 +193,11 @@ func TestChatSkillPromptBoundaries(t *testing.T) {
 		Title: "Test", Question: "实际问题", CurrentText: "UNTRUSTED-EXCERPT",
 		Skill: &chatSkill{name: "review", body: []byte("SKILL-BODY")},
 	}
-	in := AIInput{Chat: chat}
-	agent.provider = "api"
-	if _, err := agent.beginConversation(t.Context(), in, "test"); err != nil {
+	in := AIInput{Chat: chat, Prompt: chat.prompt("")}
+	if err := agent.addPassages(t.Context(), &in, "fixture"); err != nil {
 		t.Fatal(err)
 	}
-	for path, prompt := range map[string]string{"document": agent.conversationInput(in, true), "legacy": chat.legacyPrompt()} {
+	for path, prompt := range map[string]string{"document": in.Prompt, "without index": chat.prompt("")} {
 		source := strings.Index(prompt, "UNTRUSTED-EXCERPT")
 		chosen := strings.Index(prompt, `用户为本轮明确选择的技能 "review"`)
 		skill := strings.Index(prompt, "SKILL-BODY")
@@ -208,7 +207,7 @@ func TestChatSkillPromptBoundaries(t *testing.T) {
 		}
 	}
 	chat.Skill = nil
-	if strings.Contains(chat.legacyPrompt(), "SKILL-BODY") || strings.Contains(agent.conversationInput(in, false), "SKILL-BODY") {
+	if strings.Contains(chat.prompt(""), "SKILL-BODY") {
 		t.Fatal("skill attached to a turn without a selection")
 	}
 }
@@ -216,7 +215,7 @@ func TestChatSkillPromptBoundaries(t *testing.T) {
 func TestChatMissingSkillIsBadRequest(t *testing.T) {
 	localSkillTestHome(t)
 	s, _ := prepareConversationFixture(t)
-	body := `{"provider":"api","context":"","prompt":"Question","skill":"removed-skill"}`
+	body := `{"provider":"codex","context":"","prompt":"Question","skill":"removed-skill"}`
 	out := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(body))
 	var message map[string]string
 	if out.Code != http.StatusBadRequest || json.Unmarshal(out.Body.Bytes(), &message) != nil || message["error"] != "未找到技能 removed-skill" {

@@ -40,7 +40,7 @@ func TestReparsePersistsUnchangedTextAndFormulaAsPending(t *testing.T) {
 }
 
 func TestReparsePublishesSourceThenWaitsForProviderConfiguration(t *testing.T) {
-	for _, config := range []AIConfig{{}, {Primary: "claude", TranslationModels: map[string]string{"claude": "unverified-model"}}} {
+	for _, config := range []AIConfig{{}, {Primary: "unavailable-cli", TranslationModels: map[string]string{"unavailable-cli": "unverified-model"}}} {
 		name := config.Primary
 		if name == "" {
 			name = "unconfigured"

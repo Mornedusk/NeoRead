@@ -7,16 +7,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-type adapterFunc func(context.Context, GenerateRequest, func(ProviderEvent) error) (GenerateResult, error)
+type adapterFunc func(context.Context, HarnessRequest, func(ProviderEvent) error) (GenerateResult, error)
 
-func (f adapterFunc) Stream(c context.Context, r GenerateRequest, e func(ProviderEvent) error) (GenerateResult, error) {
+func (f adapterFunc) Stream(c context.Context, r HarnessRequest, e func(ProviderEvent) error) (GenerateResult, error) {
 	return f(c, r, e)
 }
 func TestGenerationAttemptBoundaries(t *testing.T) {
@@ -31,12 +29,12 @@ func TestGenerationAttemptBoundaries(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var late func(ProviderEvent) error
 			var text string
-			a := adapterFunc(func(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+			a := adapterFunc(func(ctx context.Context, req HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
 				late = emit
 				_ = emit(ProviderEvent{Text: "a"})
 				return GenerateResult{Text: tc.returned, FinishReason: tc.reason}, nil
 			})
-			_, err := runAttempt(t.Context(), a, AIInput{}, func(e ProviderEvent) error { text += e.Text; return nil })
+			_, err := runAttempt(t.Context(), a, HarnessRequest{}, func(e ProviderEvent) error { text += e.Text; return nil })
 			if (err != nil) != tc.wantError {
 				t.Fatal(err)
 			}
@@ -48,7 +46,7 @@ func TestGenerationAttemptBoundaries(t *testing.T) {
 	t.Run("consumer-error", func(t *testing.T) {
 		failure := errors.New("write failed")
 		calls := 0
-		a := adapterFunc(func(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+		a := adapterFunc(func(ctx context.Context, req HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
 			_ = emit(ProviderEvent{Text: "a"})
 			_ = emit(ProviderEvent{Text: "late"})
 			if ctx.Err() == nil {
@@ -56,79 +54,17 @@ func TestGenerationAttemptBoundaries(t *testing.T) {
 			}
 			return GenerateResult{Text: "alate", FinishReason: "stop"}, nil
 		})
-		_, err := runAttempt(t.Context(), a, AIInput{}, func(e ProviderEvent) error { calls++; return failure })
+		_, err := runAttempt(t.Context(), a, HarnessRequest{}, func(e ProviderEvent) error { calls++; return failure })
 		if !errors.Is(err, failure) || calls != 1 {
 			t.Fatal(calls, err)
 		}
 	})
 }
-func TestGenerationFallbackPolicy(t *testing.T) {
-	for _, mode := range []string{"before", "after", "draft", "reasoning", "background", "cancel", "timeout", "emit-failure", "busy"} {
-		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			if mode == "timeout" {
-				var stop context.CancelFunc
-				ctx, stop = context.WithDeadline(ctx, time.Now().Add(-time.Second))
-				defer stop()
-			}
-			backups := 0
-			var visible string
-			primary := adapterFunc(func(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
-				if mode == "busy" {
-					return GenerateResult{}, generationError(ErrorBusy, "会话仍由 Codex App 占用")
-				}
-				if mode == "draft" {
-					_ = emit(ProviderEvent{Draft: "partial"})
-				} else if mode == "reasoning" {
-					_ = emit(ProviderEvent{Reasoning: "thinking"})
-				} else if mode != "before" {
-					_ = emit(ProviderEvent{Text: "partial"})
-				}
-				if mode == "cancel" {
-					cancel()
-				}
-				return GenerateResult{}, errors.New("upstream failed")
-			})
-			backup := adapterFunc(func(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
-				backups++
-				if err := emit(ProviderEvent{Text: "backup"}); err != nil {
-					return GenerateResult{}, err
-				}
-				return GenerateResult{Text: "backup", FinishReason: "stop"}, nil
-			})
-			g := &GenerationService{primary: "codex", connections: map[string]generationConnection{"codex": {Adapter: primary, VerifiedText: true}, "text-api": {Adapter: backup, VerifiedText: true}}}
-			result, err := g.generate(ctx, AIInput{}, false, mode != "background", func(e ProviderEvent) error {
-				if mode == "emit-failure" {
-					return errors.New("disconnected")
-				}
-				if mode != "background" {
-					visible += e.Text
-				}
-				return nil
-			})
-			want := mode == "before" || mode == "background"
-			if want {
-				if err != nil || backups != 1 || result.Text != "backup" {
-					t.Fatal(result, backups, err)
-				}
-			} else if err == nil || backups != 0 {
-				t.Fatal(result, backups, err)
-			}
-			if mode == "busy" && errorKind(err) != ErrorBusy {
-				t.Fatal("thread ownership error was replaced", err)
-			}
-			if strings.Contains(visible, "partialbackup") {
-				t.Fatal("mixed attempts")
-			}
-		})
-	}
-}
 func TestChatSaveFailureAndWriteFailure(t *testing.T) {
 	for _, mode := range []string{"save", "write", "flush"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _ := imageFixture(t)
-			fakePiConnection(t, s, "claude", "")
+			fixtureHarness(t, s, "claude", "")
 			if mode == "save" {
 				// SQLite trigger fails only assistant insertion; user record stays intact.
 				_, err := s.Store.DB.Exec(`CREATE TRIGGER reject_assistant BEFORE INSERT ON messages WHEN json_extract(NEW.body,'$.role')='assistant' BEGIN SELECT RAISE(FAIL,'test'); END`)
@@ -175,10 +111,10 @@ func (w *brokenWriter) FlushError() error { return errors.New("flush failed") }
 var _ http.ResponseWriter = (*brokenWriter)(nil)
 
 func TestHTTPDisconnectCancelsGeneration(t *testing.T) {
-	for _, provider := range []string{"codex", "claude", "kimi"} {
+	for _, provider := range []string{"codex", "claude", "dsh"} {
 		t.Run(provider, func(t *testing.T) {
 			s, _ := imageFixture(t)
-			fakePiConnection(t, s, provider, "cancel")
+			fixtureHarness(t, s, provider, "cancel")
 			server := httptest.NewServer(s.Handler())
 			defer server.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -192,7 +128,7 @@ func TestHTTPDisconnectCancelsGeneration(t *testing.T) {
 			scan := bufio.NewScanner(res.Body)
 			saw := false
 			for scan.Scan() {
-				if scan.Text() == "event: draft" {
+				if scan.Text() == "event: delta" {
 					saw = true
 					break
 				}
@@ -214,10 +150,6 @@ func TestHTTPDisconnectCancelsGeneration(t *testing.T) {
 			if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages").Scan(&count); err != nil || count != 1 {
 				t.Fatal("partial answer saved", count, err)
 			}
-			entries, err := os.ReadDir(filepath.Join(s.Store.Root, "ai-work"))
-			if err != nil || len(entries) != 0 {
-				t.Fatal("work directory leaked", err)
-			}
 		})
 	}
 }
@@ -232,7 +164,7 @@ func (w lostDoneWriter) Write(b []byte) (int, error) {
 }
 func TestDoneLossDoesNotRollbackSavedAnswer(t *testing.T) {
 	s, _ := imageFixture(t)
-	fakePiConnection(t, s, "claude", "")
+	fixtureHarness(t, s, "claude", "")
 	req := httptest.NewRequest("POST", "http://127.0.0.1:17840/api/documents/doc/chat", strings.NewReader(`{"provider":"claude","prompt":"test","context":""}`))
 	req.Header.Set("Authorization", "Bearer test-secret")
 	w := lostDoneWriter{httptest.NewRecorder()}
@@ -256,9 +188,9 @@ func TestChatRequiredFields(t *testing.T) {
 }
 
 func TestChatGenerationDeadlineAppliesToAllProviders(t *testing.T) {
-	for _, provider := range []string{"api", "codex", "claude", "kimi"} {
+	for _, provider := range []string{"agy", "codex", "claude", "dsh"} {
 		t.Run(provider, func(t *testing.T) {
-			adapter := adapterFunc(func(ctx context.Context, _ GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+			adapter := adapterFunc(func(ctx context.Context, _ HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
 				deadline, ok := ctx.Deadline()
 				if !ok || time.Until(deadline) < 59*time.Minute || time.Until(deadline) > time.Hour {
 					t.Errorf("unexpected chat deadline %v", deadline)
@@ -268,8 +200,8 @@ func TestChatGenerationDeadlineAppliesToAllProviders(t *testing.T) {
 				}
 				return GenerateResult{Text: "complete", FinishReason: "stop"}, nil
 			})
-			service := &GenerationService{primary: provider, connections: map[string]generationConnection{provider: {Adapter: adapter, VerifiedText: true}}}
-			_, err := service.generate(context.Background(), AIInput{Chat: &chatInput{}}, false, true, nil)
+			service := &GenerationService{primary: provider, harness: adapter}
+			_, err := service.Generate(context.Background(), AIInput{Chat: &chatInput{}}, true, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -12,7 +12,7 @@ export type DiagnosticEvent = {
 };
 
 const privateKey =
-  /^(?:authorization|cookie|set-cookie|key|.*(?:token|password|secret|api.?key|credential).*|userMessage|prompt|context|content|sourceText|original|translated|translation|text|quote|note|attachments|references|body)$/i;
+  /^(?:authorization|cookie|set-cookie|key|.*(?:token|password|secret|api.?key|credential).*|userMessage|prompt|context|content|sourceText|original|translated|translation|text|quote|note|attachments|references|body|upstreamErrorBody)$/i;
 export function redactText(text: string, secrets: string[] = []): string {
   let result = text;
   for (const secret of secrets
@@ -199,9 +199,6 @@ export function diagnosticRoute(path: string): string {
     "snapshot",
     "resolve",
     "health",
-    "codex",
-    "claude",
-    "kimi",
     "pub",
     "assets",
   ]);
@@ -225,21 +222,6 @@ export function redactLog(
     .map((line) => {
       try {
         const event = JSON.parse(line);
-        // Match the server's explicit exception for full authorization failures.
-        if (
-          event?.source === "server" &&
-          event.event === "ai.connection.request" &&
-          typeof event.upstreamStatus === "number" &&
-          event.upstreamStatus >= 400 &&
-          event.upstreamStatus <= 599 &&
-          typeof event.upstreamErrorBody === "string"
-        ) {
-          const { upstreamErrorBody, ...fields } = event;
-          return JSON.stringify({
-            ...(redact(fields, secrets) as Record<string, unknown>),
-            upstreamErrorBody,
-          });
-        }
         return JSON.stringify(redact(event, secrets));
       } catch {
         return redactText(line, secrets);

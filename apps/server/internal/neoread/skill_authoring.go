@@ -248,7 +248,7 @@ func (s *Server) draftSkill(w http.ResponseWriter, r *http.Request) {
 		Request      string              `json:"request"`
 		Conversation []skillDraftMessage `json:"conversation"`
 	}{Request: in.Request, Conversation: conversation})
-	answer, err := s.generate(ctx, AIInput{Prompt: prompt, SystemPrompt: skillDraftSystemPrompt}, nil, nil)
+	answer, err := s.generationService(s.aiConfig()).Generate(ctx, AIInput{Prompt: prompt, SystemPrompt: skillDraftSystemPrompt}, false, nil)
 	if err != nil {
 		fail(w, 502, "生成技能草稿失败，请检查 Agent 设置或稍后重试")
 		return

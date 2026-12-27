@@ -315,68 +315,6 @@ describe("guide host", () => {
     }
   });
 
-  it("frames only the requested card while keeping the expanded deck interactive", async () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.mocked(requestAnimationFrame).mockImplementation((callback) => {
-      frames.push(callback);
-      return frames.length;
-    });
-    const fixture = document.createElement("div");
-    vi.stubGlobal("innerWidth", 1200);
-    vi.stubGlobal("innerHeight", 800);
-    fixture.innerHTML =
-      '<section data-tour="agent-section" data-deck-open="true"></section><div class="agent-stack-card" inert data-tour="agent-card" data-agent="api"></div><div data-tour="agent-deck" data-spread><div data-tour="agent-card" data-agent="api"><button data-slot="agent-select">API</button></div></div>';
-    document.body.append(fixture);
-    const deck = fixture.querySelector<HTMLElement>(
-      '[data-tour="agent-deck"]',
-    )!;
-    const card = deck.querySelector<HTMLElement>('[data-agent="api"]')!;
-    for (const [el, rect] of [
-      [deck, new DOMRect(100, 50, 500, 600)],
-      [card, new DOMRect(100, 250, 500, 112)],
-    ] as const) {
-      el.getBoundingClientRect = () => rect;
-      el.getClientRects = () => [rect] as unknown as DOMRectList;
-      el.scrollIntoView = vi.fn();
-    }
-    const target = '[data-tour="agent-deck"][data-spread] [data-agent="api"]';
-    try {
-      await act(async () =>
-        root.render(
-          <GuidedTour
-            open
-            onFinish={() => {}}
-            steps={[
-              {
-                id: "api",
-                view: () => ({
-                  title: "配置 API",
-                  body: "",
-                  focus: [target],
-                  click: ['[data-tour="agent-deck"][data-spread]'],
-                  pointer: { gesture: "click", target },
-                  revealAgent: "api",
-                }),
-              },
-            ]}
-          />,
-        ),
-      );
-      await act(async () => {
-        for (const callback of frames.splice(0)) callback(0);
-      });
-      const outlines = document.querySelectorAll<HTMLElement>(".tour-frame");
-      expect(outlines).toHaveLength(1);
-      expect(
-        document.querySelector<HTMLElement>(".tour-skip")?.style.transform,
-      ).toBe("translate(16px, 752px)");
-      expect(outlines[0].style.transform).toBe("translate(95px, 245px)");
-      expect(document.activeElement).toBe(card.querySelector("button"));
-    } finally {
-      fixture.remove();
-    }
-  });
-
   it("starts the guided tour for a new user and remembers a skip", async () => {
     const frames: FrameRequestCallback[] = [];
     vi.mocked(requestAnimationFrame).mockImplementation((callback) => {

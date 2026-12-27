@@ -26,7 +26,6 @@ import {
   readingModes,
   resolveStep,
   tourSteps,
-  type AgentStatus,
   type TourState,
   type TourStep,
   type TourView,
@@ -35,7 +34,7 @@ import "./tour.css";
 
 // Floating layers opened from an allowed area stay usable and lit.
 const popups =
-  '[data-slot="select-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="combobox-content"], [data-sonner-toast], [data-slot="agent-deck"]';
+  '[data-slot="select-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="combobox-content"], [data-sonner-toast]';
 const open = (name: string) => `[data-tour="${name}"]:not([data-closed])`;
 
 const shown = (el: Element | null): el is HTMLElement =>
@@ -43,12 +42,7 @@ const shown = (el: Element | null): el is HTMLElement =>
 
 const rectOf = (el: Element | null): Rect | null => {
   if (!shown(el)) return null;
-  // Stacked cards still have rectangles, even when covered or inert.
-  if (
-    el.closest(".agent-stack-card[inert]") ||
-    getComputedStyle(el).visibility === "hidden"
-  )
-    return null;
+  if (getComputedStyle(el).visibility === "hidden") return null;
   const r = el.getBoundingClientRect();
   if (r.width < 1 || r.height < 1) return null;
   if (r.right < 0 || r.bottom < 0 || r.left > innerWidth || r.top > innerHeight)
@@ -61,17 +55,12 @@ const capable = (
 ) => {
   const primary = config?.primary;
   if (!config || !primary) return false;
-  return primary === "api"
-    ? Object.entries(config.capabilities).some(
-        ([id, c]) => id.startsWith("api:") && c?.text,
-      )
-    : !!config.capabilities[primary]?.text;
+  return true;
 };
 
 function readState(
   startCount: number,
   acknowledged: ReadonlySet<string>,
-  method?: string,
   exampleDocumentId?: string,
 ): TourState {
   const q = (selector: string) => document.querySelector(selector);
@@ -88,16 +77,6 @@ function readState(
     settings: !!q(open("settings")),
     agentPanel: shown(section),
     detecting: (section as HTMLElement | null)?.dataset.detecting === "true",
-    apiDetails: shown(q('[data-tour="api-details"]')),
-    agentDetails: shown(q('[data-tour="agent-detail"]')),
-    deckOpen: (section as HTMLElement | null)?.dataset.deckOpen === "true",
-    agents: [
-      ...document.querySelectorAll<HTMLElement>('[data-tour="agent-card"]'),
-    ].map((el) => ({
-      id: el.dataset.agent ?? "",
-      status: (el.dataset.status ?? "missing") as AgentStatus,
-    })),
-    primary: aiConfig?.primary || undefined,
     primaryReady: capable(aiConfig),
     taskModels: !!rectOf(q('[data-tour="task-models"]')),
     sidebar: !!rectOf(q('[data-tour="open-settings"]')),
@@ -120,14 +99,13 @@ function readState(
     blockFocused: !!q('[data-tour="source-block"][data-demonstrated="true"]'),
     assistant: assistant?.dataset.open === "true",
     shell: navigator.userAgent.includes("Windows") ? " PowerShell " : "终端",
-    method,
     acknowledged,
   };
 }
 
 interface Layout {
   step: number;
-  deckExpanded: boolean;
+
   view: TourView;
   viewport: { width: number; height: number };
   /** Lit areas of the shade. */
@@ -195,9 +173,7 @@ function measure(
     (view.anchor && targetRect(view.anchor)) || click[0] || focus[0] || null;
   return {
     step,
-    deckExpanded: !!document.querySelector(
-      '[data-tour="agent-deck"][data-spread]',
-    ),
+
     view,
     viewport,
     holes: [...lit.map((r) => inflate(r, 6)), ...floating],
@@ -312,9 +288,7 @@ export function GuidedTour({
   );
   const acknowledgedRef = useRef(acknowledged);
   acknowledgedRef.current = acknowledged;
-  const [method, setMethod] = useState<string>();
-  const methodRef = useRef(method);
-  methodRef.current = method;
+
   const [confirmSkip, setConfirmSkip] = useState(false);
   const skipRef = useRef<HTMLButtonElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -367,7 +341,6 @@ export function GuidedTour({
       const state = readState(
         startCount,
         acknowledgedRef.current,
-        methodRef.current,
         exampleDocumentId,
       );
       index = resolveStep(steps, index, state);
@@ -409,24 +382,9 @@ export function GuidedTour({
     if (!running) {
       setLayout(null);
       setAcknowledged(new Set());
-      setMethod(undefined);
       setConfirmSkip(false);
     }
   }, [running]);
-
-  const revealAgent = layout?.view.revealAgent;
-  const deckExpanded = layout?.deckExpanded;
-  useEffect(() => {
-    if (!running || !revealAgent || !deckExpanded) return;
-    const selector = `[data-tour="agent-card"][data-agent="${revealAgent}"]`;
-    // Focus centres the deck through its normal keyboard navigation, without
-    // selecting a provider or opening an API panel.
-    document
-      .querySelector<HTMLElement>(
-        `[data-tour="agent-deck"][data-spread] ${selector} [data-slot="agent-select"]`,
-      )
-      ?.focus({ preventScroll: true });
-  }, [running, revealAgent, deckExpanded]);
 
   const activeStep = layout ? steps[layout.step]?.id : undefined;
   const advanceOn = layout?.view.advanceOn;
@@ -564,24 +522,6 @@ export function GuidedTour({
             ))}
           </p>
         </div>
-        {view.options && (
-          <div className="tour-options" role="group" aria-label="连接方式">
-            {view.options.map((option) => (
-              <Button
-                key={option.value}
-                variant="outline"
-                size="sm"
-                className="tour-option"
-                data-chosen={view.chosen === option.value || undefined}
-                aria-pressed={view.chosen === option.value}
-                disabled={option.disabled}
-                onClick={() => setMethod(option.value)}
-              >
-                {option.label}
-              </Button>
-            ))}
-          </div>
-        )}
         <div className="tour-actions">
           <div
             className="tour-progress"

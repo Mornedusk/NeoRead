@@ -191,9 +191,6 @@ func (a *documentAgent) readPDFPages(ctx context.Context, args json.RawMessage) 
 		return nil, err
 	}
 	offset := len(a.corpus.Passages)
-	if a.conversation != nil {
-		offset += a.conversation.SourceOffset
-	}
 	for i := range images {
 		images[i].SourceID = fmt.Sprintf("S%d", offset+images[i].Page)
 		found := false

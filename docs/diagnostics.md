@@ -4,25 +4,11 @@ NeoRead 持续保存本地运行日志。用户在「设置 → 诊断 → 导�
 
 桌面版的代理设置和 ChatGPT 连接检测也在「设置 → 诊断」中，可先排查连接，再按需导出日志。检测固定访问 `https://chatgpt.com/robots.txt`；跟随系统模式检测当前已生效配置，切换系统代理后需重启 NeoRead。
 
-Agent 未连接时，点击卡片直接在浏览器发起授权；应用自动接收 SDK 回调，不再要求粘贴授权码或回调地址。浏览器显示成功仅代表回调已收到，应用收到换码、凭据保存与激活的完成确认后才更新连接。登录期间可取消，失败后可重新登录；重新登录失败不会替换已有连接。
+## 本机助手
 
-`ai.connection.phase` 记录 `authorizing` / `exchanging`，`ai.connection.finish` 记录最终阶段与 `upstreamStatus`（未收到有效 HTTP 状态时为 `0`）。可按 `runId` 区分“仍在等待浏览器”和“回调后换码被上游拒绝”。终态还包含 `reasonCode`、`systemCode`、`errorType` 与最后一个 `callbackStage`。
+在终端配置 CLI 账号后，打开「设置 → Agent」，重新检测并点击对应助手的测试按钮。安装状态只表示找到了可执行文件。测试会实际发送一条短提示，可能产生费用。
 
-登录补充以下诊断事件，均关联同一次 `runId` 和 `requestId`：
-
-- `ai.connection.callback`：开始监听、监听成功或失败、收到请求、校验拒绝、接受回调、回调处理完成、取消、超时和关闭请求。记录端口与地址族；受控原因区分端口占用、地址不可用、state 不匹配、缺少授权码、重复回调、授权拒绝及路由或方法不匹配。`completed` 仅表示 SDK 回调处理完成，不表示换码、凭据保存和激活成功；`close_requested` 表示已请求关闭监听，worker 退出由外层确认。
-- `ai.connection.request`：授权网络请求开始、收到响应、网络失败或响应正文读取失败。保留 HTTP 状态、耗时、异常类型和嵌套系统错误码，区分 DNS、连接拒绝、连接重置、网络不可达、TLS 和超时。
-- `ai.connection.sdk`：SDK 最终失败的受控分类；即使 SDK 包装异常时丢弃 `cause`，仍能保留前面捕获的网络错误类型。
-
-**授权失败响应正文的明确例外：** `ai.connection.request` 对 HTTP 4xx/5xx 响应，将完整正文写入 `upstreamErrorBody`。按用户要求，该字段不脱敏、不设长度上限；保留原始文本的空白和换行，落盘及桌面／服务端诊断包导出均保持字段值原样。成功响应正文不采集。若上游没有返回响应（例如连接被拒绝），不会伪造错误正文；正文读取失败则另记 `body_failed`。其他字段继续使用既有规则，回调参数不直接采集。历史日志无法补回此前丢弃的正文。 登录失败时，本次上游 HTTP 状态码与完整错误正文也会通过终态事件返回界面，显示在登录错误提示下方；正文按纯文本展示，可滚动、选择和复制，重试时清空上一轮详情。网络失败或未收到上游响应时保留原有错误提示，不展示历史请求的正文。
-
-`GET /api/ai/quota?provider=codex|claude` 使用现有 loopback API 认证，仅读取 NeoRead 当前活跃的 Pi 连接，不读取 CLI 凭据、自定义 API 余额或任何 NeoRead 账户账务。Claude 显示 `seven_day` 周窗口的剩余百分比与重置时间；Codex 的 Sign in with ChatGPT 授权目前无公开的本应用 `client_id` 额度读取接口，明确显示不可用，不以账户周额度替代，也不切换登录通道。
-
-额度响应中的 `remaining` 为 0—100 的百分比，`0` 是有效额度；缺连接、查询期间换号或上游未提供有效窗口时返回 `error`，不伪造零额度。重置时间如有则为 RFC3339。请求最多等待 15 秒并随调用方取消；worker 终态及退出确认后再次核对活跃凭据路径，拒绝旧账号结果。
-
-`agent.quota.read` 记录 `requestId`、`provider`、`outcome`（`success` / `unavailable` / `failed` / `cancelled`）、`durationMs` 和安全 `errorCode`。仅实际失败时分类错误，成功及明确不可用的错误码为空；不保存凭据、请求头、账号 ID、额度响应原文或上游错误正文，界面错误也使用固定安全文案。
-
-Zotero / EndNote 批量导入成功后，`import.translation_policy` 记录本次请求的 `autoTranslate`、目标 `library`、导入来源 `importSource` 和结果 `outcome`，通过 `requestId`、`documentId` 关联后续处理。该选项只用于新增论文，不改写已存在文档的任务状态；日志不记录论文内容或源文件路径。
+`generation.start` 和 `generation.finish` 通过 `attemptId` 关联一次生成，记录助手标识、请求 ID、耗时和失败类别。`harness.exit` 记录可执行文件名和退出码。解析器会在收到失败事件时终止进程，判断生成结果应以 `generation.finish` 为准。日志不保存命令参数、输入、标准错误或原始事件。
 
 ## 导出范围
 
@@ -47,7 +33,7 @@ ZIP 包含：
 
 除上述授权失败响应的 `upstreamErrorBody` 例外，新日志不附带请求/响应正文、文档正文、聊天、批注、附件、剪贴板或环境变量全集。其他 HTTP 失败只记录状态、稳定错误码和请求关联 ID，用户可见错误文案仍返回界面，但不落入日志，因为文案可能包含论文标题或裸主机名。导出同时移除旧日志中的 `userMessage` 字段；被截断的旧记录也不会保留该字段后的动态文案。前端异常记录异常类型和调用栈，丢弃可能含任意内容的异常消息首行。
 
-除原样保留的授权失败响应正文字段，采集和导出均处理结构化凭据字段、已知会话凭据、Bearer/Basic 认证、常见密钥和 JWT、URL、用户目录与 Windows 路径。URL 整体替换，避免查询参数、用户名或路径内携带凭据。旧翻译诊断的原始模型正文整体移除。原文件不变，ZIP 仅收集固定日志目录和固定翻译诊断路径，不递归打包书库、不读取 CLI 凭据文件，不包含 SQLite、PDF/EPUB、聊天或批注数据。
+采集和导出均处理结构化凭据字段、已知会话凭据、Bearer/Basic 认证、常见密钥和 JWT、URL、用户目录与 Windows 路径。URL 整体替换，避免查询参数、用户名或路径内携带凭据。旧翻译诊断的原始模型正文整体移除。原文件不变，ZIP 仅收集固定日志目录和固定翻译诊断路径，不递归打包书库、不读取 CLI 凭据文件，不包含 SQLite、PDF/EPUB、聊天或批注数据。
 
 只接受固定字段、有限长度的渲染进程事件；IPC 校验主窗口和主 frame，浏览器模式 API 使用现有本地认证。符号链接、非普通文件和超过 32 MiB 的旧翻译诊断文件被跳过并记入清单；运行日志允许导出完整授权错误正文。导出仅读取固定日志目录与旧翻译诊断目录。文件在导出时按快照长度读取，ZIP 逐文件压缩，不将所有日志同时装入内存。
 
@@ -110,7 +96,7 @@ ZIP 包含：
 
 ### 隐私、完整性与验证
 
-沿用上文的采集与导出边界。上述明确例外仅适用于授权失败响应正文。原始异常消息、CLI 配置、工具参数/结果、模型输出和文档内容不能作为通用诊断附件；用白名单原因、类型和计数替代。需要指纹时采用现有受限实现，并说明它只用于比对，不能作为内容或根因证明。可能产生大量重复事件的高频路径应聚合或限频，同时保留首次原因、累计次数及最终结果；低频有限重试可逐次记录。日志写入失败不得影响阅读、保存、流式完成和取消语义，也不得递归上报日志失败。
+沿用上文的采集与导出边界。原始异常消息、CLI 配置、工具参数/结果、模型输出和文档内容不能作为通用诊断附件；用白名单原因、类型和计数替代。需要指纹时采用现有受限实现，并说明它只用于比对，不能作为内容或根因证明。可能产生大量重复事件的高频路径应聚合或限频，同时保留首次原因、累计次数及最终结果；低频有限重试可逐次记录。日志写入失败不得影响阅读、保存、流式完成和取消语义，也不得递归上报日志失败。
 
 提交前只检查本次适用项，复用已有验证覆盖；无需为每个功能新增一套日志专项测试：
 
@@ -150,23 +136,7 @@ ZIP 包含：
 - 联网导入使用同一组书库工具事件，工具名为 `library_import_paper`，失败阶段区分工具参数校验、在线解析或下载、暂存和入库。诊断不记录论文链接、DOI 或标题。
 - 筛选和正文工具记录受控范围、分页、结果数或是否有译文。搜索会报告因未解析或读取失败而未完整检索的文档数。聊天执行记录显示简短结果和失败提示，诊断事件仅保存受控字段，不采集原始路径、标题、搜索词、筛选文本、正文、工具结果或底层错误文本。
 
-## Pi 模型失败诊断
-
-`pi.worker.failed` 记录一次 Pi 生成 worker 的失败或取消，覆盖聊天和非聊天生成；登录、模型目录和额度继续使用各自已有事件。它通过 `attemptId` 关联 `generation.start / finish`，通过 `runId` 关联 worker，并保留可用的 HTTP `requestId`。后台聊天及继续请求只传递起源请求 ID，仍独立于 HTTP 连接取消。
-
-事件包含失败阶段 `phase`、细分原因 `reasonCode`、Pi 停止原因 `stopReason`、提供方停止原因 `providerStopReason`、最后收到的协议事件 `providerEvent`、提供方状态 `providerStatus`、白名单提供方错误码 `providerErrorCode`、上游 HTTP 状态、受限网络错误码、模型请求次数、是否已有可见文字或思考，以及 worker 报告的可续接状态。不逐片段写日志；HTTP 200、部分输出和可续接均不表示回答已完成或保存成功。
-
-例如，HTTP 错误为 `http_error`；发起请求失败为 `fetch_failed`；流内失败为 `provider_error`；输出达到限制为 `output_limit`；提供方拒绝为 `content_policy`；Responses 完成状态不合法为 `invalid_completion_status`；空回答为 `empty_answer`；进度保存失败为 `checkpoint_failed`。进程异常退出、无效 worker 事件及缺失完成结果也有各自原因。请求次数包括 Pi 的重试和工具后续请求，阶段和上游状态对应最后一次模型请求，`partialOutput` 覆盖整个运行。
-
-Worker 只提取固定枚举和计数，Go 接收端再次白名单校验；未知值归为 `unrecognized`，缺失值为 `none` 或 0。原始错误文案、错误栈、任意模型名、地址、工具参数和正文均不进入该事件。旧 worker 没有诊断字段时仍记录通用原因及 Go 侧观察到的部分输出。这些字段用于缩小故障范围：SDK 未暴露的底层原因仍可能需要上游日志，不能仅凭 `provider_error` 判定断网或某种具体服务故障；旧诊断包中已经丢失的信息无法补回。
-
 `paper.title.ai` 记录 AI 标题识别结果，也记录同一次识别生成的译名保存失败。`paper.title_backfill.finish` 记录诊断页手动补译的结果与计数，按 `requestId` 关联模型调用；均不记录原标题或译名。
-
-## API 适配诊断
-
-常用 prompt 存在书库数据库的 `preferences:chat-prompts`，不随桌面服务端口变化。前端 `chat.prompts.load_failed` 区分服务端读取失败、服务端数据格式无效、旧浏览器存储读取失败、旧 JSON 解析失败及旧数据格式无效；失败时保留原始数据，不开放空列表写回。`chat.prompts.save_failed` 区分内容校验失败与服务端写入失败。旧配置仅在数据库写入成功后清理，清理失败记录 `chat.prompts.migration_cleanup_failed`，数据库中的已保存列表（包括空列表）始终优先。事件仅含受控原因，不记录描述、提示词、原始异常或存储正文。
-
-API 厂商规则、实际强度映射、上游错误分类和请求关联字段见 [API 厂商适配与错误诊断](api-provider-compatibility.md)。新增 API 错误事件只记录安全的结构化证据，不保存厂商可能回显正文的原始错误 message。
 
 ## PDF 本地解析诊断
 
@@ -191,30 +161,6 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 最终事件的 `nativeTrace` 额外保留最近 32 个白名单原生源码文件名与行号（例如 `inference_session.cc:534`），不含本机路径和原始消息。它用于对照原生库源码缩小初始化内部的失败范围。
 
 最终事件增加 `exitCodeHex`。Windows 的 `0xFFFF7003` 对应 Crashpad 未连接到崩溃处理程序，不能据此判断最初的异常原因。本次补充不会恢复旧诊断包中已丢弃的 stderr，也不保证所有原生崩溃均可仅凭日志确诊。
-
-## Pi worker 管道通信
-
-`pi.worker.start` 记录本次操作的 `runId`、操作类别、进程号及是否复用常驻 worker。常驻进程单独记录 `pi.resident.ready`、`pi.resident.exit` 和启动失败，便于区分单轮模型错误与进程退出。`pi.worker.send` 对发送给 worker 的 `start`、`toolResult`、`checkpointAck` 等消息记录 `phase=start/finish`、耗时和安全 `errorCode`，不记录提示词、令牌、工具参数或结果正文。某次发送只有开始而没有结束时，可定位到宿主向 worker 写入管道的等待；仍需结合 worker 进程、工具活动和模型终态区分后续等待位置。
-
-宿主独立持续读取 worker 的 stdout，再按原顺序处理事件。这样在回传 PDF 图片等大工具结果时，worker 同时发送的检查点仍能被接收，避免 Windows 双向管道背压互相等待。常驻 worker 发送终态后再接收下一轮；一次性 worker 还须读到 stdout EOF 并确认进程正常退出。取消或协议失败时宿主关闭管道并回收进程。Provider 完成及本地保存后才确认回答完成。
-
-## Work 诊断
-
-`chat.session.mode_changed`、`chat.session.work_permission_changed` 记录会话切换 Work 与权限档位；`chat.workspace.default_failed / picker_failed` 记录默认工作区与目录选择失败。运行前的失败记录为 `chat.workspace.setup_failed`，`errorCode` 为 `create_config_directory`、`invalid_permission`、`open_workspace` 或 `tools_unsupported`，不记录工作区路径和系统错误文案。
-
-完全权限的 Work 使用按会话常驻的独立 worker。`pi.work.ready / not_ready / exit` 可通过进程号与 `pi.worker.start` 关联，区分首次启动、单轮失败和进程关闭。Windows 无法绑定进程组时记录 `pi.worker.process_group_failed` 并拒绝启动。MCP 服务器发送的日志在会话进程退出时收集；连接问题的界面通知仍实时写入 stderr。
-
-桌面退出时先关闭服务的标准输入，再等待后端清理 Work 和其他运行中的任务。优雅关闭失败时记录 `server.stop_failed`，再请求结束后端进程。
-
-Pi、扩展和 MCP 服务器只以文本报告问题，因此 worker 的 stderr 与 MCP 服务器发来的日志按原文收集，作为上文“原始异常不进入诊断”的例外。每行记为一条 `pi.worker.log`：`pid`（与 `pi.worker.start` 关联运行）、`stream`（`stderr` 或 `mcp`）、`line` 和 `truncated`。单行超过 16 KiB 截断，每个进程最多保留 2000 行，超出的行数记为 `pi.worker.log_dropped`。`line` 只替换已配置的 API Key 等密钥，不做路径、URL 或凭据格式的通用脱敏，可能包含本机路径、命令输出、扩展或 MCP 返回的内容；Node 自身的运行时警告也会出现在这里。
-
-Work worker 会把以下信息写入 stderr：扩展加载失败（`[pi extension] load failed`，含路径和错误）、扩展钩子抛错（`[pi extension] <钩子> failed`，含路径和堆栈），以及 Pi 扩展的界面通知（`[pi info|warning|error]`）。MCP 服务器连接失败、需要登录等状态通过界面通知报告；其余界面调用仍按无界面处理，选择和确认不会等待用户。
-
-每次 Work 运行结束记录一条 `chat.work.finish`，带 `runId`、`sessionId`、权限档位、结局（`completed` 或错误类别）、耗时，以及 Pi 工具和 NeoRead 宿主工具调用数、完成/失败/取消/未结束数和被拒绝的工具调用数（同时计入失败数）。工具参数、输出和文件内容只保存在对话记录中。
-
-## 联网搜索配置与权限
-
-`web.search.config_saved / config_rejected` 记录保存结果、搜索服务类型和是否配置密钥；`web.search.permissions` 记录一次提问请求的提供方、请求的联网状态及设置核验后的授权结果，均带 `requestId`。不采集搜索服务地址、任何 Key、搜索词、网页内容或问题正文。
 
 ## PDF 显示渲染
 

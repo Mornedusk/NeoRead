@@ -128,6 +128,9 @@ func TestVisionWakeAdmitsWaitingConversionsUnderConfigLock(t *testing.T) {
 	}))
 	defer text.Close()
 	configureTranslationTest(t, s, text.URL)
+	if err := s.writeAIConfig(AIConfig{TranslationProvider: "codex"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}

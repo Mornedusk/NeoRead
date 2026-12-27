@@ -14,7 +14,6 @@ import {
   callout,
   card,
   checkbox,
-  checks,
   chevronRight,
   chrome,
   dialog,
@@ -37,7 +36,6 @@ import {
   toast,
   tooltip,
   wrap,
-  type CheckState,
 } from "./mock";
 
 const scene = (s: Omit<Scene, "width" | "height">): Scene => ({
@@ -85,10 +83,10 @@ const agentCards = [0, 1, 2, 3].map((i) => ({
   h: 70,
 }));
 const providers = [
-  { name: "ChatGPT", mark: "C", tint: "#10a37f" },
-  { name: "Claude", mark: "*", tint: "#d97757" },
-  { name: "Kimi", mark: "K", tint: "#3b3b3b" },
-  { name: "API", mark: "API", tint: "#6366f1" },
+  { name: "本机助手 A", mark: "C", tint: "#10a37f" },
+  { name: "本机助手 B", mark: "*", tint: "#d97757" },
+  { name: "本机助手 C", mark: "K", tint: "#3b3b3b" },
+  { name: "本机助手 D", mark: "D", tint: "#6366f1" },
 ];
 
 function settingsFrame(f: Frame, title = "设置") {
@@ -114,7 +112,6 @@ function settingsFrame(f: Frame, title = "设置") {
 
 type CardState = {
   badge?: string;
-  checks?: [CheckState, CheckState];
   note?: string;
 };
 
@@ -122,9 +119,9 @@ function agentPanel(f: Frame, sdk: string, states: CardState[]) {
   const { p, c } = f;
   settingsFrame(f);
   tabs(f, settingsTabs, ["Agent", "显示", "阅读", "论文库"], 0);
-  p.text("Agent 连接", D.x + 22, D.y + 99, { size: 12, weight: 600 });
+  p.text("本机助手", D.x + 22, D.y + 99, { size: 12, weight: 600 });
   button(f, refreshButton, "", "ghost", { icon: glyphs.refresh });
-  p.text("Agent SDK", D.x + 22, D.y + 124, { size: 11.5 });
+  p.text("问答助手", D.x + 22, D.y + 124, { size: 11.5 });
   select(f, sdkSelect, sdk);
   agentCards.forEach((r, i) => {
     const state = states[i];
@@ -137,7 +134,6 @@ function agentPanel(f: Frame, sdk: string, states: CardState[]) {
     providerMark(f, r.x + 12, r.y + 12, provider.mark, provider.tint);
     p.text(provider.name, r.x + 42, r.y + 23, { size: 12.5, weight: 600 });
     if (state.badge) badge(f, r.x + r.w - 12, r.y + 23, state.badge);
-    if (state.checks) checks(f, r.x + 14, r.y + 52, state.checks);
     if (state.note)
       p.text(state.note, r.x + 14, r.y + 52, {
         size: 10.5,
@@ -146,21 +142,7 @@ function agentPanel(f: Frame, sdk: string, states: CardState[]) {
   });
 }
 
-/** Text then image checks that pass after a delay. */
-function checking(
-  f: Frame,
-  mark: string,
-  delay: number,
-): [CheckState, CheckState] {
-  if (!f.after(mark)) return ["passed", "passed"];
-  const since = f.since(mark);
-  return [
-    since < delay ? "pending" : "passed",
-    since < delay + 450 ? "pending" : "passed",
-  ];
-}
-
-const sdkOptions = ["ChatGPT", "Claude", "Kimi", "API"];
+const sdkOptions = ["本机助手 A", "本机助手 B", "本机助手 C", "本机助手 D"];
 const menuRow = (x: number, y: number, w: number, i: number) => ({
   x: x + 4,
   y: y + 4 + i * 26,
@@ -190,22 +172,13 @@ const detect = scene({
     library(f);
     const open = f.progress("open", 220);
     dialog(f, D, open, () => {
-      const first = !f.after("recheck");
       const states: CardState[] = [
-        {
-          checks: first
-            ? checking(f, "open", 900)
-            : checking(f, "recheck", 700),
-        },
-        {
-          checks: first
-            ? checking(f, "open", 1300)
-            : checking(f, "recheck", 900),
-        },
-        { badge: "未连接" },
-        { badge: "未配置", note: "点击卡片配置你的 API Key" },
+        { badge: "已安装", note: "点击测试连接" },
+        { badge: "已安装", note: "测试通过" },
+        { badge: "未安装" },
+        { badge: "未安装" },
       ];
-      agentPanel(f, f.after("pick") ? "Claude" : "ChatGPT", states);
+      agentPanel(f, f.after("pick") ? "本机助手 B" : "本机助手 A", states);
       if (f.hover(refreshButton))
         tooltip(
           f,
@@ -216,7 +189,7 @@ const detect = scene({
       if (f.between("sdk", "pick"))
         menu(f, sdkSelect.x, sdkSelect.y + 30, sdkSelect.w, sdkOptions, {
           appear: f.progress("sdk", 150),
-          selected: "ChatGPT",
+          selected: "本机助手 A",
         });
     });
   },
@@ -261,113 +234,6 @@ function terminal(f: Frame, r: Rect, lines: TerminalLine[], focus: boolean) {
   }
 }
 
-const loginAction: Rect = { x: 226, y: 185, w: 188, h: 32 };
-const login = scene({
-  script: script({ x: 320, y: 340 })
-    .wait(450)
-    .move(loginAction, 600)
-    .click("authorize")
-    .wait(1400)
-    .mark("connected")
-    .build(1400),
-  draw(f) {
-    const { p, c } = f;
-    chrome(f);
-    p.box(
-      { x: 176, y: 110, w: 288, h: 150 },
-      { fill: c.popover, radius: 12, shadow: 14 },
-    );
-    p.text("Agent", 202, 147, { size: 15, weight: 600 });
-    if (!f.after("authorize")) {
-      button(f, loginAction, "ChatGPT · 未连接", "outline");
-    } else {
-      p.text(
-        f.after("connected") ? "ChatGPT 已连接" : "请在浏览器中完成授权",
-        202,
-        183,
-        { size: 12, color: c.mutedForeground },
-      );
-      if (!f.after("connected"))
-        button(f, { ...loginAction, y: 207 }, "取消", "outline");
-    }
-  },
-});
-
-const urlInput = { x: D.x + 20, y: D.y + 62, w: D.w - 40, h: 28 };
-const keyInput = { x: D.x + 20, y: D.y + 98, w: D.w - 100, h: 28 };
-const saveButton = { x: D.x + D.w - 72, y: D.y + 98, w: 52, h: 28 };
-const apiURL = "https://api.example.com/v1";
-const apiKey = "sk-4f9c2a7e1b0d";
-const apiModels = ["model-pro", "model-flash", "model-vision"];
-
-const apiScript = script({ x: 560, y: 380 })
-  .wait(400)
-  .move(agentCards[3], 800)
-  .click("api")
-  .wait(500)
-  .move(urlInput, 500)
-  .click("urlFocus")
-  .type("url", apiURL)
-  .wait(300)
-  .move(keyInput, 450)
-  .click("keyFocus")
-  .type("key", apiKey)
-  .wait(300)
-  .move(saveButton, 500)
-  .click("save")
-  .wait(2600)
-  .build(1800);
-
-const apiScene = scene({
-  script: apiScript,
-  draw(f) {
-    const { p, c } = f;
-    library(f);
-    dialog(f, D, 1, () => {
-      if (!f.after("api", 120)) {
-        agentPanel(f, "ChatGPT", [
-          { checks: ["passed", "passed"] },
-          { checks: ["passed", "passed"] },
-          { badge: "未连接" },
-          { badge: "未配置", note: "点击卡片配置你的 API Key" },
-        ]);
-        return;
-      }
-      p.alpha(f.progress("api", 200, 120), () => {
-        settingsFrame(f, "");
-        glyphs.back(f, D.x + 24, D.y + 25, c.foreground);
-        p.text("API 配置", D.x + 34, D.y + 25, { size: 14, weight: 600 });
-        const url = f.typed(apiURL, "url");
-        input(f, urlInput, url, {
-          placeholder: "https://api.deepseek.com",
-          focus: f.between("urlFocus", "keyFocus"),
-        });
-        input(f, keyInput, f.typed(apiKey, "key"), {
-          placeholder: "API Key",
-          focus: f.between("keyFocus", "save"),
-          secret: true,
-        });
-        button(f, saveButton, "保存", "outline");
-        if (!f.after("save", 300)) return;
-        p.alpha(f.progress("save", 250, 300), () => {
-          p.text("模型", D.x + 22, D.y + 152, { size: 12, weight: 600 });
-          apiModels.forEach((name, i) => {
-            const y = D.y + 182 + i * 32;
-            p.text(name, D.x + 22, y, { size: 11.5 });
-            const since = f.since("save") - 500 - i * 350;
-            const vision = i === 1 ? "failed" : "passed";
-            checks(f, D.x + D.w - 175, y, [
-              since < 0 ? "pending" : "passed",
-              since < 450 ? "pending" : vision,
-            ]);
-            p.line(D.x + 20, y + 16, D.x + D.w - 20, y + 16, c.border);
-          });
-        });
-      });
-    });
-  },
-});
-
 // Task models.
 const modelRows = { chat: D.y + 186, translation: D.y + 222 };
 const translationModel = {
@@ -382,7 +248,7 @@ const translationEffort = {
   w: D.w - 340,
   h: 26,
 };
-const codexModels = ["GPT-6.1-Sol", "GPT-6-Terra", "GPT-6-Luna"];
+const exampleModels = ["GPT-6.1-Sol", "GPT-6-Terra", "GPT-6-Luna"];
 const effortOptions = ["Low", "Medium", "High"];
 
 const modelsScript = script({ x: 560, y: 380 })
@@ -425,9 +291,9 @@ const models = scene({
     dialog(f, D, 1, () => {
       settingsFrame(f);
       tabs(f, settingsTabs, ["Agent", "显示", "阅读", "论文库"], 0);
-      p.text("Agent 连接", D.x + 22, D.y + 99, { size: 12, weight: 600 });
-      p.text("Agent SDK", D.x + 22, D.y + 124, { size: 11.5 });
-      select(f, sdkSelect, "ChatGPT");
+      p.text("本机助手", D.x + 22, D.y + 99, { size: 12, weight: 600 });
+      p.text("问答助手", D.x + 22, D.y + 124, { size: 11.5 });
+      select(f, sdkSelect, "本机助手 A");
       const luna = f.after("luna");
       const low = f.after("low");
       p.text("问答", D.x + 22, modelRows.chat, { size: 11.5 });
@@ -442,7 +308,7 @@ const models = scene({
       });
       paragraph(
         f,
-        "问答与翻译分别使用上方模型；未指定时，问答使用主力模型，翻译使用快速模型。",
+        "问答和翻译可独立选择助手与模型，未指定模型时使用 CLI 默认值。",
         D.x + 22,
         D.y + 306,
         D.w - 44,
@@ -462,7 +328,7 @@ const models = scene({
           translationModel.x,
           translationModel.y + 30,
           translationModel.w,
-          codexModels,
+          exampleModels,
           {
             appear: f.progress("models", 150),
             selected: "GPT-6.1-Sol",
@@ -2129,12 +1995,7 @@ const exportPdf = scene({
         appear: f.progress("menu", 150),
       });
     if (f.between("export", "exported"))
-      toast(
-        f,
-        "正在导出原文 PDF…",
-        f.progress("export", 200, 100),
-        "loading",
-      );
+      toast(f, "正在导出原文 PDF…", f.progress("export", 200, 100), "loading");
     if (f.after("exported"))
       toast(f, "已保存 1 个文件", 1 - f.progress("exported", 300, 2600));
     if (f.after("preview")) {
@@ -2313,7 +2174,7 @@ const cli = scene({
     });
     paragraph(
       f,
-      "在终端运行 neoread，让 Claude Code、Codex 等工具检索、阅读和导入书库中的文档。使用时 NeoRead 需要保持打开。",
+      "在终端运行 neoread，让 本机助手 B Code、Codex 等工具检索、阅读和导入书库中的文档。使用时 NeoRead 需要保持打开。",
       cliPanel.x + 16,
       cliPanel.y + 50,
       cliPanel.w - 32,
@@ -2654,8 +2515,6 @@ export const scenes = {
   autoCopy,
   rankTable,
   detect,
-  login,
-  api: apiScene,
   models,
   link,
   pdf,

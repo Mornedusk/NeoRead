@@ -582,27 +582,6 @@ export function providerMark(
   });
 }
 
-export type CheckState = "pending" | "passed" | "failed" | "idle";
-
-/** The text and image checks shown on an agent card. */
-export function checks(
-  f: Frame,
-  x: number,
-  y: number,
-  states: [CheckState, CheckState],
-) {
-  const { p, c, t } = f;
-  ["文本推理", "图片理解"].forEach((label, i) => {
-    const state = states[i];
-    const cx = x + i * 74 + 6;
-    if (state === "idle") return;
-    if (state === "pending") p.spinner(cx, y, 4.5, t, c.mutedForeground);
-    else if (state === "passed") p.checkCircle(cx, y, 10, c.success);
-    else p.warning(cx, y, 10, c.warning);
-    p.text(label, cx + 10, y, { size: 10.5, color: c.mutedForeground });
-  });
-}
-
 /** A hover label above a control. */
 export function tooltip(
   f: Frame,

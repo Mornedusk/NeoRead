@@ -1,28 +1,7 @@
-import { expect, it } from "vitest";
-import type { WebSearchConfig } from "@neoread/core";
+import { it, expect } from "vitest";
 import { webSearchEnabled } from "./web-search";
-
-it("uses saved search permissions independently of the chat model connection", () => {
-  const config: WebSearchConfig = {
-    provider: "deepseek",
-    url: "https://search.example/v1",
-    hasKey: true,
-  };
-  const keenable: WebSearchConfig = {
-    provider: "keenable",
-    url: "https://api.keenable.ai",
-    hasKey: false,
-  };
-  for (const provider of ["api", "codex", "claude", "kimi"]) {
-    expect(webSearchEnabled(provider, config)).toBe(true);
-    expect(webSearchEnabled(provider, { ...config, provider: "" })).toBe(false);
-    expect(webSearchEnabled(provider, { ...config, hasKey: false })).toBe(
-      false,
-    );
-    expect(webSearchEnabled(provider, keenable)).toBe(true);
-    expect(webSearchEnabled(provider, { ...keenable, provider: "" })).toBe(
-      false,
-    );
-    expect(webSearchEnabled(provider)).toBe(false);
-  }
+it("uses the opt-in independent of the harness", () => {
+  expect(webSearchEnabled("new-cli", true)).toBe(true);
+  expect(webSearchEnabled("new-cli")).toBe(false);
+  expect(webSearchEnabled("", true)).toBe(false);
 });

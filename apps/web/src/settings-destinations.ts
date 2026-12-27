@@ -48,7 +48,7 @@ export const settingsDestinations: SettingsDestination[] = [
     id: "settings-agent-connection",
     tab: "agent",
     title: "Agent 连接",
-    keywords: "agent 模型 model api key 密匙 供应商 provider 登录 neoread",
+    keywords: "agent 模型 model 本机 命令行 CLI 助手 provider neoread",
   },
   {
     id: "settings-task-models",
@@ -229,7 +229,9 @@ export function searchSettingsDestinations(
     )
       ? 0
       : 1,
-    tab: matches(settingsTabLabels[destination.tab].toLocaleLowerCase()) ? 0 : 1,
+    tab: matches(settingsTabLabels[destination.tab].toLocaleLowerCase())
+      ? 0
+      : 1,
   }));
   return ranked
     .filter(({ rank, tab }) => rank === 0 || tab === 0)

@@ -26,7 +26,7 @@ type ChatSession struct {
 }
 
 // Migrate in a single transaction. IDs, evidence, reading positions and annotation
-// links stay intact; the old provider continuation moves with the transcript.
+// links stay intact.
 func (s *Store) ensureDefaultChatSession(documentID, provider string) (string, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -47,9 +47,6 @@ func (s *Store) ensureDefaultChatSession(documentID, provider string) (string, e
 		return "", err
 	}
 	if _, err = tx.Exec("UPDATE messages SET body=json_set(body,'$.sessionId',?) WHERE document_id=? AND COALESCE(json_extract(body,'$.sessionId'),'')=''", sessionID, documentID); err != nil {
-		return "", err
-	}
-	if _, err = tx.Exec("UPDATE document_conversations SET provider='session:' || ? || ':' || provider WHERE document_id=? AND provider NOT LIKE 'session:%'", sessionID, documentID); err != nil {
 		return "", err
 	}
 	return sessionID, tx.Commit()
@@ -100,10 +97,7 @@ func (s *Server) ensureChatSession(documentID, provider string) (string, error) 
 	}
 	s.aiMu.Lock()
 	defer s.aiMu.Unlock()
-	session, err := s.Store.ensureDefaultChatSession(documentID, provider)
-	if err == nil {
-	}
-	return session, err
+	return s.Store.ensureDefaultChatSession(documentID, provider)
 }
 func (s *Server) listChatSessions(w http.ResponseWriter, r *http.Request) {
 	doc, err := s.Store.Document(r.PathValue("id"))
@@ -112,9 +106,6 @@ func (s *Server) listChatSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	provider := s.aiConfig().Primary
-	if !validAgent(provider) {
-		provider = "api"
-	}
 	_, err = s.ensureChatSession(doc.ID, provider)
 	if err != nil {
 		fail(w, 500, "无法迁移会话历史")
@@ -162,7 +153,7 @@ func (s *Server) createChatSession(w http.ResponseWriter, r *http.Request) {
 		req.Title = "新会话"
 	}
 	title, err := metadataText(json.RawMessage(jsonText(req.Title)), 80, false)
-	if err != nil || !validAgent(req.Provider) {
+	if err != nil || req.Provider != "" && !validAgent(req.Provider) {
 		fail(w, 400, "会话名称或后端无效")
 		return
 	}
@@ -284,10 +275,6 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	if oldDirectory != v.WorkDirectory {
 		s.diagnosticEvent(slog.LevelInfo, "chat.session.mode_changed", "requestId", requestID(r.Context()), "documentId", v.DocumentID, "sessionId", v.ID, "mode", v.Mode)
 	}
-	if oldDirectory != v.WorkDirectory || oldPermission != v.WorkPermission {
-		// The Work process belongs to the old workspace and permission.
-		s.workWorkers.closeSession(v.ID)
-	}
 	if oldPermission != v.WorkPermission {
 		s.diagnosticEvent(slog.LevelInfo, "chat.session.work_permission_changed", "requestId", requestID(r.Context()), "sessionId", v.ID, "permission", v.WorkPermission)
 	}
@@ -328,17 +315,11 @@ func (s *Store) updateChatSession(v ChatSession, oldDirectory, oldPermission str
 			return err
 		}
 	}
-	if workspaceChanged || permissionChanged {
-		// A saved run cannot be reactivated across permission or workspace changes.
-		if _, err = tx.Exec("UPDATE chat_runs SET body=json_remove(body,'$.piCheckpoint','$.resumable') WHERE session_id=? AND json_type(body,'$.piCheckpoint') IS NOT NULL", v.ID); err != nil {
-			return err
-		}
-	}
 	return tx.Commit()
 }
 
 // deleteChatSession removes a finished session with its messages, runs and
-// provider conversations. Annotations keep their text but lose the link to a
+// activity records. Annotations keep their text but lose the link to a
 // deleted answer; usage records are kept so totals stay accurate.
 func (s *Server) deleteChatSession(w http.ResponseWriter, r *http.Request) {
 	s.chatMu.Lock()
@@ -358,7 +339,6 @@ func (s *Server) deleteChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.diagnosticEvent(slog.LevelInfo, "chat.session.deleted", "documentId", v.DocumentID, "sessionId", v.ID)
-	s.workWorkers.closeSession(v.ID)
 	respond(w, 200, map[string]bool{"ok": true})
 }
 
@@ -378,9 +358,6 @@ func (s *Store) deleteChatSession(documentID, sessionID string) error {
 		}
 	}
 	if _, err = tx.Exec("DELETE FROM messages WHERE document_id=? AND json_extract(body,'$.sessionId')=?", documentID, sessionID); err != nil {
-		return err
-	}
-	if _, err = tx.Exec("DELETE FROM document_conversations WHERE document_id=? AND provider LIKE 'session:' || ? || ':%'", documentID, sessionID); err != nil {
 		return err
 	}
 	if _, err = tx.Exec("DELETE FROM chat_sessions WHERE id=? AND document_id=?", sessionID, documentID); err != nil {
@@ -404,15 +381,6 @@ func (s *Server) sessionMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Store.restoreWorkTimelines(r.Context(), v.ID, messages)
 	respond(w, 200, messages)
-}
-func conversationProvider(session, provider string) string {
-	if session == "" {
-		return provider
-	}
-	return "session:" + session + ":" + provider
-}
-func (a *documentAgent) conversationProvider() string {
-	return conversationProvider(a.sessionID, a.provider)
 }
 func sessionTitle(question string) string {
 	runes := []rune(strings.Join(strings.Fields(question), " "))
@@ -440,12 +408,6 @@ func (s *Store) saveChatAnswer(ctx context.Context, chat *chatInput, text, reaso
 	defer tx.Rollback()
 	if _, err = tx.ExecContext(ctx, "INSERT INTO messages VALUES(?,?,?,?)", message.ID, message.DocumentID, jsonText(message), message.CreatedAt); err != nil {
 		return err
-	}
-	if chat.piConversation != nil {
-		chat.piConversation.LastMessageID = message.ID
-		if err = saveDocumentConversation(ctx, tx, chat.DocumentID, conversationProvider(chat.SessionID, chat.piProvider), *chat.piConversation); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }

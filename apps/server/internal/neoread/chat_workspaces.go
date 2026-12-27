@@ -182,7 +182,7 @@ func pickSystemWorkspaceDirectory(ctx context.Context) (string, error) {
 	switch runtime.GOOS {
 	case "darwin":
 		cmd = exec.CommandContext(ctx, "osascript", "-e", `try
-			return POSIX path of (choose folder with prompt "选择 Pi 工作区目录")
+			return POSIX path of (choose folder with prompt "选择工作区目录")
 		on error number -128
 			return ""
 		end try`)
@@ -205,9 +205,9 @@ func pickSystemWorkspaceDirectory(ctx context.Context) (string, error) {
 			return "", errors.New("directory picker is unavailable")
 		}
 		if zenity, err := exec.LookPath("zenity"); err == nil {
-			cmd = exec.CommandContext(ctx, zenity, "--file-selection", "--directory", "--title=选择 Pi 工作区目录")
+			cmd = exec.CommandContext(ctx, zenity, "--file-selection", "--directory", "--title=选择工作区目录")
 		} else if kdialog, err := exec.LookPath("kdialog"); err == nil {
-			cmd = exec.CommandContext(ctx, kdialog, "--getexistingdirectory", "--title", "选择 Pi 工作区目录")
+			cmd = exec.CommandContext(ctx, kdialog, "--getexistingdirectory", "--title", "选择工作区目录")
 		} else {
 			return "", errors.New("directory picker is unavailable")
 		}

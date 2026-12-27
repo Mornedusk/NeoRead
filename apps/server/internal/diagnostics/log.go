@@ -20,7 +20,7 @@ const MaxFileBytes = 5 << 20
 const MaxTotalBytes = 100 << 20
 const Retention = 7 * 24 * time.Hour
 
-var privateKey = regexp.MustCompile(`(?i)^(authorization|cookie|set-cookie|key|.*(token|password|secret|api.?key|credential).*|userMessage|prompt|context|content|sourceText|original|translated|translation|text|quote|note|attachments|references|body)$`)
+var privateKey = regexp.MustCompile(`(?i)^(authorization|cookie|set-cookie|key|.*(token|password|secret|api.?key|credential).*|userMessage|prompt|context|content|sourceText|original|translated|translation|text|quote|note|attachments|references|body|upstreamErrorBody)$`)
 var userMessageText = regexp.MustCompile(`(?i)["']?userMessage["']?\s*[:=]\s*[^\r\n]*`)
 var panicText = regexp.MustCompile(`(?m)^(panic:|http: panic serving)[^\n]*`)
 var authHeader = regexp.MustCompile(`(?i)(authorization|cookie|set-cookie)\s*[:=]\s*[^\r\n]*`)
@@ -79,37 +79,6 @@ func redact(v any, secrets []string) any {
 	}
 }
 
-// Authorization error responses are retained verbatim at the user's request.
-// This exception applies only to the top-level body of a failed server request.
-// Pi worker output is retained too: Pi, its extensions and MCP servers report
-// problems only as text, so only the configured secrets are removed from it.
-func redactLogEntry(value any, secrets []string) any {
-	if event, ok := value.(map[string]any); ok {
-		status, _ := event["upstreamStatus"].(float64)
-		body, hasBody := event["upstreamErrorBody"].(string)
-		line, hasLine := event["line"].(string)
-		raw, keep := "", ""
-		switch {
-		case event["source"] == "server" && event["event"] == "ai.connection.request" && status >= 400 && status <= 599 && hasBody:
-			raw, keep = body, "upstreamErrorBody"
-		case event["source"] == "server" && event["event"] == "pi.worker.log" && hasLine:
-			raw, keep = replaceSecrets(line, secrets), "line"
-		}
-		if keep != "" {
-			fields := make(map[string]any, len(event)-1)
-			for key, value := range event {
-				if key != keep {
-					fields[key] = value
-				}
-			}
-			safe := redact(fields, secrets).(map[string]any)
-			safe[keep] = raw
-			return safe
-		}
-	}
-	return redact(value, secrets)
-}
-
 func RedactLog(data []byte, legacy bool, secrets ...string) []byte {
 	if legacy {
 		data = rawOutput.ReplaceAll(data, []byte("--- raw output ---\n[DOCUMENT AND MODEL OUTPUT REMOVED]\n"))
@@ -121,7 +90,7 @@ func RedactLog(data []byte, legacy bool, secrets ...string) []byte {
 		}
 		var value any
 		if json.Unmarshal(line, &value) == nil {
-			b, _ := json.Marshal(redactLogEntry(value, secrets))
+			b, _ := json.Marshal(redact(value, secrets))
 			out.Write(b)
 		} else {
 			out.WriteString(RedactText(string(line), secrets...))
@@ -181,7 +150,7 @@ func (s *Store) Write(b []byte) (int, error) {
 	if _, ok := value["timestamp"]; !ok {
 		value["timestamp"] = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	data, _ := json.Marshal(redactLogEntry(value, s.Secrets))
+	data, _ := json.Marshal(redact(value, s.Secrets))
 	data = append(data, '\n')
 	rotated := false
 	if s.file == "" {

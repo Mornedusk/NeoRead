@@ -234,9 +234,6 @@ async function startServer() {
         NEOREAD_TOKEN: serverToken,
         NEOREAD_DOCUMENTS_DIRECTORY: documentsDirectory,
         NEOREAD_NODE: process.execPath,
-        NEOREAD_AGENT: app.isPackaged
-          ? join(process.resourcesPath, "agent.asar", "dist", "main.mjs")
-          : join(root, "agent", "dist", "main.mjs"),
         NEOREAD_PROCESSOR: app.isPackaged
           ? join(process.resourcesPath, "processor", "main.mjs")
           : join(root, "processor", "dist", "main.mjs"),

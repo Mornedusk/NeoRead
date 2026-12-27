@@ -23,7 +23,7 @@ func (s *Server) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, 
 		return e
 	}
 	a.mu.Lock()
-	run, e := json.Marshal(map[string]any{"id": a.ID, "messageId": message.ID, "provider": provider, "mode": a.Mode, "status": "complete", "coverage": a.corpus.Coverage, "readingCoverage": a.readingCoverage(), "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.turnEvidence(), "conversationEvents": cleanConversationEvents(a.conversationEvents), "checkpoints": a.checkpoints})
+	run, e := json.Marshal(map[string]any{"id": a.ID, "messageId": message.ID, "provider": provider, "mode": a.Mode, "status": "complete", "coverage": a.corpus.Coverage, "readingCoverage": a.readingCoverage(), "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.Evidence})
 	a.mu.Unlock()
 	if e != nil {
 		return e
@@ -47,9 +47,6 @@ func (s *Server) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, 
 	if _, e = tx.ExecContext(ctx, "INSERT INTO chat_agent_runs VALUES(?,?,?)", a.ID, message.DocumentID, string(run)); e != nil {
 		return generationError(ErrorSave, "无法保存回答与来源")
 	}
-	if e = a.commitConversation(ctx, tx, message.ID); e != nil {
-		return generationError(ErrorSave, "无法保存会话进度")
-	}
 	if e = tx.Commit(); e != nil {
 		return generationError(ErrorSave, "无法保存回答与来源")
 	}
@@ -58,7 +55,7 @@ func (s *Server) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, 
 func (s *Server) saveFailedDocumentRun(a *documentAgent, provider string, cause error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	body, _ := json.Marshal(map[string]any{"id": a.ID, "provider": provider, "mode": a.Mode, "status": "failed", "errorCode": errorKind(cause), "readingCoverage": a.readingCoverage(), "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.turnEvidence(), "conversationEvents": cleanConversationEvents(a.conversationEvents), "checkpoints": a.checkpoints})
+	body, _ := json.Marshal(map[string]any{"id": a.ID, "provider": provider, "mode": a.Mode, "status": "failed", "errorCode": errorKind(cause), "readingCoverage": a.readingCoverage(), "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.Evidence})
 	_, _ = s.Store.DB.Exec("INSERT OR IGNORE INTO chat_agent_runs VALUES(?,?,?)", a.ID, a.corpus.DocumentID, string(body))
 }
 func (s *Server) validateChatEvidence(w http.ResponseWriter, r *http.Request) {

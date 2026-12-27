@@ -11,9 +11,6 @@ execFileSync(
     stdio: "inherit",
   },
 );
-execFileSync(process.execPath, [pnpm, "--filter", "@neoread/agent", "build"], {
-  stdio: "inherit",
-});
 const token = randomBytes(32).toString("hex");
 execFileSync(
   process.execPath,
@@ -37,9 +34,6 @@ const server = spawn(
       ...process.env,
       NEOREAD_TOKEN: token,
       NEOREAD_NODE: process.execPath,
-      NEOREAD_AGENT: fileURLToPath(
-        new URL("../apps/agent/dist/main.mjs", import.meta.url),
-      ),
       NEOREAD_PROCESSOR: fileURLToPath(
         new URL("../apps/processor/dist/main.mjs", import.meta.url),
       ),

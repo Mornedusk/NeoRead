@@ -42,7 +42,6 @@ import type {
   ProcessingUsage,
   PDFBlock,
   AIConfig,
-  AICapability,
   AgentModel,
   LibraryMode,
   LibraryPreferences,
@@ -130,16 +129,6 @@ export class RequestError extends Error {
     readonly code?: string,
     readonly pages?: number,
     readonly status?: number,
-  ) {
-    super(message);
-  }
-}
-/** A provider login rejection; the upstream response is kept separate from the user message. */
-export class PiLoginError extends RequestError {
-  constructor(
-    message: string,
-    readonly upstreamStatus?: number,
-    readonly upstreamErrorBody?: string,
   ) {
     super(message);
   }
@@ -650,18 +639,9 @@ export const api = {
     ),
   aiConfig: (signal?: AbortSignal) =>
     request<AIConfig>("/api/ai/config", { signal }),
-  agentQuota: (provider: "codex" | "claude", signal?: AbortSignal) =>
-    request<
-      paths["/api/ai/quota"]["get"]["responses"][200]["content"]["application/json"]
-    >(`/api/ai/quota?provider=${provider}`, { signal }),
-  agentModels: (
-    provider: string,
-    signal?: AbortSignal,
-    refresh = false,
-    cacheOnly = false,
-  ) =>
+  agentModels: (provider: string, signal?: AbortSignal) =>
     request<AgentModel[]>(
-      `/api/ai/models?provider=${encodeURIComponent(provider)}${refresh ? "&refresh=true" : ""}${cacheOnly ? "&cached=true" : ""}`,
+      `/api/ai/models?provider=${encodeURIComponent(provider)}`,
       { signal },
     ),
   saveAIConfig: (config: AIConfig) =>
@@ -669,22 +649,10 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(config),
     }),
-  testAI: (
-    provider: string,
-    capability?: "text" | "vision" | "tools",
-    model?: string,
-    timeoutSeconds?: number,
-  ) => {
-    const query = new URLSearchParams();
-    if (capability) query.set("capability", capability);
-    if (model) query.set("model", model);
-    if (timeoutSeconds !== undefined)
-      query.set("timeoutSeconds", String(timeoutSeconds));
-    return request<AICapability>(
-      `/api/ai/test/${provider}${query.size ? `?${query}` : ""}`,
-      { method: "POST" },
-    );
-  },
+  testAI: (provider: string) =>
+    request<{ text: string }>(`/api/ai/test/${encodeURIComponent(provider)}`, {
+      method: "POST",
+    }),
   documents: async (): Promise<Document[]> => {
     const { data, error } = await client.GET("/api/documents");
     if (error) throw new Error(error.error);
@@ -944,21 +912,6 @@ export const api = {
       body: JSON.stringify(input),
       signal: AbortSignal.timeout(30_000),
     }),
-  continueChatRun: (
-    id: string,
-    sessionId: string,
-    runId: string,
-    signal?: AbortSignal,
-  ) =>
-    request<ChatRun>(
-      `/api/documents/${id}/chat-sessions/${sessionId}/runs/${runId}/continue`,
-      {
-        method: "POST",
-        signal: signal
-          ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
-          : AbortSignal.timeout(30_000),
-      },
-    ),
   cancelChatRun: (id: string, sessionId: string, runId: string) =>
     request<{ ok: boolean }>(
       `/api/documents/${id}/chat-sessions/${sessionId}/runs/${runId}/cancel`,
@@ -994,83 +947,6 @@ export const api = {
       `/api/documents/${encodeURIComponent(id)}/messages/${encodeURIComponent(message)}/sources/${encodeURIComponent(source)}`,
     ),
   providers: () => request<Provider[]>("/api/providers"),
-  disconnectPiProvider: (provider: string) =>
-    request<void>(`/api/ai/auth/${encodeURIComponent(provider)}`, {
-      method: "DELETE",
-    }),
-  connectPiProvider: async (
-    provider: string,
-    signal: AbortSignal,
-    onEvent: (
-      event:
-        | { type: "auth_url" | "device_code"; url: string; code?: string }
-        | { type: "progress"; phase: "authorizing" | "exchanging" },
-    ) => void,
-  ) => {
-    const response = await diagnosticFetch(
-      `/api/ai/auth/${encodeURIComponent(provider)}`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${sessionToken}`,
-          "Content-Type": "application/json",
-          Accept: "application/x-ndjson",
-        },
-        body: "{}",
-        signal,
-      },
-    );
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new RequestError(data.error || "无法连接模型服务");
-    }
-    if (!response.body) throw new RequestError("模型连接没有返回结果");
-    const reader = response.body
-      .pipeThrough(new TextDecoderStream())
-      .getReader();
-    let pending = "";
-    let complete = false;
-    try {
-      for (;;) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        const lines = (pending + chunk.value).split("\n");
-        pending = lines.pop() ?? "";
-        for (const line of lines) {
-          const event = JSON.parse(line);
-          if (complete) throw new RequestError("模型连接返回无效状态");
-          if (
-            (event.type === "auth_url" || event.type === "device_code") &&
-            typeof event.url === "string"
-          )
-            onEvent(event);
-          else if (
-            event.type === "progress" &&
-            (event.phase === "authorizing" || event.phase === "exchanging")
-          )
-            onEvent(event);
-          else if (event.type === "complete") complete = true;
-          else if (event.type === "error")
-            throw new PiLoginError(
-              typeof event.error === "string" ? event.error : "连接失败",
-              Number.isInteger(event.upstreamStatus) &&
-                event.upstreamStatus >= 400 &&
-                event.upstreamStatus <= 599
-                ? event.upstreamStatus
-                : undefined,
-              typeof event.upstreamErrorBody === "string"
-                ? event.upstreamErrorBody
-                : undefined,
-            );
-          else throw new RequestError("模型连接返回无效状态");
-        }
-      }
-      if (!complete || pending) throw new RequestError("模型连接未确认");
-    } finally {
-      await reader.cancel().catch(() => {});
-      reader.releaseLock();
-    }
-  },
   /** Rename a category across a library, or remove it when `to` is omitted. */
   changeLibraryFolder: (
     library: LibraryMode,

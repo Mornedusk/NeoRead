@@ -306,7 +306,6 @@ func (s *Server) lookupDocument(ctx context.Context, id string, useCurrentTitle 
 		primary, lookupErr = s.lookupScholarCandidates(ctx, id, candidates, true)
 	}
 	foundPrimary := lookupErr == nil
-	foundVenue := foundPrimary && strings.TrimSpace(primary.Venue) != ""
 	if foundPrimary {
 		if _, err = s.applyFound(id, fromScholar(primary), primary.Title, "lookup", "", ctx); err != nil {
 			return d, err
@@ -338,16 +337,12 @@ func (s *Server) lookupDocument(ctx context.Context, id string, useCurrentTitle 
 				if _, err = s.applyFound(id, fromScholar(extra), extra.Title, "lookup", "", ctx); err != nil {
 					return d, err
 				}
-				titleHint, lookupErr, outcome = extra.Title, nil, "found"
-				foundVenue = foundVenue || strings.TrimSpace(extra.Venue) != ""
+				lookupErr, outcome = nil, "found"
 			} else {
 				outcome = "mismatch"
 			}
 		} else if !foundPrimary {
 			lookupErr = extraErr
-		}
-		if !foundPrimary && extraErr != nil {
-			titleHint = suggestion
 		}
 		s.diagnosticEvent(slog.LevelInfo, "paper.title.lookup", "documentId", id, "outcome", outcome)
 	}
@@ -356,7 +351,13 @@ func (s *Server) lookupDocument(ctx context.Context, id string, useCurrentTitle 
 			s.diagnosticEvent(slog.LevelWarn, "paper.title.ai", "documentId", id, "outcome", "failed", "reason", "translation_not_saved")
 		}
 	}
-	return s.finishPaperVenue(ctx, id, lookupErr, titleHint, useCurrentTitle && !foundVenue)
+	// CLI text cannot prove an external venue search. Keep the verified
+	// bibliographic lookup and never overwrite its results with model guesses.
+	updated, err := s.Store.Document(id)
+	if err != nil {
+		return d, err
+	}
+	return updated, lookupErr
 }
 
 // Do not combine a suggested-title match with a different identified paper.

@@ -40,20 +40,8 @@ export const guideTopics: GuideTopic[] = [
       {
         id: "detect",
         title: "检测模型连接",
-        body: "打开「设置 → Agent」连接模型服务。NeoRead 会检测文本推理和图片理解，通过后即可使用。",
+        body: "打开「设置 → Agent」查看已安装的助手和程序路径。点击测试验证当前命令行配置。",
         scene: "detect",
-      },
-      {
-        id: "login",
-        title: "登录厂商账号",
-        body: "选择 ChatGPT、Claude 或 Kimi Code，在浏览器完成授权，再回到 NeoRead 查看模型检测结果。",
-        scene: "login",
-      },
-      {
-        id: "api",
-        title: "或者填入 API Key",
-        body: "点击 API 卡片，填写接口地址和 Key 并保存。NeoRead 会自动拉取并检测模型，Key 只保存在本机。",
-        scene: "api",
       },
       {
         id: "task-models",
@@ -160,7 +148,7 @@ export const guideTopics: GuideTopic[] = [
       {
         id: "pages",
         title: "查看 PDF 原图与思考过程",
-        body: "问到图表、表格或公式时，支持图片理解的模型会直接看对应页的 PDF 原图再回答。模型的思考过程会收在折叠栏里，点开就能查看，不会混进正文。",
+        body: "询问图表或公式时，可以附上图片并选择支持看图的助手。模型的思考过程会收在折叠栏里，点开就能查看，不会混进正文。",
         scene: "pages",
       },
       {

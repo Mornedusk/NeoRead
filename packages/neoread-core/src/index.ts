@@ -730,11 +730,11 @@ export function locationLabel(location?: DocumentLocation): string {
     : `章节进度 ${Math.round((location.progression ?? 0) * 100)}%`;
 }
 export interface Provider {
-  authMethod?: "oauth";
-  id: "codex" | "claude" | "kimi" | "api";
-  installed: boolean;
-  authenticated: boolean;
-  status: string;
+  id: string;
+  name: string;
+  available: boolean;
+  binary: string;
+  detail: string;
 }
 export interface SourceReference {
   /** Rendered page evidence, separate from extracted text. */
@@ -765,7 +765,7 @@ export interface ImageAttachment {
   caption?: string;
 }
 export interface WorkToolTrace {
-  engine: "pi" | "go";
+  engine: "cli" | "go";
   request?: string;
   output?: string;
   result?: string;
@@ -940,85 +940,24 @@ export interface TableConversion {
   /** Set only once the conversion completed. */
   markdown?: string;
 }
-export interface AICapability {
-  /** Observed time to first reasoning or text output, excluding catalog lookup. */
-  textFirstOutputMs?: number;
-  visionFirstOutputMs?: number;
-  tools?: "passed" | "unsupported" | "failed";
-  toolSchemaVersion?: string;
-  toolError?: string;
-  pendingVision?: boolean;
-  text: boolean;
-  vision: boolean;
-  checkedAt: string;
-  error?: string;
-}
-export interface APIConnection {
-  /** openai is Chat Completions. "auto" only appears in configurations saved before the explicit choice. */
-  protocol?: "openai" | "responses" | "anthropic" | "gemini" | "auto";
-  url: string;
-  model: string;
-  key?: string;
-  hasKey: boolean;
-}
-export interface APIProfile extends Omit<APIConnection, "model"> {
-  id: string;
-  name: string;
-}
-export type ReasoningEffort = "low" | "medium" | "high" | "max";
-
-export interface WebSearchConfig {
-  provider: "" | "deepseek" | "keenable";
-  url: string;
-  key?: string;
-  hasKey: boolean;
-}
-
 export interface AIConfig {
-  /** Persistent search permissions and a search connection independent of the model. */
-  webSearch?: WebSearchConfig;
   primary: string;
   models: Record<string, string>;
-  efforts?: Record<string, Record<string, ReasoningEffort>>;
+  efforts?: Record<string, Record<string, string>>;
+  translationProvider?: string;
   translationModels?: Record<string, string>;
-  translationEfforts?: Record<string, Record<string, ReasoningEffort>>;
-  /** Translation style and terminology preferences. Empty uses the default. */
+  translationEfforts?: Record<string, Record<string, string>>;
   translationPrompt?: string;
-  /** Image-input model of the "api" agent; other agents use their chat model. */
-  visionModels?: Record<string, string>;
-  visionEfforts?: Record<string, Record<string, ReasoningEffort>>;
-  /** Model IDs the user added beside the API endpoint's /models list. */
-  apiModels?: string[];
-  /** Named connections; model settings are not stored with a profile. */
-  apiProfiles?: APIProfile[];
-  activeAPIProfile?: string;
-  /** Active connection mirrored by the server. Its models are chosen per task above. */
-  api: APIConnection;
-  textAPI: APIConnection;
-  imageAPI: APIConnection;
-  capabilities: Record<string, AICapability>;
+  webSearch?: boolean;
 }
 export interface AgentModel {
-  contextWindow?: number;
-  maxOutputTokens?: number;
-  effortInfo?: {
-    mode: "levels" | "budget" | "fixed" | "unknown";
-    note: string;
-    mappings?: Partial<Record<ReasoningEffort, string>>;
-  };
+  provider: string;
   id: string;
   name: string;
-  description: string;
-  isDefault: boolean;
-  aliases?: string[];
-  recommendedFor?: ModelTask[];
-  /** API agent: a model ID the user added. */
-  custom?: boolean;
-  /** API agent: this model's own check result. */
-  capability?: AICapability;
+  supportedEfforts?: string[];
+  contextWindow?: number;
 }
-/** "vision" is the API agent's image-input model. */
-export type ModelTask = "chat" | "translation" | "vision";
+export type ModelTask = "chat" | "translation";
 
 export { isPDFPageDecoration } from "./pdf-content";
 
@@ -1147,7 +1086,6 @@ export interface ChatRun {
   provider: string;
   status: "running" | "completed" | "failed" | "cancelled" | "interrupted";
   error?: string;
-  resumable?: boolean;
   startedAt: string;
   finishedAt?: string;
 }

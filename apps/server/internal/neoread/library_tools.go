@@ -135,7 +135,7 @@ func (c *chatInput) executeLibraryTool(ctx context.Context, name, callID string,
 	if err := c.recordTool(activity); err != nil {
 		return nil, err
 	}
-	report := &libraryToolReport{requestID: requestID(ctx), runID: c.piRunID, taskID: id(), name: name}
+	report := &libraryToolReport{requestID: requestID(ctx), runID: c.runID, taskID: id(), name: name}
 	started := time.Now()
 	c.server.diagnosticEvent(slog.LevelInfo, "chat.library_tool.start", report.logFields()...)
 	result, err := execute(report)

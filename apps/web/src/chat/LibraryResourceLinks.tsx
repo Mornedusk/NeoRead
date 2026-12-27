@@ -44,7 +44,7 @@ async function navigateResource(resource: LibraryResourceRef) {
 }
 
 /**
- * Library resource IDs are unique within a session and Pi keeps earlier tool
+ * Library resource IDs are unique within a session and the assistant keeps earlier tool
  * results in context, so an answer may cite resources from earlier turns.
  */
 export function withEarlierResources(

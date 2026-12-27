@@ -80,9 +80,6 @@ func TestSearchOnlyCitationsPersistWithoutReadCoverage(t *testing.T) {
 	s, a := originalDocumentFixture(t)
 	a.provider = "api"
 	input := AIInput{Chat: &chatInput{Question: "cobalt", Agent: a}}
-	if _, err := a.beginConversation(t.Context(), input, "search-key"); err != nil {
-		t.Fatal(err)
-	}
 	raw, err := a.call(t.Context(), "search_document", json.RawMessage(`{"query":"COBALT-19"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -144,24 +141,16 @@ func TestSearchOnlyCitationsPersistWithoutReadCoverage(t *testing.T) {
 	if out := request(t, s, "GET", base+"unknown-123", nil); out.Code != 409 {
 		t.Fatal("unknown source accepted", out.Code)
 	}
-	state, err := s.Store.documentConversation(t.Context(), "doc", "api", "search-key")
-	if err != nil || len(state.SearchedBlocks) != 1 || len(state.ReadBlocks) != 0 {
-		t.Fatal("search not persisted separately", state, err)
-	}
 	next := &documentAgent{server: s, corpus: a.corpus, ctx: t.Context(), provider: "api"}
 	input.Chat.History = history
-	if _, err := next.beginConversation(t.Context(), input, "search-key"); err != nil {
-		t.Fatal(err)
-	}
+	next.restoreHistoricalEvidence(input.Chat.History)
 	if refs, err := next.references("[" + block + "]"); err != nil || string(refs) == "[]" || len(next.Evidence) != 0 || len(next.turnRead) != 0 {
 		t.Fatalf("search evidence not restored independently: %s %v", refs, err)
 	}
 	staleCorpus := *a.corpus
 	staleCorpus.Revision = "changed"
 	stale := &documentAgent{server: s, corpus: &staleCorpus, ctx: t.Context(), provider: "api"}
-	if _, err := stale.beginConversation(t.Context(), input, "search-key"); err != nil {
-		t.Fatal(err)
-	}
+	stale.restoreHistoricalEvidence(input.Chat.History)
 	if refs, err := stale.references("[" + block + "]"); err != nil || string(refs) != "[]" || len(stale.Searched) != 0 {
 		t.Fatalf("stale searched block revived: %s %v", refs, err)
 	}
@@ -216,18 +205,13 @@ func TestSearchCitationAliasesNeverOverrideRealSources(t *testing.T) {
 	}
 }
 
-func TestNumericPrefixBlockCitationsAndCheckpointEvidence(t *testing.T) {
+func TestNumericPrefixBlockCitations(t *testing.T) {
 	ev := documentEvidence{BlockID: "123abc456def-182", Text: "original", Revision: "revision", Hash: sourceKey("original")}
 	a := &documentAgent{corpus: &documentCorpus{Revision: ev.Revision}, Searched: map[string]documentEvidence{ev.BlockID: ev}}
 	for _, text := range []string{"[" + ev.BlockID + "]", "cite" + ev.BlockID + "", "[S1] " + ev.BlockID} {
 		if refs, err := a.references(text); err != nil || !strings.Contains(string(refs), `"blockId":"`+ev.BlockID+`"`) {
 			t.Fatalf("numeric prefix lost: %s %s %v", text, refs, err)
 		}
-	}
-	cp := piCheckpoint{Searched: a.Searched}
-	var restored piCheckpoint
-	if err := json.Unmarshal([]byte(jsonText(cp)), &restored); err != nil || restored.Searched[ev.BlockID].Hash != ev.Hash || len(restored.Evidence) != 0 {
-		t.Fatal("checkpoint lost independent search evidence", restored, err)
 	}
 }
 

@@ -80,7 +80,7 @@ func TestLibraryResourceLinksResolvePDFEPUBAndStaleBlocks(t *testing.T) {
 	}
 }
 
-// Pi keeps earlier tool results in the model context, so a later turn must not
+// the assistant keeps earlier tool results in the model context, so a later turn must not
 // reissue R1 for a different resource.
 func TestLibraryResourceIDsContinueAcrossSessionTurns(t *testing.T) {
 	s := textFixture(t)

@@ -67,17 +67,12 @@ func (s *Server) overviewContextWindow(ctx context.Context) (int, string) {
 	window, source := 0, ""
 	child, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	switch config.Primary {
-	case "api":
-		req, err := s.apiAgentAdapter(config, taskChat).resolve(child, false)
-		if err == nil {
-			window, source = req.ContextWindow, "api_models"
-		}
-	default:
-		if _, ok := config.piConnections[config.Primary]; ok {
-			adapter := piProviderAdapter{s, config.Primary, config, taskChat}
-			if _, req, err := adapter.resolve(child, false); err == nil {
-				window, source = req.ContextWindow, "pi_models"
+	if h := GetHarness(config.Primary); h != nil {
+		models, _ := h.Models(child)
+		for _, m := range models {
+			if m.ID == config.Models[config.Primary] {
+				window, source = m.ContextWindow, "harness"
+				break
 			}
 		}
 	}

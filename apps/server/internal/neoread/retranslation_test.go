@@ -124,24 +124,22 @@ func TestRetranslationWaitsForProviderCompletionAndRetainsFailedOutput(t *testin
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			invoked := false
-			stream := &GenerationService{primary: "codex", connections: map[string]generationConnection{
-				"codex": {VerifiedText: true, Incremental: true, Adapter: retranslationTestAdapter(func(emit func(ProviderEvent) error) (GenerateResult, error) {
-					invoked = true
-					text := translationLine(m.Blocks[0]) + translationLine(m.Blocks[1])
-					if err := emit(ProviderEvent{Text: text}); err != nil {
-						return GenerateResult{}, err
-					}
-					assertVisibleOldTranslation(t, s)
-					if outcome == "failure" {
-						return GenerateResult{}, errors.New("connection lost")
-					}
-					if outcome == "cancel" {
-						cancel()
-						return GenerateResult{}, context.Canceled
-					}
-					return GenerateResult{Text: text, FinishReason: "stop"}, nil
-				})},
-			}}
+			stream := &GenerationService{primary: "codex", harness: adapterFunc(func(_ context.Context, _ HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+				invoked = true
+				text := translationLine(m.Blocks[0]) + translationLine(m.Blocks[1])
+				if err := emit(ProviderEvent{Text: text}); err != nil {
+					return GenerateResult{}, err
+				}
+				assertVisibleOldTranslation(t, s)
+				if outcome == "failure" {
+					return GenerateResult{}, errors.New("connection lost")
+				}
+				if outcome == "cancel" {
+					cancel()
+					return GenerateResult{}, context.Canceled
+				}
+				return GenerateResult{Text: text, FinishReason: "stop"}, nil
+			})}
 			attempt, err := s.translationAttempt(ctx, doc, m, batch, stream, func() {})
 			if !invoked {
 				t.Fatal("provider path was not exercised")
@@ -166,12 +164,6 @@ func TestRetranslationWaitsForProviderCompletionAndRetainsFailedOutput(t *testin
 			}
 		})
 	}
-}
-
-type retranslationTestAdapter func(func(ProviderEvent) error) (GenerateResult, error)
-
-func (f retranslationTestAdapter) Stream(_ context.Context, _ GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
-	return f(emit)
 }
 
 func TestRetranslationQueueRollsBackAndJoinsOldWorker(t *testing.T) {
@@ -212,7 +204,7 @@ func TestRetranslationRunsThroughExistingLaneAndClearsRestartState(t *testing.T)
 		if len(batch.Paragraphs) != 2 {
 			t.Error("missing retranslation scope")
 		}
-		writeAPIReply(w, translationLine(m.Blocks[0])+translationLine(m.Blocks[1]))
+		writeTestReply(w, translationLine(m.Blocks[0])+translationLine(m.Blocks[1]))
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)

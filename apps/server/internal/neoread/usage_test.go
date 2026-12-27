@@ -71,34 +71,12 @@ func TestUsageLedgerKeepsConcurrentFailuresSnapshotsAndRetries(t *testing.T) {
 		t.Fatal(n)
 	}
 }
-func TestUsageRecordsFallbackAndPreservesFailedUsage(t *testing.T) {
-	s, _ := processingFixture(t)
-	g := &GenerationService{primary: "codex", usageSink: s.processingUsageSink("doc", "settling", "p1-b1"), connections: map[string]generationConnection{
-		"codex": {VerifiedText: true, VerifiedVision: true, Adapter: adapterFunc(func(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
-			emit(ProviderEvent{Metrics: []ModelTokens{{Model: "primary", Tokens: &TokenCounts{InputTokens: 4, OutputTokens: 1, TotalTokens: 5}}}})
-			return GenerateResult{}, errors.New("upstream")
-		})},
-		"image-api": {VerifiedText: true, VerifiedVision: true, Adapter: adapterFunc(func(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
-			emit(ProviderEvent{Metrics: []ModelTokens{{Model: "backup", Tokens: &TokenCounts{InputTokens: 8, OutputTokens: 2, TotalTokens: 10}}}})
-			emit(ProviderEvent{Text: "answer"})
-			return GenerateResult{Text: "answer", FinishReason: "stop"}, nil
-		})},
-	}}
-	result, err := g.Generate(t.Context(), AIInput{Image: []byte("png")}, false, nil)
-	if err != nil || !result.Fallback {
-		t.Fatal(result, err)
-	}
-	r, err := s.Store.usageReport("doc")
-	if err != nil || len(r.Calls) != 2 || r.Total.TotalTokens != 15 || r.UnknownCalls != 0 || r.PartialCalls != 1 {
-		t.Fatal(r, err)
-	}
-}
 func TestUsageUnknownHistoryAndInterruptedAttempt(t *testing.T) {
 	s, p := processingFixture(t)
 	p.UsageTracked = false
 	s.Store.saveProcessing(p)
 	sink := s.processingUsageSink("doc", "translating", "p1-b1")
-	sink(UsageCall{ID: "open", Provider: "kimi", StartedAt: now(), Status: "running", Models: []ModelTokens{{Model: "kimi", Tokens: nil}}})
+	sink(UsageCall{ID: "open", Provider: "fixture", StartedAt: now(), Status: "running", Models: []ModelTokens{{Model: "fixture", Tokens: nil}}})
 	if err := s.Store.recoverUsage(); err != nil {
 		t.Fatal(err)
 	}
@@ -112,31 +90,13 @@ func TestUsageUnknownHistoryAndInterruptedAttempt(t *testing.T) {
 		t.Fatal(response.Body.String())
 	}
 }
-func TestAPIUsageOnlyFrameAfterFinishIsNotText(t *testing.T) {
-	wire := `data: {"model":"actual-api","choices":[{"index":0,"delta":{"content":"answer"}}]}` + "\n\n" + `data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n" + `data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13,"prompt_tokens_details":{"cached_tokens":7},"completion_tokens_details":{"reasoning_tokens":1}}}` + "\n\n" + "data: [DONE]\n\n"
-	var models []ModelTokens
-	var text string
-	result, err := readCompletionStream(t.Context(), strings.NewReader(wire), func(event ProviderEvent) error {
-		models = mergeModelTokens(models, event.Metrics)
-		text += event.Text
-		return nil
-	})
-	if err != nil || result.Text != "answer" || text != "answer" || len(models) != 1 || models[0].Model != "actual-api" || models[0].Tokens.TotalTokens != 13 {
-		t.Fatal(result, models, err)
-	}
-	if completionTokens(&completionUsage{}) != nil {
-		t.Fatal("missing counts became zero")
-	}
-}
 func TestUsageStorageFailureDoesNotTriggerFallback(t *testing.T) {
 	attempts := 0
-	g := &GenerationService{primary: "codex", usageSink: func(UsageCall) error { return errors.New("storage unavailable") }, connections: map[string]generationConnection{}}
-	for _, provider := range []string{"codex", "text-api"} {
-		g.connections[provider] = generationConnection{VerifiedText: true, Adapter: adapterFunc(func(context.Context, GenerateRequest, func(ProviderEvent) error) (GenerateResult, error) {
-			attempts++
-			return GenerateResult{}, nil
-		})}
-	}
+	g := &GenerationService{primary: "codex", usageSink: func(UsageCall) error { return errors.New("storage unavailable") }}
+	g.harness = adapterFunc(func(context.Context, HarnessRequest, func(ProviderEvent) error) (GenerateResult, error) {
+		attempts++
+		return GenerateResult{}, nil
+	})
 	_, err := g.Generate(t.Context(), AIInput{}, false, nil)
 	if errorKind(err) != ErrorSave || attempts != 0 {
 		t.Fatal(err, attempts)
@@ -145,7 +105,7 @@ func TestUsageStorageFailureDoesNotTriggerFallback(t *testing.T) {
 
 func TestChatUsageRecordsTextAndImageAndSeparatesProcessing(t *testing.T) {
 	s, _ := imageFixture(t)
-	fakePiConnection(t, s, "codex", "")
+	fixtureHarness(t, s, "codex", "")
 	for _, body := range []string{`{"provider":"codex","prompt":"explain","context":""}`, `{"provider":"codex","prompt":"describe image","context":"","attachments":["p1-b1"]}`} {
 		res := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(body))
 		if !strings.Contains(res.Body.String(), "event: done") {

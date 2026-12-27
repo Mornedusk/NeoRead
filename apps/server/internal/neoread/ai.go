@@ -7,38 +7,6 @@ import (
 	"strings"
 )
 
-type Provider struct {
-	AuthMethod    string `json:"authMethod,omitempty"`
-	ID            string `json:"id"`
-	Installed     bool   `json:"installed"`
-	Authenticated bool   `json:"authenticated"`
-	Status        string `json:"status"`
-}
-
-func (s *Server) providers(w http.ResponseWriter, r *http.Request) {
-	config := s.aiConfig()
-	out := make([]Provider, 0, len(piProviderOrder)+1)
-	for _, name := range piProviderOrder {
-		_, connected := config.piConnections[name]
-		status := "未连接"
-		if connected {
-			status = "已连接"
-		}
-		out = append(out, Provider{ID: name, AuthMethod: "oauth", Installed: connected, Authenticated: connected, Status: status})
-	}
-	respond(w, 200, append(out, apiProvider(config.API)))
-}
-
-// The API agent has nothing to install; a saved endpoint counts as installed
-// so Settings runs its capability checks.
-func apiProvider(c APIConnection) Provider {
-	p := Provider{ID: "api", Installed: c.URL != "", Authenticated: c.Key != "", Status: "未配置"}
-	if p.Installed {
-		p.Status = "已配置"
-	}
-	return p
-}
-
 var chatMessageIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {

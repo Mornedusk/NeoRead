@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/crc32"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,7 +100,7 @@ func TestDocumentPageResultsKeepLargeImageAndAllRequestedPages(t *testing.T) {
 	s, a := pageImageFixture(t, true)
 	a.prepared, a.sourceTokens = true, 1
 	a.corpus.Coverage.TotalUnits = 10
-	small, _, err := visionProbe()
+	small, _, err := testPNG()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,76 +137,4 @@ func TestDocumentPageResultsKeepLargeImageAndAllRequestedPages(t *testing.T) {
 	if err != nil || !bytes.Equal(data, large) {
 		t.Fatal("large page bytes changed", err)
 	}
-}
-
-func TestDocumentToolHTTPPreservesLargeResultBody(t *testing.T) {
-	content := strings.Repeat("full source ", 400000) + " end-of-result"
-	received := false
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Messages []toolCompletionMessage `json:"messages"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Error(err)
-			return
-		}
-		if len(body.Messages) != 1 || body.Messages[0].Content != content {
-			t.Error("large tool result was clipped")
-		}
-		received = true
-		writeConversationReply(w, "complete", "")
-	}))
-	defer upstream.Close()
-	got, err := toolCompletion(t.Context(), APIConnection{URL: upstream.URL}, completionRequest{Model: "test"}, []toolCompletionMessage{{Role: "tool", CallID: "result", Content: content}}, nil)
-	if err != nil || !received || got.Text != "complete" {
-		t.Fatalf("large tool HTTP result: %+v %v received=%t", got, err, received)
-	}
-}
-
-func TestDocumentCompletionPreservesLargeTextReasoningAndManyCalls(t *testing.T) {
-	text := strings.Repeat("x", (1<<20)+1)
-	reasoning := strings.Repeat("r", (256<<10)+1)
-	frame := func(delta any, finish any) string {
-		return "data: " + jsonText(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}}) + "\n\n"
-	}
-	raw := frame(map[string]any{"content": text, "reasoning_content": reasoning}, "stop") + "data: [DONE]\n\n"
-	got, err := readToolCompletion(t.Context(), strings.NewReader(raw))
-	if err != nil || got.Text != text || got.Reasoning != reasoning {
-		t.Fatalf("large model continuation clipped: text=%d reasoning=%d err=%v", len(got.Text), len(got.Reasoning), err)
-	}
-	calls := []any{}
-	for i := 0; i < 20; i++ {
-		calls = append(calls, map[string]any{"index": i, "id": fmt.Sprintf("call-%d", i), "type": "function", "function": map[string]string{"name": "get_outline", "arguments": "{}"}})
-	}
-	raw = frame(map[string]any{"tool_calls": calls}, "tool_calls") + "data: [DONE]\n\n"
-	got, err = readToolCompletion(t.Context(), strings.NewReader(raw))
-	if err != nil || len(got.Calls) != 20 {
-		t.Fatalf("tool call count gated: %d %v", len(got.Calls), err)
-	}
-}
-
-func TestNativeStreamsPreserveLongAnswers(t *testing.T) {
-	answer := strings.Repeat("complete output ", 80000)
-	t.Run("anthropic", func(t *testing.T) {
-		result, err := readAnthropicStream(t.Context(), strings.NewReader(anthropicTestWire(answer)), APIConnection{}, nil)
-		if err != nil || result.Text != answer {
-			t.Fatalf("Messages answer clipped: %d %v", len(result.Text), err)
-		}
-	})
-	for _, protocol := range []string{"responses"} {
-		t.Run(protocol, func(t *testing.T) {
-			wire := "data: " + jsonText(map[string]any{"type": "response.output_text.delta", "delta": answer}) + "\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
-			result, err := readResponsesStream(t.Context(), strings.NewReader(wire), APIConnection{}, nil)
-			if err != nil || result.Text != answer {
-				t.Fatalf("%s answer clipped: %d %v", protocol, len(result.Text), err)
-			}
-		})
-	}
-	t.Run("gemini", func(t *testing.T) {
-		wire := "data: " + jsonText(map[string]any{"candidates": []any{map[string]any{"content": map[string]any{"parts": []any{map[string]any{"text": answer}}}, "finishReason": "STOP"}}}) + "\n\n"
-		result, err := readGeminiStream(t.Context(), strings.NewReader(wire), APIConnection{}, nil)
-		if err != nil || result.Text != answer {
-			t.Fatalf("Gemini answer clipped: %d %v", len(result.Text), err)
-		}
-	})
 }

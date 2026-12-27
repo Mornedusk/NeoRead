@@ -3,7 +3,6 @@ package neoread
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,10 +77,6 @@ func TestWorkPermissionPersistsAndInvalidatesRun(t *testing.T) {
 	if out := request(t, s, "PATCH", path, strings.NewReader(jsonText(map[string]string{"mode": "work", "workDirectory": workspace}))); out.Code != http.StatusOK {
 		t.Fatal(out.Code, out.Body.String())
 	}
-	run := chatRunRecord{ChatRun: ChatRun{ID: "work-run", SessionID: session.ID, Status: "failed"}, Checkpoint: &piCheckpoint{CanContinue: true}}
-	if _, err := s.Store.DB.Exec("INSERT INTO chat_runs(id,session_id,body) VALUES(?,?,?)", run.ID, session.ID, jsonText(run)); err != nil {
-		t.Fatal(err)
-	}
 	if out := request(t, s, "PATCH", path, strings.NewReader(`{"workPermission":"read-only"}`)); out.Code != http.StatusOK {
 		t.Fatal(out.Code, out.Body.String())
 	}
@@ -89,10 +84,6 @@ func TestWorkPermissionPersistsAndInvalidatesRun(t *testing.T) {
 	workspace, resolveErr := filepath.EvalSymlinks(workspace)
 	if err != nil || resolveErr != nil || saved.WorkDirectory != workspace || saved.WorkPermission != workReadOnly {
 		t.Fatal(saved, err, resolveErr)
-	}
-	latest, err := s.Store.latestChatRun(session.ID)
-	if err != nil || latest.Resumable {
-		t.Fatal(latest, err)
 	}
 	for _, body := range []string{`{"mode":"chat"}`, jsonText(map[string]string{"mode": "work", "workDirectory": workspace})} {
 		if out := request(t, s, "PATCH", path, strings.NewReader(body)); out.Code != http.StatusOK {
@@ -102,43 +93,5 @@ func TestWorkPermissionPersistsAndInvalidatesRun(t *testing.T) {
 	saved, err = s.Store.chatSession("doc", session.ID)
 	if err != nil || saved.WorkPermission != workReadOnly {
 		t.Fatal(saved, err)
-	}
-}
-
-func TestReadOnlyWorkAdvertisesOnlyScopedFileTools(t *testing.T) {
-	piTestRuntime(t)
-	s, _ := prepareConversationFixture(t)
-	session := createSessionTest(t, s)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var payload struct {
-			Tools []struct {
-				Function struct{ Name string }
-			}
-		}
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Error(err)
-		}
-		present := map[string]bool{}
-		for _, tool := range payload.Tools {
-			present[tool.Function.Name] = true
-		}
-		if !present["workspace_read"] || !present["library_read"] {
-			t.Error("read-only Work omitted reading tools")
-		}
-		for _, name := range []string{"workspace_write", "workspace_edit", "bash", "powershell", "codemode", "library_import", "library_import_paper"} {
-			if present[name] {
-				t.Errorf("read-only Work exposed %s", name)
-			}
-		}
-		writeConversationReply(w, "read-only ready", "")
-	}))
-	defer upstream.Close()
-
-	result, err := streamPiChat(t.Context(), APIConnection{URL: upstream.URL, Key: "test"}, completionRequest{Model: "test", Tools: true}, AIInput{
-		Prompt: "Inspect this workspace",
-		Chat:   &chatInput{server: s, SessionID: session.ID, DocumentID: "doc", Question: "Inspect this workspace", WorkDirectory: t.TempDir(), WorkPermission: workReadOnly},
-	}, nil)
-	if err != nil || result.Text != "read-only ready" {
-		t.Fatal(result, err)
 	}
 }

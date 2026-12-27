@@ -21,6 +21,7 @@ type translationRunOptions struct {
 }
 
 func snapshotTranslationOptions(c AIConfig) translationRunOptions {
+	c.Primary = c.translationProvider()
 	model := c.TranslationModels[c.Primary]
 	o := translationRunOptions{Provider: c.Primary, Model: model, Effort: c.TranslationEfforts[c.Primary][model]}
 	if c.TranslationPrompt != nil {
@@ -33,7 +34,7 @@ func (o *translationRunOptions) apply(c AIConfig) AIConfig {
 	if o == nil || o.Provider == "" {
 		return c
 	}
-	c.Primary = o.Provider
+	c.TranslationProvider = o.Provider
 	c.TranslationModels = maps.Clone(c.TranslationModels)
 	if c.TranslationModels == nil {
 		c.TranslationModels = map[string]string{}
@@ -96,7 +97,7 @@ func (s *Server) requestReparseAndTranslation(w http.ResponseWriter, r *http.Req
 	}
 	defer lock.Unlock()
 	config := s.aiConfig()
-	providerReady := validAgent(config.Primary) && (primaryCapable(config, taskTranslation) || capable(config, "text-api", false))
+	providerReady := harnessReady(config.translationProvider())
 	if requireProvider && !providerReady {
 		fail(w, 409, "请先配置并检测翻译模型")
 		return

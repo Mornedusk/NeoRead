@@ -2,7 +2,6 @@ package neoread
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -21,7 +20,7 @@ func chatMessages(t *testing.T, s *Server) []Message {
 }
 
 func TestChatRegenerationReusesQuestionWithCurrentModel(t *testing.T) {
-	piTestRuntime(t)
+
 	home := localSkillTestHome(t)
 	skillPath := writeLocalSkillTestFile(t, filepath.Join(home, ".agents", "skills", "review", "SKILL.md"), "---\nname: review\n---\nORIGINAL-SKILL-BODY")
 	s, _ := prepareConversationFixture(t)
@@ -32,8 +31,8 @@ func TestChatRegenerationReusesQuestionWithCurrentModel(t *testing.T) {
 			return
 		}
 		var payload struct {
-			Model    string                  `json:"model"`
-			Messages []toolCompletionMessage `json:"messages"`
+			Model    string                     `json:"model"`
+			Messages []struct{ Content string } `json:"messages"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Error(err)
@@ -45,7 +44,7 @@ func TestChatRegenerationReusesQuestionWithCurrentModel(t *testing.T) {
 				t.Error("first request omitted selected skill")
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"unfinished answer\"}}]}\n\n")
+			sendTranslationDelta(w, "unfinished answer")
 			return
 		}
 		if strings.Count(jsonText(payload.Messages), "RETRY-QUESTION") != 1 || strings.Contains(jsonText(payload.Messages), "unfinished answer") {
@@ -54,11 +53,11 @@ func TestChatRegenerationReusesQuestionWithCurrentModel(t *testing.T) {
 		if !strings.Contains(jsonText(payload.Messages), "UPDATED-SKILL-BODY") || strings.Contains(jsonText(payload.Messages), "ORIGINAL-SKILL-BODY") {
 			t.Error("regeneration did not re-resolve the selected skill")
 		}
-		writeConversationReply(w, "complete answer", "")
+		writeTestReply(w, "complete answer")
 	}))
 	defer upstream.Close()
-	configureDocumentAPI(t, s, upstream.URL)
-	body := `{"provider":"api","prompt":"RETRY-QUESTION","context":"original source","references":[],"readingLocation":{"type":"epub","href":"a.xhtml","progression":0},"userMessageId":"11111111111111111111111111111111","skill":"review"}`
+	configureTranslationTest(t, s, upstream.URL)
+	body := `{"provider":"codex","prompt":"RETRY-QUESTION","context":"original source","references":[],"readingLocation":{"type":"epub","href":"a.xhtml","progression":0},"userMessageId":"11111111111111111111111111111111","skill":"review"}`
 	first := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(body))
 	if !strings.Contains(first.Body.String(), "event: error") {
 		t.Fatal("expected interrupted generation", first.Body.String())
@@ -76,12 +75,7 @@ func TestChatRegenerationReusesQuestionWithCurrentModel(t *testing.T) {
 	}
 	writeLocalSkillTestFile(t, skillPath, "---\nname: review\n---\nUPDATED-SKILL-BODY")
 	config := s.aiConfig()
-	config.Models["api"] = "replacement-model"
-	config.APIModels = append(config.APIModels, "replacement-model")
-	passModels(&config, map[string]bool{"replacement-model": false})
-	cap := config.Capabilities["api:replacement-model"]
-	cap.Tools, cap.ToolSchemaVersion = "passed", documentToolSchemaVersion
-	config.Capabilities["api:replacement-model"] = cap
+	config.Models["codex"] = "replacement-model"
 	if err := s.writeAIConfig(config); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +105,7 @@ func TestChatRetryRejectsChangedOrNonTailQuestion(t *testing.T) {
 				w.WriteHeader(500)
 			}))
 			defer upstream.Close()
-			configureDocumentAPI(t, s, upstream.URL)
+			configureTranslationTest(t, s, upstream.URL)
 			uid := "22222222222222222222222222222222"
 			m := Message{ID: uid, DocumentID: "doc", Role: "user", Content: "original", Context: "source", References: json.RawMessage(`[{"text":"quote"}]`), ReadingLocation: json.RawMessage(`{"type":"epub","href":"a.xhtml","progression":0}`)}
 			if kind == "assistant-id" {
@@ -126,7 +120,7 @@ func TestChatRetryRejectsChangedOrNonTailQuestion(t *testing.T) {
 			if err := s.Store.saveMessage(m); err != nil {
 				t.Fatal(err)
 			}
-			body := map[string]any{"provider": "api", "prompt": m.Content, "context": m.Context, "references": m.References, "readingLocation": m.ReadingLocation, "userMessageId": uid}
+			body := map[string]any{"provider": "codex", "prompt": m.Content, "context": m.Context, "references": m.References, "readingLocation": m.ReadingLocation, "userMessageId": uid}
 			wantStatus := 409
 			switch kind {
 			case "prompt":
@@ -161,57 +155,5 @@ func TestChatRetryRejectsChangedOrNonTailQuestion(t *testing.T) {
 				t.Fatal("rejected retry changed saved history", after)
 			}
 		})
-	}
-}
-
-func TestChatRetryKeepsImagesAndUsesNewProvider(t *testing.T) {
-	piTestRuntime(t)
-	s, pixels := imageFixture(t)
-
-	calls := 0
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "GET" {
-			respond(w, 200, map[string]any{"data": []any{map[string]string{"id": "vision"}}})
-			return
-		}
-		calls++
-		var payload struct {
-			Messages []struct {
-				Content json.RawMessage `json:"content"`
-			} `json:"messages"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Error(err)
-			return
-		}
-		if !strings.Contains(string(payload.Messages[len(payload.Messages)-1].Content), imageData(pixels)) {
-			t.Error("retry lost original image")
-		}
-		if len(payload.Messages) != 2 {
-			t.Error("failed question repeated in history", len(payload.Messages))
-		}
-		writeConversationReply(w, "image answer", "")
-	}))
-	defer upstream.Close()
-	config := AIConfig{Primary: "codex", API: APIConnection{URL: upstream.URL}, Models: map[string]string{"api": "vision"}, APIModels: []string{"vision"}, Capabilities: map[string]Capability{}}
-	config.Capabilities["codex"] = Capability{Text: true, Vision: true, Fingerprint: configPrint(config, "codex")}
-	passModels(&config, map[string]bool{"vision": true})
-	if err := s.writeAIConfig(config); err != nil {
-		t.Fatal(err)
-	}
-	body := map[string]any{"provider": "codex", "prompt": "explain image", "context": "selected source", "attachments": []string{"p1-b1"}, "references": []any{map[string]string{"text": "selected source"}}, "readingLocation": map[string]any{"type": "pdf", "page": 1}, "userMessageId": "33333333333333333333333333333333"}
-	first := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(jsonText(body)))
-	if !strings.Contains(first.Body.String(), "event: error") {
-		t.Fatal(first.Body.String())
-	}
-	before := chatMessages(t, s)
-	body["provider"] = "api"
-	second := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(jsonText(body)))
-	if !strings.Contains(second.Body.String(), "event: done") {
-		t.Fatal(second.Body.String())
-	}
-	after := chatMessages(t, s)
-	if calls != 1 || len(after) != 2 || jsonText(before[0]) != jsonText(after[0]) || after[1].Content != "image answer" {
-		t.Fatal("image retry changed question or left duplicates", after)
 	}
 }

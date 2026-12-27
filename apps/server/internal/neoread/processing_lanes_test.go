@@ -30,7 +30,7 @@ sleep 0.3; rm -f "$FAKE_RUNNING/$$"; exit 1
 	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("NEOREAD_NODE", "/bin/sh")
+	t.Setenv("NEOREAD_NODE", testShell(t))
 	t.Setenv("NEOREAD_PROCESSOR", script)
 	t.Setenv("FAKE_RUNNING", running)
 	t.Setenv("FAKE_OVERLAP", overlap)

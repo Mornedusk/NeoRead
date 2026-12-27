@@ -87,13 +87,7 @@ func formulaFixture(t *testing.T) (*Server, Processing, layoutManifest) {
 }
 func configureFormulaTest(t *testing.T, s *Server, textURL, imageURL string) {
 	t.Helper()
-	configureTranslationTest(t, s, textURL)
-	config := s.aiConfig()
-	config.ImageAPI = APIConnection{URL: imageURL, Model: "test"}
-	config.Capabilities["image-api"] = Capability{Text: true, Vision: true, Fingerprint: configPrint(config, "image-api")}
-	if err := s.writeAIConfig(config); err != nil {
-		t.Fatal(err)
-	}
+	configureTestStream(t, s, textURL, imageURL)
 }
 func waitFormulaSignal(t *testing.T, ch <-chan struct{}) {
 	t.Helper()
@@ -391,6 +385,9 @@ func TestFormulaWaitsForVisionWhileTextTranslates(t *testing.T) {
 	defer text.Close()
 	// Text-only fallback: no route can read formula images.
 	configureTranslationTest(t, s, text.URL)
+	if err := s.writeAIConfig(AIConfig{TranslationProvider: "codex"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}

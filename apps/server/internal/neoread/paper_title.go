@@ -47,7 +47,7 @@ func (s *Server) quickPaperMetadata(ctx context.Context, d Document) (quickPaper
 // lookupDocument resolves the suggested title before saving its translation.
 func (s *Server) suggestPaperTitle(ctx context.Context, id string, quick quickPaperMetadata) (title, translated string) {
 	config := s.aiConfig()
-	if !validAgent(config.Primary) || !(primaryCapable(config, taskTranslation) || capable(config, "text-api", false)) || len(quick.Pages) == 0 || strings.TrimSpace(quick.Pages[0]) == "" {
+	if !harnessReady(config.translationProvider()) || len(quick.Pages) == 0 || strings.TrimSpace(quick.Pages[0]) == "" {
 		return "", ""
 	}
 	runes := []rune(quick.Pages[0])

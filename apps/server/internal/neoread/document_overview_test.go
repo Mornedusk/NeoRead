@@ -19,7 +19,7 @@ func overviewTestJob(t *testing.T, s *Server) overviewJob {
 }
 func overviewTestService(t *testing.T, calls *int, failAt *int) *GenerationService {
 	t.Helper()
-	adapter := adapterFunc(func(ctx context.Context, r GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+	adapter := adapterFunc(func(ctx context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
 		*calls++
 		if *calls == *failAt {
 			return GenerateResult{}, errors.New("upstream interrupted")
@@ -42,7 +42,7 @@ func overviewTestService(t *testing.T, calls *int, failAt *int) *GenerationServi
 		}
 		return GenerateResult{Text: text, FinishReason: "stop"}, nil
 	})
-	return &GenerationService{primary: "codex", connections: map[string]generationConnection{"codex": {Adapter: adapter, VerifiedText: true, Incremental: true}}}
+	return &GenerationService{primary: "codex", harness: adapter}
 }
 func TestOverviewGeneratePersistAndReuse(t *testing.T) {
 	s, a := originalDocumentFixture(t)

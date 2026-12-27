@@ -78,14 +78,6 @@ try {
   });
   if (native.error) throw native.error;
   assert.equal(native.status, 0, "Packaged native processor smoke failed");
-  const agent = spawnSync(electron, [join(resources, "agent.asar/smoke.mjs")], {
-    cwd: temporary,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-    stdio: "inherit",
-    timeout: 30_000,
-  });
-  if (agent.error) throw agent.error;
-  assert.equal(agent.status, 0, "Packaged pi worker smoke failed");
   const token = randomBytes(32).toString("hex");
   child = spawn(
     join(resources, "bin", `neoread-server${windows ? ".exe" : ""}`),
@@ -104,7 +96,6 @@ try {
         ...process.env,
         NEOREAD_TOKEN: token,
         NEOREAD_NODE: electron,
-        NEOREAD_AGENT: join(resources, "agent.asar/dist/main.mjs"),
         NEOREAD_PROCESSOR: join(resources, "processor/main.mjs"),
       },
       stdio: ["ignore", "pipe", "inherit"],
