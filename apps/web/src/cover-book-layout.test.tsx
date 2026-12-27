@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Processing } from "@neoread/core";
-import { CoverProcessing } from "./ProcessingStatus";
+import { CoverProcessing, RecognitionProgress } from "./ProcessingStatus";
 vi.mock("@neoread/api", () => ({ api: { process: vi.fn() } }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
@@ -61,5 +61,65 @@ it("stays hidden for books parsed before the library opened", () => {
   render(book({ status: "complete", pagesDone: 48, pagesTotal: 48 }));
   expect(host.textContent).toBe("");
   render(book());
+  expect(host.textContent).toBe("");
+});
+
+it("shows local recognition from warmup through completion while translation is off", () => {
+  vi.useFakeTimers();
+  const draw = (status: "queued" | "running" | "complete", done: number) => {
+    const job: Processing = {
+      ...book(),
+      enabled: false,
+      status: "paused",
+      phase: "translating",
+      converting: { status, detail: "" },
+      conversionsDone: done,
+      conversionsTotal: 12,
+    };
+    act(() =>
+      root.render(
+        <>
+          <RecognitionProgress job={job} />
+          <CoverProcessing job={job} onSettings={() => {}} />
+        </>,
+      ),
+    );
+  };
+  draw("queued", 0);
+  expect(host.textContent).toContain("本地引擎启动中…");
+  expect(
+    host
+      .querySelector(".recognition-progress [role=progressbar]")
+      ?.hasAttribute("aria-valuenow"),
+  ).toBe(false);
+  draw("running", 3);
+  expect(host.textContent).toContain("本地识别公式与表格");
+  expect(host.textContent).toContain("3 / 12");
+  expect(host.textContent).toContain("25%");
+  expect(host.querySelector(".cover-processing")?.textContent).toContain(
+    "3/12",
+  );
+  for (const bar of host.querySelectorAll("[role=progressbar]"))
+    expect(bar.getAttribute("aria-valuenow")).toBe("25");
+  draw("complete", 12);
+  expect(
+    host.querySelector(".recognition-progress")?.getAttribute("data-leaving"),
+  ).toBe("true");
+  act(() => vi.advanceTimersByTime(800));
+  expect(host.textContent).toBe("");
+});
+it("does not flash completed recognition when opening a document", () => {
+  act(() =>
+    root.render(
+      <RecognitionProgress
+        job={{
+          ...book(),
+          converting: { status: "complete", detail: "" },
+          conversionsDone: 2,
+          conversionsTotal: 2,
+        }}
+      />,
+    ),
+  );
   expect(host.textContent).toBe("");
 });

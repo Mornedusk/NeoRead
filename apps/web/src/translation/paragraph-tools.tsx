@@ -55,7 +55,7 @@ export function paragraphTools(
     if (
       block.image &&
       !formulaOriginal &&
-      (status === "failed" || status === "idle" || halted)
+      (status === "failed" || status === "idle")
     )
       tools.push({
         action: "convert",
@@ -72,10 +72,7 @@ export function paragraphTools(
     const converting = block.caption?.trim() ? conversion.status : status;
     if (converting === "failed")
       tools.push({ action: "convert", label: "重试表格", icon: <Table2 /> });
-    else if (
-      (converting !== "pending" && converting !== "running") ||
-      (paused && converting === "pending")
-    )
+    else if (converting !== "pending" && converting !== "running")
       tools.push({ action: "convert", label: "识别表格", icon: <Table2 /> });
   }
   const asset =

@@ -9,9 +9,6 @@ import (
 	"unicode/utf8"
 )
 
-// A formula is one image request; charge it like a short paragraph.
-const formulaTranslationCharacters = 500
-
 type translationRange struct {
 	Queued     int `json:"queued"`
 	Characters int `json:"characters"`
@@ -51,6 +48,10 @@ func (s *Server) queueTranslationInput(d Document, input layoutManifest) (transl
 	pending := false
 	scope := []string{}
 	for _, t := range items {
+		if t.Conversion != "" {
+			continue
+		}
+		t.Table = nil
 		if t.Status != "complete" {
 			scope = append(scope, t.BlockID)
 		}
@@ -70,27 +71,12 @@ func (s *Server) queueTranslationInput(d Document, input layoutManifest) (transl
 		} else if t.Status != "idle" && t.Status != "failed" {
 			continue
 		}
-		cost, ok := costs[t.BlockID]
-		if !ok {
-			cost = formulaTranslationCharacters
-		}
-		t.Status, t.Error, t.FormulaMarkdown = "pending", "", ""
-		if t.Table != nil && (t.Table.Status == "failed" || t.Table.Status == "idle") {
-			t.Table.Status, t.Table.Error = "pending", ""
-		}
+		t.Status, t.Error = "pending", ""
 		if err = s.saveTranslation(d.ID, t); err != nil {
 			return result, err
 		}
 		result.Queued++
-		result.Characters += cost
-	}
-	// Only a running reparse or retranslation redoes finished conversions.
-	force := false
-	if p, err := s.Store.processing(d.ID); err == nil {
-		force = p.Retranslating
-	}
-	if err := s.queueConversions(d.ID, input.Blocks, force, 0); err != nil {
-		return result, err
+		result.Characters += costs[t.BlockID]
 	}
 	if result.Queued > 0 || pending {
 		if err := s.Store.enqueueDocument(d); err != nil {
@@ -142,12 +128,9 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`,
 	}
 	item.Status, item.Error, item.FormulaMarkdown = "pending", "", ""
 	item.Sentences = []TranslationSentence{}
-	// item.Table is the composed view, never stored. Keep a result an earlier
-	// build nested in this row instead.
 	item.Table = nil
 	if _, err = tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?)
-ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=CASE WHEN json_type(translations.body,'$.table')='object'
-THEN json_set(excluded.body,'$.table',json(json_extract(translations.body,'$.table'))) ELSE excluded.body END`, p.DocumentID, item.BlockID, item.SourceHash, item.Status, jsonText(item)); err != nil {
+ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body`, p.DocumentID, item.BlockID, item.SourceHash, item.Status, jsonText(item)); err != nil {
 		return err
 	}
 	if (!p.Enabled || len(p.TranslationBlocks) > 0 || !active) && !slices.Contains(p.TranslationBlocks, item.BlockID) {
@@ -307,6 +290,9 @@ func (s *Server) retractParagraphTranslations(documentID string, input translati
 	defer tx.Rollback()
 	var restored []TranslationBlock
 	for _, item := range input.translationItems() {
+		if item.Conversion != "" {
+			continue
+		}
 		var body string
 		err = tx.QueryRow("SELECT body FROM translations WHERE document_id=? AND block_id=? AND source_hash=?", documentID, item.BlockID, item.SourceHash).Scan(&body)
 		if errors.Is(err, sql.ErrNoRows) {

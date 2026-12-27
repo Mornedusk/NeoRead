@@ -199,6 +199,12 @@ async function startServer() {
         NEOREAD_AGENT: app.isPackaged
           ? join(process.resourcesPath, "agent.asar", "dist", "main.mjs")
           : join(root, "agent", "dist", "main.mjs"),
+        NEOREAD_PADDLE_VL: app.isPackaged
+          ? join(process.resourcesPath, "paddle-vl")
+          : resolve(
+              childEnv.NEOREAD_PADDLE_VL_DIR ||
+                join(root, "../.cache/paddle-vl"),
+            ),
         NEOREAD_PROCESSOR: app.isPackaged
           ? join(process.resourcesPath, "processor", "main.mjs")
           : join(root, "processor", "dist", "main.mjs"),

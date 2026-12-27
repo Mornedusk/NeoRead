@@ -386,6 +386,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	if err := s.Store.recoverPausedPaperParsing(); err != nil {
 		log.Printf("cannot recover paper parsing: %v", err)
 	}
+	s.recoverConversions()
 	var workers sync.WaitGroup
 	workers.Add(1)
 	go func() { defer workers.Done(); s.conversionWorker(ctx) }()
@@ -394,7 +395,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	if _, e := s.Store.DB.Exec("UPDATE document_corpus_jobs SET status='queued' WHERE status='running'"); e != nil {
 		log.Printf("cannot recover document indexing: %v", e)
 	}
-	s.recoverConversions()
+
 	if _, e := s.Store.DB.Exec(`INSERT OR IGNORE INTO document_corpus_jobs(document_id,status)
  SELECT d.id,'queued' FROM documents d LEFT JOIN document_corpora c ON c.document_id=d.id
  WHERE d.type='pdf' AND c.document_id IS NULL AND d.deleted_at=''`); e != nil {
@@ -529,8 +530,6 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 // configMu (a config save wakes under it), so nothing here takes configMu.
 func (s *Server) wakeProcessing() {
 	s.wakeTranslations()
-	// After processingMu is released: admitting conversions takes it again.
-	s.queueWaitingConversions()
 }
 
 func (s *Server) wakeTranslations() {
@@ -563,31 +562,6 @@ func (s *Server) wakeTranslations() {
 	}
 }
 
-// queueWaitingConversions lifts the conversion wait of documents whose image
-// work waited for a usable vision route; their rows were queued when they
-// started waiting, so the image queue picks them up on its next pass.
-func (s *Server) queueWaitingConversions() {
-	if !s.formulaAgentReady(s.readAIConfig()) {
-		return
-	}
-	rows, err := s.Store.DB.Query("SELECT document_id FROM document_processing WHERE json_extract(body,'$.converting.status')='waiting'")
-	if err != nil {
-		return
-	}
-	var docs []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			docs = append(docs, id)
-		}
-	}
-	rows.Close()
-	for _, id := range docs {
-		if m, err := s.readLayout(id); err == nil {
-			s.refreshConversions(id, m, true)
-		}
-	}
-}
 func (s *Server) learnPDF(ctx context.Context, p *Processing) error {
 	d, e := s.Store.Document(p.DocumentID)
 	if e != nil {
@@ -644,6 +618,14 @@ func (s *Server) learnPDF(ctx context.Context, p *Processing) error {
 		return e
 	}
 	p.TranslationsDone, p.TranslationsTotal = translationCounts(items)
+	s.processingMu.Lock()
+	defer s.processingMu.Unlock()
+	if e = s.queueConversions(d.ID, m.Blocks, false); e != nil {
+		return e
+	}
+	if e = s.conversionProgress(p, m); e != nil {
+		return e
+	}
 	// A paper in the reader's first language needs no automatic translation;
 	// only an explicit request translates it, and a requested reparse is explicit.
 	inFirstLanguage := !p.Retranslating && d.Library != "books" &&
@@ -660,7 +642,7 @@ func (s *Server) learnPDF(ctx context.Context, p *Processing) error {
 		return s.Store.saveProcessing(*p)
 	}
 	p.AutoTranslateMaxPages = nil
-	p.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译正文与公式"}
+	p.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译正文"}
 	if p.TranslationsDone == p.TranslationsTotal {
 		p.Translating.Status = "complete"
 	}

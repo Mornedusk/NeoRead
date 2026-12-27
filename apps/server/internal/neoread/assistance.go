@@ -95,9 +95,6 @@ func (s *Server) setAssistance(w http.ResponseWriter, r *http.Request) {
 	if task != nil {
 		task.cancel()
 	}
-	if req.Action == "pause" {
-		s.cancelAutomaticConversions(d.ID)
-	}
 	s.processingMu.Unlock()
 	if task != nil {
 		<-task.done

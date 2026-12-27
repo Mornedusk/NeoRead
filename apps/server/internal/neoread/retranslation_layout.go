@@ -126,17 +126,18 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 	if limit := p.AutoTranslateMaxPages; options.Automatic && !chapterOnly && limit != nil {
 		manual = *limit == 0 || m.Pages > *limit
 	}
-	if chapterOnly {
-		for i := range items {
+	p.Converting = nil
+	p.ConversionsDone, p.ConversionsTotal = 0, 0
+	for i := range items {
+		if items[i].Conversion != "" {
+			items[i].Status = "pending"
+			p.ConversionsTotal++
+		} else if chapterOnly {
 			items[i].Status = "idle"
 		}
-	} else if !manual {
-		// A full reparse redoes its image conversions: the crops are new.
-		for i := range items {
-			if items[i].Conversion != "" {
-				items[i].Status = "pending"
-			}
-		}
+	}
+	if p.ConversionsTotal > 0 {
+		p.Converting = &ProcessingStage{Status: "queued", Detail: "等待本地识别"}
 	}
 	s.translationMu.Lock()
 	defer s.translationMu.Unlock()
@@ -189,9 +190,9 @@ ON CONFLICT(document_id) DO UPDATE SET status='queued'`, p.DocumentID); err != n
 		if _, err = tx.Exec("DELETE FROM translation_restarts WHERE document_id=?", d.ID); err != nil {
 			return err
 		}
-		if _, err = tx.Exec("UPDATE document_processing SET phase=?,status=?,body=? WHERE document_id=?", prepared.Phase, prepared.Status, jsonText(prepared), d.ID); err != nil {
-			return err
-		}
+	}
+	if _, err = tx.Exec("UPDATE document_processing SET phase=?,status=?,body=? WHERE document_id=?", prepared.Phase, prepared.Status, jsonText(prepared), d.ID); err != nil {
+		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err

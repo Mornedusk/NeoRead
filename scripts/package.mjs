@@ -3,6 +3,7 @@ import { cp, mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPackageWithOptions, listPackage } from "@electron/asar";
+import { paddleDir, preparePaddleVL } from "./prepare-paddle-vl.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const desktop = join(root, "apps/desktop");
@@ -32,6 +33,12 @@ if (manifest.version !== app.version)
 run(process.execPath, [pnpm, "build"]);
 await rm(staging, { recursive: true, force: true });
 await mkdir(staging, { recursive: true });
+if (process.platform === "win32") {
+  const files = await preparePaddleVL();
+  const target = join(staging, "paddle-vl");
+  await mkdir(target);
+  for (const file of files) await cp(join(paddleDir, file), join(target, file));
+}
 run(process.execPath, [
   pnpm,
   "--filter",

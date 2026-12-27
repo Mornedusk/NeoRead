@@ -2,6 +2,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
+import { paddleDir, preparePaddleVL } from "./prepare-paddle-vl.mjs";
 const pnpm = process.env.npm_execpath;
 if (!pnpm) throw new Error("Start development with pnpm dev");
 execFileSync(
@@ -14,6 +15,7 @@ execFileSync(
 execFileSync(process.execPath, [pnpm, "--filter", "@neoread/agent", "build"], {
   stdio: "inherit",
 });
+if (process.platform === "win32") await preparePaddleVL();
 const token = randomBytes(32).toString("hex");
 execFileSync(
   process.execPath,
@@ -35,6 +37,7 @@ const server = spawn(
     env: {
       ...process.env,
       NEOREAD_TOKEN: token,
+      NEOREAD_PADDLE_VL: paddleDir,
       NEOREAD_NODE: process.execPath,
       NEOREAD_AGENT: fileURLToPath(
         new URL("../apps/agent/dist/main.mjs", import.meta.url),

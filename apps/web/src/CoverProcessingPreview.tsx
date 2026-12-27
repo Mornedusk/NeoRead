@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Processing } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
-import { CoverProcessing } from "./ProcessingStatus";
+import { CoverProcessing, RecognitionProgress } from "./ProcessingStatus";
 
 const base: Processing = {
   documentId: "preview",
@@ -54,6 +54,12 @@ export default function CoverProcessingPreview() {
           ...base,
           phase: step >= 12 ? "ready" : "translating",
           status: step >= 12 ? "complete" : "running",
+          conversionsTotal: 12,
+          conversionsDone: Math.min(step, 12),
+          converting: {
+            status: step === 0 ? "queued" : step < 12 ? "running" : "complete",
+            detail: "本地识别公式与表格",
+          },
           translationsDone: Math.min(22, step * 2),
           translating: {
             status: step >= 11 ? "complete" : "running",
@@ -76,6 +82,11 @@ export default function CoverProcessingPreview() {
       <Button variant="ghost" size="sm" onClick={() => setStep(0)}>
         播放模拟进度
       </Button>
+      {demo && (
+        <div className="relative h-20">
+          <RecognitionProgress job={demo} />
+        </div>
+      )}
       <div
         style={{
           display: "grid",

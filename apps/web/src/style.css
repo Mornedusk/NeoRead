@@ -2161,6 +2161,55 @@ kbd {
 .processing-progress[data-indeterminate] [data-slot="progress-indicator"] {
   width: 26%;
 }
+.recognition-progress {
+  position: absolute;
+  z-index: 8;
+  top: 12px;
+  left: 50%;
+  translate: -50% 0;
+  pointer-events: none;
+  width: min(268px, calc(100% - 24px));
+  padding: 8px 12px 10px;
+  border: 1px solid color-mix(in oklch, var(--foreground) 10%, transparent);
+  border-radius: 12px;
+  color: var(--foreground);
+  background: color-mix(in oklch, var(--popover) 94%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 8%);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  animation: cover-stage-enter 180ms ease-out both;
+}
+.recognition-progress[data-leaving="true"] {
+  animation: cover-stage-leave 220ms 180ms ease-out both;
+}
+.recognition-progress .processing-progress,
+.processing-step[data-stage="converting"] .processing-progress {
+  margin-top: 6px;
+}
+.recognition-progress [data-slot="progress-track"] {
+  height: 3px;
+}
+.recognition-progress [data-slot="progress-indicator"] {
+  background: color-mix(in oklch, #728f85 78%, var(--foreground));
+}
+.recognition-progress [data-indeterminate] [data-slot="progress-indicator"] {
+  animation: processing-light 1.65s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .recognition-progress,
+  .recognition-progress [data-slot="progress-indicator"],
+  .processing-step[data-stage="converting"] [data-slot="progress-indicator"],
+  .processing-step[data-stage="converting"] [data-slot="progress-track"]::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+:root[data-reduced-motion="true"] .recognition-progress,
+:root[data-reduced-motion="true"] .recognition-progress [data-slot="progress-indicator"] {
+  animation: none;
+}
 .neoread-block-hover {
   position: absolute;
   pointer-events: none;

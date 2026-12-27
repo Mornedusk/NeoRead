@@ -920,6 +920,7 @@
       "sourceHash": "a6c100fd6cd0f9921966863fc6b9a5612620db5a5cd6bfe53551bc46a4a1dd46",
       "status": "complete",
       "sentences": [],
+      "conversion": "formula",
       "formulaMarkdown": "$$\n\\operatorname{Attention}(Q, K, V) = \\operatorname{softmax}\\left(\\frac{QK^T}{\\sqrt{d_k}}\\right)V\n$$\n"
     },
     {
@@ -1057,6 +1058,7 @@
       "sourceHash": "21fc1e4efda42ab5e0687499205ddac777a984cf88934baf820219b8071bafce",
       "status": "complete",
       "sentences": [],
+      "conversion": "formula",
       "formulaMarkdown": "$$\n\\mathrm{FFN}(x) = \\max(0, xW_1 + b_1)W_2 + b_2\n$$\n"
     },
     {
@@ -1137,6 +1139,7 @@
       "sourceHash": "2867a6d1b41d776be5b5f1014a8da781f33fc1e766c83b2cb49ec4632abbc069",
       "status": "complete",
       "sentences": [],
+      "conversion": "formula",
       "formulaMarkdown": "$$\n\\operatorname{MultiHead}(Q, K, V) = \\operatorname{Concat}(\\mathrm{head}_1, \\ldots, \\mathrm{head}_h)W^O\n$$\n"
     },
     {
@@ -1144,6 +1147,7 @@
       "sourceHash": "ba4e7c23ebe341518a02cc314bccd507bdb857229c4c1aa3870372cf051c7b1a",
       "status": "complete",
       "sentences": [],
+      "conversion": "formula",
       "formulaMarkdown": "$$\n\\text{where }\\mathrm{head}_i = \\operatorname{Attention}(QW_i^Q, KW_i^K, VW_i^V)\n$$\n"
     },
     {
@@ -1363,6 +1367,7 @@
       "sourceHash": "4145cab93eeb452681a88d8f8b7bd8f632ba77dffda2f9fc2bad2dc0d724afe8",
       "status": "complete",
       "sentences": [],
+      "conversion": "formula",
       "formulaMarkdown": "$$\nPE_{(pos,2i)} = sin(pos/10000^{2i/d_{model}})\n$$\n"
     },
     {
@@ -1370,6 +1375,7 @@
       "sourceHash": "9586877609bd180624d1343da30cda3897bf1e9e68b16124622e684ee361e53b",
       "status": "complete",
       "sentences": [],
+      "conversion": "formula",
       "formulaMarkdown": "$$\nPE_{(pos,2i+1)} = \\cos\\left(pos/10000^{2i/d_{model}}\\right)\n$$\n"
     },
     {
@@ -1482,6 +1488,7 @@
       "sourceHash": "b92733f1ec38115dfc48fc845fbc1dcceebcd13dfcfa605133953b39a3bdb80c",
       "status": "complete",
       "sentences": [],
+      "conversion": "formula",
       "formulaMarkdown": "$$\nlrate = d_{\\mathrm{model}}^{-0.5} \\cdot \\min\\left(step\\_num^{-0.5},\\; step\\_num \\cdot warmup\\_steps^{-1.5}\\right)\n$$\n"
     },
     {

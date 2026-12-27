@@ -93,7 +93,7 @@ export function AssistanceControls({
           size="sm"
           aria-label={actionLabel}
           disabled={busy || !job || parsingPending}
-          title={job?.enabled ? job.detail : "翻译全文和公式"}
+          title={job?.enabled ? job.detail : "翻译正文"}
           onClick={async () => {
             const operation = ++serial.current;
             setBusy(true);
