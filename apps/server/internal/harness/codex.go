@@ -89,9 +89,10 @@ func (h codexHarness) Stream(ctx context.Context, r Request, emit func(Event) er
 }
 func parseCodex(s *cliStream, line []byte) error {
 	var e struct {
-		Type  string
-		Item  struct{ Type, Text, Phase string }
-		Usage struct {
+		Type, Message string
+		Error         errorDetail
+		Item          struct{ Type, Text, Phase string }
+		Usage         struct {
 			Input     int64  `json:"input_tokens"`
 			Output    int64  `json:"output_tokens"`
 			Cached    *int64 `json:"cached_input_tokens"`
@@ -121,8 +122,8 @@ func parseCodex(s *cliStream, line []byte) error {
 			}
 		}
 		return s.finish("")
-	case "turn.failed":
-		return fault.New(fault.ErrorUpstream, "Codex 请求失败，请检查终端配置")
+	case "error", "turn.failed":
+		return cliError(fault.ErrorUpstream, e.Message, e.Error.Message, e.Error.Detail, string(e.Error.Code))
 	}
 	return nil
 }

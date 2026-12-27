@@ -290,18 +290,19 @@ func TestForcedReplacementFailureRetainsLastSuccessForRetry(t *testing.T) {
 	if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
-	got := visibleTranslationItems(t, s)
-	if got[0].Status != "failed" || got[1].Sentences[0].Target != "旧译文" {
-		t.Fatal("failed replacement changed other saved results", got)
+	items, err := s.translations("doc", m)
+	if err != nil || p.Status != "waiting" || p.Detail != "翻译已暂停：missing terminal" || items[0].Status != "pending" {
+		t.Fatal("replacement did not pause", p, items, err)
 	}
+	assertVisibleOldTranslation(t, s)
 	failProvider.Store(false)
-	forceTranslationBlock(t, s, m.Blocks[0].ID)
+	s.processing.queue.wakeProcessing()
 	assertVisibleOldTranslation(t, s)
 	p, _ = s.Store.processing("doc")
 	if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
-	got = visibleTranslationItems(t, s)
+	got := visibleTranslationItems(t, s)
 	if got[0].Status != "complete" || got[0].Sentences[0].Target != "译文。" || got[1].Sentences[0].Target != "旧译文" {
 		t.Fatal("retry did not replace exactly the requested result", got)
 	}

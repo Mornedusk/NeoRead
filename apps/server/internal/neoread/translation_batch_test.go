@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"neoread.local/server/internal/fault"
 	"neoread.local/server/internal/harness"
 )
 
@@ -272,20 +274,19 @@ func TestTranslationTruncatedBatchRetainsRowsAndRetriesOnlyMissing(t *testing.T)
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)
-	if err := s.translation.settleTranslations(context.Background(), &p, m); err != nil {
-		t.Fatalf("individual failure interrupted processing: %v", err)
+	if err := s.processing.processTranslation(t.Context(), &p); err != nil {
+		t.Fatal(err)
 	}
-	items, _ := s.translations("doc", m)
-	if items[0].Status != "complete" || items[1].Status != "failed" {
-		t.Fatalf("partial progress lost: %+v", items)
+	items, err := s.translations("doc", m)
+	if err != nil || calls.Load() != 1 || p.Status != "waiting" || p.Detail != "翻译已暂停：missing terminal" ||
+		items[0].Status != "complete" || items[1].Status != "pending" {
+		t.Fatalf("partial progress lost: %+v %+v %v", p, items, err)
 	}
-	p.Status = "failed"
-	_ = s.Store.saveProcessing(p)
-	if res := request(t, s, "POST", "/api/documents/doc/translations", strings.NewReader(`{"blockId":"p1-b2"}`)); res.Code != 202 {
-		t.Fatal(res.Body.String())
+	s.processing.queue.wakeProcessing()
+	if p, err = s.Store.processing("doc"); err != nil {
+		t.Fatal(err)
 	}
-	configureTranslationTest(t, s, provider.URL)
-	if err := s.translation.settleTranslations(context.Background(), &p, m); err != nil {
+	if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 		t.Fatal(err)
 	}
 	items, _ = s.translations("doc", m)
@@ -404,6 +405,71 @@ func TestTranslationJSONLNamesStructurallyBrokenLines(t *testing.T) {
 		t.Fatalf("broken lines not attributed: %+v %d %q", d.invalid, d.malformed, d.firstMalformed)
 	}
 }
+func TestTranslationPausesOnProviderFailure(t *testing.T) {
+	for _, failAt := range []int{1, 2} {
+		t.Run(fmt.Sprintf("attempt-%d", failAt), func(t *testing.T) {
+			s, p, m := translationFixture(t)
+			const detail = "codex: unknown provider failure 732"
+			calls := 0
+			installHarness(t, "codex", func(_ context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
+				calls++
+				if calls == 1 {
+					if failAt == 2 {
+						return harnessReply(emit, translationLine(m.Blocks[0]))
+					}
+					if err := emit(harness.Event{Text: translationLine(m.Blocks[0])}); err != nil {
+						return harness.Result{}, err
+					}
+				}
+				if calls == failAt {
+					return harness.Result{}, errors.New(detail)
+				}
+				return harnessReply(emit, translationLine(m.Blocks[1]))
+			})
+			if err := s.writeAIConfig(AIConfig{Primary: "codex"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.processing.processTranslation(t.Context(), &p); err != nil {
+				t.Fatal(err)
+			}
+			items, err := s.translations("doc", m)
+			if err != nil || calls != failAt || p.Status != "waiting" || p.WaitReason != "upstream" || p.Detail != "翻译已暂停："+detail ||
+				items[0].Status != "complete" || items[1].Status != "pending" || items[1].Error != "" {
+				t.Fatal(calls, p, items, err)
+			}
+			s.processing.queue.wakeProcessing()
+			if p, err = s.Store.processing("doc"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "complete" || p.TranslationsDone != 2 || calls != failAt+1 {
+				t.Fatal(calls, p, err)
+			}
+		})
+	}
+}
+
+func TestTranslationLocalErrorsDoNotBlockProvider(t *testing.T) {
+	for _, cause := range []error{context.Canceled, fault.New(fault.ErrorSave, "save failed")} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			s, _, m := translationFixture(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			service := &GenerationService{primary: "codex", harness: adapterFunc(func(context.Context, harness.Request, func(harness.Event) error) (harness.Result, error) {
+				if cause == context.Canceled {
+					cancel()
+				}
+				return harness.Result{}, cause
+			})}
+			batch := translationBatch{Paragraphs: m.translationParagraphs()}
+			err := s.translation.translateBatch(ctx, Document{ID: "doc"}, m, batch, service, func() {})
+			var blocked agentBlockedError
+			if !errors.Is(err, cause) || errors.As(err, &blocked) {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestTranslationAsksOnceMoreForParagraphsTheModelSkipped(t *testing.T) {
 	s, p, m := translationFixture(t)
 	var calls atomic.Int32

@@ -301,7 +301,7 @@ func (s *translationService) translationAttempt(ctx context.Context, doc Documen
 			return nil
 		}
 		if err := s.saveTranslation(doc.ID, t, m); err != nil {
-			return err
+			return fault.New(fault.ErrorSave, err.Error())
 		}
 		progress()
 		return nil
@@ -318,13 +318,13 @@ func (s *translationService) translationAttempt(ctx context.Context, doc Documen
 		}
 		return a.decoder.feed(event.Text)
 	})
-	if fault.KindOf(a.err) == fault.ErrorSave {
-		return nil, a.err
-	}
 	// A successful EOF may terminate the final JSONL record without a newline.
 	// Cancellation/truncation never promotes an unfinished line to a saved record.
 	if a.err == nil && strings.TrimSpace(a.decoder.buffer) != "" {
 		a.err = a.decoder.line(a.decoder.buffer)
+	}
+	if fault.KindOf(a.err) == fault.ErrorSave {
+		return nil, a.err
 	}
 	// Keep the previous translation until the provider confirms completion.
 	// Failed/cancelled streams must not replace it even with complete JSONL rows.
@@ -352,9 +352,6 @@ func (a *translationAttempt) reason(blockID string) string {
 	if message := a.decoder.invalid[blockID]; message != "" {
 		return message
 	}
-	if a.err != nil {
-		return a.err.Error()
-	}
 	reason := fmt.Sprintf("模型只返回了 %d/%d 段", len(a.decoder.completed), a.paragraphs)
 	if a.decoder.malformed > 0 {
 		reason += fmt.Sprintf("，另有 %d 行无法解析（%s）", a.decoder.malformed, a.decoder.firstMalformed)
@@ -364,69 +361,55 @@ func (a *translationAttempt) reason(blockID string) string {
 
 func (s *translationService) translateBatch(ctx context.Context, doc Document, m translationInput, batch translationBatch, service *GenerationService, progress func()) error {
 	service.timeout = translationBatchTimeout
-	first, err := s.translationAttempt(ctx, doc, m, batch, service, progress)
-	if err != nil {
-		return err
-	}
-	attempts := []*translationAttempt{first}
-	unfinished := func() []translationParagraph {
-		out := []translationParagraph{}
-		for _, paragraph := range batch.Paragraphs {
-			if !slices.ContainsFunc(attempts, func(a *translationAttempt) bool { return a.decoder.completed[paragraph.BlockID] }) {
-				out = append(out, paragraph)
-			}
-		}
-		return out
-	}
-	// A rejected login, model permission or quota fails every batch the same
-	// way; keep the paragraphs pending and let the job wait for the user.
-	if agentBlocked(first.err) && ctx.Err() == nil {
-		for _, paragraph := range unfinished() {
-			if err := s.saveTranslation(doc.ID, TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "pending", Sentences: []TranslationSentence{}}, m); err != nil {
-				return err
-			}
-		}
-		return agentBlockedError{first.err}
-	}
-	// A provider that ended normally but skipped or broke rows is asked once
-	// more for just those paragraphs. Provider errors are left to the user.
-	if missing := unfinished(); first.err == nil && len(missing) > 0 && ctx.Err() == nil {
-		retry, err := s.translationAttempt(ctx, doc, m, translationBatch{Before: batch.Before, Paragraphs: missing, After: batch.After}, service, progress)
+	// Only a successful call with missing or malformed rows gets one retry.
+	var attempts []*translationAttempt
+	request := batch
+	request.Paragraphs = slices.Clone(batch.Paragraphs)
+	for range 2 {
+		a, err := s.translationAttempt(ctx, doc, m, request, service, progress)
 		if err != nil {
 			return err
 		}
-		attempts = append(attempts, retry)
+		attempts = append(attempts, a)
+		request.Paragraphs = slices.DeleteFunc(request.Paragraphs, func(p translationParagraph) bool {
+			return a.decoder.completed[p.BlockID]
+		})
+		if a.err != nil || ctx.Err() != nil {
+			break
+		}
+		if len(request.Paragraphs) == 0 {
+			return nil
+		}
 	}
 	last := attempts[len(attempts)-1]
-	failed := []TranslationBlock{}
-	for _, paragraph := range unfinished() {
-		t := TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "failed", Sentences: []TranslationSentence{}, Error: last.reason(paragraph.BlockID)}
-		if len(attempts) > 1 {
-			t.Error = "补译后仍未完成：" + t.Error
-		}
-		if ctx.Err() != nil {
-			t.Status = "pending"
-			t.Error = ""
+	var failed []TranslationBlock
+	for _, paragraph := range request.Paragraphs {
+		t := TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "pending", Sentences: []TranslationSentence{}}
+		if last.err == nil && ctx.Err() == nil {
+			t.Status = "failed"
+			t.Error = "补译后仍未完成：" + last.reason(paragraph.BlockID)
 		}
 		if err := s.saveTranslation(doc.ID, t, m); err != nil {
 			return err
 		}
-		if t.Status == "failed" {
-			failed = append(failed, t)
-			reason := "missing_output"
-			if last.err != nil {
-				reason = "provider_error"
-			} else if message := last.decoder.invalid[t.BlockID]; message != "" {
-				reason = "invalid_output"
-				if strings.Contains(message, "原文句子未完整对应") {
-					reason = "source_mismatch"
-				}
-			}
-			s.diagnosticEvent(slog.LevelError, "translation.item_failed", "documentId", doc.ID, "blockId", t.BlockID, "phase", "text", "reasonCode", reason)
+		if t.Status == "pending" {
+			continue
 		}
+		failed = append(failed, t)
+		reason := "missing_output"
+		if message := last.decoder.invalid[t.BlockID]; message != "" {
+			reason = "invalid_output"
+			if strings.Contains(message, "原文句子未完整对应") {
+				reason = "source_mismatch"
+			}
+		}
+		s.diagnosticEvent(slog.LevelError, "translation.item_failed", "documentId", doc.ID, "blockId", t.BlockID, "phase", "text", "reasonCode", reason)
 	}
 	if len(failed) > 0 {
 		s.recordTranslationFailure(doc.ID, batch, attempts, failed)
+	}
+	if last.err != nil && ctx.Err() == nil {
+		return agentBlockedError{last.err}
 	}
 	return ctx.Err()
 }
@@ -443,9 +426,6 @@ func (s *translationService) recordTranslationFailure(documentID string, batch t
 	}
 	for i, a := range attempts {
 		fmt.Fprintf(&b, "\n=== attempt %d: %d paragraphs requested, %d saved, %d output lines, %d unparsable\n", i+1, a.paragraphs, len(a.decoder.completed), a.decoder.lines, a.decoder.malformed)
-		if a.err != nil {
-			fmt.Fprintf(&b, "provider error: %v\n", a.err)
-		}
 	}
 	// Keep trusted diagnostic metadata before a single untrusted output section.
 	// Export removes everything after this marker, including forged delimiters.
@@ -667,22 +647,13 @@ func (s *translationService) agentConfigOrWait(p *Processing, options *translati
 	return config, true, s.Store.saveProcessing(*p)
 }
 
-// agentBlockedError marks a provider rejection only the user can resolve:
-// an expired login, a model the account may not use, or exhausted quota.
+// agentBlockedError pauses the queue after a provider call fails.
 type agentBlockedError struct{ err error }
 
 func (e agentBlockedError) Error() string { return e.err.Error() }
 func (e agentBlockedError) Unwrap() error { return e.err }
 
-func agentBlocked(err error) bool {
-	switch fault.KindOf(err) {
-	case fault.ErrorAuthentication, fault.ErrorPermission, fault.ErrorBilling:
-		return true
-	}
-	return false
-}
-
-// waitForBlockedAgent saves the job as waiting on a provider rejection so the
+// waitForBlockedAgent saves the job as waiting on a provider failure so the
 // next connection change, test or membership refresh resumes it. If a wake
 // already ran since wakes was read, the user acted meanwhile: the job stays
 // runnable and its pending items are retried instead.

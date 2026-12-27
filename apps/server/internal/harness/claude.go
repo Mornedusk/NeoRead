@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"neoread.local/server/internal/fault"
 )
@@ -41,25 +42,43 @@ func (h claudeHarness) Stream(ctx context.Context, r Request, emit func(Event) e
 	}
 	return streamCLI(ctx, h, r, args, input, parseClaude, emit)
 }
+
+type claudeMessage struct {
+	Message string
+	Content []struct{ Type, Text, Thinking string }
+}
+
+func (m *claudeMessage) UnmarshalJSON(raw []byte) error {
+	type object claudeMessage
+	return decodeMessage(raw, &m.Message, (*object)(m))
+}
+
 func parseClaude(s *cliStream, line []byte) error {
 	var e struct {
-		Type, Subtype, Result, Error string
-		Failed                       bool `json:"is_error"`
-		Message                      struct {
-			Content []struct{ Type, Text, Thinking string }
-		}
+		Type, Subtype, Result string
+		Error                 errorDetail
+		Failed                bool `json:"is_error"`
+		Message               claudeMessage
 	}
 	if err := decodeEvent(line, &e); err != nil {
 		return err
 	}
+	if (e.Type == "assistant" && e.Error != (errorDetail{})) ||
+		(e.Type == "result" && (e.Failed || e.Subtype != "success")) {
+		kind := fault.ErrorUpstream
+		if e.Error.Message == "authentication_failed" || e.Error.Code == "authentication_failed" {
+			kind = fault.ErrorAuthentication
+		}
+		var text []string
+		for _, b := range e.Message.Content {
+			if b.Type == "text" {
+				text = append(text, b.Text)
+			}
+		}
+		return cliError(kind, e.Result, e.Message.Message, strings.Join(text, "\n"), e.Error.Message, e.Error.Detail, string(e.Error.Code))
+	}
 	switch e.Type {
 	case "assistant":
-		if e.Error == "authentication_failed" {
-			return fault.New(fault.ErrorAuthentication, "请先在 Claude Code 中登录")
-		}
-		if e.Error != "" {
-			return fault.New(fault.ErrorUpstream, "Claude Code 请求失败")
-		}
 		for _, b := range e.Message.Content {
 			var part Event
 			switch b.Type {
@@ -73,9 +92,6 @@ func parseClaude(s *cliStream, line []byte) error {
 			}
 		}
 	case "result":
-		if e.Failed || e.Subtype != "success" {
-			return fault.New(fault.ErrorUpstream, "Claude Code 未完成请求")
-		}
 		if err := s.send(Event{Metrics: claudeMetrics(line)}); err != nil {
 			return err
 		}
