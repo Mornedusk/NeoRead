@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import {
   Check,
-  ChevronDown,
   CircleHelp,
   Download,
   Loader2,
@@ -27,16 +26,10 @@ import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
 import { MessageMarkdown } from "./chat/MessageMarkdown";
 import { ScrollArea } from "@neoread/ui/components/scroll-area";
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@neoread/ui/components/collapsible";
-import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@neoread/ui/components/toggle-group";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
-import { toast } from "sonner";
 import { copyText } from "./chat/clipboard";
 import {
   colorLabel,

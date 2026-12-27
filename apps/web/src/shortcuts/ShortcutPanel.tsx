@@ -104,7 +104,7 @@ export function ShortcutPanel() {
                 const binding = bindingFromEvent(event);
                 if (!binding) {
                   setError(
-                    `请使用 ${isMac() ? "Cmd" : "Ctrl"} 加字母、数字、逗号或方括号，或使用 F1、F2，可搭配 Shift。`,
+                    `请使用 ${isMac() ? "Cmd" : "Ctrl"} 加字母、数字、逗号、反斜杠或方括号，或使用 F1、F2，可搭配 Shift。`,
                   );
                   return;
                 }

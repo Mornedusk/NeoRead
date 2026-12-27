@@ -200,7 +200,7 @@
     ${If} $neoreadUnsafeLibrary == ""
       Goto guard_done
     ${EndIf}
-    MessageBox MB_OK|MB_ICONSTOP "安装目录内有书库，请先用 NeoRead 将书库移至安装目录之外再安装。$\r$\n$neoreadUnsafeLibrary" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "安装目录内有文献库，请先用 NeoRead 将文献库移至安装目录之外再安装。$\r$\n$neoreadUnsafeLibrary" /SD IDOK
     DetailPrint "library.install_cancelled: stopped before uninstall"
     SetErrorLevel 1
     Quit

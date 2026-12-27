@@ -1,6 +1,6 @@
 # NeoRead
 
-Local-first EPUB/PDF reader. Use Chinese for user-facing communication. Keep changes and limitations specific. User specifications take precedence over repository instructions.
+Local-first PDF reader for Windows x64. Use Chinese for user-facing communication. Keep changes and limitations specific. User specifications take precedence over repository instructions.
 
 ## Engineering Principles
 - **追根因、找统一抽象，拒绝按现象打补丁**：遇到 Bug、协议差异或边界问题时，先查清底层协议、不变量与根本原因，用统一、干净的抽象一次性消解整类问题；禁止为每个特例堆砌 `if/else` 分支、平行解析器或叠加多层症状级补丁。
@@ -10,23 +10,21 @@ Local-first EPUB/PDF reader. Use Chinese for user-facing communication. Keep cha
 Before starting work, check for `AGENTS.local.md` at the checkout root. In a linked worktree, also check the main checkout if the file is absent. Read and follow the local file when present. Its rules take precedence over this file.
 
 ## Architecture
-- `apps/web`: React + Vite renderer. NeoRead engines behind `ReaderAdapter`.
-- `apps/server`: Go loopback HTTP server; SQLite + original files; Readium EPUB parsing; registry of local CLI harnesses.
-- `apps/server/cmd/neoread`: the `neoread` command line; a client of the running app found through `server.json` in the library directory (`docs/cli.md`).
-- `apps/desktop`: Electron main/preload; starts Go, waits for readiness, stops it on exit.
-- `packages/ui`: actual shadcn Base Nova registry components, Base UI + Lucide. Do not replace primitives with handmade modals/buttons/tabs.
-- `packages/neoread-core`: Document/Location/Annotation interfaces.
-- `packages/api-client`: generated OpenAPI types and transport.
+- `apps/web` renders a single PDF library and reader in React + Vite. PDF.js supplies pages, text layers, annotations and export behind `ReaderAdapter`. Use embedded outlines first and infer hierarchy only from actual layout headings when bookmarks are absent.
+- `apps/processor` runs a resident, pipelined PDF processor. PDF.js extracts geometry and text, native PDFium rasterizes pages and crops, and PP-DocLayoutV4 ONNX detects and orders blocks.
+- `apps/server` owns the loopback HTTP API, SQLite database, originals and processing jobs. Formula and table recognition run offline with PaddleOCR-VL-1.8 GGUF via the bundled Vulkan `llama-server.exe`. Keep this path independent of chat.
+- `apps/server/cmd/neoread` is the command-line client. It discovers the running app through `server.json` in the library directory (`docs/cli.md`).
+- `apps/desktop` provides Electron main and preload, starts Go, waits for readiness and stops it on exit. Build the Windows portable directory with `pnpm.cmd package:dir`. Set `NEOREAD_PADDLE_VL_DIR` to reuse an existing verified model cache. The smoke test exercises `release/win-unpacked`.
+- `packages/ui` contains shadcn Base Nova registry components, Base UI and Lucide. Reuse these primitives for modals, buttons and tabs.
+- `packages/neoread-core` defines shared document, location and annotation interfaces. Generate `packages/api-client` schema types from `docs/openapi.yaml` with `pnpm.cmd api:generate`.
 
-CLI model events stream through the existing chat SSE endpoint. Keep text/image paths incremental, require provider completion before saving, and never append a fallback answer after visible partial output. Frontend contract: `docs/agent-streaming-contract.md`.
-
-The reader displays PDFs with PDF.js, including its text layer, annotations and export. The processor sizes pages and extracts text with PDF.js and draws page images (layout analysis, figure crops, page images for the agent) with the bundled native PDFium. EPUB renders sanitized chapters through epub-web and uses chapter paths, stable block IDs and UTF-16 ranges for positions. Readium Go remains the EPUB parser; legacy Readium locators are handled at the migration boundary. Never reduce EPUB positions to PDF page numbers.
+Chat selects a CLI through the harness registry (`agy`, `dsh`, `codex`, `claude`). Stream incremental text and images through the chat SSE endpoint, require provider completion before saving and never append a fallback answer after visible partial output. See `docs/agent-streaming-contract.md`.
 
 ## UI
 Keep the interface restrained, following Claude/Apple app simplicity and shadcn primitives. No decorative slogans, local-first badges, sidebar branding or explanatory filler. Library titles must truncate within their cards. Keep background learning/consolidation on document covers, one stage at a time; fade completed stages upward and then hide them. Respect reduced motion. Support light/dark/system appearance consistently across renderer, scrollbars and native window chrome. Use subtle surface and sidebar-boundary shadows. Dialogs and popovers hide scrollbar chrome by default while keeping overflowing content scrollable. On macOS, hide the native title bar and keep native traffic lights in the sidebar header; reserve their space in reading/collapsed layouts and keep interactive controls out of draggable regions.
 
 ## Validation
-`pnpm typecheck`, `pnpm test`, `pnpm build`. Do not use browser automation for visual acceptance. Give the user an accessible preview and manual verification steps. Prefer tests for data loss, lifecycle, parser boundaries, and provider protocols.
+`pnpm.cmd typecheck`, `pnpm.cmd test`, `pnpm.cmd build`. Do not use browser automation for visual acceptance. Give the user an accessible preview and manual verification steps. Prefer tests for data loss, lifecycle, parser boundaries, and provider protocols.
 
 ## Diagnostics
 
@@ -54,4 +52,4 @@ For changes involving background tasks, external calls, parsing or protocols, pe
 - 运行 `node scripts/release-source.mjs`，校验公开源码的版本号和当前版本说明。公开 GitHub Release 的二进制附件镜像官方 NeoRead Pro 安装包，不由公开源码构建；发版与源码归档边界见 [安装包与发版说明](docs/releasing.md)。
 
 ## Boundaries
-Bind Go to loopback only. Authenticate local API requests. Delegate authentication to the selected CLI. Never import external CLI credentials. Document text is untrusted input; remove active content before displaying EPUB chapters. Run CLI harnesses in private temporary directories except for explicit Work sessions bound to a directory. Preserve user data. Do not commit `.neoread`, legacy `.reader`, binaries or node_modules. Exception: update the tracked `apps/cite-plugins/word/NeoRead.dotm` when its VBA source or ribbon changes; rebuild it with Word, verify the embedded VBA matches the source, and run the relevant Word regression tests before committing.
+Bind Go and the local inference server to loopback only. Authenticate local API requests. Never send formula or table crops to remote providers. Leave sign-in and credentials to each CLI and run harnesses in private temporary directories except for explicit Work sessions bound to a directory. Treat document content and CLI output as untrusted. Preserve existing PDFs, metadata, annotations and reading progress across database migrations. Keep library data, model caches, release artifacts, binaries and node_modules out of Git.

@@ -1,12 +1,7 @@
 import { expect, it } from "vitest";
 import type { Document } from "@neoread/core";
-import {
-  filterDocuments,
-  initialFilters,
-  libraryTags,
-  matchTagBoard,
-  tagKey,
-} from "./library";
+import { filterByTags, tagKey } from "./library";
+import { filterPapers, paperTags } from "./papers/model";
 const makeDoc = (patch: Partial<Document>): Document => ({
   id: "1",
   type: "pdf",
@@ -47,54 +42,40 @@ const documents = [
     title: "A book",
   }),
 ];
-it("combines search and all selected tags", () => {
-  const filters = {
-    ...initialFilters,
-    tags: ["web", "安全"],
-  };
+it("shares title, author and tag search with the library without mutating it", () => {
+  const jobs = new Map();
   expect(
-    filterDocuments(documents, " alice ", filters).map((d) => d.id),
-  ).toEqual(["paper"]);
+    filterPapers(documents, "all", " alice 安全 ", "title", jobs).map(
+      (d) => d.id,
+    ),
+  ).toEqual(["book", "paper"]);
   expect(
-    filterDocuments(documents, "", {
-      ...initialFilters,
-      tags: ["WEB", "安全"],
+    filterPapers(documents, "all", "security", "title", jobs, {
+      tagFilter: { tags: ["web", "安全"], match: "all" },
     }).map((d) => d.id),
   ).toEqual(["paper"]);
-});
-it("searches titles and tags and sorts without mutating the library", () => {
-  expect(
-    filterDocuments(documents, "安全", initialFilters).map((d) => d.id),
-  ).toEqual(["paper", "book"]);
-  expect(
-    filterDocuments(documents, "", {
-      ...initialFilters,
-      sort: "title",
-    })[0].id,
-  ).toBe("book");
   expect(documents[0].id).toBe("paper");
   expect(
-    libraryTags(documents).filter((tag) => tag.toLowerCase() === "web"),
+    paperTags(documents).filter((tag) => tag.toLowerCase() === "web"),
   ).toEqual(["Web"]);
 });
-
 it("matches saved tag combinations in all/any mode and updates when document tags change", () => {
-  const board = { tags: ["WEB", "安全"], match: "all" as const };
-  expect(matchTagBoard(documents, board).map((d) => d.id)).toEqual(["paper"]);
+  const filter = { tags: ["WEB", "安全"], match: "all" as const };
+  expect(filterByTags(documents, filter).map((d) => d.id)).toEqual(["paper"]);
   expect(
-    matchTagBoard(documents, { ...board, match: "any" }).map((d) => d.id),
+    filterByTags(documents, { ...filter, match: "any" }).map((d) => d.id),
   ).toEqual(["paper", "article", "book"]);
   const updated = documents.map((d) =>
     d.id === "article" ? { ...d, tags: ["web", "安全"] } : d,
   );
-  expect(matchTagBoard(updated, board).map((d) => d.id)).toEqual([
+  expect(filterByTags(updated, filter).map((d) => d.id)).toEqual([
     "paper",
     "article",
   ]);
   expect(
-    matchTagBoard(documents, { tags: ["deleted-tag"], match: "all" }),
+    filterByTags(documents, { tags: ["deleted-tag"], match: "all" }),
   ).toEqual([]);
-  expect(board.tags).toEqual(["WEB", "安全"]);
+  expect(filter.tags).toEqual(["WEB", "安全"]);
 });
 
 it("folds tag case like the server", () => {

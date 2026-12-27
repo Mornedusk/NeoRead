@@ -1,17 +1,10 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChatCitationNavigation } from "./chat/citations";
 import { ArrowUpRight, Loader2 } from "lucide-react";
 import type {
   DocumentLocation,
   Message,
   ReaderAdapter,
-  TOCItem,
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { api } from "@neoread/api";
@@ -115,13 +108,11 @@ export function LiveSourceReferences({
 
 export function SourceReferences({
   message,
-  toc,
   adapter,
   onNavigate,
   children,
 }: {
   message: Message;
-  toc: TOCItem[];
   adapter?: ReaderAdapter;
   onNavigate: (location: DocumentLocation, text: string) => Promise<void>;
   children?: ReactNode;
@@ -138,7 +129,7 @@ export function SourceReferences({
       request.current++;
     };
   }, [message.id, adapter]);
-  const cards = referenceCards(message, toc);
+  const cards = referenceCards(message);
   if (!cards.length) return children ?? null;
   const choose = async (card: ReferenceCard) => {
     if (!adapter || pending) return;
@@ -168,7 +159,7 @@ export function SourceReferences({
             matches.map((match, i) => ({
               ...card,
               id: `match-${i}`,
-              label: referenceLabel(match.location, toc),
+              label: referenceLabel(match.location),
               location: match.location,
             })),
           );

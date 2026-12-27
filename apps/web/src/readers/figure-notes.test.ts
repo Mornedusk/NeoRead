@@ -1,11 +1,6 @@
 import { expect, it } from "vitest";
 import type { Annotation, PDFBlock } from "@neoread/core";
-import {
-  figureBlock,
-  figureImages,
-  figureNotes,
-  figureSelection,
-} from "./figure-notes";
+import { figureBlock, figureNotes, figureSelection } from "./figure-notes";
 
 const bounds = { x: 0.1, y: 0.2, width: 0.6, height: 0.4 };
 const pdfBlock = (id: string, extra: Partial<PDFBlock> = {}): PDFBlock => ({

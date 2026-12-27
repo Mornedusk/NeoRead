@@ -57,6 +57,13 @@ func (s *Store) migrateOrganization() error {
 			}
 		}
 	}
+	// Keep the example initialization marker even in a library emptied by the user.
+	if _, err = tx.Exec(`INSERT OR IGNORE INTO settings(key,value)
+ SELECT 'library:example',coalesce(json_extract(value,'$.exampleDocumentId'),'')
+ FROM settings WHERE key='preferences:guide';
+ DELETE FROM settings WHERE key='preferences:guide'`); err != nil {
+		return err
+	}
 	if columns["library"] {
 		if err = migratePDFLibrary(tx); err != nil {
 			return err
@@ -67,7 +74,7 @@ func (s *Store) migrateOrganization() error {
 			return err
 		}
 	}
-	// Older Zotero imports bound JSON as []byte, which SQLite stores as BLOB.
+	// Older imports bound JSON as []byte, which SQLite stores as BLOB.
 	// Preserve the JSON bytes but use TEXT so conditional writes compare equally.
 	for _, column := range []string{"metadata", "tags", "folders"} {
 		if _, err = tx.Exec("UPDATE documents SET " + column + "=CAST(" + column + " AS TEXT) WHERE typeof(" + column + ")='blob'"); err != nil {

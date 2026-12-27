@@ -1,8 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { api } from "@neoread/api";
-import { documentTabCommand } from "@neoread/core";
 
 export const shortcutActions = [
+  { id: "immersive", name: "阅读模式－沉浸阅读", scope: "reader", key: "\\" },
   { id: "readerLeft", name: "阅读模式－左侧栏", scope: "reader", key: "l" },
   { id: "readerRight", name: "阅读模式－右侧栏", scope: "reader", key: "j" },
   {
@@ -44,7 +44,7 @@ export function normalizeBindings(saved: unknown): Bindings {
       if (
         value &&
         typeof value.key === "string" &&
-        /^(?:[a-z0-9,[\]]|f[12])$/.test(value.key) &&
+        (isShortcutKey(value.key) || /^f[12]$/.test(value.key)) &&
         typeof value.shift === "boolean"
       )
         result[id] = value;
@@ -76,6 +76,14 @@ export function label(binding: Binding, mac = isMac()) {
     return `${binding.shift ? "Shift + " : ""}${binding.key.toUpperCase()}`;
   return `${mac ? "Cmd" : "Ctrl"}${binding.shift ? " + Shift" : ""} + ${binding.key.toUpperCase()}`;
 }
+const punctuationKeys: Record<string, string> = {
+  BracketLeft: "[",
+  BracketRight: "]",
+  Comma: ",",
+  Backslash: "\\",
+};
+const isShortcutKey = (key: string) =>
+  /^[a-z0-9]$/.test(key) || Object.values(punctuationKeys).includes(key);
 export function bindingFromEvent(
   event: Pick<
     KeyboardEvent,
@@ -97,18 +105,8 @@ export function bindingFromEvent(
     event.altKey
   )
     return null;
-  // Brackets by physical key, so Shift ({ }) and non-US layouts still match.
-  const bracket =
-    event.code === "BracketLeft"
-      ? "["
-      : event.code === "BracketRight"
-        ? "]"
-        : undefined;
-  if (bracket) return { key: bracket, shift: event.shiftKey };
-  if (event.code === "Comma" || event.key === ",")
-    return { key: ",", shift: event.shiftKey };
-  if (!/^[a-z0-9]$/i.test(event.key)) return null;
-  return { key: event.key.toLowerCase(), shift: event.shiftKey };
+  const key = punctuationKeys[event.code ?? ""] ?? event.key.toLowerCase();
+  return isShortcutKey(key) ? { key, shift: event.shiftKey } : null;
 }
 export function bindingError(
   id: ShortcutId,
@@ -169,30 +167,4 @@ export function useShortcut(
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [id, action, enabled]);
-}
-export function forwardReaderShortcut(event: KeyboardEvent) {
-  if (event.defaultPrevented || event.isComposing || event.repeat) return;
-  if (
-    !documentTabCommand(event) &&
-    ![
-      "readerLeft",
-      "readerRight",
-      "returnLocation",
-      "search",
-      "primaryLibrary",
-      "settings",
-    ].some((id) => matches(event, id as ShortcutId))
-  )
-    return;
-  const forwarded = new KeyboardEvent("keydown", {
-    key: event.key,
-    code: event.code,
-    metaKey: event.metaKey,
-    ctrlKey: event.ctrlKey,
-    altKey: event.altKey,
-    shiftKey: event.shiftKey,
-    cancelable: true,
-  });
-  window.dispatchEvent(forwarded);
-  if (forwarded.defaultPrevented) event.preventDefault();
 }

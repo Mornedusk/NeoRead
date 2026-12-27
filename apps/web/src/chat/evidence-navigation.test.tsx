@@ -47,7 +47,6 @@ const render = (reader = adapter, saved = message) =>
     root.render(
       <SourceReferences
         message={saved}
-        toc={[]}
         adapter={reader}
         onNavigate={navigate}
       >

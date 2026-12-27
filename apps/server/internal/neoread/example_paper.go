@@ -24,9 +24,7 @@ var examplePaper embed.FS
 // library before deciding whether it needs an example. The caller holds
 // LockLibrary throughout initialization. OpenStore never seeds documents.
 //
-// The example and the automatic tour happen once per library. The guide
-// preference commits with the example, so its presence records that the
-// library was already initialized, even after the user purges every document.
+// Commit the example ID with the document. The initialization marker survives purging.
 func OpenLibrary(root string) (store *Store, err error) {
 	store, err = OpenStore(root)
 	if err != nil {
@@ -43,7 +41,7 @@ func OpenLibrary(root string) (store *Store, err error) {
 	if err = store.DB.QueryRow("SELECT count(*) FROM documents").Scan(&count); err != nil {
 		return store, err
 	}
-	if err = store.DB.QueryRow("SELECT count(*) FROM settings WHERE key='preferences:guide'").Scan(&initialized); err != nil {
+	if err = store.DB.QueryRow("SELECT count(*) FROM settings WHERE key='library:example'").Scan(&initialized); err != nil {
 		return store, err
 	}
 	if count != 0 || initialized != 0 {
@@ -55,10 +53,7 @@ func OpenLibrary(root string) (store *Store, err error) {
 		if updated > 0 {
 			slog.Info("library.example_repaired", "updatedBlocks", updated)
 		}
-		// Existing documents, including migrated papers and retained trash, identify
-		// an existing user. Keep release-note and manual-tour preferences intact.
-		_, err = store.DB.Exec(`INSERT INTO settings(key,value) VALUES('preferences:guide','{"onboarded":true}')
-   ON CONFLICT(key) DO UPDATE SET value=json_set(value,'$.onboarded',json('true'))`)
+		_, err = store.DB.Exec("INSERT OR IGNORE INTO settings(key,value) VALUES('library:example','')")
 		if err == nil {
 			reason := "existing_documents"
 			if count == 0 {
@@ -198,9 +193,7 @@ func (s *Store) installExamplePaper() error {
 	if _, err = tx.Exec("INSERT INTO document_corpus_jobs(document_id,status) VALUES(?,'queued')", paper.ID); err != nil {
 		return err
 	}
-	guide, _ := json.Marshal(map[string]any{"onboarded": false, "exampleDocumentId": paper.ID})
-	if _, err = tx.Exec(`INSERT INTO settings(key,value) VALUES('preferences:guide',?)
- ON CONFLICT(key) DO UPDATE SET value=json_set(value,'$.onboarded',json('false'),'$.exampleDocumentId',json_extract(excluded.value,'$.exampleDocumentId'))`, string(guide)); err != nil {
+	if _, err = tx.Exec("INSERT INTO settings(key,value) VALUES('library:example',?)", paper.ID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -222,8 +215,8 @@ func (s *Store) repairExampleTranslations() (int64, error) {
 	defer tx.Rollback()
 	var eligible bool
 	err = tx.QueryRow(`SELECT EXISTS(
- SELECT 1 FROM documents d JOIN settings g ON g.key='preferences:guide'
- WHERE d.id=? AND d.deleted_at='' AND json_extract(g.value,'$.exampleDocumentId')=d.id
+ SELECT 1 FROM documents d JOIN settings g ON g.key='library:example'
+ WHERE d.id=? AND d.deleted_at='' AND g.value=d.id
 )`, paper.ID).Scan(&eligible)
 	if err != nil || !eligible {
 		return 0, err
@@ -263,7 +256,7 @@ func (s *Store) repairExampleTranslations() (int64, error) {
 		result, err := tx.Exec(`UPDATE translations SET body=?
  WHERE document_id=? AND block_id=? AND source_hash=? AND status='complete' AND body=?
  AND EXISTS(SELECT 1 FROM documents WHERE id=? AND deleted_at='')
- AND EXISTS(SELECT 1 FROM settings WHERE key='preferences:guide' AND json_extract(value,'$.exampleDocumentId')=?)`,
+ AND EXISTS(SELECT 1 FROM settings WHERE key='library:example' AND value=?)`,
 			string(body), paper.ID, item.BlockID, item.SourceHash, oldBody, paper.ID, paper.ID)
 		if err != nil {
 			return 0, err

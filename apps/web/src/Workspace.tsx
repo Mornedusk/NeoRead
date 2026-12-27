@@ -33,7 +33,6 @@ import {
   PanelLeft,
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
   ListTree,
   Search,
   BookmarkPlus,
@@ -47,8 +46,6 @@ import {
   Square,
   Quote,
   Type,
-  Sun,
-  Moon,
   CircleHelp,
 } from "lucide-react";
 import { api, blockImageURL } from "@neoread/api";
@@ -118,7 +115,7 @@ import { readingContext } from "./chat/reading-context";
 import { referenceLabel } from "./references";
 import { ReferenceNavigation } from "./reference-navigation";
 import { SelectionToolbar } from "./SelectionToolbar";
-import { AnnotationToolbar, annotationLabels } from "./AnnotationToolbar";
+import { AnnotationToolbar } from "./AnnotationToolbar";
 import { useAnnotationUndo } from "./useAnnotationUndo";
 import { useAnnotationDeletion } from "./useAnnotationDeletion";
 import {
@@ -317,14 +314,27 @@ export function Workspace({
     },
   );
   const layout = readerLayout(theme.readerLayout);
-  const left = layout.navigationOpen;
-  const right = layout.assistantOpen;
+  // Immersion is transient per open reader. Persisted widths and visibility
+  // remain the source of truth when returning to normal reading.
+  const [immersive, setImmersive] = useState(false);
+  const left = !immersive && layout.navigationOpen;
+  const right = !immersive && layout.assistantOpen;
+  useShortcut(
+    "immersive",
+    () => {
+      adapter?.cancelBlockFocus?.();
+      setImmersive((value) => !value);
+    },
+    active,
+  );
   const setLeft = (navigationOpen: boolean) => {
     adapter?.cancelBlockFocus?.();
+    setImmersive(false);
     updateReaderLayout({ navigationOpen });
   };
   const setRight = (assistantOpen: boolean) => {
     adapter?.cancelBlockFocus?.();
+    setImmersive(false);
     updateReaderLayout({ assistantOpen });
   };
   const initialLayout = useRef(sidebarLayout(layout));
@@ -644,7 +654,7 @@ export function Workspace({
     void adapter?.goTo(next).catch((e) => toast.error(e.message));
   };
   const focusAnnotation = (annotation: Annotation) => {
-    // Like Zotero: jump straight there, without gliding or focusing a block.
+    // Jump directly without focusing a block.
     const go = adapter?.jumpToAnnotation
       ? adapter.jumpToAnnotation(annotation.location)
       : adapter?.goTo(annotation.location);
@@ -1337,7 +1347,7 @@ export function Workspace({
     </div>
   );
   return (
-    <div className="workspace">
+    <div className="workspace" data-immersive={immersive || undefined}>
       {tabsShown ? (
         <>
           {/* Background readers keep their controls mounted but out of layout,
@@ -1391,7 +1401,7 @@ export function Workspace({
         elementRef={panelGroup}
         defaultLayout={initialLayout.current}
         onLayoutChanged={(sizes, { isUserInteraction }) => {
-          if (isUserInteraction) {
+          if (isUserInteraction && !immersive) {
             updateReaderLayout({
               navigationOpen: sizes.navigation > 0,
               assistantOpen: sizes.assistant > 0,
@@ -1755,7 +1765,6 @@ export function Workspace({
                     <SourceReferences
                       key={message.id}
                       message={message}
-                      toc={toc}
                       adapter={adapter}
                       onNavigate={visitReference}
                     >
@@ -1856,12 +1865,11 @@ export function Workspace({
                           title="提问时的阅读位置"
                         >
                           <BookOpen size={12} aria-hidden="true" />
-                          {referenceLabel(message.readingLocation, toc)}
+                          {referenceLabel(message.readingLocation)}
                         </span>
                       )}
                       <SourceReferences
                         message={message}
-                        toc={toc}
                         adapter={adapter}
                         onNavigate={visitReference}
                       />

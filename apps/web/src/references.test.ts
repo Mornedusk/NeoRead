@@ -10,10 +10,9 @@ it("uses exact saved locations for selected passages and bounds long previews", 
     page: 2,
     y: 0.3,
   };
-  const cards = referenceCards(
-    { references: [{ text: "A long passage ".repeat(100), location }] },
-    [{ id: "2", label: "第二章", location, children: [] }],
-  );
+  const cards = referenceCards({
+    references: [{ text: "A long passage ".repeat(100), location }],
+  });
   expect(cards).toHaveLength(1);
   expect(cards[0].label).toBe("第 2 页 · 重点句");
   expect(cards[0].location).toEqual(location);
@@ -21,25 +20,21 @@ it("uses exact saved locations for selected passages and bounds long previews", 
 });
 it("uses the S label, else the raw search blockId, as the citation key", () => {
   const location: DocumentLocation = { type: "pdf", page: 4 };
-  const cards = referenceCards(
-    {
-      references: [
-        { sourceId: "S1", blockId: "c41151675761-181", text: "a", location },
-        { blockId: "c41151675761-182", text: "b", location },
-      ],
-    },
-    [],
-  );
+  const cards = referenceCards({
+    references: [
+      { sourceId: "S1", blockId: "c41151675761-181", text: "a", location },
+      { blockId: "c41151675761-182", text: "b", location },
+    ],
+  });
   expect(cards.map((card) => card.sourceId)).toEqual([
     "S1",
     "c41151675761-182",
   ]);
 });
 it("splits legacy context into compact entries without inventing historical locations", () => {
-  const cards = referenceCards(
-    { context: "First statement. ".repeat(50) + "\n\nA second paragraph." },
-    [],
-  );
+  const cards = referenceCards({
+    context: "First statement. ".repeat(50) + "\n\nA second paragraph.",
+  });
   expect(cards.length).toBeGreaterThan(2);
   expect(
     cards.every((card) => card.preview.length <= 161 && !card.location),

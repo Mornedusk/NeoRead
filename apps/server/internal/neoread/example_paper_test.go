@@ -50,14 +50,13 @@ func TestNewLibraryExample(t *testing.T) {
 		t.Fatalf("processing: %+v %v", p, err)
 	}
 	var prefs string
-	if err = s.DB.QueryRow("SELECT value FROM settings WHERE key='preferences:guide'").Scan(&prefs); err != nil {
+	if err = s.DB.QueryRow("SELECT value FROM settings WHERE key='library:example'").Scan(&prefs); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Contains([]byte(prefs), []byte(paper.ID)) {
-		t.Fatal("missing onboarding example")
+		t.Fatal("missing example marker")
 	}
-	// Restart does not duplicate, and purging every document never seeds or
-	// onboards again.
+	// Restart and purge must not duplicate or reinstall the sample.
 	s.DB.Close()
 	s, err = OpenLibrary(root)
 	if err != nil {
@@ -80,13 +79,6 @@ func TestNewLibraryExample(t *testing.T) {
 		s.DB.QueryRow("SELECT count(*) FROM documents").Scan(&count)
 		if count != 0 {
 			t.Fatal("emptied library was reseeded")
-		}
-		var onboarded bool
-		if err = s.DB.QueryRow("SELECT json_extract(value,'$.onboarded') FROM settings WHERE key='preferences:guide'").Scan(&onboarded); err != nil {
-			t.Fatal(err)
-		}
-		if !onboarded {
-			t.Fatal("emptied library triggered onboarding again")
 		}
 		s.DB.Close()
 	}
@@ -121,13 +113,6 @@ func TestExampleInitializationRecovery(t *testing.T) {
 	s.DB.QueryRow("SELECT count(*) FROM documents").Scan(&count)
 	if count != 1 {
 		t.Fatal("recovery duplicated example")
-	}
-	var onboarded bool
-	if err = s.DB.QueryRow("SELECT json_extract(value,'$.onboarded') FROM settings WHERE key='preferences:guide'").Scan(&onboarded); err != nil {
-		t.Fatal(err)
-	}
-	if !onboarded {
-		t.Fatal("existing example triggered onboarding again")
 	}
 }
 
@@ -314,7 +299,7 @@ func TestExampleRepairsHistoricalTranslationsOnOpen(t *testing.T) {
 func TestExampleRepairPreservesNonmatchingRecords(t *testing.T) {
 	for _, scenario := range []string{
 		"edited-source", "retranslated", "edited-anchor", "extra-field", "body-hash", "source-hash",
-		"pending", "running", "failed", "idle", "deleted", "purged", "no-guide", "imported", "other-guide",
+		"pending", "running", "failed", "idle", "deleted", "purged", "no-marker", "imported", "other-marker",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
@@ -351,12 +336,12 @@ func TestExampleRepairPreservesNonmatchingRecords(t *testing.T) {
 				_, err = s.DB.Exec("UPDATE documents SET deleted_at='2026-11-01' WHERE id=?", id)
 			case "purged":
 				_, err = s.DB.Exec("DELETE FROM documents WHERE id=?", id)
-			case "no-guide":
-				_, err = s.DB.Exec("DELETE FROM settings WHERE key='preferences:guide'")
+			case "no-marker":
+				_, err = s.DB.Exec("DELETE FROM settings WHERE key='library:example'")
 			case "imported":
-				_, err = s.DB.Exec(`UPDATE settings SET value='{"onboarded":true}' WHERE key='preferences:guide'`)
-			case "other-guide":
-				_, err = s.DB.Exec(`UPDATE settings SET value='{"exampleDocumentId":"other-paper"}' WHERE key='preferences:guide'`)
+				_, err = s.DB.Exec(`UPDATE settings SET value='' WHERE key='library:example'`)
+			case "other-marker":
+				_, err = s.DB.Exec(`UPDATE settings SET value='other-paper' WHERE key='library:example'`)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -396,5 +381,30 @@ func TestExampleRepairPreservesNonmatchingRecords(t *testing.T) {
 				s.DB.Close()
 			}
 		})
+	}
+}
+
+func TestPurgedExampleStaysAbsentAfterMigration(t *testing.T) {
+	root := t.TempDir()
+	store, err := OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.DB.Exec(`INSERT INTO settings(key,value) VALUES('preferences:guide','{"exampleDocumentId":"purged"}')`)
+	store.DB.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err = OpenLibrary(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.DB.Close()
+	if docs, err := store.Documents(); err != nil || len(docs) != 0 {
+		t.Fatal(docs, err)
+	}
+	var id string
+	if err := store.DB.QueryRow("SELECT value FROM settings WHERE key='library:example'").Scan(&id); err != nil || id != "purged" {
+		t.Fatal(id, err)
 	}
 }

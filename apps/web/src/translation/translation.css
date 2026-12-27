@@ -316,13 +316,6 @@
   background: #f7f6f2;
   color: #1f1e1d;
 }
-::highlight(neoread-translation-marks) {
-  background: #e6b94c66;
-  color: inherit;
-}
-::highlight(neoread-translation-underlines) {
-  text-decoration: underline 2px #e6b94c;
-}
 
 .translation-document [data-translation-block][data-focused],
 .translation-document [data-translation-block][data-hovered] {

@@ -96,10 +96,9 @@ func pdfPageCount(path string) (pages int, err error) {
 	return pages, nil
 }
 
-// "guide" records the finished onboarding and the last release notes shown.
 // "fonts" caches installed font family names read by the renderer, so the
 // font pickers need not query the system again after a restart.
-var preferenceKeys = map[string]bool{"library": true, "guide": true, "shortcuts": true, "fonts": true, "chat-prompts": true}
+var preferenceKeys = map[string]bool{"library": true, "shortcuts": true, "fonts": true, "chat-prompts": true}
 
 func (s *Server) preferences(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")

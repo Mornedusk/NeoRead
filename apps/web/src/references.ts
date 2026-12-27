@@ -1,9 +1,4 @@
-import type {
-  DocumentLocation,
-  Message,
-  SourceReference,
-  TOCItem,
-} from "@neoread/core";
+import type { DocumentLocation, Message, SourceReference } from "@neoread/core";
 
 export interface ReferenceCard {
   /** Saved citation key: the S label, or the raw blockId of a direct search citation. */
@@ -15,15 +10,11 @@ export interface ReferenceCard {
   location?: DocumentLocation;
 }
 const compact = (text: string) => text.replace(/\s+/g, " ").trim();
-export function referenceLabel(
-  location: DocumentLocation,
-  toc: TOCItem[],
-): string {
+export function referenceLabel(location: DocumentLocation): string {
   return `第 ${location.page} 页`;
 }
 export function referenceCards(
   message: Pick<Message, "references" | "context">,
-  toc: TOCItem[],
 ): ReferenceCard[] {
   const refs = message.references || [];
   if (refs.length)
@@ -31,7 +22,7 @@ export function referenceCards(
       ...card(
         ref.text,
         index,
-        `${ref.sourceId ? `[${ref.sourceId}] · ` : ""}${referenceLabel(ref.location, toc)}${ref.kind === "section" ? "" : " · 重点句"}`,
+        `${ref.sourceId ? `[${ref.sourceId}] · ` : ""}${referenceLabel(ref.location)}${ref.kind === "section" ? "" : " · 重点句"}`,
         ref.location,
       ),
       sourceId: ref.sourceId ?? ref.blockId,

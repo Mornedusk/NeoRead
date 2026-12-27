@@ -2,29 +2,6 @@ import { api } from "@neoread/api";
 import { toast } from "sonner";
 import { forgetLibraryDocuments, refreshLibrary, refreshTrash } from "./store";
 
-export function toggleDocumentSelection(
-  selected: Set<string>,
-  visible: string[],
-  id: string,
-  anchor: string | null,
-) {
-  const next = new Set(
-    [...selected].filter((value) => visible.includes(value)),
-  );
-  const start = anchor ? visible.indexOf(anchor) : -1;
-  const end = visible.indexOf(id);
-  if (end < 0) return next;
-  if (start >= 0) {
-    for (const value of visible.slice(
-      Math.min(start, end),
-      Math.max(start, end) + 1,
-    ))
-      next.add(value);
-  } else if (next.has(id)) next.delete(id);
-  else next.add(id);
-  return next;
-}
-
 export async function removeLibraryDocuments(ids: string[]) {
   const deleted: string[] = [],
     failed: string[] = [];

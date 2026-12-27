@@ -232,18 +232,7 @@ export interface LibraryPreferences {
   showBilingualTitles?: boolean;
   papers?: PaperLibraryPreferences;
 }
-/** First-run guide and release notes, stored with the library. */
-export interface GuidePreferences {
-  /** Bundled paper installed only when this library was first created. */
-  exampleDocumentId?: string;
-  /** The full onboarding was finished or skipped. */
-  onboarded?: boolean;
-  /** The app version whose release notes were last handled. */
-  seenVersion?: string;
-}
-export interface TagBoard {
-  id: string;
-  name: string;
+export interface TagFilter {
   tags: string[];
   match: "all" | "any";
 }
@@ -876,48 +865,6 @@ export type ModelTask = "chat" | "translation";
 export { isPDFPageDecoration } from "./pdf-content";
 
 export { pdfFontAscent } from "./pdf-text";
-
-export interface TokenCounts {
-  inputTokens: number;
-  outputTokens: number;
-  totalTokens: number;
-  cachedInputTokens: number | null;
-  cacheWriteInputTokens: number | null;
-  reasoningOutputTokens: number | null;
-}
-export interface ModelTokens {
-  model: string;
-  tokens: TokenCounts | null;
-}
-export interface UsageCall {
-  id: string;
-  stage: string;
-  target: string;
-  provider: string;
-  startedAt: string;
-  finishedAt?: string;
-  status: string;
-  models: ModelTokens[];
-}
-export interface UsageGroup {
-  stage: string;
-  provider: string;
-  model: string;
-  calls: number;
-  unknownCalls: number;
-  tokens: TokenCounts;
-}
-export interface ProcessingUsage {
-  historyComplete: boolean;
-  total: TokenCounts;
-  calls: UsageCall[];
-  groups: UsageGroup[];
-  stages: { stage: string; durationMs: number }[];
-  unknownCalls: number;
-  failedCalls: number;
-  partialCalls: number;
-  elapsedMs: number;
-}
 
 export type {
   ProxySettings,

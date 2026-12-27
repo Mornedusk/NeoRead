@@ -171,7 +171,6 @@ export function diagnosticRoute(path: string): string {
     "paper-refresh",
     "events",
     "export",
-    "tag-boards",
     "trash",
     "restore",
     "merge",

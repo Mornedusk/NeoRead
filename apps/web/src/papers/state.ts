@@ -1,13 +1,13 @@
 import { create } from "zustand";
-import type { SmartCategory, TagBoard } from "@neoread/core";
+import type { SmartCategory, TagFilter } from "@neoread/core";
 import type { PaperView } from "./model";
 
 /** Session state shared by the paper sidebar, list and detail panel. */
 export const usePaperUI = create<{
   view: PaperView;
   query: string;
-  tagFilter: Pick<TagBoard, "tags" | "match">;
-  setTagFilter: (filter: Pick<TagBoard, "tags" | "match">) => void;
+  tagFilter: TagFilter;
+  setTagFilter: (filter: TagFilter) => void;
   selectedId: string | null;
   picking: boolean;
   picked: Set<string>;

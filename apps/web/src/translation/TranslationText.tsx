@@ -1,7 +1,6 @@
 import { FormulaRow } from "./FormulaRow";
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
 import { blockImageURL } from "@neoread/api";
-import { Button } from "@neoread/ui/components/button";
 import { BlockActions } from "../BlockActions";
 import { paragraphTools, preservedLabels } from "./paragraph-tools";
 import {

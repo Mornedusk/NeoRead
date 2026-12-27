@@ -65,42 +65,6 @@ export function translatedAnnotationRanges(
   return result;
 }
 
-export function paintTranslatedAnnotations(
-  host: HTMLElement,
-  annotations: Annotation[],
-  translations: TranslationBlock[],
-) {
-  const api = (
-    globalThis.CSS as unknown as
-      { highlights?: Map<string, unknown> } | undefined
-  )?.highlights;
-  const Highlight = (
-    globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }
-  ).Highlight;
-  if (!api || !Highlight) return;
-  const ranges = translatedAnnotationRanges(host, annotations, translations);
-  api.set(
-    "neoread-translation-marks",
-    new Highlight(
-      ...ranges
-        .filter((r) => r.annotation.kind !== "underline")
-        .map((r) => r.range),
-    ),
-  );
-  api.set(
-    "neoread-translation-underlines",
-    new Highlight(
-      ...ranges
-        .filter((r) => r.annotation.kind === "underline")
-        .map((r) => r.range),
-    ),
-  );
-  return () => {
-    api.delete("neoread-translation-marks");
-    api.delete("neoread-translation-underlines");
-  };
-}
-
 // Recovery has already selected and persisted the sentence window on the
 // server. Drawing only resolves that window in the current formatted DOM.
 function recoveredAnnotationRange(

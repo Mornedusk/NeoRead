@@ -1,10 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Document } from "@neoread/core";
 import { api } from "@neoread/api";
-import {
-  removeLibraryDocuments,
-  toggleDocumentSelection,
-} from "./library-actions";
+import { removeLibraryDocuments } from "./library-actions";
 import { useReaderStore, refreshLibrary } from "./store";
 vi.mock("@neoread/api", () => ({
   api: {
@@ -22,14 +19,6 @@ beforeEach(() => {
     documents: [doc("a"), doc("b"), doc("c")],
     active: null,
   });
-});
-it("selects ranges only inside current results and toggles one document", () => {
-  expect([
-    ...toggleDocumentSelection(new Set(["hidden"]), ["a", "b", "c"], "c", "a"),
-  ]).toEqual(["a", "b", "c"]);
-  expect([
-    ...toggleDocumentSelection(new Set(["a", "b"]), ["a", "b"], "a", null),
-  ]).toEqual(["b"]);
 });
 it("trashes acknowledged documents once and preserves failed documents for retry", async () => {
   vi.mocked(api.trashDocument).mockImplementation(async (id) => {

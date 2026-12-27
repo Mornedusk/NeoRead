@@ -16,7 +16,7 @@ import { cn } from "@neoread/ui/lib/utils";
 
 /**
  * shadcn Sonner toaster. Rendering into `document.body` keeps notifications
- * above this app's isolated shell, portalled dialogs and guided tour.
+ * above this app's isolated shell, and portalled dialogs.
  *
  * Every toast uses one card layout: icon, title and close on the first row;
  * description and buttons below at full width. Tinted (rich color) toasts

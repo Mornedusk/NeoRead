@@ -43,7 +43,7 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.clearAllMocks();
 });
-async function render(page: number, processing: Processing = paused) {
+async function render(processing: Processing = paused) {
   await act(async () =>
     root.render(
       <AssistanceControls
@@ -60,9 +60,9 @@ async function render(page: number, processing: Processing = paused) {
     ),
   );
 }
-it("opening and changing pages do not authorize processing", async () => {
-  await render(1);
-  await render(40);
+it("mounting and rerendering do not authorize processing", async () => {
+  await render();
+  await render();
   await act(async () => vi.advanceTimersByTime(1000));
   expect(api.setAssistance).not.toHaveBeenCalled();
   expect(host.textContent).toContain("翻译");
@@ -88,7 +88,7 @@ it("a paused whole-book job resumes instead of restarting its scope", async () =
     enabled: true,
     status: "queued",
   });
-  await render(7, job);
+  await render(job);
   expect(host.textContent).toContain("继续翻译");
   await act(async () =>
     host.querySelector<HTMLButtonElement>("button")!.click(),
@@ -104,8 +104,8 @@ it("uses chronological status ordering for variable timestamp precision", async 
     updatedAt: "2026-10-08T00:00:00.12Z",
   };
   vi.mocked(api.assistance).mockResolvedValue(saved);
-  await render(1, saved);
-  await render(1, {
+  await render(saved);
+  await render({
     ...saved,
     status: "complete",
     updatedAt: "2026-10-08T00:00:00.123Z",
@@ -124,7 +124,7 @@ it("shows only retranslation once complete and confirms it", async () => {
     translationsDone: 2,
     translationsTotal: 2,
   };
-  await render(1, ready);
+  await render(ready);
   expect(host.querySelectorAll("button")).toHaveLength(1);
   const restart = () =>
     host.querySelector<HTMLButtonElement>('[aria-label="重新识别并翻译"]')!;
@@ -163,7 +163,7 @@ it("shows only retranslation once complete and confirms it", async () => {
 });
 
 it("offers continuation when an interrupted retranslation still has readable old text", async () => {
-  await render(1, {
+  await render({
     ...paused,
     retranslating: true,
     startedAt: "2026-10-17T00:00:00Z",
@@ -178,7 +178,7 @@ it.each([
 ] as const)(
   "an enabled but inactive %s paper resumes only on request",
   async (status, label) => {
-    await render(1, { ...paused, enabled: true, status });
+    await render({ ...paused, enabled: true, status });
     expect(host.textContent).toContain(label);
     expect(host.textContent).not.toContain("暂停翻译");
     vi.mocked(api.setAssistance).mockResolvedValue({
@@ -195,7 +195,7 @@ it.each([
 );
 
 it("offers manual translation after local parsing instead of resuming a translation", async () => {
-  await render(1, {
+  await render({
     ...paused,
     phase: "translating",
     pagesDone: 60,
@@ -213,7 +213,7 @@ it("offers manual translation after local parsing instead of resuming a translat
 it.each(["queued", "running"] as const)(
   "keeps mandatory paper parsing %s without a pause action",
   async (status) => {
-    await render(1, { ...paused, phase: "learning", enabled: true, status });
+    await render({ ...paused, phase: "learning", enabled: true, status });
     expect(host.textContent).toContain(
       status === "queued" ? "等待识别" : "识别中",
     );
@@ -225,7 +225,7 @@ it.each(["queued", "running"] as const)(
 );
 
 it("retries paper parsing without labelling it as translation", async () => {
-  await render(1, {
+  await render({
     ...paused,
     enabled: true,
     phase: "learning",

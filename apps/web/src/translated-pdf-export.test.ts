@@ -1,18 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Document } from "@neoread/core";
+import { exportTranslatedPDF } from "./translated-pdf-export";
 const mocks = vi.hoisted(() => ({
   markdown: vi.fn(),
   render: vi.fn(),
   print: vi.fn(),
   log: vi.fn(),
   download: vi.fn(),
-  toast: {
-    loading: vi.fn(() => "export"),
-    success: vi.fn(),
-    info: vi.fn(),
-    error: vi.fn(),
-  },
 }));
 vi.mock("@neoread/api", () => ({ api: { exportTranslation: mocks.markdown } }));
 vi.mock("./markdown-pdf", () => ({
@@ -25,12 +20,6 @@ vi.mock("./download", async (original) => ({
   saveExportBlob: mocks.download,
   fileTitle: () => "document",
 }));
-vi.mock("sonner", () => ({ toast: mocks.toast }));
-import {
-  exportTranslatedPDF,
-  exportTranslatedPDFWithToast,
-  exportTranslatedMarkdownWithToast,
-} from "./translated-pdf-export";
 const doc = { id: "private", type: "pdf", title: "PRIVATE" } as Document;
 beforeEach(() => {
   vi.clearAllMocks();
@@ -111,37 +100,4 @@ it("does not read content for an already cancelled request", async () => {
     exportTranslatedPDF(doc, controller.signal, vi.fn()),
   ).rejects.toMatchObject({ name: "AbortError" });
   expect(mocks.markdown).not.toHaveBeenCalled();
-});
-it("reports browser print separately from a downloaded PDF", async () => {
-  delete window.neoreadDesktop;
-  await exportTranslatedPDFWithToast(doc);
-  expect(mocks.print).toHaveBeenCalledOnce();
-  expect(mocks.download).not.toHaveBeenCalled();
-  expect(mocks.toast.success).not.toHaveBeenCalled();
-  expect(mocks.toast.info).toHaveBeenCalledWith(
-    "打印窗口已关闭",
-    expect.any(Object),
-  );
-});
-it("reports menu export failure without an unhandled rejection", async () => {
-  mocks.markdown.mockRejectedValueOnce(new Error("译文读取失败"));
-  await exportTranslatedPDFWithToast(doc);
-  expect(mocks.toast.error).toHaveBeenCalledWith(
-    "译文读取失败",
-    expect.any(Object),
-  );
-  expect(mocks.download).not.toHaveBeenCalled();
-});
-
-it("downloads the Markdown snapshot without rendering it", async () => {
-  const blob = new Blob(["# 译文\n\n$x^2$"]);
-  mocks.markdown.mockResolvedValueOnce(blob);
-  await exportTranslatedMarkdownWithToast(doc);
-  expect(mocks.download).toHaveBeenCalledExactlyOnceWith(
-    blob,
-    "document-译文.md",
-    expect.any(AbortSignal),
-  );
-  expect(mocks.render).not.toHaveBeenCalled();
-  expect(window.neoreadDesktop!.markdownPDF).not.toHaveBeenCalled();
 });

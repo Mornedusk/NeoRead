@@ -177,9 +177,6 @@ export interface PaperLibraryProps {
   onSettings?: () => void;
 }
 
-const busy = (job?: Processing) =>
-  !!job && !["complete", "failed"].includes(job.status);
-
 export function PaperLibrary({
   documents,
   trash,

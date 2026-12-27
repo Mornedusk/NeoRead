@@ -9,7 +9,6 @@ import {
   loadBindings,
   normalizeBindings,
   defaults,
-  forwardReaderShortcut,
   label,
   matches,
   readBindings,
@@ -111,7 +110,7 @@ it("reloads saved preferences and retains bindings when a save fails", async () 
   await expect(saveBindings(defaults())).rejects.toThrow("offline");
   expect(readBindings().search.key).toBe("g");
 });
-it("applies saved changes immediately, ignores dialogs and repeat, forwards frame events, and cleans up", async () => {
+it("applies saved changes immediately, ignores dialogs and repeat, and cleans up", async () => {
   const run = vi.fn();
   function Harness() {
     useShortcut("readerLeft", run);
@@ -138,13 +137,13 @@ it("applies saved changes immediately, ignores dialogs and repeat, forwards fram
   document.body.append(dialog);
   fire("b");
   dialog.remove();
-  const frameKey = new KeyboardEvent("keydown", {
+  const shortcutKey = new KeyboardEvent("keydown", {
     key: "b",
     ctrlKey: true,
     cancelable: true,
   });
-  forwardReaderShortcut(frameKey);
-  expect(frameKey.defaultPrevented).toBe(true);
+  window.dispatchEvent(shortcutKey);
+  expect(shortcutKey.defaultPrevented).toBe(true);
   expect(run).toHaveBeenCalledTimes(3);
   await act(async () => root.render(null));
   fire("b");
@@ -258,7 +257,7 @@ it("supports bare function keys, exact modifiers, persistence and conflicts", ()
   ).toContain("冲突");
 });
 
-it("forwards library function keys from frames and blocks them in dialogs", async () => {
+it("handles library function keys and blocks them in dialogs", async () => {
   const run = vi.fn();
   function Harness() {
     useShortcut("primaryLibrary", run);
@@ -267,7 +266,7 @@ it("forwards library function keys from frames and blocks them in dialogs", asyn
   await act(async () => root.render(<Harness />));
   const fire = () => {
     const event = new KeyboardEvent("keydown", { key: "F1", cancelable: true });
-    forwardReaderShortcut(event);
+    window.dispatchEvent(event);
     return event;
   };
   expect(fire().defaultPrevented).toBe(true);
@@ -279,7 +278,7 @@ it("forwards library function keys from frames and blocks them in dialogs", asyn
   expect(run).toHaveBeenCalledTimes(1);
 });
 
-it("opens settings with Cmd or Ctrl plus comma, including from the reader frame", async () => {
+it("opens settings with Cmd or Ctrl plus comma", async () => {
   const openSettings = vi.fn();
   function Harness() {
     useShortcut("settings", openSettings);
@@ -297,9 +296,12 @@ it("opens settings with Cmd or Ctrl plus comma, including from the reader frame"
     expect(window.dispatchEvent(shifted)).toBe(true);
     const key = new KeyboardEvent("keydown", init);
     expect(window.dispatchEvent(key)).toBe(false);
-    const frameKey = new KeyboardEvent("keydown", { ...init, code: "Comma" });
-    forwardReaderShortcut(frameKey);
-    expect(frameKey.defaultPrevented).toBe(true);
+    const shortcutKey = new KeyboardEvent("keydown", {
+      ...init,
+      code: "Comma",
+    });
+    window.dispatchEvent(shortcutKey);
+    expect(shortcutKey.defaultPrevented).toBe(true);
   }
   expect(openSettings).toHaveBeenCalledTimes(4);
   expect(
@@ -343,4 +345,30 @@ it("matches the return shortcut by the physical left bracket key", () => {
     normalizeBindings({ returnLocation: { key: "]", shift: false } })
       .returnLocation.key,
   ).toBe("]");
+});
+
+it("supports the immersive key on different keyboard layouts and after rebinding", () => {
+  expect(label(defaults().immersive, false)).toBe("Ctrl + \\");
+  expect(
+    matches(
+      new KeyboardEvent("keydown", {
+        code: "Backslash",
+        key: "#",
+        ctrlKey: true,
+      }),
+      "immersive",
+      defaults(),
+      false,
+    ),
+  ).toBe(true);
+  expect(
+    matches(
+      new KeyboardEvent("keydown", { key: "\\", metaKey: true }),
+      "immersive",
+      defaults(),
+      true,
+    ),
+  ).toBe(true);
+  const saved = { key: "\\", shift: true };
+  expect(normalizeBindings({ immersive: saved }).immersive).toEqual(saved);
 });

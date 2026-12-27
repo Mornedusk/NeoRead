@@ -59,7 +59,7 @@ import { observeReparsedLayouts } from "./reparse-document";
 import { OCRHost } from "./OCRHost";
 import { refreshOCR, useOCRStore } from "./ocr";
 import { applyDocumentTheme, useResolvedTheme } from "./appearance";
-import { filterDocuments, initialFilters } from "./library";
+import { filterPapers } from "./papers/model";
 import { SearchInput } from "./SearchInput";
 import { openExternalLink } from "./reading-links";
 // Scan detection may finish without changing processing rows, so every poll
@@ -99,7 +99,6 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [settingsHydrated, setSettingsHydrated] = useState(false);
-  const [error, setError] = useState("");
   const [command, setCommand] = useState(false);
   const [importingPaper, setImportingPaper] = useState(false);
   const [nav, setNav] = useState(true);
@@ -121,7 +120,7 @@ export function App() {
       }),
     ])
       .then(() => useReaderStore.getState().restoreSession())
-      .catch((e) => setError(e.message))
+      .catch((e) => toast.error(e.message))
       .finally(() => {
         setLoading(false);
       });
@@ -229,7 +228,6 @@ export function App() {
       for (const file of accepted) await api.import(file, folder);
       await refreshLibrary();
       toast.success("已导入 " + accepted.length + " 个文件");
-      setError("");
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -257,10 +255,9 @@ export function App() {
     useReaderStore.getState().openMany(docs);
     void api.update(docs[0].id, {}).catch((e) => toast.error(e.message));
   };
-  const searchResults = filterDocuments(
-    documents,
-    commandQuery,
-    initialFilters,
+  const searchResults = useMemo(
+    () => filterPapers(documents, "all", commandQuery, "opened", jobsById),
+    [documents, commandQuery, jobsById],
   );
   const settingsResults = useMemo(
     () => searchSettingsDestinations(commandQuery),

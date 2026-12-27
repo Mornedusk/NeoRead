@@ -4,12 +4,12 @@ import type {
   PaperColumn,
   PaperLibraryPreferences,
   SmartCategory,
-  TagBoard,
+  TagFilter,
   PaperSort,
   Processing,
   ReadingStatus,
 } from "@neoread/core";
-import { matchTagBoard, sameTag, tagKey } from "../library";
+import { filterByTags, sameTag, tagKey } from "../library";
 import {
   paperCreators,
   creatorName,
@@ -38,7 +38,6 @@ export type PaperView =
   | `smart:${string}`
   | `tag:${string}`
   | "trash";
-/** Book views add the tag boards to the paper views. */
 
 export const viewLabels: Record<BuiltinView, string> = {
   all: "全部文献",
@@ -310,7 +309,7 @@ export function filterPapers(
   options: ViewContext & {
     notDuplicates?: string[];
     reverse?: boolean;
-    tagFilter?: Pick<TagBoard, "tags" | "match">;
+    tagFilter?: TagFilter;
   } = {},
 ) {
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
@@ -326,7 +325,7 @@ export function filterPapers(
           (doc) => matchesView(doc, view, jobs, options) && found(doc),
         );
   const tagged = options.tagFilter
-    ? matchTagBoard(matching, options.tagFilter)
+    ? filterByTags(matching, options.tagFilter)
     : matching;
   return view === "duplicates"
     ? tagged

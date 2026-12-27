@@ -49,15 +49,8 @@ export function DocumentTabs({
   onLibrary: () => void;
   onNew: () => void;
 }) {
-  const {
-    documents,
-    tabIds,
-    active,
-    closeTabs,
-    moveTab,
-    closedTabGroups,
-    libraryPreferences,
-  } = useReaderStore();
+  const { documents, tabIds, active, closeTabs, moveTab, closedTabGroups } =
+    useReaderStore();
   const [confirming, setConfirming] = useState<string[] | null>(null);
   const [closing, setClosing] = useState(false);
   const [leaving, setLeaving] = useState<string[]>([]);

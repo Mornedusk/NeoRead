@@ -131,7 +131,6 @@ async function start() {
           <SourceReferences
             key={message.id}
             message={message}
-            toc={[]}
             adapter={adapter}
             onNavigate={navigate}
           >

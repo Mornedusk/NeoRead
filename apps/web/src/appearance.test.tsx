@@ -9,7 +9,7 @@ import {
   applyDocumentTheme,
   chooseAppearance,
   resolveTheme,
-  stepTranslationSize,
+  stepReadingTextSize,
   useResolvedTheme,
 } from "./appearance";
 let root: Root | undefined;
@@ -59,7 +59,11 @@ it("applies and clears the custom accent for each resolved palette", () => {
   };
   const style = document.documentElement.style;
   for (const [resolved, expectedColor, expectedForeground] of [
-    [resolveTheme({ ...theme, appearance: "light" }, true), "#757575", "#ffffff"],
+    [
+      resolveTheme({ ...theme, appearance: "light" }, true),
+      "#757575",
+      "#ffffff",
+    ],
     [resolveTheme(theme, false), "#757575", "#000000"],
     [
       resolveTheme({ ...theme, systemDarkContrast: "soft" }, true),
@@ -146,9 +150,9 @@ it("maps the five appearance choices to settings and back", () => {
   ).toBe("sepia");
 });
 it("steps translated text size within bounds", () => {
-  expect(stepTranslationSize(1, 1)).toBe(1.05);
-  expect(stepTranslationSize(0.8, -1)).toBe(0.8);
-  expect(stepTranslationSize(1.6, 1)).toBe(1.6);
+  expect(stepReadingTextSize(1, 1)).toBe(1.05);
+  expect(stepReadingTextSize(0.8, -1)).toBe(0.8);
+  expect(stepReadingTextSize(1.6, 1)).toBe(1.6);
 });
 it("follows live system changes and unsubscribes on unmount", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

@@ -33,7 +33,6 @@
   .markdown-math.display,
   .translation-formula-content,
   .translation-toolbar,
-  .usage-table-scroll,
   .paper-tag-summary,
   [data-slot="table-container"]
 ):hover {
@@ -45,7 +44,6 @@
     .markdown-math.display,
     .translation-formula-content,
     .translation-toolbar,
-    .usage-table-scroll,
     .paper-tag-summary,
     [data-slot="table-container"]
   ):hover::-webkit-scrollbar-thumb {

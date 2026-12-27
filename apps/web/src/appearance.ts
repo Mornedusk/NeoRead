@@ -3,7 +3,10 @@ import { defaultTheme, validBrandColor, type ReaderTheme } from "@neoread/core";
 const query = "(prefers-color-scheme: dark)";
 
 type BrandMode = keyof NonNullable<ReaderTheme["brandColors"]>;
-type ThemePalette = Pick<ReaderTheme, "mode" | "pdfDarkContrast" | "brandColors">;
+type ThemePalette = Pick<
+  ReaderTheme,
+  "mode" | "pdfDarkContrast" | "brandColors"
+>;
 
 // Native color inputs need sRGB hex; the grays match the CSS OKLCH defaults.
 const defaultBrandColors: Record<BrandMode, string> = {
@@ -146,7 +149,6 @@ export function stepReadingTextSize(size: number, by: -1 | 1) {
     Math.max(0.8, Math.round((size + by * 0.05) * 100) / 100),
   );
 }
-export const stepTranslationSize = stepReadingTextSize;
 
 const serifStack =
   '"Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif';

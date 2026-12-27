@@ -10,7 +10,6 @@ import { DocumentTabs, ReadingWorkspaces } from "./DocumentTabs";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { flushProgress } from "./progress";
 import { toast } from "sonner";
-import { forwardReaderShortcut } from "./shortcuts/shortcuts";
 const fixture = vi.hoisted(() => ({
   mounts: [] as string[],
   unmounts: [] as string[],
@@ -198,13 +197,15 @@ it("keeps tabs open if progress cannot be saved and supports cycling/numbered ke
   expect(useReaderStore.getState().tabIds).toEqual(["a", "b"]);
 });
 
-it("forwards tab navigation and close commands from frames", async () => {
+it("handles tab navigation and close commands", async () => {
   const cycle = new KeyboardEvent("keydown", {
     key: "Tab",
     ctrlKey: true,
     cancelable: true,
   });
-  await act(async () => forwardReaderShortcut(cycle));
+  await act(async () => {
+    window.dispatchEvent(cycle);
+  });
   expect(cycle.defaultPrevented).toBe(true);
   expect(useReaderStore.getState().active?.id).toBe("b");
   const close = new KeyboardEvent("keydown", {
@@ -212,7 +213,9 @@ it("forwards tab navigation and close commands from frames", async () => {
     metaKey: true,
     cancelable: true,
   });
-  await act(async () => forwardReaderShortcut(close));
+  await act(async () => {
+    window.dispatchEvent(close);
+  });
   expect(close.defaultPrevented).toBe(true);
   expect(useReaderStore.getState().tabIds).toEqual(["a", "c"]);
 });

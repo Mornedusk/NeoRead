@@ -329,3 +329,17 @@
   min-height: 0;
   outline: none;
 }
+
+/* Leave the portal hosts mounted so toggling doesn't reset reader controls. */
+.app[data-has-tabs]:has(
+    > .reader-tab-panel:not([data-background]) > .workspace[data-immersive]
+  ) {
+  padding-top: 0;
+}
+.app:has(
+    > .reader-tab-panel:not([data-background]) > .workspace[data-immersive]
+  )
+  .document-tabbar,
+.workspace[data-immersive] > .neoread-toolbar {
+  display: none;
+}

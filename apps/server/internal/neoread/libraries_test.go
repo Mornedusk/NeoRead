@@ -98,15 +98,6 @@ func TestLibraryPreferences(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"showBilingualTitles":true`) {
 		t.Fatal(w.Body.String())
 	}
-	if w = request(t, s, "PUT", "/api/preferences/guide", strings.NewReader(`{"onboarded":true,"seenVersion":"0.3.0"}`)); w.Code != 200 {
-		t.Fatal(w.Body.String())
-	}
-	if w = request(t, s, "GET", "/api/preferences/guide", nil); !strings.Contains(w.Body.String(), `"seenVersion":"0.3.0"`) {
-		t.Fatal(w.Body.String())
-	}
-	if w = request(t, s, "GET", "/api/preferences/library", nil); strings.Contains(w.Body.String(), "seenVersion") {
-		t.Fatalf("keys share a value: %s", w.Body.String())
-	}
 	if w = request(t, s, "PUT", "/api/preferences/other", strings.NewReader(`{}`)); w.Code != 404 {
 		t.Fatalf("unknown key: %d", w.Code)
 	}
@@ -328,8 +319,8 @@ func TestShortcutPreferences(t *testing.T) {
 	if w := request(t, s, "GET", "/api/preferences/shortcuts", nil); w.Code != 200 || !strings.Contains(w.Body.String(), `"key":"b"`) {
 		t.Fatal(w.Body.String())
 	}
-	if w := request(t, s, "GET", "/api/preferences/guide", nil); strings.Contains(w.Body.String(), "readerLeft") {
-		t.Fatal("shortcut preferences overwrite guide")
+	if w := request(t, s, "GET", "/api/preferences/library", nil); strings.Contains(w.Body.String(), "readerLeft") {
+		t.Fatal("shortcut preferences overwrite library preferences")
 	}
 }
 

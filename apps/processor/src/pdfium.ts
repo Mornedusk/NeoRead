@@ -98,7 +98,11 @@ export class PDFiumDocument {
 
   constructor(data: Uint8Array) {
     this.#data = data;
-    this.#document = this.#pdfium.openDocument(data, data.byteLength, null);
+    this.#document = this.#pdfium.openDocument(
+      this.#data,
+      this.#data.byteLength,
+      null,
+    );
     if (!this.#document)
       throw new Error(
         `PDFium 无法打开此 PDF（错误 ${this.#pdfium.lastError()}）`,

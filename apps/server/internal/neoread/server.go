@@ -138,10 +138,6 @@ func (s *Server) Handler() http.Handler {
 		}
 		respond(w, 200, v)
 	})
-	mux.HandleFunc("GET /api/tag-boards", s.tagBoards)
-	mux.HandleFunc("POST /api/tag-boards", s.saveTagBoard)
-	mux.HandleFunc("PUT /api/tag-boards/{id}", s.saveTagBoard)
-	mux.HandleFunc("DELETE /api/tag-boards/{id}", s.deleteTagBoard)
 	mux.HandleFunc("GET /api/journal-ranks/config", s.getJournalRankConfig)
 	mux.HandleFunc("PUT /api/journal-ranks/config", s.putJournalRankConfig)
 	mux.HandleFunc("GET /api/documents/{id}/journal-rank", s.documentJournalRank)

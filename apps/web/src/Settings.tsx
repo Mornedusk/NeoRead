@@ -219,7 +219,6 @@ export function Settings({
     setAIConfig,
     aiModelSaving,
     libraryPreferences,
-    documents,
   } = useReaderStore();
   const paperPreferences =
     useReaderStore((s) => s.libraryPreferences.papers) || {};

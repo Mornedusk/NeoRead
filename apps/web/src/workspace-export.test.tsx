@@ -56,7 +56,6 @@ vi.mock("./translation/PDFReadingView", () => ({
 }));
 vi.mock("./chat/AssistantPanel", () => ({ AssistantPanel: () => null }));
 vi.mock("./ModelSelector", () => ({ ModelSelector: () => null }));
-vi.mock("./ProcessingUsage", () => ({ ProcessingUsageDialog: () => null }));
 vi.mock("./PaperNote", () => ({
   PaperNote: ({ active }: { active: boolean }) => (
     <div data-testid="paper-note" data-active={active} />
@@ -320,3 +319,46 @@ it("activates the independent note tab separately from annotations", async () =>
   await act(async () => tab("批注").click());
   expect(note()?.getAttribute("data-active")).toBe("false");
 });
+
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  "restores the reader after immersion (navigation %s, assistant %s)",
+  async (navigationOpen, assistantOpen) => {
+    const readerLayout = {
+      ...defaultTheme.readerLayout,
+      navigationOpen,
+      assistantOpen,
+      navigationWidth: 21,
+      assistantWidth: 31,
+    };
+    const theme = { ...defaultTheme, readerLayout };
+    useReaderStore.setState({ theme });
+    await act(async () => render(1, theme));
+    const toggle = () =>
+      act(async () => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            ctrlKey: true,
+            key: "\\",
+            code: "Backslash",
+            cancelable: true,
+          }),
+        );
+      });
+    await toggle();
+    expect(host.querySelector(".workspace[data-immersive]")).not.toBeNull();
+    expect(panels.reader!.sidebarsOpen).toEqual({ left: false, right: false });
+    await act(async () => render(2, theme));
+    await toggle();
+    expect(host.querySelector(".workspace[data-immersive]")).toBeNull();
+    expect(panels.reader!.sidebarsOpen).toEqual({
+      left: navigationOpen,
+      right: assistantOpen,
+    });
+    expect(useReaderStore.getState().theme.readerLayout).toEqual(readerLayout);
+  },
+);

@@ -56,8 +56,7 @@ func (s *Server) interruptBookLayout(id string) {
 	}
 }
 
-// queueBookLayout adds every book PDF without a job, covering import, moves
-// from the paper library and books imported before background parsing.
+// queueBookLayout schedules chapter-based PDFs that do not yet have a job.
 func (s *Store) queueBookLayout() error {
 	_, err := s.DB.Exec(`INSERT OR IGNORE INTO book_layout_jobs(document_id,status)
  SELECT id,'queued' FROM documents WHERE type='pdf' AND by_chapter=1 AND deleted_at=''`)

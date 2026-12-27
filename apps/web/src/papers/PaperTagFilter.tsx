@@ -12,7 +12,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@neoread/ui/components/toggle-group";
-import { matchTagBoard } from "../library";
+import { filterByTags } from "../library";
 import { filterPapers, paperTags, tagKey } from "./model";
 import { useReaderStore } from "../store";
 import {
@@ -55,7 +55,7 @@ function PaperTagFilter({
   ]);
   const optionsByKey = new Map(options.map((tag) => [tagKey(tag), tag]));
   const counted =
-    tagFilter.match === "all" ? matchTagBoard(scope, tagFilter) : scope;
+    tagFilter.match === "all" ? filterByTags(scope, tagFilter) : scope;
   const counts = new Map<string, number>();
   for (const doc of counted)
     for (const tag of new Set(doc.tags.map((tag) => tagKey(tag))))

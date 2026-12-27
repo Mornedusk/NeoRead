@@ -14,7 +14,7 @@ export class PDFResizeObserver {
   private window: Window;
 
   constructor(
-    private host: HTMLElement,
+    host: HTMLElement,
     private commit: () => void,
     private interrupt: () => void,
   ) {

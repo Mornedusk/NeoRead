@@ -5,7 +5,6 @@ import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import type { AIConfig } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Settings } from "./Settings";
-import { useReaderStore } from "./store";
 import { readEmptyOCRStatus } from "./ocr-test-fixture";
 
 vi.mock("@neoread/api", () => ({

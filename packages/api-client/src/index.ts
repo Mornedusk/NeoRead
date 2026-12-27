@@ -23,7 +23,6 @@ import type {
   ChatRun,
   DocumentChatSession,
   Document,
-  TagBoard,
   DocumentLocation,
   LibraryResourceRef,
   Annotation,
@@ -32,12 +31,10 @@ import type {
   ReaderTheme,
   SourceReference,
   Processing,
-  ProcessingUsage,
   PDFBlock,
   AIConfig,
   AgentModel,
   LibraryPreferences,
-  GuidePreferences,
   PaperMetadata,
   PaperMetadataField,
   ReadingStatus,
@@ -106,7 +103,7 @@ client.use({
     });
     return response;
   },
-  onError({ request, error }) {
+  onError({ request }) {
     reportDiagnostic({
       level: "error",
       event: "api.failed",
@@ -235,7 +232,7 @@ export const api = {
       },
     ),
   noteImage: async (path: string, signal?: AbortSignal): Promise<Blob> => {
-    if (!isNoteImagePath(path)) throw new Error("不是书库图片");
+    if (!isNoteImagePath(path)) throw new Error("不是文献库图片");
     const response = await diagnosticFetch(
       `/api/note-images/${path.slice("assets/".length)}`,
       {
@@ -341,29 +338,6 @@ export const api = {
     request<JournalRankResult>(
       `/api/documents/${encodeURIComponent(id)}/journal-rank${refresh ? "?refresh=1" : ""}`,
     ),
-  chatUsage: (id: string) =>
-    request<ProcessingUsage>(
-      `/api/documents/${encodeURIComponent(id)}/chat-usage`,
-    ),
-  processingUsage: (id: string) =>
-    request<ProcessingUsage>(
-      `/api/documents/${encodeURIComponent(id)}/processing-usage`,
-    ),
-  tagBoards: () => request<TagBoard[]>("/api/tag-boards"),
-  createTagBoard: (board: Omit<TagBoard, "id">) =>
-    request<TagBoard>("/api/tag-boards", {
-      method: "POST",
-      body: JSON.stringify(board),
-    }),
-  updateTagBoard: (id: string, board: Omit<TagBoard, "id">) =>
-    request<TagBoard>(`/api/tag-boards/${encodeURIComponent(id)}`, {
-      method: "PUT",
-      body: JSON.stringify(board),
-    }),
-  removeTagBoard: (id: string) =>
-    request<void>(`/api/tag-boards/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    }),
   translateSelection: (
     selection: { text: string; context?: { before: string; after: string } },
     signal: AbortSignal,
@@ -853,12 +827,6 @@ export const api = {
     }),
   saveFontPreferences: (preferences: { families: string[] }) =>
     request<{ families: string[] }>("/api/preferences/fonts", {
-      method: "PUT",
-      body: JSON.stringify(preferences),
-    }),
-  guidePreferences: () => request<GuidePreferences>("/api/preferences/guide"),
-  saveGuidePreferences: (preferences: GuidePreferences) =>
-    request<GuidePreferences>("/api/preferences/guide", {
       method: "PUT",
       body: JSON.stringify(preferences),
     }),

@@ -18,7 +18,7 @@ it("never sends the library token to a Markdown-supplied URL", async () => {
     `assets/${name}?download=1`,
     `assets/${name}.svg`,
   ]) {
-    await expect(api.noteImage(path)).rejects.toThrow("不是书库图片");
+    await expect(api.noteImage(path)).rejects.toThrow("不是文献库图片");
   }
   expect(fetch).not.toHaveBeenCalled();
 });

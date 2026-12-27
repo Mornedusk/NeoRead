@@ -57,7 +57,6 @@ it.each(["hover", "focus"])(
       root.render(
         <SourceReferences
           message={message}
-          toc={[]}
           onNavigate={async () => {}}
         >
           <MessageMarkdown content={message.content} />
