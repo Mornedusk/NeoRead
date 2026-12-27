@@ -8,10 +8,6 @@ export const settingsTabs = [
 ] as const;
 export type SettingsTab = (typeof settingsTabs)[number];
 
-/** Legacy keys a notification or notice can name; "ocr" is a block inside 阅读. */
-export const settingsSections = [...settingsTabs, "ocr"] as const;
-export type SettingsSection = (typeof settingsSections)[number];
-
 /** Where the settings dialog opens: a tab, and optionally the element to reveal. */
 export type SettingsTarget = {
   tab: SettingsTab;
@@ -26,12 +22,6 @@ export const settingsTabLabels: Record<SettingsTab, string> = {
   diagnostics: "诊断",
   papers: "文献库",
 };
-
-export function sectionTarget(section: SettingsSection): SettingsTarget {
-  return section === "ocr"
-    ? { tab: "reading", anchor: "settings-ocr" }
-    : { tab: section };
-}
 
 /** A block inside a settings tab, findable from quick search. */
 export type SettingsDestination = {
@@ -123,10 +113,10 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "重排 reflow 复制 copy 悬停 hover 点击聚焦 focus",
   },
   {
-    id: "settings-ocr",
+    id: "settings-local-models",
     tab: "reading",
-    title: "文字识别",
-    keywords: "ocr 扫描 scan 识别 模型",
+    title: "本地模型",
+    keywords: "ocr 扫描 scan 文字识别 版面 视觉 模型 下载源 PaddleOCR",
   },
   {
     id: "settings-layout",

@@ -185,8 +185,9 @@ export type PaperRefreshProgress =
   components["schemas"]["PaperRefreshProgress"];
 export type ChapterTranslationStatus =
   paths["/api/documents/{id}/translations/page-range-status"]["post"]["responses"]["200"]["content"]["application/json"];
-export type OCRStatus = components["schemas"]["OCRStatus"];
-export type OCRAction = components["schemas"]["OCRAction"];
+export type LocalModels = components["schemas"]["LocalModels"];
+export type LocalModelID = components["schemas"]["LocalModelID"];
+export type LocalModelUpdate = components["schemas"]["LocalModelUpdate"];
 
 async function fetchMarkdownExport(
   id: string,
@@ -829,11 +830,16 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(preferences),
     }),
-  ocr: () => request<OCRStatus>("/api/ocr"),
-  updateOCR: (payload: OCRAction) =>
-    request<OCRStatus>("/api/ocr", {
-      method: "POST",
+  localModels: (signal?: AbortSignal) =>
+    request<LocalModels>("/api/local-models", { signal }),
+  updateLocalModels: (payload: LocalModelUpdate) =>
+    request<LocalModels>("/api/local-models", {
+      method: "PUT",
       body: JSON.stringify(payload),
+    }),
+  downloadLocalModel: (id: LocalModelID, cancel = false) =>
+    request<LocalModels>(`/api/local-models/${id}/download`, {
+      method: cancel ? "DELETE" : "POST",
     }),
   settings: () => request<Partial<ReaderTheme>>("/api/settings"),
   saveSettings: (theme: ReaderTheme) =>

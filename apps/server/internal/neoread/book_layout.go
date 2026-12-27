@@ -69,7 +69,7 @@ func (s *Server) layoutORTProvider() string {
 // The native session remains allocated during page preparation and output.
 // An allocator failure there can also be relieved by a fresh CPU process.
 func layoutNeedsCPU(stage string, stderr *layoutStderr) bool {
-	if stage == "session_create" || stage == "page_inference" || stage == "page_ocr" {
+	if stage == "session_create" || stage == "page_inference" {
 		return true
 	}
 	for _, code := range stderr.nativeCodes() {
@@ -107,9 +107,9 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 	exitCode := -1
 	signal := ""
 	stderr := &layoutStderr{}
-	engine, modelDir := s.workerOCREnv()
+	model := s.resolveLocalModel("layout")
 	panelConfidence := s.layoutPanelConfidence()
-	s.diagnosticEvent(slog.LevelInfo, "pdf.parse.start", "runId", runID, "documentId", d.ID, "fromPage", from, "toPage", to, "ocrEngine", engine, "ortProvider", ortProvider, "panelConfidence", panelConfidence, "skipRenderPages", skip)
+	s.diagnosticEvent(slog.LevelInfo, "pdf.parse.start", "runId", runID, "documentId", d.ID, "fromPage", from, "toPage", to, "modelOrigin", model.Origin, "ortProvider", ortProvider, "panelConfidence", panelConfidence, "skipRenderPages", skip)
 	defer func() {
 		level := slog.LevelInfo
 		outcome := "complete"
@@ -153,7 +153,10 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 	}
 	var saveErr error
 	lastStage = "bootstrap"
-	config := layoutConfig{node, worker, ortProvider, engine, modelDir}
+	if model.Error != "" {
+		return 0, false, generationError(ErrorLocalParse, model.Error)
+	}
+	config := layoutConfig{node, worker, ortProvider, model.Path}
 	var err error
 	exitCode, signal, err = s.layoutJob(child, config, runID, d.ID, args, stderr, func(event layoutDiagnostic) error {
 		switch event.Event {
@@ -175,12 +178,6 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 				"rssBytes", event.RSSBytes, "heapUsedBytes", event.HeapUsedBytes,
 				"externalBytes", event.ExternalBytes, "freeMemoryBytes", event.FreeMemoryBytes,
 				"totalMemoryBytes", event.TotalMemoryBytes)
-			return nil
-		case "scan":
-			if event.validScan() {
-				idle.Reset(idleTimeout)
-				s.recordScan(runID, d.ID, event)
-			}
 			return nil
 		case "page":
 			if event.Page < 1 || event.Total < event.Page {

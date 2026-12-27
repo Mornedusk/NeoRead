@@ -21,7 +21,6 @@ import (
 const formulaTask = "Formula Recognition:"
 const tableTask = "Table Recognition:"
 const paddleModel = "PaddleOCR-VL-1.8-0.9B"
-const paddleWeights = "PaddleOCR-VL-1.8-GGUF"
 
 type recognizeImage func(context.Context, string, []byte, func()) (string, error)
 
@@ -29,6 +28,8 @@ type recognizeImage func(context.Context, string, []byte, func()) (string, error
 // whole request, so idle eviction cannot race a crop still being decoded.
 type paddleVL struct {
 	mu         sync.Mutex
+	weights    string
+	resolve    func() modelStatus
 	lifetime   context.Context
 	cancel     context.CancelFunc
 	idle       *time.Timer
@@ -41,7 +42,7 @@ type paddleVL struct {
 
 func newPaddleVL(s *Server) *paddleVL {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &paddleVL{lifetime: ctx, cancel: cancel, log: s.diagnosticEvent,
+	return &paddleVL{resolve: func() modelStatus { return s.resolveLocalModel("vision") }, lifetime: ctx, cancel: cancel, log: s.diagnosticEvent,
 		client: http.Client{Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
@@ -67,6 +68,19 @@ func (p *paddleVL) stop() {
 	p.cmd = nil
 }
 
+func paddleCommand(dir, weights, port, token string) *exec.Cmd {
+	files := catalog.Models["vision"].Files
+	cmd := exec.Command(filepath.Join(dir, "llama-server.exe"),
+		"--model", filepath.Join(weights, files[0].File),
+		"--mmproj", filepath.Join(weights, files[1].File),
+		"--alias", paddleModel, "--n-gpu-layers", "99", "--host", "127.0.0.1", "--port", port,
+		"--ctx-size", "8192", "--temp", "0", "--parallel", "1", "--api-key", token, "--no-webui")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "NEOREAD_TOKEN=")
+	isolateProcess(cmd)
+	return cmd
+}
+
 func (p *paddleVL) start(ctx context.Context) error {
 	dir := os.Getenv("NEOREAD_PADDLE_VL")
 	if dir == "" {
@@ -76,6 +90,13 @@ func (p *paddleVL) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	model := p.resolve()
+	if model.Error != "" {
+		return errors.New(model.Error)
+	}
+	if model.Path == "" {
+		return errors.New("请先在设置中安装视觉识别模型")
+	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -83,14 +104,7 @@ func (p *paddleVL) start(ctx context.Context) error {
 	addr := listener.Addr().String()
 	_, port, _ := net.SplitHostPort(addr)
 	p.url, p.token = "http://"+addr, id()
-	cmd := exec.Command(filepath.Join(dir, "llama-server.exe"),
-		"--model", filepath.Join(dir, paddleWeights+".gguf"),
-		"--mmproj", filepath.Join(dir, paddleWeights+"-mmproj.gguf"),
-		"--alias", paddleModel, "--n-gpu-layers", "99", "--host", "127.0.0.1", "--port", port,
-		"--ctx-size", "8192", "--temp", "0", "--parallel", "1", "--api-key", p.token, "--no-webui")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "NEOREAD_TOKEN=")
-	isolateProcess(cmd)
+	cmd := paddleCommand(dir, model.Path, port, p.token)
 	if err = listener.Close(); err != nil {
 		return err
 	}
@@ -103,6 +117,7 @@ func (p *paddleVL) start(ctx context.Context) error {
 		_ = cmd.Wait()
 		return errors.New("无法管理本地识别进程")
 	}
+	p.weights = model.Path
 	p.cmd = cmd
 	exited := make(chan struct{})
 	p.exited = exited

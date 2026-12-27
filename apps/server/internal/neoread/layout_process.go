@@ -28,7 +28,7 @@ type layoutWorkers struct {
 }
 
 type layoutConfig struct {
-	node, worker, provider, engine, modelDir string
+	node, worker, provider, model string
 }
 
 type layoutProcess struct {
@@ -114,7 +114,7 @@ func (w *layoutWorkers) acquire(config layoutConfig, root string, stderr *layout
 	cmd := runtimeenv.CommandContext(ctx, config.node, config.worker, "--resident")
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "ELECTRON_RUN_AS_NODE=1", "NODE_USE_ENV_PROXY=1", "ORT_DISABLE_TELEMETRY=1",
-		"NEOREAD_ORT_EP="+config.provider, "NEOREAD_OCR_ENGINE="+config.engine, "NEOREAD_OCR_MODEL_DIR="+config.modelDir)
+		"NEOREAD_ORT_EP="+config.provider, "NEOREAD_LAYOUT_MODEL="+config.model)
 	cmd.WaitDelay = 3 * time.Second
 	p := &layoutProcess{config: config, cmd: cmd, cancel: cancel, stderr: stderr, events: make(chan layoutDiagnostic, 16), done: make(chan struct{})}
 	cmd.Stderr = p
