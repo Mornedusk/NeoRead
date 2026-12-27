@@ -93,10 +93,9 @@ func TestLocalModelOfflineSettings(t *testing.T) {
 		}
 	}
 	put(custom, 200)
-	runtime := t.TempDir()
-	cmd := paddleCommand(runtime, s.localModelStatus("vision").Path, "1234", "key")
-	if cmd.Dir != runtime || cmd.Path != filepath.Join(runtime, "llama-server.exe") || cmd.Args[2] != filepath.Join(dir, vision.Files[0].File) || cmd.Args[4] != filepath.Join(dir, vision.Files[1].File) {
-		t.Fatal(cmd)
+	weights, err := s.visionWeights()
+	if err != nil || weights.Directory != dir || weights.Model != vision.Files[0].File || weights.Projection != vision.Files[1].File {
+		t.Fatal(weights, err)
 	}
 }
 

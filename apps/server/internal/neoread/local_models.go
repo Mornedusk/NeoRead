@@ -18,6 +18,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"neoread.local/server/internal/vision"
 )
 
 //go:embed local_models.json
@@ -313,13 +315,18 @@ func (s *Server) refreshModel(key string) {
 			w.idle.stop()
 			w.idle = nil
 		}
-	} else if p := s.paddle; p != nil {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if p.weights != path {
-			p.stop()
-		}
+	} else if s.vision != nil {
+		s.vision.RefreshWeights(path)
 	}
+}
+
+func (s *Server) visionWeights() (vision.Weights, error) {
+	model := s.resolveLocalModel("vision")
+	if model.Error != "" {
+		return vision.Weights{}, errors.New(model.Error)
+	}
+	files := catalog.Models["vision"].Files
+	return vision.Weights{Directory: model.Path, Model: files[0].File, Projection: files[1].File}, nil
 }
 
 func (s *Server) downloadLocalModel(w http.ResponseWriter, r *http.Request) {

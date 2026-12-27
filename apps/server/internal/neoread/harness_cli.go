@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"neoread.local/server/internal/proctree"
 )
 
 // Only CLI options reach argv. Document text, questions and history use stdin.
@@ -46,21 +48,15 @@ func runCLI(ctx context.Context, status HarnessStatus, dir, input string, args [
 	}
 	cmd.Stdin = strings.NewReader(input)
 	cmd.WaitDelay = 2 * time.Second
-	isolateProcess(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
 	}
-	if err = cmd.Start(); err != nil {
-		return generationError(ErrorConfiguration, "无法启动 "+filepath.Base(status.Binary))
-	}
-	group, err := attachProcessGroup(cmd)
+	group, err := proctree.Start(cmd)
 	if err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return generationError(ErrorConfiguration, "无法隔离助手进程")
+		return generationError(ErrorConfiguration, "无法启动或隔离 "+filepath.Base(status.Binary))
 	}
-	kill := sync.OnceFunc(group.kill)
+	kill := sync.OnceFunc(group.Kill)
 	defer kill()
 	stop := context.AfterFunc(ctx, kill)
 	defer stop()

@@ -341,16 +341,15 @@ func (s *Server) conversionWorker(ctx context.Context) {
 	}
 }
 
-func unfenceOCR(raw string) string {
-	text := strings.TrimSpace(raw)
-	for _, fence := range []string{"```", "~~~"} {
-		if strings.HasPrefix(text, fence) && strings.HasSuffix(text, fence) {
-			if _, body, ok := strings.Cut(text, "\n"); ok {
-				return strings.TrimSpace(strings.TrimSuffix(body, fence))
-			}
-		}
+func (s *Server) recognizeCrop(ctx context.Context, b PDFBlock, crop []byte, ready func()) (string, error) {
+	switch {
+	case b.OCR && !isImageAsset(b):
+		return s.vision.RecognizeText(ctx, crop, ready)
+	case isTable(b):
+		return s.vision.RecognizeTable(ctx, crop, ready)
+	default:
+		return s.vision.RecognizeFormula(ctx, crop, b.Text, b.Label == "display_formula", ready)
 	}
-	return text
 }
 
 func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock, row TranslationBlock) {

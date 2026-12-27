@@ -1,6 +1,6 @@
 //go:build !windows
 
-package neoread
+package proctree
 
 import (
 	"os/exec"
@@ -8,18 +8,18 @@ import (
 	"time"
 )
 
-type processGroup struct{ id int }
+type Group struct{ id int }
 
 func isolateProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-func attachProcessGroup(cmd *exec.Cmd) (*processGroup, error) {
-	return &processGroup{id: cmd.Process.Pid}, nil
+func attachProcessGroup(cmd *exec.Cmd) (*Group, error) {
+	return &Group{id: cmd.Process.Pid}, nil
 }
 
 // kill runs after the worker exited. Children get a moment to exit on SIGTERM.
-func (g *processGroup) kill() {
+func (g *Group) Kill() {
 	if g == nil || syscall.Kill(-g.id, syscall.SIGTERM) != nil {
 		return
 	}

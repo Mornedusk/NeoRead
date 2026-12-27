@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"neoread.local/server/internal/runtimeenv"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,6 +21,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"neoread.local/server/internal/runtimeenv"
+	"neoread.local/server/internal/vision"
 
 	"golang.org/x/sync/singleflight"
 
@@ -54,8 +56,7 @@ type Server struct {
 	configMu               sync.Mutex
 	translationMu          sync.Mutex
 	translationSubscribers map[string]map[chan TranslationBlock]struct{}
-	paddle                 *paddleVL
-	recognize              recognizeImage
+	vision                 *vision.Recognizer
 	processingMu           sync.Mutex
 	// processingWakes counts wakeProcessing runs, so work that hit a provider
 	// rejection can tell whether the user changed a connection meanwhile.
@@ -79,8 +80,7 @@ type Server struct {
 
 func NewServer(s *Store, token, web string) *Server {
 	srv := &Server{Store: s, Token: token, Web: web}
-	srv.paddle = newPaddleVL(srv)
-	srv.recognize = srv.paddle.recognize
+	srv.vision = vision.New(srv.visionWeights, srv.diagnosticEvent)
 	return srv
 }
 func id() string { b := make([]byte, 16); _, _ = rand.Read(b); return hex.EncodeToString(b) }
@@ -832,8 +832,8 @@ func (s *Server) Close() {
 	for _, task := range tasks {
 		<-task.done
 	}
-	if s.paddle != nil {
-		s.paddle.close()
+	if s.vision != nil {
+		s.vision.Close()
 	}
 	s.models.close()
 }
