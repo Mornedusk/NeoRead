@@ -7,7 +7,7 @@ import (
 
 // Callers hold processingMu. Save the old chapter and its annotation anchors
 // before making completed units eligible for the shared translation queue.
-func (s *Server) prepareChapterRetranslation(documentID string, input translationInput) error {
+func (s *Server) prepareChapterRetranslation(documentID string, input layoutManifest) error {
 	items, err := s.translationRecords(documentID, input, false, true)
 	if err != nil {
 		return err
@@ -54,16 +54,14 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`,
 	}
 	// A retranslated chapter redoes its stored image conversions, captioned
 	// tables included; unrequested ones are admitted when the chapter runs.
-	if layout, ok := input.(layoutManifest); ok {
-		for _, b := range layout.Blocks {
-			conv, has := conversionItem(b)
-			if !has {
-				continue
-			}
-			if _, err = tx.Exec(`UPDATE translations SET status='pending',priority=0,body=json_set(json_remove(body,'$.formulaMarkdown','$.tableMarkdown','$.error','$.priority'),'$.status','pending')
+	for _, b := range input.Blocks {
+		conv, has := conversionItem(b)
+		if !has {
+			continue
+		}
+		if _, err = tx.Exec(`UPDATE translations SET status='pending',priority=0,body=json_set(json_remove(body,'$.formulaMarkdown','$.tableMarkdown','$.error','$.priority'),'$.status','pending')
 WHERE document_id=? AND block_id=? AND source_hash=? AND status IN ('complete','failed')`, documentID, b.ID, conv.SourceHash); err != nil {
-				return err
-			}
+			return err
 		}
 	}
 	if err = tx.Commit(); err != nil {

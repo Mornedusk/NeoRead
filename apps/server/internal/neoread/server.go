@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"mime"
 	"neoread.local/server/internal/runtimeenv"
 	"net"
 	"net/http"
@@ -70,31 +69,31 @@ type Server struct {
 	translationMu          sync.Mutex
 	translationSubscribers map[string]map[chan TranslationBlock]struct{}
 	// conversionMu guards conversionRuns, the image conversions in flight.
-	conversionMu           sync.Mutex
-	conversionRuns         map[string]map[*conversionRun]struct{}
-	processingMu           sync.Mutex
+	conversionMu   sync.Mutex
+	conversionRuns map[string]map[*conversionRun]struct{}
+	processingMu   sync.Mutex
 	// processingWakes counts wakeProcessing runs, so work that hit a provider
 	// rejection can tell whether the user changed a connection meanwhile.
-	processingWakes        atomic.Uint64
-	bookLayout             bookLayoutState
-	layoutCPUOnly          atomic.Bool
-	ocrDownload            ocrDownload
-	ocrProbes              ocrProbes
-	processingControlMu    sync.Mutex
-	activeProcessing       map[string]*documentTask
-	blockedProcessing      map[string]bool
-	modelMu                sync.Mutex
-	modelCache             map[string]modelCatalogEntry
-	modelLoads             map[string]*modelCatalogLoad
-	paperRefresh           paperRefreshState
-	paperTitleBackfill      atomic.Bool
-	scholarMu              sync.Mutex
-	scholar                *scholar.Client
-	journalRankMu          sync.Mutex
-	journalRankLast        time.Time
-	journalRankRequests    singleflight.Group
-	capabilityRecheckMu    sync.Mutex
-	capabilityRechecks     map[string]capabilityRecheck
+	processingWakes     atomic.Uint64
+	bookLayout          bookLayoutState
+	layoutCPUOnly       atomic.Bool
+	ocrDownload         ocrDownload
+	ocrProbes           ocrProbes
+	processingControlMu sync.Mutex
+	activeProcessing    map[string]*documentTask
+	blockedProcessing   map[string]bool
+	modelMu             sync.Mutex
+	modelCache          map[string]modelCatalogEntry
+	modelLoads          map[string]*modelCatalogLoad
+	paperRefresh        paperRefreshState
+	paperTitleBackfill  atomic.Bool
+	scholarMu           sync.Mutex
+	scholar             *scholar.Client
+	journalRankMu       sync.Mutex
+	journalRankLast     time.Time
+	journalRankRequests singleflight.Group
+	capabilityRecheckMu sync.Mutex
+	capabilityRechecks  map[string]capabilityRecheck
 }
 
 func NewServer(s *Store, token, web string) *Server { return &Server{Store: s, Token: token, Web: web} }
@@ -183,7 +182,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/attachments/{attachment}/file", s.downloadPaperAttachment)
 	mux.HandleFunc("PUT /api/documents/{id}/note", s.saveDocumentNote)
 	mux.HandleFunc("POST /api/documents/{id}/note-images", s.uploadNoteImage)
-	mux.HandleFunc("PUT /api/documents/{id}/blocks/{block}/image", s.saveEPUBBlockRaster)
 	mux.HandleFunc("GET /api/note-images/{name}", s.downloadNoteImage)
 	mux.HandleFunc("POST /api/documents/{id}/metadata/lookup", s.lookupMetadata)
 	mux.HandleFunc("POST /api/libraries/papers/title-translations", s.backfillPaperTitles)
@@ -197,13 +195,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/assistance", s.getAssistance)
 	mux.HandleFunc("POST /api/documents/{id}/assistance", s.setAssistance)
 	mux.HandleFunc("POST /api/documents/{id}/translations/range", s.requestTranslationRange)
-	mux.HandleFunc("POST /api/documents/{id}/translations/chapter", s.requestEPUBTranslationChapter)
-	mux.HandleFunc("POST /api/documents/{id}/translations/chapter-status", s.translationChapterState)
+	mux.HandleFunc("POST /api/documents/{id}/translations/page-range-status", s.translationChapterState)
 	mux.HandleFunc("GET /api/documents/{id}/blocks", s.documentBlocks)
 	mux.HandleFunc("GET /api/documents/{id}/language", s.documentLanguage)
-	mux.HandleFunc("GET /api/documents/{id}/epub-blocks", s.epubBlocks)
-	mux.HandleFunc("GET /api/documents/{id}/epub-chapters", s.epubChapters)
-	mux.HandleFunc("GET /api/documents/{id}/epub-chapter", s.epubChapterHTML)
 	mux.HandleFunc("GET /api/documents/{id}/translations", s.documentTranslations)
 	mux.HandleFunc("GET /api/documents/{id}/translations/export", s.exportTranslation)
 	mux.HandleFunc("POST /api/documents/{id}/translations/export", s.exportTranslation)
@@ -236,7 +230,6 @@ func (s *Server) Handler() http.Handler {
 		}
 		w.WriteHeader(204)
 	}))
-	mux.HandleFunc("GET /api/documents/{id}/search", s.search)
 	mux.HandleFunc("GET /api/documents/{id}/text", s.documentText)
 	mux.HandleFunc("POST /api/documents/{id}/library-passage", s.resolveLibraryPassage)
 	mux.HandleFunc("GET /api/search", s.librarySearch)
@@ -447,13 +440,13 @@ func (s *Server) importDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
-		fail(w, 400, "请选择 EPUB 或 PDF")
+		fail(w, 400, "请选择 PDF")
 		return
 	}
 	defer file.Close()
 	kind := strings.TrimPrefix(strings.ToLower(filepath.Ext(header.Filename)), ".")
-	if kind != "epub" && kind != "pdf" {
-		fail(w, 400, "仅支持 EPUB 和 PDF")
+	if kind != "pdf" {
+		fail(w, 400, "仅支持 PDF")
 		return
 	}
 	temp, err := os.CreateTemp(s.Store.Root, "import-*")
@@ -522,6 +515,9 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	failure := func(status int, phase, reason, message string) (Document, int, error) {
 		return Document{}, status, documentImportFailure{importError{status: status, message: message}, phase, reason}
 	}
+	if kind != "pdf" {
+		return failure(400, "validate", "unsupported_document_type", "仅支持 PDF")
+	}
 	if err := ctx.Err(); err != nil {
 		return Document{}, http.StatusRequestTimeout, err
 	}
@@ -542,6 +538,11 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 		f.Close()
 		return failure(400, "validate", "file_too_large", "文件超过 512 MB")
 	}
+	head := make([]byte, 5)
+	if _, err = f.ReadAt(head, 0); err != nil || string(head) != "%PDF-" {
+		f.Close()
+		return failure(400, "validate", "invalid_pdf", "文件不是有效的 PDF")
+	}
 	hash := sha256.New()
 	size, err := io.Copy(hash, f)
 	f.Close()
@@ -561,18 +562,6 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	} else if !errors.Is(e, sql.ErrNoRows) {
 		return failure(500, "lookup", "existing_document_lookup_failed", "无法核对书库中的已有文档")
 	}
-	if kind == "pdf" {
-		f, e := os.Open(temp)
-		if e != nil {
-			return failure(500, "validate", "staged_open_failed", "无法验证文件")
-		}
-		head := make([]byte, 5)
-		_, e = io.ReadFull(f, head)
-		f.Close()
-		if e != nil || string(head) != "%PDF-" {
-			return failure(400, "validate", "invalid_pdf", "文件不是有效的 PDF")
-		}
-	}
 	if library == "papers" {
 		if reason := paperLimit(kind, size, temp); reason != "" {
 			return failure(400, "validate", "unsupported_library_type", reason)
@@ -587,12 +576,9 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	}
 	d := Document{ID: docID, Type: kind, Title: strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename)), Size: size, CreatedAt: now(), LastOpenedAt: "", Library: library}
 	d.Category, d.CategorySource, d.ClassificationStatus, d.Tags, d.Folders = "article", "default", "pending", tags, []string{}
-	if kind == "pdf" && library == "books" {
+	if library == "books" {
 		// Classification reads parsed text, which books gain chapter by chapter.
 		d.ClassificationStatus = "idle"
-	}
-	if kind == "epub" {
-		d.Category = "book"
 	}
 	if folder != "" {
 		d.Folders = []string{folder}
@@ -601,57 +587,10 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 		// The library choice is the user's classification; no AI guess is needed.
 		d.Category, d.CategorySource, d.ClassificationStatus = "paper", "manual", "done"
 	}
-	var texts map[string]string
 	metadata := "{}"
 	if library == "papers" {
 		// Papers imported from files look up their metadata once parsed.
 		metadata = `{"lookup":"pending"}`
-	}
-	cache := filepath.Join(s.Store.Root, "cache", docID)
-	success := false
-	defer func() {
-		if !success {
-			_ = os.RemoveAll(cache)
-		}
-	}()
-	if kind == "epub" {
-		m, t, e := prepareEPUB(ctx, temp, cache)
-		if e != nil {
-			reason := "invalid_epub"
-			var fileError *os.PathError
-			if errors.As(e, &fileError) {
-				if relative, relErr := filepath.Rel(cache, fileError.Path); relErr == nil && filepath.IsLocal(relative) {
-					reason = "epub_cache_write_failed"
-				} else {
-					reason = "epub_source_read_failed"
-				}
-			}
-			return failure(400, "prepare_epub", reason, "EPUB 无法导入："+e.Error())
-		}
-		texts = t
-		book := PaperMetadata{}
-		book.Merge(epubBookMetadata(m), "file")
-		if library == "papers" {
-			book.Lookup = "pending"
-		}
-		b, _ := json.Marshal(book)
-		metadata = string(b)
-		if metadata, ok := m["metadata"].(map[string]any); ok {
-			if title, ok := metadata["title"].(string); ok && title != "" {
-				d.Title = title
-			}
-			if authors, ok := metadata["author"].([]any); ok {
-				names := []string{}
-				for _, a := range authors {
-					if author, ok := a.(map[string]any); ok {
-						if n, ok := author["name"].(string); ok {
-							names = append(names, n)
-						}
-					}
-				}
-				d.Author = strings.Join(names, ", ")
-			}
-		}
 	}
 	dest := s.Store.File(d)
 	if err = os.Rename(temp, dest); err != nil {
@@ -667,15 +606,6 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	tagJSON, _ := json.Marshal(d.Tags)
 	persistReason := "document_insert_failed"
 	_, err = tx.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,category,category_source,classification_status,library,metadata,folders,tags) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", d.ID, d.Type, d.Title, d.Author, d.Size, d.CreatedAt, d.LastOpenedAt, d.Category, d.CategorySource, d.ClassificationStatus, d.Library, metadata, string(folders), string(tagJSON))
-	if err == nil {
-		persistReason = "epub_index_write_failed"
-		for href, text := range texts {
-			_, err = tx.Exec("INSERT INTO search_index(document_id,href,content) VALUES(?,?,?)", d.ID, href, text)
-			if err != nil {
-				break
-			}
-		}
-	}
 	if err == nil {
 		persistReason = "processing_job_write_failed"
 		var settings string
@@ -700,7 +630,6 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 		_ = os.Remove(dest)
 		return failure(500, "persist", persistReason, "书库保存失败")
 	}
-	success = true
 	s.sealOriginal(dest)
 	if saved, e := s.Store.Document(d.ID); e == nil {
 		d = saved
@@ -709,20 +638,13 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 }
 func validLocation(data json.RawMessage, kind string) bool {
 	var l struct {
-		Type        string  `json:"type"`
-		Page        int     `json:"page"`
-		Href        string  `json:"href"`
-		Locator     string  `json:"locator"`
-		Progression float64 `json:"progression"`
+		Type string `json:"type"`
+		Page int    `json:"page"`
 	}
 	if json.Unmarshal(data, &l) != nil || l.Type != kind {
 		return false
 	}
-	if kind == "pdf" {
-		return l.Page > 0
-	}
-	_, err := safeResource(l.Href)
-	return l.Href != "" && err == nil && l.Progression >= 0 && l.Progression <= 1 && validEPUBLocator(l.Locator, l.Href) && validEPUBTranslationLocations(data) && validEPUBBlockLocation(data)
+	return kind == "pdf" && l.Page > 0
 }
 func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
@@ -956,7 +878,7 @@ func (s *Server) saveAnnotation(w http.ResponseWriter, r *http.Request) {
 	}
 	json.Unmarshal(a.Location, &location)
 	if location.Translation != nil {
-		if m, e := s.readTranslationSource(d.ID); e == nil {
+		if m, e := s.readLayout(d.ID); e == nil {
 			if translations, e := s.visibleTranslations(d.ID, m); e == nil {
 				a = enrichTranslationAnnotation(a, translations)
 			}
@@ -984,133 +906,21 @@ func (s *Server) resource(w http.ResponseWriter, r *http.Request) {
 		s.documentCover(w, r, d)
 		return
 	}
-	if d.Type == "pdf" {
-		if name == "snapshot.html" {
-			s.connectorSnapshot(w, r, d.ID)
-			return
-		}
-		if strings.HasPrefix(name, "assets/") && strings.HasSuffix(name, ".png") {
-			blockID := strings.TrimSuffix(strings.TrimPrefix(name, "assets/"), ".png")
-			s.blockImage(w, r, d.ID, blockID)
-			return
-		}
-		if name != "original.pdf" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/pdf")
-		http.ServeFile(w, r, s.Store.File(d))
+	if name == "snapshot.html" {
+		s.connectorSnapshot(w, r, d.ID)
 		return
 	}
-	// EPUB image blocks are served as PNG at the same path as PDF blocks; the
-	// generated ID cannot name a publication's own file.
-	if blockID, ok := strings.CutSuffix(strings.TrimPrefix(name, "assets/"), ".png"); ok && strings.HasPrefix(name, "assets/") && epubBlockIDPattern.MatchString(blockID) {
+	if strings.HasPrefix(name, "assets/") && strings.HasSuffix(name, ".png") {
+		blockID := strings.TrimSuffix(strings.TrimPrefix(name, "assets/"), ".png")
 		s.blockImage(w, r, d.ID, blockID)
 		return
 	}
-	name, err = safeResource(name)
-	if err != nil {
-		fail(w, 400, "无效资源路径")
-		return
-	}
-	cache := filepath.Join(s.Store.Root, "cache", d.ID)
-	if name == "manifest.json" {
-		data, e := os.ReadFile(filepath.Join(cache, name))
-		if e != nil {
-			fail(w, 404, "目录不可用")
-			return
-		}
-		var m map[string]any
-		_ = json.Unmarshal(data, &m)
-		m["links"] = []map[string]string{{"rel": "self", "href": "http://" + r.Host + r.URL.Path, "type": "application/webpub+json"}, {"rel": "http://readium.org/positions", "href": "positions.json", "type": "application/vnd.readium.position-list+json"}}
-		respond(w, 200, m)
-		return
-	}
-	if name == "positions.json" {
-		data, err := os.ReadFile(filepath.Join(cache, name))
-		var list struct {
-			Positions []json.RawMessage `json:"positions"`
-		}
-		if err != nil || json.Unmarshal(data, &list) != nil || len(list.Positions) == 0 {
-			fail(w, 404, "EPUB 阅读位置不可用")
-			return
-		}
-		// Older caches omitted total, which Readium requires to load positions.
-		respond(w, 200, map[string]any{"total": len(list.Positions), "positions": list.Positions})
-		return
-	}
-	ext := strings.ToLower(filepath.Ext(name))
-	if ext == ".js" {
+	if name != "original.pdf" {
 		http.NotFound(w, r)
 		return
 	}
-	ct := mime.TypeByExtension(ext)
-	if ext == ".xhtml" {
-		ct = "text/html; charset=utf-8"
-	}
-	if ct != "" {
-		w.Header().Set("Content-Type", ct)
-	}
-	http.ServeFile(w, r, filepath.Join(cache, filepath.FromSlash(name)))
-}
-func (s *Server) search(w http.ResponseWriter, r *http.Request) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if q == "" {
-		respond(w, 200, []any{})
-		return
-	}
-	query := "\"" + strings.ReplaceAll(q, "\"", "\"\"") + "\""
-	rows, err := s.Store.DB.Query("SELECT href,content FROM search_index WHERE document_id=? AND (search_index MATCH ?) LIMIT 100", r.PathValue("id"), query)
-	if err != nil {
-		fail(w, 500, "搜索失败")
-		return
-	}
-	type hit struct{ href, text string }
-	hits := []hit{}
-	seen := map[string]bool{}
-	for rows.Next() {
-		var h hit
-		if rows.Scan(&h.href, &h.text) == nil {
-			hits = append(hits, h)
-			seen[h.href] = true
-		}
-	}
-	rows.Close()
-	// unicode61 does not segment CJK words. A literal substring fallback also
-	// supports short Chinese queries; percent and underscore are escaped.
-	literal := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(q)
-	rows, err = s.Store.DB.Query("SELECT href,content FROM search_index WHERE document_id=? AND content LIKE ? ESCAPE '\\' LIMIT 100", r.PathValue("id"), "%"+literal+"%")
-	if err != nil {
-		fail(w, 500, "搜索失败")
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var h hit
-		if rows.Scan(&h.href, &h.text) == nil && !seen[h.href] {
-			hits = append(hits, h)
-		}
-	}
-	out := []any{}
-	for _, h := range hits {
-		runes := []rune(h.text)
-		lower := strings.ToLower(h.text)
-		index := strings.Index(lower, strings.ToLower(q))
-		start := 0
-		if index >= 0 {
-			start = len([]rune(lower[:index])) - 35
-		}
-		if start < 0 {
-			start = 0
-		}
-		end := min(len(runes), start+150)
-		excerpt := string(runes[start:end])
-		out = append(out, map[string]any{"id": h.href, "excerpt": excerpt, "location": map[string]any{"type": "epub", "href": h.href, "quote": q}})
-		if len(out) == 100 {
-			break
-		}
-	}
-	respond(w, 200, out)
+	w.Header().Set("Content-Type", "application/pdf")
+	http.ServeFile(w, r, s.Store.File(d))
 }
 func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 	var defaultID string

@@ -1,6 +1,5 @@
 import { CustomPrompts } from "./chat/CustomPrompts";
 import { useAnnotationUpdates } from "./useAnnotationUpdates";
-import { prepareEPUBImage } from "./readers/epub-image-raster";
 import { webSearchEnabled } from "./chat/web-search";
 import { NavigationTree } from "./NavigationTree";
 import { label, useBindings, useShortcut } from "./shortcuts/shortcuts";
@@ -69,7 +68,6 @@ import {
   type Processing,
   type PDFBlock,
   type PDFBlockAction,
-  type EPUBReadingBlock,
   type ImageAttachment,
   type LinkPreview,
   neoreadLink,
@@ -137,7 +135,6 @@ import { copyImage, copyText } from "./chat/clipboard";
 import { NotesPanel } from "./NotesPanel";
 import { PaperNote } from "./PaperNote";
 import { ExportDocumentDialog } from "./ExportDocumentDialog";
-import { EPUBReadingView } from "./translation/EPUBReadingView";
 import { PDFReadingView } from "./translation/PDFReadingView";
 import { clampReadingMode, type ReadingMode } from "./translation/reading-mode";
 import { useDocumentLanguage } from "./translation/useDocumentLanguage";
@@ -217,15 +214,9 @@ export function Workspace({
   // A document in the reader's first language has nothing to compare with a
   // translation, so its translation-only modes stay out of reach.
   const nativeLanguage = useDocumentLanguage(doc, processing);
-  const readingMode = clampReadingMode(
-    storedReadingMode,
-    doc.type,
-    nativeLanguage,
-  );
+  const readingMode = clampReadingMode(storedReadingMode, nativeLanguage);
   const sourceReflow =
-    doc.type === "pdf" &&
-    readingMode === "source" &&
-    documentTheme.sourceReflow === true;
+    readingMode === "source" && documentTheme.sourceReflow === true;
   const reflow = readingMode === "reflow" || sourceReflow;
   const theme = useMemo(
     () => ({ ...documentTheme, textReflow: reflow }),
@@ -281,13 +272,9 @@ export function Workspace({
   };
   const [toc, setTOC] = useState<TOCItem[]>([]);
   const [location, setLocation] = useState<DocumentLocation | undefined>(
-    doc.progress?.type === "pdf"
-      ? pdfModeLocation(doc.progress, theme.textReflow === true)
-      : doc.progress,
+    pdfModeLocation(doc.progress, theme.textReflow === true),
   );
-  const pdfProgress = useRef(
-    doc.progress?.type === "pdf" ? doc.progress : undefined,
-  );
+  const pdfProgress = useRef(doc.progress);
   // Background tabs keep their scroll position; only a PDF reflow switch made
   // in another tab moves this reader to the other view's saved position.
   const hiddenReflow = useRef<boolean | null>(null);
@@ -300,7 +287,7 @@ export function Workspace({
     const changed =
       hiddenReflow.current !== null && hiddenReflow.current !== reflow;
     hiddenReflow.current = null;
-    if (!changed || doc.type !== "pdf" || !adapter) return;
+    if (!changed || !adapter) return;
     const position = pdfModeLocation(pdfProgress.current, reflow);
     if (position)
       void adapter.goTo(position).catch((e) => toast.error(e.message));
@@ -574,14 +561,13 @@ export function Workspace({
   const sending = preparing || chat.busy;
   const [pageInput, setPageInput] = useState("");
   useEffect(() => {
-    if (doc.type !== "pdf") return;
     const position = pdfModeLocation(
       pdfProgress.current,
       theme.textReflow === true,
     );
     setLocation(position);
     setPageInput(String(position?.page ?? 1));
-  }, [doc.id, doc.type, theme.textReflow]);
+  }, [doc.id, theme.textReflow]);
   const abort = useRef<AbortController | null>(null);
   const searchSerial = useRef(0);
   useEffect(() => {
@@ -635,7 +621,7 @@ export function Workspace({
     };
   }, [doc.id, session]);
   useEffect(() => {
-    if (doc.type !== "pdf" || processing?.phase === "learning") return;
+    if (processing?.phase === "learning") return;
     let alive = true;
     void api
       .blocks(doc.id)
@@ -688,22 +674,22 @@ export function Workspace({
           ? adapter.focusLocation(position)
           : adapter.goTo(position)
       ).catch(() => toast.info("已打开文档，但没找到对应的原文位置"));
-    } else if (linkTarget.page && doc.type === "pdf")
+    } else if (linkTarget.page)
       void adapter
         .goTo({ type: "pdf", page: linkTarget.page })
         .catch((e) => toast.error(e.message));
-  }, [linkTarget, adapter, annotationsLoaded, annotations, doc.id, doc.type]);
+  }, [linkTarget, adapter, annotationsLoaded, annotations, doc.id]);
   const saveLocation = (next: DocumentLocation, percent: number) => {
     if (!active) return;
     setTranslationSelection(null);
     setLocation(next);
     if (navigationRef.current?.settle()) setReturnLocation(undefined);
-    if (next.type === "pdf") setPageInput(String(next.page));
-    if (next.type === "pdf") pdfProgress.current = savePDFProgress(next);
+    setPageInput(String(next.page));
+    pdfProgress.current = savePDFProgress(next);
     scheduleProgress(
       doc.id,
       {
-        progress: next.type === "pdf" ? pdfProgress.current! : next,
+        progress: pdfProgress.current,
         percentage: percent,
       },
       (e) => toast.error(e.message),
@@ -729,12 +715,10 @@ export function Workspace({
         source && kind !== "bookmark" && !editingAnnotation
           ? ((await adapter?.prepareAnnotation?.(source)) ?? source)
           : source;
-      // PDF notes keep their single positioned side; highlights and EPUB
+      // Notes keep their single positioned side. Highlights with
       // mixed selections retain independent parts with partial-save recovery.
       const selected =
-        doc.type === "pdf" && written && prepared
-          ? { ...prepared, parts: undefined }
-          : prepared;
+        written && prepared ? { ...prepared, parts: undefined } : prepared;
       const a =
         written && editingAnnotation
           ? await api.updateAnnotationNote(
@@ -1064,7 +1048,7 @@ export function Workspace({
       translation ? [source, translation] : [source],
     );
   // A figure has one note: its badge's note opens for editing instead.
-  const noteFigure = (block: PDFBlock | EPUBReadingBlock) => {
+  const noteFigure = (block: PDFBlock) => {
     const anchor = takeBlockActionAnchor();
     if (!anchor) return;
     const existing = annotations.find((a) => figureBlock(a, [block]));
@@ -1085,13 +1069,11 @@ export function Workspace({
     if (!active) return;
     return setNotedFigure((block) =>
       annotations.some(
-        (a) =>
-          a.note.trim() &&
-          figureBlock(a, [block as PDFBlock | EPUBReadingBlock]),
+        (a) => a.note.trim() && figureBlock(a, [block as PDFBlock]),
       ),
     );
   }, [active, annotations]);
-  const removeFigureNote = (block: PDFBlock | EPUBReadingBlock) => {
+  const removeFigureNote = (block: PDFBlock) => {
     // The noted match is what showed the button; never a plain highlight.
     const existing = annotations.find(
       (a) => a.note.trim() && figureBlock(a, [block]),
@@ -1173,68 +1155,6 @@ export function Workspace({
     setImages((current) => [...current, image]);
     requestAnimationFrame(() => composeInput.current?.focus());
   };
-  // EPUB paragraphs offer the PDF block actions; image blocks are served as
-  // PNG under the same block image path. SVG images get that PNG from the
-  // renderer first.
-  const epubBlockAction = (
-    block: EPUBReadingBlock,
-    action: PDFBlockAction,
-    translation?: ReaderSelection,
-  ) => {
-    if (!block.image) {
-      if (action === "copy") void copyText(block.text.trim());
-      else if (action === "explain")
-        explainBlock(
-          {
-            text: block.text,
-            location: { ...block.location, quote: block.text },
-          },
-          translation,
-        );
-      return;
-    }
-    if (action === "removeNote") {
-      removeFigureNote(block);
-      return;
-    }
-    // Copy starts here so the clipboard write stays inside the click.
-    if (action === "copy") {
-      void copyImage(
-        blockImageURL(doc.id, block.id),
-        block.text.trim(),
-        prepareEPUBImage(doc.id, block),
-      );
-      return;
-    }
-    prepareEPUBImage(doc.id, block).then(
-      () => epubImageAction(block, action),
-      () => toast.error("无法转换这张矢量图"),
-    );
-  };
-  const epubImageAction = (block: EPUBReadingBlock, action: PDFBlockAction) => {
-    if (action === "note") {
-      noteFigure(block);
-      return;
-    }
-    const image: ImageAttachment = {
-      id: block.id,
-      page: 0,
-      label: block.label,
-      caption: block.text || undefined,
-    };
-    if (action === "preview") {
-      setPreviewImage(image);
-      return;
-    }
-    if (action !== "explain") return;
-    if (sending) {
-      toast.info("请等待当前回答完成");
-      return;
-    }
-    setRight(true);
-    setRightTab("ai");
-    void send("解释一下这张图。", [], false, [image], true);
-  };
   const imageAttachments = (items: ImageAttachment[], removable = false) => (
     <div className="image-attachments">
       {items.map((image) => (
@@ -1280,22 +1200,20 @@ export function Workspace({
       >
         <ChevronLeft />
       </IconButton>
-      {doc.type === "pdf" ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const page = Number(pageInput);
-            if (Number.isInteger(page) && page > 0) move({ type: "pdf", page });
-          }}
-        >
-          <Input
-            aria-label="跳转 PDF 页码"
-            value={pageInput}
-            onChange={(e) => setPageInput(e.target.value)}
-            className="h-7 w-14 text-center"
-          />
-        </form>
-      ) : null}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const page = Number(pageInput);
+          if (Number.isInteger(page) && page > 0) move({ type: "pdf", page });
+        }}
+      >
+        <Input
+          aria-label="跳转 PDF 页码"
+          value={pageInput}
+          onChange={(e) => setPageInput(e.target.value)}
+          className="h-7 w-14 text-center"
+        />
+      </form>
       <IconButton
         label="下一页"
         onClick={() =>
@@ -1402,7 +1320,6 @@ export function Workspace({
             <ReadingTextControls
               theme={theme}
               setTheme={setTheme}
-              docType={doc.type}
               readingMode={readingMode}
             />
           </div>
@@ -1549,7 +1466,6 @@ export function Workspace({
                 <NavigationTree
                   key={doc.id}
                   documentId={doc.id}
-                  type={doc.type}
                   outline={toc}
                   blocks={blocks}
                   annotations={annotations}
@@ -1647,54 +1563,47 @@ export function Workspace({
               });
             }}
           >
-            {(() => {
-              const ReadingView =
-                doc.type === "pdf" ? PDFReadingView : EPUBReadingView;
-              return (
-                <ReadingView
-                  active={active}
-                  readingMode={readingMode}
-                  nativeLanguage={nativeLanguage}
-                  onReadingModeChange={setReadingMode}
-                  sidebarsOpen={{ left, right }}
-                  document={doc}
-                  theme={theme}
-                  annotations={annotations}
-                  blocks={blocks}
-                  processing={processing}
-                  toolbarHost={readingToolbar}
-                  autoCenterHost={sourceAutoCenterToolbar}
-                  pageNavigation={pageNavigation}
-                  searchResults={results}
-                  searchQuery={searchedQuery}
-                  onReady={(engine, items) => {
-                    setAdapter(engine);
-                    setTOC(items);
-                  }}
-                  events={{
-                    zoom: onZoom,
-                    location: saveLocation,
-                    selection: selectText,
-                    annotation: selectAnnotation,
-                    annotationHover: (target) =>
-                      setHoveredAnnotation((current) =>
-                        current &&
-                        target &&
-                        current.ids.join(",") === target.ids.join(",")
-                          ? current
-                          : target,
-                      ),
-                    linkPreview: setLinkPreview,
-                    internalLink: (origin) => {
-                      navigationRef.current?.remember(origin);
-                      setReturnLocation(navigationRef.current?.origin);
-                    },
-                    blockAction,
-                    epubBlockAction,
-                  }}
-                />
-              );
-            })()}
+            <PDFReadingView
+              active={active}
+              readingMode={readingMode}
+              nativeLanguage={nativeLanguage}
+              onReadingModeChange={setReadingMode}
+              sidebarsOpen={{ left, right }}
+              document={doc}
+              theme={theme}
+              annotations={annotations}
+              blocks={blocks}
+              processing={processing}
+              toolbarHost={readingToolbar}
+              autoCenterHost={sourceAutoCenterToolbar}
+              pageNavigation={pageNavigation}
+              searchResults={results}
+              searchQuery={searchedQuery}
+              onReady={(engine, items) => {
+                setAdapter(engine);
+                setTOC(items);
+              }}
+              events={{
+                zoom: onZoom,
+                location: saveLocation,
+                selection: selectText,
+                annotation: selectAnnotation,
+                annotationHover: (target) =>
+                  setHoveredAnnotation((current) =>
+                    current &&
+                    target &&
+                    current.ids.join(",") === target.ids.join(",")
+                      ? current
+                      : target,
+                  ),
+                linkPreview: setLinkPreview,
+                internalLink: (origin) => {
+                  navigationRef.current?.remember(origin);
+                  setReturnLocation(navigationRef.current?.origin);
+                },
+                blockAction,
+              }}
+            />
             {!selection && annotationTarget && selectedAnnotation && (
               <AnnotationToolbar
                 annotation={selectedAnnotation}
@@ -1933,17 +1842,11 @@ export function Workspace({
                           className="suggestion"
                           disabled={!adapter}
                           onClick={() =>
-                            void send(
-                              doc.type === "epub"
-                                ? "总结一下这一章讲了什么。"
-                                : "总结一下这一页讲了什么。",
-                              [],
-                              true,
-                            )
+                            void send("总结一下这一页讲了什么。", [], true)
                           }
                         >
                           <BookOpen />
-                          总结当前{doc.type === "epub" ? "章节" : "页面"}
+                          总结当前页面
                           <ArrowLeft className="ml-auto rotate-180" />
                         </Button>
                         <Button

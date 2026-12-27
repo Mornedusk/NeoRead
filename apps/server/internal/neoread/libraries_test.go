@@ -121,7 +121,7 @@ func TestPaperLibraryImportLimits(t *testing.T) {
 	if d.Library != "papers" || d.Category != "paper" || d.CategorySource != "manual" || d.ClassificationStatus != "done" {
 		t.Fatalf("paper import: %+v", d)
 	}
-	if w = uploadTo(t, s, "papers", "book.epub", sample(t, "the-art-of-reading.epub")); w.Code != 400 || !strings.Contains(w.Body.String(), "只支持 PDF") {
+	if w = uploadTo(t, s, "papers", "book.epub", sample(t, "reading-notes.pdf")); w.Code != 400 || !strings.Contains(w.Body.String(), "仅支持 PDF") {
 		t.Fatalf("epub accepted into papers: %d %s", w.Code, w.Body.String())
 	}
 	if w = uploadTo(t, s, "papers", "long-small.pdf", testPDF(largePaperPages+3)); w.Code != 201 {
@@ -179,7 +179,7 @@ func TestLibraryMigrationKeepsPapersTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = db.Exec(`CREATE TABLE documents(id TEXT PRIMARY KEY,type TEXT NOT NULL,title TEXT NOT NULL,author TEXT NOT NULL,size INTEGER NOT NULL,created_at TEXT NOT NULL,last_opened_at TEXT NOT NULL,favorite INTEGER NOT NULL DEFAULT 0,progress TEXT,percentage REAL NOT NULL DEFAULT 0,category TEXT NOT NULL DEFAULT 'article',category_source TEXT NOT NULL DEFAULT 'default',classification_status TEXT NOT NULL DEFAULT 'pending',classification_error TEXT NOT NULL DEFAULT '',tags TEXT NOT NULL DEFAULT '[]');
- INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,category) VALUES('paper','pdf','Paper','',100,'t','t','paper'),('huge','pdf','Huge','',99999999,'t','t','paper'),('article','pdf','Article','',100,'t','t','article'),('book','epub','Book','',100,'t','t','book');`)
+ INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,category) VALUES('paper','pdf','Paper','',100,'t','t','paper'),('huge','pdf','Huge','',99999999,'t','t','paper'),('article','pdf','Article','',100,'t','t','article'),('book','pdf','Book','',100,'t','t','book');`)
 	if err != nil {
 		t.Fatal(err)
 	}

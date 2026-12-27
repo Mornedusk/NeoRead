@@ -118,7 +118,7 @@ const blockTags = new Set([
   "BODY",
 ]);
 
-/** The nearest block element, so EPUB sentences stay within a paragraph. */
+/** The nearest block element, so sentences stay within a paragraph. */
 export function sentenceRoot(node: Node | null) {
   let element = node instanceof Element ? node : (node?.parentElement ?? null);
   while (element && !blockTags.has(element.tagName))

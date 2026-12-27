@@ -5,15 +5,15 @@ import { expect, it, vi } from "vitest";
 import {
   defaultTheme,
   type Document,
-  type EPUBReadingBlock,
+  type PDFBlock,
   type ReaderEvents,
 } from "@neoread/core";
 
 const engine = vi.hoisted(() => ({
   events: undefined as ReaderEvents | undefined,
 }));
-vi.mock("./readers/epub-web", () => ({
-  EPUBReaderAdapter: class {
+vi.mock("./readers/pdf", () => ({
+  PDFReaderAdapter: class {
     constructor(_container: HTMLElement, events: ReaderEvents) {
       engine.events = events;
     }
@@ -28,7 +28,7 @@ vi.mock("./readers/epub-web", () => ({
 }));
 import { ReaderView } from "./ReaderView";
 
-it("forwards the EPUB block events the engine emits", async () => {
+it("forwards the PDF block events the engine emits", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   document.body.append(host);
@@ -36,14 +36,14 @@ it("forwards the EPUB block events the engine emits", async () => {
   const events = {
     location: vi.fn(),
     selection: vi.fn(),
-    epubBlockHover: vi.fn(),
-    epubBlockFocus: vi.fn(),
-    epubBlockAction: vi.fn(),
+    blockHover: vi.fn(),
+    blockFocus: vi.fn(),
+    blockAction: vi.fn(),
   };
   await act(async () =>
     root.render(
       <ReaderView
-        document={{ id: "doc", type: "epub" } as Document}
+        document={{ id: "doc", type: "pdf" } as Document}
         theme={defaultTheme}
         annotations={[]}
         events={events}
@@ -51,13 +51,13 @@ it("forwards the EPUB block events the engine emits", async () => {
       />,
     ),
   );
-  const block = { id: "e-1", text: "Text." } as EPUBReadingBlock;
-  engine.events!.epubBlockHover?.("e-1");
-  engine.events!.epubBlockFocus?.("e-1");
-  engine.events!.epubBlockAction?.(block, "copy");
-  expect(events.epubBlockHover).toHaveBeenCalledWith("e-1");
-  expect(events.epubBlockFocus).toHaveBeenCalledWith("e-1");
-  expect(events.epubBlockAction).toHaveBeenCalledWith(block, "copy");
+  const block = { id: "e-1", text: "Text." } as PDFBlock;
+  engine.events!.blockHover?.(block);
+  engine.events!.blockFocus?.(block);
+  engine.events!.blockAction?.(block, "copy");
+  expect(events.blockHover).toHaveBeenCalledWith(block);
+  expect(events.blockFocus).toHaveBeenCalledWith(block);
+  expect(events.blockAction).toHaveBeenCalledWith(block, "copy");
   await act(async () => root.unmount());
   host.remove();
   vi.unstubAllGlobals();

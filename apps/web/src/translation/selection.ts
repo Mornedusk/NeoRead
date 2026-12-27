@@ -1,8 +1,6 @@
 import { selectionContext } from "../readers/selection-context";
-import { epubSentenceLocation } from "./epub-links";
 import type {
   PDFBlock,
-  EPUBReadingBlock,
   PDFPassage,
   PDFSentenceLink,
   ReaderSelection,
@@ -31,11 +29,10 @@ export function selectedSideText(
 export function translatedSelection(
   host: HTMLElement,
   range: Range,
-  blocks: (PDFBlock | EPUBReadingBlock)[],
+  blocks: PDFBlock[],
   translations: TranslationBlock[],
 ) {
   const ranges: NonNullable<TranslationLocation["ranges"]> = [];
-  const targetQuotes: string[] = [];
   const passages: PDFPassage[] = [],
     links: PDFSentenceLink[] = [];
   for (const node of host.querySelectorAll<HTMLElement>(
@@ -60,7 +57,6 @@ export function translatedSelection(
       )
       .map((n) => Number(n.dataset.sentence));
     if (!sentenceIndexes.length) continue;
-    if ("location" in block) targetQuotes.push(texText(clipped).trim());
     const start = textOffset(node, clipped);
     ranges.push({
       blockId: block.id,
@@ -86,15 +82,6 @@ export function translatedSelection(
       start,
       end: start + clipped.toString().length,
       quote,
-      ...("location" in block
-        ? {
-            location: epubSentenceLocation(
-              block,
-              translation.sentences,
-              sentenceIndexes,
-            ),
-          }
-        : {}),
     });
     passages.push({
       blockId: block.id,
@@ -116,22 +103,17 @@ export function translatedSelection(
     rect = range.getBoundingClientRect();
   const selection: ReaderSelection = {
     context: selectionContext(range, host),
-    text:
-      "location" in block ? targetQuotes.join("\n\n") : texText(range).trim(),
+    text: texText(range).trim(),
     anchor: {
       x: (rect.left + rect.right) / 2,
       top: rect.top,
       bottom: rect.bottom,
     },
     location: {
-      ...("location" in block
-        ? first.location!
-        : {
-            type: "pdf" as const,
-            page: block.page,
-            quote: passages.flatMap((p) => p.sources).join(" "),
-            rects: [block.bounds],
-          }),
+      type: "pdf" as const,
+      page: block.page,
+      quote: passages.flatMap((p) => p.sources).join(" "),
+      rects: [block.bounds],
       translation: {
         blockId: first.blockId,
         sourceHash: first.sourceHash,

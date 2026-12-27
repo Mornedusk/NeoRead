@@ -8,7 +8,6 @@ export function installScrollbars(doc: Document) {
   const timers = new Map<Element, ReturnType<typeof setTimeout>>();
   const onScroll = (event: Event) => {
     const target = event.target === doc ? doc.scrollingElement : event.target;
-    // Avoid instanceof: EPUB elements belong to a different Window.
     if (!target || !("nodeType" in target) || target.nodeType !== 1) return;
     const element = target as Element;
     clearTimeout(timers.get(element));

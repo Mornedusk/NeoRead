@@ -1,10 +1,4 @@
-import type {
-  Annotation,
-  Document,
-  Message,
-  PDFBlock,
-  EPUBReadingBlock,
-} from "@neoread/core";
+import type { Annotation, Document, Message, PDFBlock } from "@neoread/core";
 import { api, publicationURL } from "@neoread/api";
 import { saveExportBlob, exportCancelled, fileTitle } from "./download";
 import { notesMarkdown, type ChatExportSession } from "./notes-export";
@@ -50,17 +44,14 @@ export function selectedNotesMarkdown(
   );
 }
 
-export function originalMarkdown(
-  doc: Document,
-  blocks: (PDFBlock | EPUBReadingBlock)[],
-) {
+export function originalMarkdown(doc: Document, blocks: PDFBlock[]) {
   const out = [`# ${doc.title.replace(/[\r\n]/g, " ")}`];
   let page = 0;
   let count = 0;
   for (const block of blocks) {
     if (["header", "footer", "number"].includes(block.label)) continue;
     if (!block.text.trim() && !block.image) continue;
-    if ("page" in block && block.page !== page) {
+    if (block.page !== page) {
       page = block.page;
       out.push(`## 第 ${page} 页`);
     }
@@ -156,17 +147,14 @@ export async function exportOriginal(
   annotations: boolean,
 ) {
   signal.throwIfAborted();
-  if (doc.type === "pdf" && format === "pdf") {
+  if (format === "pdf") {
     const blob = annotations
       ? await annotatedPDFBlob(doc, signal)
       : await originalPDF(doc, signal);
     await saveExportBlob(blob, `${fileTitle(doc.title)}-原文.pdf`, signal);
     return "download" as const;
   }
-  const blocks =
-    doc.type === "pdf"
-      ? await api.blocks(doc.id, signal)
-      : await api.epubBlocks(doc.id, signal);
+  const blocks = await api.blocks(doc.id, signal);
   signal.throwIfAborted();
   return exportMarkdownFile(
     originalMarkdown(doc, blocks),

@@ -53,9 +53,7 @@ export class PDFSentenceHover {
           : (range.startContainer as Element);
       if (element?.closest("[inert], [data-background]")) return [];
       const pane =
-        element?.closest(
-          ".pdf-container, .epub-web-reader, .translation-document",
-        ) ?? this.host;
+        element?.closest(".pdf-container, .translation-document") ?? this.host;
       if (!clips.has(pane)) clips.set(pane, pane.getBoundingClientRect());
       const clip = clips.get(pane)!;
       return formulaAwareRects([range], formulas).flatMap((rect) => {

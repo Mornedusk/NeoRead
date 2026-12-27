@@ -73,7 +73,7 @@ vi.mock("./LargePaperDialog", () => ({
 }));
 const book = {
   id: "b1",
-  type: "epub",
+  type: "pdf",
   title: "Alpha",
   author: "",
   library: "books",

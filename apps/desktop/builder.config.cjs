@@ -17,17 +17,16 @@ module.exports = {
     // The zip is the Squirrel.Mac in-place update payload.
     target: ["dmg", "zip"],
     category: "public.app-category.books",
-    // Lists NeoRead under Open With without claiming PDF or EPUB by default.
+    // Lists NeoRead under Open With without claiming PDF by default.
     extendInfo: {
       CFBundleDocumentTypes: [
-        ["PDF Document", "com.adobe.pdf"],
-        ["EPUB Book", "org.idpf.epub-container"],
-      ].map(([name, type]) => ({
-        CFBundleTypeName: name,
-        CFBundleTypeRole: "Viewer",
-        LSHandlerRank: "Alternate",
-        LSItemContentTypes: [type],
-      })),
+        {
+          CFBundleTypeName: "PDF Document",
+          CFBundleTypeRole: "Viewer",
+          LSHandlerRank: "Alternate",
+          LSItemContentTypes: ["com.adobe.pdf"],
+        },
+      ],
     },
     icon: "../../assets/icons/macos/icon.icns",
     identity: "-",
@@ -59,7 +58,7 @@ module.exports = {
     perMachine: false,
     allowToChangeInstallationDirectory: true,
     deleteAppDataOnUninstall: false,
-    // build/installer.nsh lists NeoRead under Open With for PDF and EPUB.
+    // build/installer.nsh lists NeoRead under Open With for PDF.
     include: "installer.nsh",
   },
 };

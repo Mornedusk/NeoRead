@@ -6,10 +6,10 @@ afterEach(() => {
   document.body.replaceChildren();
   vi.restoreAllMocks();
 });
-it("opens a partial EPUB mark only over the marked text", () => {
+it("opens a partial PDF reflow mark only over the marked text", () => {
   const host = document.createElement("div");
   host.innerHTML =
-    '<p data-epub-block="b">First sentence. Second sentence.</p>';
+    '<p data-reflow-block="b">First sentence. Second sentence.</p>';
   document.body.append(host);
   const paragraph = host.firstElementChild!;
   const text = paragraph.firstChild!;
@@ -33,7 +33,7 @@ it("opens a partial EPUB mark only over the marked text", () => {
     id: "a",
     kind: "note",
     note: "note",
-    location: { type: "epub", href: "a.xhtml" },
+    location: { type: "pdf", page: 1 },
   } as Annotation;
   const marks = [{ annotation, range }];
   const at = (x: number) =>
@@ -101,7 +101,7 @@ it("ignores sentences on neighbouring lines whose text boxes only touch the mark
 
 it("returns every marked box so a card can open above the first line", () => {
   const host = document.createElement("div");
-  host.innerHTML = '<p data-epub-block="b">One two three four five six</p>';
+  host.innerHTML = '<p data-reflow-block="b">One two three four five six</p>';
   document.body.append(host);
   const text = host.firstElementChild!.firstChild!;
   const range = document.createRange();
@@ -114,7 +114,7 @@ it("returns every marked box so a card can open above the first line", () => {
   const annotation = {
     id: "a",
     kind: "highlight",
-    location: { type: "epub", href: "c.xhtml", blockId: "b" },
+    location: { type: "pdf", page: 1 },
     quote: "six",
     note: "",
     color: "#e6b94c",

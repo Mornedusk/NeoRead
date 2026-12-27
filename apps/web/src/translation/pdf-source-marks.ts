@@ -1,9 +1,4 @@
-import type {
-  Annotation,
-  EPUBReadingBlock,
-  PDFBlock,
-  ReaderAdapter,
-} from "@neoread/core";
+import type { Annotation, PDFBlock, ReaderAdapter } from "@neoread/core";
 import { overlap } from "../readers/pdf-reading";
 import { textRange } from "./annotations";
 import { compact, hasReflowSource, reflowSourceElement } from "./reflow";
@@ -17,12 +12,11 @@ import { reflowMarkRanges, reflowQuoteRanges } from "./reflow-marks";
 export function pdfSourceMarkRanges(
   host: HTMLElement,
   annotation: Annotation,
-  blocks: (PDFBlock | EPUBReadingBlock)[],
+  blocks: PDFBlock[],
   engine: ReaderAdapter,
 ): Range[] {
   const location = annotation.location;
   if (
-    location.type !== "pdf" ||
     annotation.kind === "bookmark" ||
     (location.translation && !location.sourceAnchors?.length)
   )
@@ -30,7 +24,6 @@ export function pdfSourceMarkRanges(
   const passages = (location.sourceAnchors ?? []).flatMap((anchor) => {
     const candidates = blocks.filter(
       (block) =>
-        "page" in block &&
         block.page === anchor.page &&
         compact(block.text).includes(compact(anchor.source)),
     );
@@ -46,7 +39,6 @@ export function pdfSourceMarkRanges(
     // saved rectangles. The text layer itself is drawn by the PDF adapter.
     if (!location.quote?.trim()) return [];
     const covered = blocks.flatMap((block) =>
-      "page" in block &&
       block.page === location.page &&
       hasReflowSource(host, block.id) &&
       (!location.rects?.length ||

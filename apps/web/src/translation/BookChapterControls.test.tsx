@@ -243,11 +243,11 @@ it("does not act on counts fetched for an earlier anchor", async () => {
   expect(button().disabled).toBe(true);
 });
 
-it("hides counts once the anchor leaves their file and marks moves within it stale", async () => {
+it("hides counts once the anchor leaves the page range", async () => {
   vi.mocked(api.chapterTranslationStatus).mockImplementation(
     async (_id, query) =>
       counts({
-        key: "location" in query ? query.location.href : "",
+        key: String(query.fromPage),
         complete: 4,
       }),
   );
@@ -256,23 +256,16 @@ it("hides counts once the anchor leaves their file and marks moves within it sta
     seen = useChapterTranslation("book", query, "r");
     return null;
   }
-  const at = (href: string, blockId: string): ChapterQuery => ({
-    location: { type: "epub", href, blockId },
-  });
+  const at = (page: number): ChapterQuery => ({ fromPage: page, toPage: page });
   const show = (query: ChapterQuery) =>
     act(async () => root.render(<Probe query={query} />));
-  await show(at("a.xhtml", "a1"));
+  await show(at(1));
   await act(async () => vi.advanceTimersByTimeAsync(300));
-  expect(seen?.status?.key).toBe("a.xhtml");
+  expect(seen?.status?.key).toBe("1");
   expect(seen?.stale).toBe(false);
-  await show(at("a.xhtml", "a2"));
-  expect(seen?.status?.key).toBe("a.xhtml");
-  expect(seen?.stale).toBe(true);
-  await act(async () => vi.advanceTimersByTimeAsync(300));
-  expect(seen?.stale).toBe(false);
-  await show(at("b.xhtml", "b1"));
+  await show(at(2));
   expect(seen?.status).toBeUndefined();
   expect(seen?.stale).toBe(true);
   await act(async () => vi.advanceTimersByTimeAsync(300));
-  expect(seen?.status?.key).toBe("b.xhtml");
+  expect(seen?.status?.key).toBe("2");
 });

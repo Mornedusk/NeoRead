@@ -13,7 +13,6 @@ vi.mock("@neoread/api", () => ({
   api: {
     navigation: mocks.load,
     saveNavigation: mocks.save,
-    epubChapters: async () => ({ chapters: [{ href: "chapter.xhtml" }] }),
   },
 }));
 import { NavigationTree } from "./NavigationTree";
@@ -72,7 +71,6 @@ const render = (items = outline) =>
     root.render(
       <NavigationTree
         documentId="d"
-        type="pdf"
         outline={items}
         blocks={[]}
         deleting={deleting}
@@ -421,7 +419,6 @@ it("toggles all nested branches with one button, one save per click, without nav
     root.render(
       <NavigationTree
         documentId="d"
-        type="pdf"
         outline={nested}
         blocks={[]}
         deleting={deleting}
@@ -452,73 +449,66 @@ it("toggles all nested branches with one button, one save per click, without nav
   expect(go).not.toHaveBeenCalled();
 });
 
-it.each(["epub", "pdf"] as const)(
-  "deletes only a personal %s bookmark from its context menu",
-  async (type) => {
-    const location: Annotation["location"] =
-      type === "pdf" ? { type, page: 2 } : { type, href: "chapter.xhtml" };
-    const bookmark: Annotation = {
-      id: "mark",
-      documentId: "d",
-      kind: "bookmark",
-      location,
-      note: "My place",
-      quote: "",
-      color: "",
-      createdAt: "",
-    };
-    // A built-in heading can look like a bookmark without owning an annotation.
-    mocks.load.mockResolvedValue({
-      revision: 0,
-      entries: { original: { kind: "bookmark" } },
-    });
+it("deletes only a personal PDF bookmark from its context menu", async () => {
+  const location: Annotation["location"] = { type: "pdf", page: 2 };
+  const bookmark: Annotation = {
+    id: "mark",
+    documentId: "d",
+    kind: "bookmark",
+    location,
+    note: "My place",
+    quote: "",
+    color: "",
+    createdAt: "",
+  };
+  // A built-in heading can look like a bookmark without owning an annotation.
+  mocks.load.mockResolvedValue({
+    revision: 0,
+    entries: { original: { kind: "bookmark" } },
+  });
+  await act(async () =>
+    root.render(
+      <NavigationTree
+        documentId="d"
+        outline={[{ id: "original", label: "Chapter", location, children: [] }]}
+        blocks={[]}
+        annotations={[bookmark]}
+        go={go}
+        deleting={deleting}
+        onDeleteBookmark={removeBookmark}
+      />,
+    ),
+  );
+  const openMenu = async (label: string) => {
+    const row = host.querySelector('[aria-label="书签：' + label + '"]')!;
     await act(async () =>
-      root.render(
-        <NavigationTree
-          documentId="d"
-          type={type}
-          outline={[
-            { id: "original", label: "Chapter", location, children: [] },
-          ]}
-          blocks={[]}
-          annotations={[bookmark]}
-          go={go}
-          deleting={deleting}
-          onDeleteBookmark={removeBookmark}
-        />,
+      row.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          button: 2,
+          clientX: 20,
+          clientY: 20,
+        }),
       ),
     );
-    const openMenu = async (label: string) => {
-      const row = host.querySelector('[aria-label="书签：' + label + '"]')!;
-      await act(async () =>
-        row.dispatchEvent(
-          new MouseEvent("contextmenu", {
-            bubbles: true,
-            button: 2,
-            clientX: 20,
-            clientY: 20,
-          }),
-        ),
-      );
-    };
-    const command = () =>
-      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-        (n) => n.textContent === "删除书签",
-      );
-    await openMenu("My place");
-    expect(command()).toBeDefined();
-    await act(async () => command()!.click());
-    expect(removeBookmark).toHaveBeenCalledExactlyOnceWith("mark");
-    expect(mocks.save).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(command()).toBeUndefined());
-    await openMenu("Chapter");
-    expect(document.querySelector('[role="menu"]')?.textContent).toContain(
-      "转为目录项",
+  };
+  const command = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (n) => n.textContent === "删除书签",
     );
-    expect(command()).toBeUndefined();
-    expect(go).not.toHaveBeenCalled();
-  },
-);
+  await openMenu("My place");
+  expect(command()).toBeDefined();
+  await act(async () => command()!.click());
+  expect(removeBookmark).toHaveBeenCalledExactlyOnceWith("mark");
+  expect(mocks.save).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(command()).toBeUndefined());
+  await openMenu("Chapter");
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain(
+    "转为目录项",
+  );
+  expect(command()).toBeUndefined();
+  expect(go).not.toHaveBeenCalled();
+});
 
 const followOutline: TOCItem[] = [
   {
@@ -598,7 +588,6 @@ const follow = (
     root.render(
       <NavigationTree
         documentId="d"
-        type={location.type}
         outline={toc}
         blocks={[]}
         annotations={[]}

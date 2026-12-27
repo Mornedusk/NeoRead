@@ -1,7 +1,7 @@
 /**
  * Where readers show the end of each noted annotation, so always-shown cards
  * sit beside it, embedded in its scroll pane. On the original PDF page a card
- * keeps a remembered offset; reflowed, translated and EPUB text has no stable
+ * keeps a remembered offset; reflowed and translated text has no stable
  * geometry, so its cards open at a default place and remember only their
  * size. A source returns an anchor only while that end is near the visible
  * part of its scroll pane.

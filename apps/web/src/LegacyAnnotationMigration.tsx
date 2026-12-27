@@ -13,7 +13,7 @@ export function LegacyAnnotationMigration() {
         <div className="min-w-0 flex-1 space-y-2">
           <h3 className="text-sm font-medium">旧版批注迁移</h3>
           <p className="text-xs leading-5 text-muted-foreground">
-            迁移旧版批注，并修复旧 EPUB 批注的显示顺序。
+            迁移旧版批注。
           </p>
         </div>
         <Button

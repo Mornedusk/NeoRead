@@ -431,16 +431,6 @@ const mismatch = "重新解析后匹配错误，需要重新翻译";
 it.each([
   ["a PDF paragraph", paragraph, "重新翻译此段"],
   ["an image formula", { ...base, label: "display_formula" }, "重试公式"],
-  [
-    "an EPUB paragraph",
-    {
-      id: "e-0123",
-      label: "text",
-      text: "An EPUB paragraph.",
-      location: { type: "epub", href: "c1.xhtml" },
-    },
-    "重新翻译此段",
-  ],
 ] as const)(
   "shows the reparse mismatch error for %s instead of a running placeholder",
   async (_, block, label) => {

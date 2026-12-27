@@ -9,7 +9,7 @@ import (
 
 // Moving to the trash keeps every file and record; only purge removes data.
 func (s *Store) TrashedDocuments(library string) ([]Document, error) {
-	rows, err := s.DB.Query(`SELECT `+documentColumns+` FROM documents WHERE deleted_at!='' AND library=? ORDER BY deleted_at DESC`, library)
+	rows, err := s.DB.Query(`SELECT `+documentColumns+` FROM documents WHERE type='pdf' AND deleted_at!='' AND library=? ORDER BY deleted_at DESC`, library)
 	if err != nil {
 		return nil, err
 	}

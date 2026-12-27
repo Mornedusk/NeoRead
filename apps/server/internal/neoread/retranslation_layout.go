@@ -66,72 +66,51 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 		}
 		s.diagnosticEvent(level, "document.reparse.finish", "documentId", d.ID, "type", d.Type, "runId", options.LayoutRun, "durationMs", time.Since(started).Milliseconds(), "outcome", outcome, "count", units, "phase", phase, "errorCode", code)
 	}()
-	var source translationInput
-	if d.Type == "epub" {
-		root := filepath.Join(s.Store.Root, "cache", d.ID)
-		backup := root + "-previous-" + options.LayoutRun
-		if _, statErr := os.Stat(root); errors.Is(statErr, os.ErrNotExist) {
-			if _, backupErr := os.Stat(backup); backupErr == nil {
-				if err = os.Rename(backup, root); err != nil {
-					return err
-				}
-			}
+	lock := s.bookLayoutLock(d.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	dir := s.analysisDir(p.DocumentID)
+	m, raw, readErr := readLayoutFile(filepath.Join(dir, "manifest.json"))
+	var published string
+	if readErr == nil {
+		_ = json.Unmarshal(raw["retranslationRun"], &published)
+	}
+	if published != options.LayoutRun {
+		fingerprint, fingerprintErr := s.corpusFingerprint(d)
+		if fingerprintErr != nil {
+			return fingerprintErr
 		}
-		marker, _ := os.ReadFile(filepath.Join(root, "retranslation-run"))
-		if string(marker) != options.LayoutRun {
-			if err = s.reparseEPUB(ctx, d, options.LayoutRun); err != nil {
-				return err
-			}
+		work := filepath.Join(filepath.Dir(dir), "retranslation-layout-work")
+		defer os.RemoveAll(work)
+		p.Detail = "正在重新解析全文版面"
+		if err = s.Store.saveProcessing(*p); err != nil {
+			return err
 		}
-		source, err = s.readEPUBBlocks(d.ID)
-	} else {
-		lock := s.bookLayoutLock(d.ID)
-		lock.Lock()
-		defer lock.Unlock()
-		dir := s.analysisDir(p.DocumentID)
-		m, raw, readErr := readLayoutFile(filepath.Join(dir, "manifest.json"))
-		var published string
-		if readErr == nil {
-			_ = json.Unmarshal(raw["retranslationRun"], &published)
+		finish, stageErr := s.startUsageStage(d.ID, "learning")
+		if stageErr != nil {
+			return stageErr
 		}
-		if published != options.LayoutRun {
-			fingerprint, fingerprintErr := s.corpusFingerprint(d)
-			if fingerprintErr != nil {
-				return fingerprintErr
-			}
-			work := filepath.Join(filepath.Dir(dir), "retranslation-layout-work")
-			defer os.RemoveAll(work)
-			p.Detail = "正在重新解析全文版面"
-			if err = s.Store.saveProcessing(*p); err != nil {
-				return err
-			}
-			finish, stageErr := s.startUsageStage(d.ID, "learning")
-			if stageErr != nil {
-				return stageErr
-			}
-			parseErr := s.runLayout(ctx, d, work, 0, 0, p)
-			if err = errors.Join(parseErr, finish()); err != nil {
-				return err
-			}
-			m, err = readValidatedLayout(filepath.Join(work, "manifest.json"))
-			if err != nil || len(m.ParsedPages) != 0 {
-				return errors.New("全文版面解析结果无效")
-			}
-			if current, e := s.corpusFingerprint(d); e != nil || current != fingerprint {
-				return errors.New("原文或版面已更新，请重新开始翻译")
-			}
-			if err = ctx.Err(); err != nil {
-				return err
-			}
-			if err = os.MkdirAll(dir, 0700); err != nil {
-				return err
-			}
-			if err = publishRetranslatedLayout(work, dir, options.LayoutRun, m); err != nil {
-				return err
-			}
-			m, err = s.readLayout(p.DocumentID)
+		parseErr := s.runLayout(ctx, d, work, 0, 0, p)
+		if err = errors.Join(parseErr, finish()); err != nil {
+			return err
 		}
-		source = m
+		m, err = readValidatedLayout(filepath.Join(work, "manifest.json"))
+		if err != nil || len(m.ParsedPages) != 0 {
+			return errors.New("全文版面解析结果无效")
+		}
+		if current, e := s.corpusFingerprint(d); e != nil || current != fingerprint {
+			return errors.New("原文或版面已更新，请重新开始翻译")
+		}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+		if err = publishRetranslatedLayout(work, dir, options.LayoutRun, m); err != nil {
+			return err
+		}
+		m, err = s.readLayout(p.DocumentID)
 	}
 	if err != nil {
 		return err
@@ -140,14 +119,12 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 		return err
 	}
 	phase = "materializing"
-	items := source.translationItems()
-	chapterOnly := options.Automatic && (d.Type == "epub" || d.Library == "books")
+	items := m.translationItems()
+	chapterOnly := options.Automatic && d.Library == "books"
 	manual := false
-	if layout, ok := source.(layoutManifest); ok {
-		p.PagesDone, p.PagesTotal = layout.Pages, layout.Pages
-		if limit := p.AutoTranslateMaxPages; options.Automatic && !chapterOnly && limit != nil {
-			manual = *limit == 0 || layout.Pages > *limit
-		}
+	p.PagesDone, p.PagesTotal = m.Pages, m.Pages
+	if limit := p.AutoTranslateMaxPages; options.Automatic && !chapterOnly && limit != nil {
+		manual = *limit == 0 || m.Pages > *limit
 	}
 	if chapterOnly {
 		for i := range items {
@@ -180,8 +157,7 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.stat
 			return err
 		}
 	}
-	if d.Type == "pdf" && d.Library == "books" {
-		m := source.(layoutManifest)
+	if d.Library == "books" {
 		if _, err = tx.Exec(`INSERT INTO book_layout_jobs(document_id,status,pages_done,pages_total) VALUES(?,'complete',?,?) ON CONFLICT(document_id) DO UPDATE SET status='complete',pages_done=excluded.pages_done,pages_total=excluded.pages_total`, d.ID, m.Pages, m.Pages); err != nil {
 			return err
 		}
@@ -219,9 +195,6 @@ ON CONFLICT(document_id) DO UPDATE SET status='queued'`, p.DocumentID); err != n
 	}
 	if err = tx.Commit(); err != nil {
 		return err
-	}
-	if d.Type == "epub" {
-		_ = os.RemoveAll(filepath.Join(s.Store.Root, "cache", d.ID+"-previous-"+options.LayoutRun))
 	}
 	units = len(items)
 	*p = prepared

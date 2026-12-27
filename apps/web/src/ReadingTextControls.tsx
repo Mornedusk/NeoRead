@@ -17,8 +17,8 @@ import { Slider } from "@neoread/ui/components/slider";
 import { Toggle } from "@neoread/ui/components/toggle";
 import { toast } from "sonner";
 import {
-  epubFontSize,
-  epubSizePercent,
+  reflowFontSize,
+  reflowSizePercent,
   READING_MARGIN,
   sourceFont,
   translationFont,
@@ -40,12 +40,10 @@ const LOAD_FONTS = "\u0000load-local-fonts";
 export function ReadingTextControls({
   theme,
   setTheme,
-  docType,
   readingMode,
 }: {
   theme: ReaderTheme;
   setTheme: SetTheme;
-  docType: "pdf" | "epub";
   readingMode: ReadingMode;
 }) {
   const [installed, setInstalled] = useState(loadedLocalFontFamilies);
@@ -79,13 +77,11 @@ export function ReadingTextControls({
   const zoom = typeof theme.zoom === "number" ? theme.zoom : undefined;
   const translationSize = theme.translationFontSize ?? 1;
   const assistantSize = theme.assistantFontScale ?? 1;
-  // Reflowed PDF text renders its source like EPUB text, so it takes the same
-  // source font settings.
-  const reflowed = docType === "epub" || theme.textReflow === true;
+  const reflowed = theme.textReflow === true;
   // The PDF page canvas is the only mode without a text layout.
   const showLayout = reflowed || readingMode !== "source";
   // Translation-only PDF reading hides the page, so its zoom has no effect.
-  const showSource = docType === "epub" || readingMode !== "translation";
+  const showSource = readingMode !== "translation";
   return (
     <div className="space-y-4">
       {showSource && (
@@ -108,9 +104,9 @@ export function ReadingTextControls({
                   label="原文字号"
                   min={70}
                   max={200}
-                  value={epubSizePercent(theme.fontSize)}
+                  value={reflowSizePercent(theme.fontSize)}
                   onValue={(value) =>
-                    setTheme({ fontSize: epubFontSize(value) })
+                    setTheme({ fontSize: reflowFontSize(value) })
                   }
                   action={
                     <Button

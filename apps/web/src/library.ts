@@ -16,12 +16,10 @@ export function displayTitleTranslation(doc: Document) {
 }
 
 export interface LibraryFilters {
-  format: string;
   tags: string[];
   sort: string;
 }
 export const initialFilters: LibraryFilters = {
-  format: "all",
   tags: [],
   sort: "recent",
 };
@@ -43,7 +41,6 @@ export function filterDocuments(
     .filter((d) => {
       const tags = d.tags.map(tagKey);
       return (
-        (filters.format === "all" || d.type === filters.format) &&
         filters.tags.every((tag) => tags.includes(tagKey(tag))) &&
         `${d.title} ${d.author} ${d.tags.join(" ")} ${d.metadata.translatedTitle ?? ""}`
           .toLocaleLowerCase()

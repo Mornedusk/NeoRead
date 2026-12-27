@@ -141,7 +141,7 @@ func runStatus(c *client, f *options, args []string, out io.Writer) error {
 
 func listFlags(fs *flag.FlagSet, f *options) {
 	fs.StringVar(&f.library, "library", "", "只列出论文库（papers）或图书库（books）")
-	fs.StringVar(&f.docType, "type", "", "只列出 pdf 或 epub")
+	fs.StringVar(&f.docType, "type", "", "只列出 pdf")
 	fs.StringVar(&f.tag, "tag", "", "只列出带这个标签的文档")
 	fs.StringVar(&f.folder, "folder", "", "只列出这个分类（含子分类）中的文档")
 	fs.StringVar(&f.status, "status", "", "阅读状态：unread、reading 或 read")
@@ -265,7 +265,6 @@ type searchHit struct {
 	Title      string `json:"title"`
 	Type       string `json:"type"`
 	Unit       int    `json:"unit"`
-	Href       string `json:"href,omitempty"`
 	BlockID    string `json:"blockId"`
 	Side       string `json:"side"`
 	Excerpt    string `json:"excerpt"`
@@ -304,26 +303,22 @@ func runSearch(c *client, f *options, args []string, out io.Writer) error {
 		if h.Side == "translation" {
 			side = "  [译文]"
 		}
-		fmt.Fprintf(out, "%s  %s  %s%s\n    %s\n", h.DocumentID[:min(8, len(h.DocumentID))], h.Title, unitName(h.Type, h.Unit), side, h.Excerpt)
+		fmt.Fprintf(out, "%s  %s  %s%s\n    %s\n", h.DocumentID[:min(8, len(h.DocumentID))], h.Title, unitName(h.Unit), side, h.Excerpt)
 	}
 	fmt.Fprintf(out, "共 %d 条", len(hits))
 	if len(hits) == f.limit {
 		fmt.Fprint(out, "（已达上限，可用 --limit 调大）")
 	}
-	fmt.Fprintln(out, "\n只搜索已解析版面的 PDF 和 EPUB。")
+	fmt.Fprintln(out, "\n只搜索已解析版面的 PDF。")
 	return nil
 }
-func unitName(docType string, unit int) string {
-	if docType == "epub" {
-		return fmt.Sprintf("第 %d 章", unit)
-	}
+func unitName(unit int) string {
 	return fmt.Sprintf("第 %d 页", unit)
 }
 
 type textBlock struct {
 	ID          string `json:"id"`
 	Unit        int    `json:"unit"`
-	Href        string `json:"href,omitempty"`
 	Label       string `json:"label"`
 	Text        string `json:"text"`
 	Translation string `json:"translation,omitempty"`
@@ -340,7 +335,6 @@ type documentText struct {
 
 func readFlags(fs *flag.FlagSet, f *options) {
 	fs.StringVar(&f.pages, "pages", "", "PDF 页码范围，如 3 或 3-5")
-	fs.StringVar(&f.chapters, "chapters", "", "EPUB 章节范围（按阅读顺序），如 2 或 2-4")
 	fs.StringVar(&f.side, "side", "source", "source（原文）、translation（译文）或 both（对照）")
 }
 
@@ -374,18 +368,9 @@ func runRead(c *client, f *options, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	raw := f.pages
-	if d.Type == "epub" {
-		if f.pages != "" {
-			return usageError("EPUB 没有页码，请用 --chapters")
-		}
-		raw = f.chapters
-	} else if f.chapters != "" {
-		return usageError("PDF 按页读取，请用 --pages")
-	}
 	query := url.Values{"side": {f.side}}
-	if raw != "" {
-		from, to, err := parseRange(raw)
+	if f.pages != "" {
+		from, to, err := parseRange(f.pages)
 		if err != nil {
 			return err
 		}
@@ -418,7 +403,7 @@ func runRead(c *client, f *options, args []string, out io.Writer) error {
 		}
 		if b.Unit != unit {
 			unit = b.Unit
-			fmt.Fprintf(out, "\n## %s\n", unitName(text.Type, unit))
+			fmt.Fprintf(out, "\n## %s\n", unitName(unit))
 		}
 		fmt.Fprintf(out, "\n%s\n", formatBlock(b.Label, body))
 		if f.side == "both" {
@@ -538,13 +523,12 @@ func locationName(raw json.RawMessage) string {
 	var l struct {
 		Type string `json:"type"`
 		Page int    `json:"page"`
-		Href string `json:"href"`
 	}
 	_ = json.Unmarshal(raw, &l)
 	if l.Type == "pdf" && l.Page > 0 {
 		return fmt.Sprintf("第 %d 页", l.Page)
 	}
-	return l.Href
+	return ""
 }
 
 func runNote(c *client, f *options, args []string, out io.Writer) error {
@@ -604,8 +588,8 @@ func runImport(c *client, f *options, args []string, out io.Writer) error {
 			result.Status, result.Error = "failed", "无法读取文件"
 		case info.IsDir():
 			result.Status, result.Error = "failed", "这是一个目录"
-		case ext != ".pdf" && ext != ".epub":
-			result.Status, result.Error = "failed", "只支持 PDF 和 EPUB"
+		case ext != ".pdf":
+			result.Status, result.Error = "failed", "只支持 PDF"
 		default:
 			var d document
 			status, err := c.upload(path, f.library, f.allowLarge, &d)

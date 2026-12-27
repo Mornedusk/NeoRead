@@ -53,7 +53,6 @@ it("writes every PDF annotation and answer into the copy, leaving bookmarks to n
     mark("q", { kind: "question", answerId: "m1" }),
     mark("u", { kind: "underline" }),
     bookmark,
-    mark("e", { location: { type: "epub" } as Annotation["location"] }),
   ]);
   const blob = await annotatedPDFBlob(doc, new AbortController().signal);
   expect(blob.type).toBe("application/pdf");

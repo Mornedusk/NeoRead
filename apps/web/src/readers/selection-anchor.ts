@@ -1,6 +1,6 @@
 import type { SelectionAnchor } from "@neoread/core";
 
-// Coordinates are in the renderer viewport, including selections inside EPUB frames.
+// Coordinates are in the renderer viewport.
 export function selectionAnchor(
   selection: Selection,
   pointer?: { x: number; y: number },

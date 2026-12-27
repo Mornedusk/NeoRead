@@ -6,18 +6,16 @@ import { pdfQuotePoint } from "./readers/pdf-reference-location";
 
 it("uses exact saved locations for selected passages and bounds long previews", () => {
   const location: DocumentLocation = {
-    type: "epub",
-    href: "ch2.xhtml",
-    blockId: "paragraph-2",
-    start: 3,
-    end: 12,
+    type: "pdf",
+    page: 2,
+    y: 0.3,
   };
   const cards = referenceCards(
     { references: [{ text: "A long passage ".repeat(100), location }] },
     [{ id: "2", label: "第二章", location, children: [] }],
   );
   expect(cards).toHaveLength(1);
-  expect(cards[0].label).toBe("第二章 · 重点句");
+  expect(cards[0].label).toBe("第 2 页 · 重点句");
   expect(cards[0].location).toEqual(location);
   expect(cards[0].preview.length).toBeLessThanOrEqual(161);
 });
@@ -48,19 +46,12 @@ it("splits legacy context into compact entries without inventing historical loca
   ).toBe(true);
   expect(cards.at(-1)?.text).toBe("A second paragraph.");
 });
-it("keeps the page or chapter used for automatic context, independent of subsequent reading", () => {
+it("keeps the page used for automatic context, independent of subsequent reading", () => {
   const position: DocumentLocation = { type: "pdf", page: 6, y: 0.7 };
   const references = contextReferences("Page text", position);
   position.page = 9;
   expect(references[0].location).toEqual({ type: "pdf", page: 6 });
   expect(references[0].kind).toBe("section");
-  expect(
-    contextReferences("Chapter text", {
-      type: "epub",
-      href: "ch2.xhtml#end",
-      progression: 0.8,
-    })[0].location,
-  ).toEqual({ type: "epub", href: "ch2.xhtml", progression: 0 });
 });
 it("returns to the original position after visiting multiple citations", async () => {
   let current: DocumentLocation = { type: "pdf", page: 8, x: 0.1, y: 0.65 };
@@ -94,27 +85,23 @@ it("uses block-focused navigation for a source reference and keeps its return po
 it("retains a return point on failed navigation and permits retrying", async () => {
   const reader = {
     getLocation: () => ({
-      type: "epub" as const,
-      href: "ch2.xhtml",
-      blockId: "paragraph-2",
-      start: 3,
-      end: 12,
+      type: "pdf" as const,
+      page: 2,
+      y: 0.3,
     }),
     goTo: vi.fn().mockResolvedValue(undefined),
   };
   const navigation = new ReferenceNavigation(reader);
-  await navigation.visit({ type: "epub", href: "ch1.xhtml" });
+  await navigation.visit({ type: "pdf", page: 1 });
   reader.goTo.mockRejectedValueOnce(new Error("navigation failed"));
   await expect(navigation.back()).rejects.toThrow("navigation failed");
-  expect(navigation.origin?.type).toBe("epub");
+  expect(navigation.origin?.type).toBe("pdf");
   expect(navigation.busy).toBe(false);
   await navigation.back();
   expect(reader.goTo).toHaveBeenLastCalledWith({
-    type: "epub",
-    href: "ch2.xhtml",
-    blockId: "paragraph-2",
-    start: 3,
-    end: 12,
+    type: "pdf",
+    page: 2,
+    y: 0.3,
   });
 });
 it("finds a PDF quote's text run instead of always jumping to the page top", () => {

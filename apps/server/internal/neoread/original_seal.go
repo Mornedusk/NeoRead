@@ -27,7 +27,7 @@ func (s *Server) sealOriginal(path string) {
 // sealOriginals runs once per start for originals stored before sealing
 // existed or written by a path that does not seal.
 func (s *Server) sealOriginals(ctx context.Context) {
-	rows, err := s.Store.DB.QueryContext(ctx, "SELECT id,type FROM documents")
+	rows, err := s.Store.DB.QueryContext(ctx, "SELECT id FROM documents WHERE type='pdf'")
 	if err != nil {
 		if ctx.Err() == nil {
 			s.diagnosticEvent(slog.LevelWarn, "original.seal_failed", "errorCode", errorKind(err))
@@ -37,7 +37,7 @@ func (s *Server) sealOriginals(ctx context.Context) {
 	var docs []Document
 	for rows.Next() {
 		var d Document
-		if err = rows.Scan(&d.ID, &d.Type); err != nil {
+		if err = rows.Scan(&d.ID); err != nil {
 			break
 		}
 		docs = append(docs, d)

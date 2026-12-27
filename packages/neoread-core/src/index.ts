@@ -71,29 +71,9 @@ export type TranslationLocation = TranslationRecoveryAnchor & {
     quote: string;
     /** Rendered paragraph text used to interpret the UTF-16 offsets. */
     renderedText?: string;
-    location?: EPUBLocation;
   })[];
 };
-export type EPUBLocation = {
-  /** Zero-based publication chapter and chapter-local block positions. */
-  order?: { chapter: number; block: number };
-  /** A historical location could not be safely migrated; retain its note. */
-  unresolved?: boolean;
-  blockId?: string;
-  /** UTF-16 offsets in block text; endBlockId supports multi-paragraph selections. */
-  start?: number;
-  end?: number;
-  endBlockId?: string;
-  /** Chapter containing the end of a cross-chapter selection. */
-  endHref?: string;
-  type: "epub";
-  href: string;
-  sentenceLink?: SentenceLink;
-  translation?: TranslationLocation;
-  progression?: number;
-  quote?: string;
-};
-export type DocumentLocation = PDFLocation | EPUBLocation;
+export type DocumentLocation = PDFLocation;
 export type DocumentCategory = "book" | "article" | "paper";
 /** Books and papers are separate libraries; large PDFs require confirmation. */
 export type LibraryMode = "books" | "papers";
@@ -303,7 +283,7 @@ export interface Document {
   /** Documents linked as related, in both directions; may include trashed ones. */
   related: string[];
   id: string;
-  type: "epub" | "pdf";
+  type: "pdf";
   title: string;
   author: string;
   size: number;
@@ -383,7 +363,7 @@ export interface ReaderAnnotationTarget {
   anchor: SelectionAnchor;
 }
 export type Appearance = "light" | "sepia" | "dark" | "system";
-/** Last user-chosen reading layout, shared by PDF and EPUB documents. */
+/** Last user-chosen reading layout, shared by PDF documents. */
 export interface ReaderLayout {
   /** Expanded sidebar widths as percentages of the full reading workspace. */
   navigationWidth: number;
@@ -444,7 +424,7 @@ export interface ReaderTheme {
   zoom: number | "width";
   /** Explicit zoom preferences for individual PDFs; global zoom is the fallback. */
   documentZooms?: Record<string, number | "width">;
-  /** Last reading mode for each PDF or EPUB, restored when reopened. */
+  /** Last reading mode for each PDF, restored when reopened. */
   documentReadingModes?: Record<
     string,
     "source" | "parallel" | "reflow" | "translation"
@@ -472,11 +452,9 @@ export interface ReaderTheme {
   translationFontWeight?: "normal" | "bold";
   /** The highlight palette, in order; the defaults apply when unset. */
   highlightColors?: HighlightColor[];
-  /** Reflowable EPUB text scrolls vertically unless pages are chosen. */
-  epubFlow?: "scroll" | "paginated";
   /**
    * Show note cards without hovering: pinned to the original PDF page, and at
-   * a default place in reflowed, translated and EPUB text.
+   * a default place in reflowed and translated text.
    */
   alwaysShowAnnotationCards?: boolean;
   /** Annotation note card opacity, 0.2–1. */
@@ -546,7 +524,6 @@ export const defaultTheme: ReaderTheme = {
   formulaOriginal: false,
   tableOriginal: true,
   blockFocus: true,
-  epubFlow: "scroll",
   alwaysShowAnnotationCards: true,
   annotationCardOpacity: 0.8,
   selectionToolbarOnContextMenu: false,
@@ -588,42 +565,11 @@ export interface LinkPreview {
   /** Re-render the crop from the PDF at the requested physical pixel width. */
   renderImage?: (width: number, signal: AbortSignal) => Promise<string>;
 }
-/**
- * A paragraph-specific icon action in a hovered block's toolbar, shown before
- * the shared ones. `icon` is an element of the renderer's UI framework.
- */
-export interface ReaderBlockTool {
-  action: string;
-  label: string;
-  icon: unknown;
-  run: () => void;
-}
 export interface ReaderEvents {
   /** Show (or hide with null) a preview of an internal link's target. */
   linkPreview?: (preview: LinkPreview | null) => void;
   /** An internal link is about to move away from this location. */
   internalLink?: (origin: DocumentLocation) => void;
-  epubInteraction?: () => void;
-  /** Block and fractional position at the vertical viewport midpoint. */
-  epubReadingAnchor?: (blockId: string, fraction?: number) => void;
-  /** Only paragraphs retained by the EPUB reader window. */
-  epubBlocksChanged?: (blocks: EPUBReadingBlock[]) => void;
-  /** Pointer over an EPUB paragraph, or null when it leaves. */
-  epubBlockHover?: (blockId: string | null) => void;
-  /** A click on an EPUB paragraph; the default centers it in the source. */
-  epubBlockFocus?: (blockId: string) => void;
-  /**
-   * The copy, ask-AI or preview button on a hovered EPUB paragraph.
-   * `translation` quotes the paragraph's complete translation when the button
-   * belongs to the translation pane.
-   */
-  epubBlockAction?: (
-    block: EPUBReadingBlock,
-    action: PDFBlockAction,
-    translation?: ReaderSelection,
-  ) => void;
-  /** Paragraph-specific actions for a hovered EPUB paragraph's toolbar. */
-  epubBlockTools?: (block: EPUBReadingBlock) => ReaderBlockTool[];
   blockHover?: (block: PDFBlock | null) => void;
   annotation?: (target: ReaderAnnotationTarget | null) => void;
   /** Hover preview only; never select or copy annotation text. */
@@ -635,7 +581,6 @@ export interface ReaderEvents {
   ) => void;
   readingAnchor?: (anchor: PDFReadingAnchor) => void;
   blockFocus?: (block: PDFBlock) => void;
-  /** Like `epubBlockAction`, for parsed PDF blocks. */
   blockAction?: (
     block: PDFBlock,
     action: PDFBlockAction,
@@ -664,9 +609,6 @@ export interface ReaderAdapter {
   isNear?(location: DocumentLocation): boolean;
   setBlocks?(blocks: PDFBlock[]): void;
   setSearchBlocks?(blockIds: string[]): void;
-  setEPUBBlocks?(blocks: EPUBReadingBlock[]): void;
-  getEPUBChapters?(): EPUBChapter[];
-  focusEPUBLocations?(locations: EPUBLocation[]): Promise<void>;
   hoverBlock?(blockId: string | null): void;
   /** Re-renders a PDF block from vectors; `width` targets device pixels. */
   renderBlockImage?(
@@ -691,8 +633,6 @@ export interface ReaderAdapter {
     scroll?: boolean,
   ): Promise<void>;
   sentenceRanges?(passages: PDFPassage[]): Range[];
-  /** Source marks the adapter draws itself, with their current ranges. */
-  annotationRanges?(): { annotation: Annotation; range: Range }[];
   prepareAnnotation?(selection: ReaderSelection): Promise<ReaderSelection>;
   focusPassages?(passages: PDFPassage[], scroll?: boolean): Promise<void>;
   matchSentences?(
@@ -725,9 +665,7 @@ export interface ReaderAdapter {
 }
 export function locationLabel(location?: DocumentLocation): string {
   if (!location) return "尚未开始";
-  return location.type === "pdf"
-    ? `第 ${location.page} 页`
-    : `章节进度 ${Math.round((location.progression ?? 0) * 100)}%`;
+  return `第 ${location.page} 页`;
 }
 export interface Provider {
   authMethod?: "oauth";
@@ -782,7 +720,6 @@ export interface LibraryResourceRef {
   label?: string;
   blockId?: string;
   page?: number;
-  href?: string;
   annotationId?: string;
   contentHash?: string;
 }
@@ -898,13 +835,6 @@ export interface PDFBlock {
   ocrLines?: { text: string; bounds: PDFBlock["bounds"] }[];
   image?: string;
   caption?: string;
-}
-export interface EPUBReadingBlock {
-  image?: string;
-  id: string;
-  label: string;
-  text: string;
-  location: EPUBLocation;
 }
 export interface TranslationSentence {
   /** The model's sentence; it may repair PDF extraction errors. */
@@ -1064,23 +994,6 @@ export interface ProcessingUsage {
   failedCalls: number;
   partialCalls: number;
   elapsedMs: number;
-}
-
-export interface EPUBChapter {
-  href: string;
-  title: string;
-  index: number;
-  characters: number;
-  blocks: EPUBReadingBlock[];
-}
-export interface EPUBChapterLink {
-  href: string;
-  title: string;
-  children?: EPUBChapterLink[];
-}
-export interface EPUBChapters {
-  chapters: EPUBChapter[];
-  toc: EPUBChapterLink[] | null;
 }
 
 export interface OverviewContent {

@@ -325,11 +325,7 @@ export function LibraryDocuments({
                   <BookCoverImage doc={doc} />
                   <div className="cover-top">
                     <span>{doc.type.toUpperCase()}</span>
-                    {doc.type === "epub" ? (
-                      <BookOpen size={18} />
-                    ) : (
-                      <FileText size={18} />
-                    )}
+                    <FileText size={18} />
                   </div>
                   <div className="cover-text">
                     <div className="cover-title">{doc.title}</div>
@@ -367,29 +363,26 @@ export function LibraryDocuments({
                     job={overviewJobs.find((o) => o.documentId === doc.id)!}
                     onOpen={() => onOverview(doc)}
                   />
+                ) : jobs.find((job) => job.documentId === doc.id) ? (
+                  <CoverProcessing
+                    job={jobs.find((job) => job.documentId === doc.id)!}
+                    onSettings={onSettings}
+                    unavailable={!!processingError}
+                  />
                 ) : (
-                  doc.type === "pdf" &&
-                  (jobs.find((job) => job.documentId === doc.id) ? (
-                    <CoverProcessing
-                      job={jobs.find((job) => job.documentId === doc.id)!}
-                      onSettings={onSettings}
-                      unavailable={!!processingError}
-                    />
-                  ) : (
-                    <Button
-                      data-document-action
-                      className="cover-analyze"
-                      size="xs"
-                      variant="secondary"
-                      onClick={() =>
-                        void api
-                          .process(doc.id)
-                          .catch((e) => toast.error(e.message))
-                      }
-                    >
-                      分析文档
-                    </Button>
-                  ))
+                  <Button
+                    data-document-action
+                    className="cover-analyze"
+                    size="xs"
+                    variant="secondary"
+                    onClick={() =>
+                      void api
+                        .process(doc.id)
+                        .catch((e) => toast.error(e.message))
+                    }
+                  >
+                    分析文档
+                  </Button>
                 )}
               </div>
               <div className="book-meta">

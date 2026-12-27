@@ -388,17 +388,9 @@ export function App() {
   }, []);
   const importFiles = async (files: File[], folder = currentFolder()) => {
     const target = currentMode();
-    const accepted = files.filter((file) =>
-      target === "papers"
-        ? /\.pdf$/i.test(file.name)
-        : /\.(epub|pdf)$/i.test(file.name),
-    );
+    const accepted = files.filter((file) => /\.pdf$/i.test(file.name));
     if (accepted.length < files.length)
-      toast.info(
-        target === "papers"
-          ? "论文库只支持 PDF，已跳过其他文件"
-          : "仅支持 EPUB 和 PDF，已跳过其他文件",
-      );
+      toast.info("仅支持 PDF，已跳过其他文件");
     if (!accepted.length) return;
     setBusy(true);
     try {
@@ -437,13 +429,12 @@ export function App() {
   const sample = async () => {
     setBusy(true);
     try {
-      for (const name of ["the-art-of-reading.epub", "reading-notes.pdf"]) {
-        const response = await fetch(`/samples/${name}`);
-        if (!response.ok) throw new Error("示例文件不可用");
-        await api.import(new File([await response.blob()], name));
-      }
+      const name = "reading-notes.pdf";
+      const response = await fetch(`/samples/${name}`);
+      if (!response.ok) throw new Error("示例文件不可用");
+      await api.import(new File([await response.blob()], name));
       await refreshLibrary();
-      toast.success("已添加两份示例");
+      toast.success("已添加示例");
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -591,7 +582,7 @@ export function App() {
           ref={fileRef}
           hidden
           multiple
-          accept={papers ? ".pdf" : ".pdf,.epub"}
+          accept=".pdf"
           onChange={(e) => {
             void importFiles(
               Array.from(e.target.files || []),

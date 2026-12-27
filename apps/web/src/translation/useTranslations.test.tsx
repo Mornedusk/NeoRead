@@ -56,7 +56,7 @@ it("replaces the subscription and drops old translations when the layout revisio
   );
   let seen: string[] = [];
   function Fixture({ revision }: { revision: string }) {
-    seen = useTranslations("doc", undefined, true, revision).translations.map(
+    seen = useTranslations("doc", true, revision).translations.map(
       (t) => `${t.blockId}:${t.status}`,
     );
     return null;

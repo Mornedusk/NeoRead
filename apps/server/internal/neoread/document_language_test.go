@@ -79,51 +79,6 @@ func TestPDFLanguageCacheRefreshesAfterParseAndLanguageChange(t *testing.T) {
 	}
 }
 
-func TestEPUBLanguageOnlyReadsSampledChapters(t *testing.T) {
-	s := testServer(t)
-	out := upload(t, s, "the-art-of-reading.epub", sample(t, "the-art-of-reading.epub"))
-	var d Document
-	if out.Code != 201 || json.Unmarshal(out.Body.Bytes(), &d) != nil {
-		t.Fatal(out.Body.String())
-	}
-	root := filepath.Join(s.Store.Root, "cache", d.ID)
-	m, err := s.readerManifest(d.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.ReadingOrder = nil
-	for i := range 10 {
-		href := string(rune('a'+i)) + ".xhtml"
-		m.ReadingOrder = append(m.ReadingOrder, epubReaderLink{Href: href, Type: "application/xhtml+xml"})
-		// Only sampled chapters exist. Full-book text extraction would fail.
-		if i%2 == 1 {
-			body := "<html><body><p>" + strings.Repeat("这是中文正文的一个段落，介绍相关的技术内容以及应用方法。", 25) + "</p></body></html>"
-			if err := os.WriteFile(filepath.Join(root, href), []byte(body), 0600); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	data, _ := json.Marshal(m)
-	if err := atomicFile(filepath.Join(root, "manifest.json"), data); err != nil {
-		t.Fatal(err)
-	}
-	out = request(t, s, "GET", "/api/documents/"+d.ID+"/language", nil)
-	var got languageEstimate
-	if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &got) != nil || !got.SameLanguage || got.Samples != 5 {
-		t.Fatal(out.Code, out.Body.String())
-	}
-	// A tokenizer failure after some valid prose must not turn into a positive
-	// decision, even if the partial sample alone looks Chinese.
-	partial := "<html><body><p>" + strings.Repeat("这是中文正文的一个段落，介绍相关的技术内容以及应用方法。", 12) + "</p><pre>" + strings.Repeat("x", 70<<10) + "</pre></body></html>"
-	if err := os.WriteFile(filepath.Join(root, "b.xhtml"), []byte(partial), 0600); err != nil {
-		t.Fatal(err)
-	}
-	out = request(t, s, "GET", "/api/documents/"+d.ID+"/language", nil)
-	if json.Unmarshal(out.Body.Bytes(), &got) != nil || got.SameLanguage {
-		t.Fatal("partial failed sample hid controls", out.Body.String())
-	}
-}
-
 func TestPrimaryLanguageSkipsAutomaticTranslation(t *testing.T) {
 	chinese := strings.Repeat("本章介绍数据处理方法以及相关实验结果，保留 API 和 HTTP 术语。", 20)
 	english := strings.Repeat("This chapter explains the processing method and the experimental results. ", 20)

@@ -5,33 +5,18 @@ import (
 	"strings"
 )
 
-// Keep the concrete input so PDF formula conversion and EPUB anchors retain
-// their existing processing paths.
-func selectTranslationBlocks(input translationInput, ids []string) translationInput {
-	switch m := input.(type) {
-	case layoutManifest:
-		blocks := make([]PDFBlock, 0, len(ids))
-		for _, block := range m.Blocks {
-			if slices.Contains(ids, block.ID) {
-				blocks = append(blocks, block)
-			}
+func selectTranslationBlocks(m layoutManifest, ids []string) layoutManifest {
+	blocks := make([]PDFBlock, 0, len(ids))
+	for _, block := range m.Blocks {
+		if slices.Contains(ids, block.ID) {
+			blocks = append(blocks, block)
 		}
-		m.Blocks = blocks
-		return m
-	case epubTranslationDocument:
-		blocks := make(epubTranslationDocument, 0, len(ids))
-		for _, block := range m {
-			if slices.Contains(ids, block.ID) {
-				blocks = append(blocks, block)
-			}
-		}
-		return blocks
-	default:
-		panic("unsupported translation input")
 	}
+	m.Blocks = blocks
+	return m
 }
 
-// Translation operates on ordered text, independently of PDF geometry or EPUB DOM.
+// Translation operates on ordered text independently of page geometry.
 type translationInput interface {
 	translationParagraphs() []translationParagraph
 	translationFrontMatter() []string
@@ -96,14 +81,4 @@ func (m layoutManifest) translationFrontMatter() []string {
 		}
 	}
 	return out
-}
-func (s *Server) readTranslationSource(id string) (translationInput, error) {
-	d, err := s.Store.Document(id)
-	if err != nil {
-		return nil, err
-	}
-	if d.Type == "epub" {
-		return s.readEPUBBlocks(id)
-	}
-	return s.readLayout(id)
 }

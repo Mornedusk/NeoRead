@@ -18,7 +18,6 @@ afterEach(() => {
 const render = (
   theme: Partial<ReaderTheme>,
   readingMode: ReadingMode = "parallel",
-  docType: "pdf" | "epub" = "pdf",
 ) => {
   host = document.createElement("div");
   document.body.append(host);
@@ -28,7 +27,6 @@ const render = (
       <ReadingTextControls
         theme={{ ...defaultTheme, ...theme }}
         setTheme={() => {}}
-        docType={docType}
         readingMode={readingMode}
       />,
     ),
@@ -69,11 +67,8 @@ it("keeps PDF page zoom without reflow", () => {
   expect(labels(node)).not.toContain("原文字体");
 });
 
-it("hides the layout section for the PDF page canvas but keeps it for EPUB source", () => {
+it("hides the layout section for the PDF page canvas", () => {
   expect(render({}, "source").textContent).not.toContain("版面");
-  act(() => root!.unmount());
-  host!.remove();
-  expect(render({}, "source", "epub").textContent).toContain("版面");
 });
 
 it("hides PDF source zoom in translation-only mode", () => {

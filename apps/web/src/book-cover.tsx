@@ -88,7 +88,7 @@ function coverFailed(doc: Document) {
     useCovers.setState((s) => ({ missing: { ...s.missing, [doc.id]: true } }));
   // Another view of the same PDF is already rendering its cover.
   if (rendering.has(doc.id)) return;
-  if (doc.type !== "pdf" || attempted.has(doc.id)) return missing();
+  if (attempted.has(doc.id)) return missing();
   // A PDF has no stored cover until its first page is rendered once.
   attempted.add(doc.id);
   const task = limited(async () =>
@@ -112,7 +112,6 @@ function coverFailed(doc: Document) {
   rendering.set(doc.id, task);
 }
 
-/** Reparse already rebuilds EPUB resources; PDF covers are drawn here. */
 export async function refreshDocumentCover(doc: Document) {
   // An earlier lazy render must finish before it can overwrite the new cover.
   await rendering.get(doc.id);
@@ -120,21 +119,19 @@ export async function refreshDocumentCover(doc: Document) {
     Date.now(),
     (useCovers.getState().revisions[doc.id] ?? 0) + 1,
   );
-  if (doc.type === "pdf") {
-    const task = limited(async () =>
-      api.saveCover(doc.id, await renderPDFCover(doc, revision)),
-    ).finally(() => rendering.delete(doc.id));
-    rendering.set(doc.id, task);
-    try {
-      await task;
-    } catch (error) {
-      reportDiagnostic({
-        level: "warn",
-        event: "cover.render_failed",
-        ...diagnosticError(error),
-      });
-      throw error;
-    }
+  const task = limited(async () =>
+    api.saveCover(doc.id, await renderPDFCover(doc, revision)),
+  ).finally(() => rendering.delete(doc.id));
+  rendering.set(doc.id, task);
+  try {
+    await task;
+  } catch (error) {
+    reportDiagnostic({
+      level: "warn",
+      event: "cover.render_failed",
+      ...diagnosticError(error),
+    });
+    throw error;
   }
   attempted.delete(doc.id);
   useCovers.setState((s) => {

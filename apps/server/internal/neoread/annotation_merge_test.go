@@ -146,26 +146,6 @@ func TestSourceLinkedHighlightMerge(t *testing.T) {
 	}
 }
 
-func TestEPUBHighlightMerge(t *testing.T) {
-	a := epubUnderline("a", 0, 7, "one two")
-	b := epubUnderline("b", 4, 13, "two three")
-	a.Kind, b.Kind = "highlight", "highlight"
-	merged, ok := mergeAnnotationMark(a, b)
-	if !ok || merged.Quote != "one two three" {
-		t.Fatalf("EPUB highlights not merged: %+v %v", merged, ok)
-	}
-	var location struct{ Start, End int }
-	json.Unmarshal(merged.Location, &location)
-	if location.Start != 0 || location.End != 13 {
-		t.Fatalf("wrong range: %+v", location)
-	}
-
-	duplicate, ok := mergeAnnotationMark(merged, merged)
-	if !ok || duplicate.Quote != merged.Quote {
-		t.Fatal("repeated EPUB highlight was not deduplicated")
-	}
-}
-
 func TestHighlightRestartPreservesHistoricalDuplicates(t *testing.T) {
 	s := testServer(t)
 	var doc Document
@@ -349,34 +329,6 @@ func TestConcurrentUnderlineSaves(t *testing.T) {
 		t.Fatalf("concurrent duplicate records: %d", count)
 	}
 }
-func epubUnderline(id string, start, end int, quote string) Annotation {
-	location, _ := json.Marshal(map[string]any{"type": "epub", "href": "chapter.xhtml", "blockId": "test-block", "start": start, "end": end})
-	return Annotation{ID: id, DocumentID: "doc", Kind: "underline", Location: location, Quote: quote}
-}
-func TestEPUBUnderlineUnion(t *testing.T) {
-	a := epubUnderline("a", 0, 7, "one two")
-	b := epubUnderline("b", 4, 13, "two three")
-	merged, ok := mergeAnnotationMark(a, b)
-	if !ok || merged.Quote != "one two three" {
-		t.Fatalf("EPUB merge: %+v %v", merged, ok)
-	}
-	var location struct{ Start, End int }
-	json.Unmarshal(merged.Location, &location)
-	if location.Start != 0 || location.End != 13 {
-		t.Fatalf("wrong range: %+v", location)
-	}
-
-	contained := epubUnderline("c", 4, 7, "two")
-	merged, ok = mergeAnnotationMark(a, contained)
-	if !ok || merged.Quote != a.Quote {
-		t.Fatal("contained EPUB underline changed quote")
-	}
-	separate := epubUnderline("d", 7, 13, "three")
-	if _, ok = mergeAnnotationMark(a, separate); ok {
-		t.Fatal("merged touching EPUB ranges")
-	}
-
-}
 
 func TestLinkedAndTranslatedUnderlinesKeepTheirAnchors(t *testing.T) {
 	for _, field := range []string{"translation", "sentenceLink"} {
@@ -407,53 +359,48 @@ func TestSourceLinkedMarkDocumentOrder(t *testing.T) {
 	}
 	// Block IDs are deliberately not in lexical document order.
 	parts := []part{{"z-first", "hash", 0, "A", "甲"}, {"m-middle", "hash", 0, "B", "乙"}, {"a-last", "hash", 0, "C", "丙"}}
-	for _, format := range []string{"pdf", "epub"} {
-		for _, kind := range []string{"highlight", "underline"} {
-			for _, tc := range []struct {
-				name               string
-				oldStart, oldEnd   int
-				newStart, newEnd   int
-				oldParts, newParts []int
-			}{
-				{"extend backwards", 2, 5, 0, 3, []int{1, 2}, []int{0, 1}},
-				{"contain older selection", 2, 3, 0, 5, []int{1}, []int{0, 1, 2}},
-				{"extend forwards", 0, 3, 2, 5, []int{0, 1}, []int{1, 2}},
-				{"same start", 0, 3, 0, 5, []int{0, 1}, []int{0, 1, 2}},
-				{"fill middle link", 0, 5, 2, 3, []int{0, 2}, []int{1}},
-			} {
-				t.Run(format+"/"+kind+"/"+tc.name, func(t *testing.T) {
-					makeMark := func(id string, start, end int, indexes []int) Annotation {
-						quote := "A B C"[start:end]
-						a := pdfUnderline(id, []annotationRect{{.1 + float64(start)*.02, .2, float64(end-start) * .02, .02}}, quote)
-						if format == "epub" {
-							a = epubUnderline(id, start, end, quote)
-						}
-						a.Kind = kind
-						var location map[string]json.RawMessage
-						json.Unmarshal(a.Location, &location)
-						selected := []part{}
-						for _, index := range indexes {
-							selected = append(selected, parts[index])
-						}
-						location["sentenceLink"], _ = json.Marshal(map[string]any{"origin": "source", "parts": selected})
-						a.Location, _ = json.Marshal(location)
-						return a
+	for _, kind := range []string{"highlight", "underline"} {
+		for _, tc := range []struct {
+			name               string
+			oldStart, oldEnd   int
+			newStart, newEnd   int
+			oldParts, newParts []int
+		}{
+			{"extend backwards", 2, 5, 0, 3, []int{1, 2}, []int{0, 1}},
+			{"contain older selection", 2, 3, 0, 5, []int{1}, []int{0, 1, 2}},
+			{"extend forwards", 0, 3, 2, 5, []int{0, 1}, []int{1, 2}},
+			{"same start", 0, 3, 0, 5, []int{0, 1}, []int{0, 1, 2}},
+			{"fill middle link", 0, 5, 2, 3, []int{0, 2}, []int{1}},
+		} {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				makeMark := func(id string, start, end int, indexes []int) Annotation {
+					quote := "A B C"[start:end]
+					a := pdfUnderline(id, []annotationRect{{.1 + float64(start)*.02, .2, float64(end-start) * .02, .02}}, quote)
+					a.Kind = kind
+					var location map[string]json.RawMessage
+					json.Unmarshal(a.Location, &location)
+					selected := []part{}
+					for _, index := range indexes {
+						selected = append(selected, parts[index])
 					}
-					old := makeMark("old", tc.oldStart, tc.oldEnd, tc.oldParts)
-					incoming := makeMark("new", tc.newStart, tc.newEnd, tc.newParts)
-					merged, ok := mergeAnnotationMark(old, incoming)
-					if !ok || merged.ID != old.ID || merged.Quote != "A B C" {
-						t.Fatalf("merge: %+v, %v", merged, ok)
-					}
-					var location struct {
-						SentenceLink struct{ Parts []part } `json:"sentenceLink"`
-					}
-					json.Unmarshal(merged.Location, &location)
-					if !reflect.DeepEqual(location.SentenceLink.Parts, parts) {
-						t.Fatalf("wrong source/translation order or first navigation block: %+v", location.SentenceLink.Parts)
-					}
-				})
-			}
+					location["sentenceLink"], _ = json.Marshal(map[string]any{"origin": "source", "parts": selected})
+					a.Location, _ = json.Marshal(location)
+					return a
+				}
+				old := makeMark("old", tc.oldStart, tc.oldEnd, tc.oldParts)
+				incoming := makeMark("new", tc.newStart, tc.newEnd, tc.newParts)
+				merged, ok := mergeAnnotationMark(old, incoming)
+				if !ok || merged.ID != old.ID || merged.Quote != "A B C" {
+					t.Fatalf("merge: %+v, %v", merged, ok)
+				}
+				var location struct {
+					SentenceLink struct{ Parts []part } `json:"sentenceLink"`
+				}
+				json.Unmarshal(merged.Location, &location)
+				if !reflect.DeepEqual(location.SentenceLink.Parts, parts) {
+					t.Fatalf("wrong source/translation order or first navigation block: %+v", location.SentenceLink.Parts)
+				}
+			})
 		}
 	}
 }

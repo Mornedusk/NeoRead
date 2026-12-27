@@ -234,14 +234,14 @@ func compatibleAnnotationMarks(a, b Annotation) bool {
 	return true
 }
 
-func mergeAnnotationMark(a, b Annotation, blockSets ...epubTranslationDocument) (Annotation, bool) {
+func mergeAnnotationMark(a, b Annotation) (Annotation, bool) {
 	if !compatibleAnnotationMarks(a, b) {
 		return a, false
 	}
 	if merged, ok := mergeReflowTextMark(a, b); ok {
 		return merged, true
 	}
-	// EPUB and PDF geometry cannot represent translated range unions.
+	// PDF geometry cannot represent translated range unions.
 	for _, location := range []json.RawMessage{a.Location, b.Location} {
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(location, &fields) == nil {
@@ -250,14 +250,6 @@ func mergeAnnotationMark(a, b Annotation, blockSets ...epubTranslationDocument) 
 			}
 		}
 	}
-	var blocks epubTranslationDocument
-	if len(blockSets) > 0 {
-		blocks = blockSets[0]
-	}
-	if merged, ok := mergeEPUBBlockMark(a, b, blocks); ok {
-		return merged, true
-	}
-
 	var left, right annotationPDFLocation
 	if json.Unmarshal(a.Location, &left) != nil || json.Unmarshal(b.Location, &right) != nil || left.Type != "pdf" || right.Type != "pdf" || left.Page != right.Page || len(left.Rects) == 0 || len(right.Rects) == 0 {
 		return a, false
@@ -309,7 +301,7 @@ func mergeAnnotationMark(a, b Annotation, blockSets ...epubTranslationDocument) 
 
 // The same transaction handles deduplication and persistence so concurrent saves
 // cannot leave duplicates or temporarily remove a user's mark.
-func compactDocumentMarks(tx *sql.Tx, documentID, incomingID string, loadBlocks func(Annotation, Annotation) epubTranslationDocument) ([]Annotation, map[string]string, error) {
+func compactDocumentMarks(tx *sql.Tx, documentID, incomingID string) ([]Annotation, map[string]string, error) {
 	rows, err := tx.Query("SELECT body FROM annotations WHERE document_id=? ORDER BY rowid", documentID)
 	if err != nil {
 		return nil, nil, err
@@ -352,8 +344,7 @@ func compactDocumentMarks(tx *sql.Tx, documentID, incomingID string, loadBlocks 
 			if !compatibleAnnotationMarks(items[i], items[j]) {
 				continue
 			}
-			blocks := loadBlocks(items[i], items[j])
-			merged, ok := mergeAnnotationMark(items[i], items[j], blocks)
+			merged, ok := mergeAnnotationMark(items[i], items[j])
 			if !ok {
 				continue
 			}
@@ -408,7 +399,7 @@ func (s *Store) saveAnnotation(a Annotation) (annotationSaveResult, error) {
 	if _, err = tx.Exec("INSERT INTO annotations VALUES(?,?,?)", a.ID, a.DocumentID, string(body)); err != nil {
 		return result, err
 	}
-	items, aliases, err := compactDocumentMarks(tx, a.DocumentID, a.ID, s.epubMergeBlocks)
+	items, aliases, err := compactDocumentMarks(tx, a.DocumentID, a.ID)
 	if err != nil {
 		return result, err
 	}

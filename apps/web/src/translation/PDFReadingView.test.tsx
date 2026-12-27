@@ -136,7 +136,7 @@ vi.mock("../ReaderView", () => ({
   },
 }));
 import { PDFReadingView } from "./PDFReadingView";
-import { EPUBBlockOverlay } from "../readers/epub-block-focus";
+import { ReflowBlockOverlay } from "../readers/reflow-block-focus";
 let root: Root, host: HTMLDivElement;
 const events = { location: vi.fn(), selection: vi.fn() };
 beforeEach(async () => {
@@ -1512,7 +1512,7 @@ it("offers paragraph actions and focuses reflowed paragraphs unless disabled", a
     new DOMRect(0, 0, 300, 40),
   );
   const focus = vi
-    .spyOn(EPUBBlockOverlay.prototype, "focus")
+    .spyOn(ReflowBlockOverlay.prototype, "focus")
     .mockResolvedValue(true);
   try {
     await renderReflowView({ ...defaultTheme, blockFocus: false });

@@ -178,16 +178,13 @@ func TestExplicitPaperRetranslationIgnoresAutomaticLimit(t *testing.T) {
 }
 
 func TestExplicitFullRetranslationRejectsBooks(t *testing.T) {
-	for _, kind := range []string{"pdf", "epub"} {
-		t.Run(kind, func(t *testing.T) {
-			s, _, _ := completedTranslationFixture(t)
-			if _, err := s.Store.DB.Exec("UPDATE documents SET library='books',type=? WHERE id='doc'", kind); err != nil {
-				t.Fatal(err)
-			}
-			response := request(t, s, "POST", "/api/documents/doc/assistance", strings.NewReader(`{"action":"retranslate"}`))
-			if response.Code != 400 || !strings.Contains(response.Body.String(), "按章节翻译") {
-				t.Fatal("book accepted full retranslation", response.Code, response.Body.String())
-			}
-		})
+
+	s, _, _ := completedTranslationFixture(t)
+	if _, err := s.Store.DB.Exec("UPDATE documents SET library='books' WHERE id='doc'"); err != nil {
+		t.Fatal(err)
+	}
+	response := request(t, s, "POST", "/api/documents/doc/assistance", strings.NewReader(`{"action":"retranslate"}`))
+	if response.Code != 400 || !strings.Contains(response.Body.String(), "按章节翻译") {
+		t.Fatal("book accepted full retranslation", response.Code, response.Body.String())
 	}
 }

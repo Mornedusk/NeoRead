@@ -35,10 +35,10 @@ func (s *Server) queueTranslationRange(d Document, m layoutManifest, from, to in
 	return s.queueTranslationInput(d, chapter)
 }
 
-// Queue every unfinished unit in the selected input. PDF and EPUB chapters use
+// Queue every unfinished unit in the selected input. PDF chapters use
 // the same pending records and translation workers as papers; idle units outside
 // this input remain untouched. Callers hold processingMu.
-func (s *Server) queueTranslationInput(d Document, input translationInput) (translationRange, error) {
+func (s *Server) queueTranslationInput(d Document, input layoutManifest) (translationRange, error) {
 	result := translationRange{}
 	items, err := s.translations(d.ID, input)
 	if err != nil {
@@ -84,15 +84,13 @@ func (s *Server) queueTranslationInput(d Document, input translationInput) (tran
 		result.Queued++
 		result.Characters += cost
 	}
-	if layout, ok := input.(layoutManifest); ok {
-		// Only a running reparse or retranslation redoes finished conversions.
-		force := false
-		if p, err := s.Store.processing(d.ID); err == nil {
-			force = p.Retranslating
-		}
-		if err := s.queueConversions(d.ID, layout.Blocks, force, 0); err != nil {
-			return result, err
-		}
+	// Only a running reparse or retranslation redoes finished conversions.
+	force := false
+	if p, err := s.Store.processing(d.ID); err == nil {
+		force = p.Retranslating
+	}
+	if err := s.queueConversions(d.ID, input.Blocks, force, 0); err != nil {
+		return result, err
 	}
 	if result.Queued > 0 || pending {
 		if err := s.Store.enqueueDocument(d); err != nil {

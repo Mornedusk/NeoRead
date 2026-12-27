@@ -47,39 +47,9 @@ export function ReaderView({
     host.current!.append(container);
     let engine: ReaderAdapter | undefined;
     const setup = async () => {
-      const { PDFReaderAdapter } =
-        doc.type === "pdf"
-          ? await import("./readers/pdf")
-          : { PDFReaderAdapter: undefined };
-      const { EPUBReaderAdapter } =
-        doc.type === "epub"
-          ? await import("./readers/epub-web")
-          : { EPUBReaderAdapter: undefined };
+      const { PDFReaderAdapter } = await import("./readers/pdf");
       if (disposed) return;
-      const Engine = PDFReaderAdapter || EPUBReaderAdapter!;
-      engine = new Engine(container, {
-        epubInteraction: () => {
-          if (!disposed && latest.current.active)
-            latest.current.events.epubInteraction?.();
-        },
-        epubBlocksChanged: (blocks) => {
-          if (!disposed) latest.current.events.epubBlocksChanged?.(blocks);
-        },
-        epubReadingAnchor: (id, fraction) => {
-          if (!disposed && latest.current.active)
-            latest.current.events.epubReadingAnchor?.(id, fraction);
-        },
-        epubBlockHover: (id) => {
-          if (!disposed) latest.current.events.epubBlockHover?.(id);
-        },
-        epubBlockFocus: (id) => {
-          if (!disposed) latest.current.events.epubBlockFocus?.(id);
-        },
-        epubBlockAction: (block, action) => {
-          if (!disposed) latest.current.events.epubBlockAction?.(block, action);
-        },
-        epubBlockTools: (block) =>
-          disposed ? [] : (latest.current.events.epubBlockTools?.(block) ?? []),
+      engine = new PDFReaderAdapter(container, {
         readingAnchor: (anchor) => {
           if (!disposed && latest.current.active)
             latest.current.events.readingAnchor?.(anchor);

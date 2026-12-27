@@ -44,7 +44,7 @@ it("keeps connection slots available across three retained tabs and refreshes on
       () => {},
       active,
     );
-    const { translations } = useTranslations(id, undefined, active);
+    const { translations } = useTranslations(id, active);
     return (
       <span data-id={id}>
         {translations.map((item) => item.sourceHash).join(",")}
@@ -115,7 +115,7 @@ it("cancels queued reconnects when a tab is hidden and waits until reactivation"
   const reset = vi.fn();
   function Tab({ active }: { active: boolean }) {
     useAnnotationUpdates("a", () => {}, reset, active);
-    useTranslations("a", ["chapter.xhtml"], active);
+    useTranslations("a", active);
     return null;
   }
   const root = createRoot(document.createElement("div"));
@@ -136,7 +136,6 @@ it("cancels queued reconnects when a tab is hidden and waits until reactivation"
       "a",
       expect.any(AbortSignal),
       expect.any(Function),
-      ["chapter.xhtml"],
     );
     expect(reset).toHaveBeenCalledTimes(1);
   } finally {

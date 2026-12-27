@@ -8,7 +8,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -165,15 +164,10 @@ SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.bloc
 	}
 	replaced := false
 	if projectHistory {
-		if d.Type == "epub" {
-			marker, _ := os.ReadFile(filepath.Join(s.Store.Root, "cache", documentID, "retranslation-run"))
-			replaced = len(marker) != 0
-		} else {
-			_, raw, readErr := readLayoutFile(filepath.Join(s.analysisDir(documentID), "manifest.json"))
-			replaced = readErr == nil && len(raw["retranslationRun"]) > 0
-		}
+		_, raw, readErr := readLayoutFile(filepath.Join(s.analysisDir(documentID), "manifest.json"))
+		replaced = readErr == nil && len(raw["retranslationRun"]) > 0
 	}
-	idle := replaced || d.Library == "books" || d.Type == "epub"
+	idle := replaced || d.Library == "books"
 	if layout, ok := m.(layoutManifest); ok {
 		return composeRows(layout.Blocks, saved, translated, replaced, idle), nil
 	}
@@ -238,7 +232,7 @@ func composeRows(blocks []PDFBlock, saved map[string]TranslationBlock, translate
 }
 
 func (s *Server) retryFailedTranslations(documentID string) error {
-	m, err := s.readTranslationSource(documentID)
+	m, err := s.readLayout(documentID)
 	if err != nil {
 		return nil
 	}
@@ -337,11 +331,11 @@ func (s *Server) writeTranslation(documentID string, t TranslationBlock, source 
 }
 func (s *Server) documentTranslations(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || (d.Type != "pdf" && d.Type != "epub") {
+	if err != nil || d.Type != "pdf" {
 		fail(w, 404, "文档不存在")
 		return
 	}
-	m, err := s.readTranslationSource(d.ID)
+	m, err := s.readLayout(d.ID)
 	if err != nil {
 		respond(w, 200, []TranslationBlock{})
 		return
@@ -358,7 +352,7 @@ func (s *Server) documentTranslations(w http.ResponseWriter, r *http.Request) {
 // completed responses independently, so closing a reader never loses progress.
 func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || (d.Type != "pdf" && d.Type != "epub") {
+	if err != nil || d.Type != "pdf" {
 		fail(w, 404, "文档不存在")
 		return
 	}
@@ -375,11 +369,11 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 	}
 	s.processingControlMu.Lock()
 	defer s.processingControlMu.Unlock()
-	if req.BlockID == "" && (d.Library == "books" || d.Type == "epub") {
+	if req.BlockID == "" && d.Library == "books" {
 		fail(w, 400, "图书请按章节翻译")
 		return
 	}
-	m, err := s.readTranslationSource(d.ID)
+	m, err := s.readLayout(d.ID)
 	if err != nil {
 		fail(w, 409, "正文仍在解析中")
 		return
@@ -460,10 +454,6 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 }
 
 func parseTranslation(raw, source string) ([]TranslationSentence, error) {
-	return parseTranslationSource(raw, source, true)
-}
-
-func parseTranslationSource(raw, source string, repairPDF bool) ([]TranslationSentence, error) {
 	raw = strings.TrimSpace(raw)
 	if strings.HasPrefix(raw, "```") {
 		if i := strings.IndexByte(raw, '\n'); i >= 0 {
@@ -490,7 +480,7 @@ func parseTranslationSource(raw, source string, repairPDF bool) ([]TranslationSe
 	if normalize(joined.String()) == normalize(source) {
 		return out.Sentences, nil
 	}
-	if !repairPDF || !similarText(joined.String(), source) {
+	if !similarText(joined.String(), source) {
 		return nil, errors.New("原文句子未完整对应，请重试此段")
 	}
 	for i, anchor := range alignAnchors(source, out.Sentences) {

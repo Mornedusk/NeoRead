@@ -17,7 +17,6 @@ export function subscribeMotion(listener: () => void) {
   });
 }
 
-/** Also installed in EPUB documents so their injected styles use the same setting. */
 export function installMotionPreference(doc: Document) {
   const update = () => {
     doc.documentElement.dataset.reducedMotion = String(reducedMotion());

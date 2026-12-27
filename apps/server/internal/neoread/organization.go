@@ -56,11 +56,6 @@ func (s *Store) migrateOrganization() error {
 			}
 		}
 	}
-	if !columns["category"] {
-		if _, err = tx.Exec("UPDATE documents SET category='book' WHERE type='epub'"); err != nil {
-			return err
-		}
-	}
 	// Existing papers open in the paper library; everything else stays with books.
 	if !columns["library"] {
 		if _, err = tx.Exec("UPDATE documents SET library='papers' WHERE type='pdf' AND category='paper' AND size<=?", 50<<20); err != nil {
@@ -147,8 +142,8 @@ func (s *Server) classificationWorker(ctx context.Context) {
 		var id string
 		// Wait for PDF extraction; failed extraction becomes an actionable classification failure.
 		err := s.Store.DB.QueryRow(`SELECT d.id FROM documents d LEFT JOIN document_processing p ON p.document_id=d.id
-   WHERE d.classification_status='pending' AND d.category_source!='manual' AND d.deleted_at=''
-   AND (d.type='epub' OR p.document_id IS NULL OR p.phase!='learning' OR p.status='failed')
+   WHERE d.type='pdf' AND d.classification_status='pending' AND d.category_source!='manual' AND d.deleted_at=''
+   AND (p.document_id IS NULL OR p.phase!='learning' OR p.status='failed')
    ORDER BY d.created_at LIMIT 1`).Scan(&id)
 		if err != nil {
 			continue
@@ -177,24 +172,6 @@ func (s *Server) classificationInput(d Document) (AIInput, error) {
 			if remaining == 0 {
 				break
 			}
-		}
-	} else {
-		rows, err := s.Store.DB.Query("SELECT substr(content,1,3000) FROM search_index WHERE document_id=? ORDER BY rowid LIMIT 8", d.ID)
-		if err != nil {
-			return AIInput{}, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var text string
-			if err = rows.Scan(&text); err != nil {
-				return AIInput{}, err
-			}
-			if strings.TrimSpace(text) != "" {
-				excerpts = append(excerpts, text)
-			}
-		}
-		if err = rows.Err(); err != nil {
-			return AIInput{}, err
 		}
 	}
 	if len(excerpts) == 0 {

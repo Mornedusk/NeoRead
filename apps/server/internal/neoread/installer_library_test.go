@@ -26,7 +26,7 @@ func TestInstallLibraryActivatesCompleteCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertInstalledLibrary(t, settings, target)
-	for _, name := range []string{"papers/paper.pdf", "books/book.epub", "attachments/supplement", "cache/analysis.md"} {
+	for _, name := range []string{"papers/paper.pdf", "books/book.pdf", "attachments/supplement", "cache/analysis.md"} {
 		if a, b := installFile(t, filepath.Join(source, name)), installFile(t, filepath.Join(target, name)); !bytes.Equal(a, b) {
 			t.Fatalf("copied %s incorrectly", name)
 		}

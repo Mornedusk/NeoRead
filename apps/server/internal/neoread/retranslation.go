@@ -108,7 +108,7 @@ func (s *Server) requestReparseAndTranslation(w http.ResponseWriter, r *http.Req
 		fail(w, 404, "文档不存在")
 		return
 	}
-	if d.Type != "pdf" && d.Type != "epub" {
+	if d.Type != "pdf" {
 		fail(w, 400, "文档不支持重新解析并翻译")
 		return
 	}
@@ -134,7 +134,7 @@ func (s *Server) requestReparseAndTranslation(w http.ResponseWriter, r *http.Req
 		}
 		policy = initialDocumentProcessing(d, settings)
 	}
-	m, _ := s.readTranslationSource(d.ID)
+	m, _ := s.readLayout(d.ID)
 	s.processingMu.Lock()
 	p, err := s.Store.processing(d.ID)
 	if err != nil || (p.Status != "complete" && p.Status != "paused" && p.Status != "failed" && p.Status != "waiting") {
@@ -223,7 +223,6 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`,
 		p.AutoTranslateMaxPages = nil
 	}
 	p.ManualTranslation, p.Chapter = false, nil
-	p.EPUBManual = true
 	p.Phase, p.Status, p.Detail = "translating", "queued", "等待重新解析版面"
 	p.CompletedAt, p.Warning = "", ""
 	p.TranslationsDone, p.TranslationsTotal = translationCounts(previousItems)

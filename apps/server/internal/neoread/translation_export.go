@@ -45,7 +45,7 @@ func exportMarkdownLabel(text string) string {
 }
 
 // marks is nil when annotations are not requested.
-func translationExportMarkdown(title string, source translationInput, items []TranslationBlock, assets *exportSourceAssets, marks *translationExportMarks) (string, error) {
+func translationExportMarkdown(title string, m layoutManifest, items []TranslationBlock, assets *exportSourceAssets, marks *translationExportMarks) (string, error) {
 	translations := map[string]TranslationBlock{}
 	complete := 0
 	for _, item := range items {
@@ -128,31 +128,24 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 		}
 		out.WriteString(text + "\n\n")
 	}
-	switch m := source.(type) {
-	case layoutManifest:
-		pages := map[int][]PDFBlock{}
-		for _, b := range m.Blocks {
-			if !isPDFPageDecoration(b) {
-				pages[b.Page] = append(pages[b.Page], b)
-			}
+	pages := map[int][]PDFBlock{}
+	for _, b := range m.Blocks {
+		if !isPDFPageDecoration(b) {
+			pages[b.Page] = append(pages[b.Page], b)
 		}
-		parsed := map[int]bool{}
-		for _, page := range m.ParsedPages {
-			parsed[page] = true
+	}
+	parsed := map[int]bool{}
+	for _, page := range m.ParsedPages {
+		parsed[page] = true
+	}
+	for page := 1; page <= m.Pages; page++ {
+		fmt.Fprintf(&out, "## 第 %d 页\n\n", page)
+		if len(parsed) > 0 && !parsed[page] {
+			out.WriteString("> 此页尚未解析，未包含正文。\n\n")
+			continue
 		}
-		for page := 1; page <= m.Pages; page++ {
-			fmt.Fprintf(&out, "## 第 %d 页\n\n", page)
-			if len(parsed) > 0 && !parsed[page] {
-				out.WriteString("> 此页尚未解析，未包含正文。\n\n")
-				continue
-			}
-			for _, b := range pages[page] {
-				writeBlock(b)
-			}
-		}
-	case epubTranslationDocument:
-		for _, b := range m {
-			writeBlock(PDFBlock{ID: b.ID, Label: b.Label, Text: b.Text, Image: b.Image})
+		for _, b := range pages[page] {
+			writeBlock(b)
 		}
 	}
 	if notes := marks.unplaced(); len(notes) > 0 {
@@ -191,7 +184,7 @@ func (s *Server) exportTranslation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || (d.Type != "pdf" && d.Type != "epub") {
+	if err != nil || d.Type != "pdf" {
 		fail(w, 404, "文档不存在")
 		return
 	}
@@ -216,9 +209,9 @@ func (s *Server) exportTranslation(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "没有可导出的内容")
 		return
 	}
-	var source translationInput
+	var source layoutManifest
 	if translated || original {
-		source, err = s.readTranslationSource(d.ID)
+		source, err = s.readLayout(d.ID)
 		if err != nil {
 			fail(w, 409, "正文尚未解析完成，暂时无法导出")
 			return
@@ -249,10 +242,7 @@ func (s *Server) exportTranslation(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	rootPath := filepath.Join(s.Store.Root, "cache", d.ID)
-	if d.Type == "pdf" {
-		rootPath = s.analysisDir(d.ID)
-	}
+	rootPath := s.analysisDir(d.ID)
 	if format == "markdown" {
 		markdown, err = inlineTranslationImages(rootPath, markdown, assets.files)
 		if err != nil {
@@ -332,7 +322,7 @@ func inlineTranslationImages(rootPath, markdown string, assets []translationExpo
 }
 
 func readTranslationExportImage(root *os.Root, source string) ([]byte, string, error) {
-	types := map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml", ".avif": "image/avif"}
+	types := map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif"}
 	mimeType, ok := types[strings.ToLower(filepath.Ext(source))]
 	if !ok {
 		return nil, "", errors.New("unsupported image resource")
@@ -345,12 +335,6 @@ func readTranslationExportImage(root *os.Root, source string) ([]byte, string, e
 	data, err := io.ReadAll(io.LimitReader(f, (32<<20)+1))
 	if err != nil || len(data) > 32<<20 {
 		return nil, "", errors.New("image resource exceeds export limit")
-	}
-	if mimeType == "image/svg+xml" {
-		data, _, err = sanitizeContent(data)
-		if err != nil {
-			return nil, "", err
-		}
 	}
 	return data, mimeType, nil
 }

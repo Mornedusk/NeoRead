@@ -1,12 +1,10 @@
 package neoread
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -105,77 +103,5 @@ func TestReparseWorkerHonorsPDFTranslationScope(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestReparseWorkerLeavesEPUBIdleWithoutPriorTranslations(t *testing.T) {
-	for _, missing := range []bool{false, true} {
-		t.Run("missing="+jsonText(missing), func(t *testing.T) {
-			s := testServer(t)
-			response := upload(t, s, "book.epub", sample(t, "the-art-of-reading.epub"))
-			var d Document
-			if response.Code != 201 || json.Unmarshal(response.Body.Bytes(), &d) != nil {
-				t.Fatal(response.Code, response.Body.String())
-			}
-			blocks, err := s.readEPUBBlocks(d.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if missing {
-				if err = os.RemoveAll(filepath.Join(s.Store.Root, "cache", d.ID)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			var paragraphs atomic.Int32
-			defer reparseTranslationProvider(t, s, &paragraphs)()
-			p := queueReparseForTest(t, s, d.ID)
-			p.EPUBManual = false
-			if err = s.Store.saveProcessing(p); err != nil {
-				t.Fatal(err)
-			}
-			stop := s.StartProcessing(t.Context())
-			defer stop()
-			finished := waitForReparseTranslation(t, s, d.ID)
-			if paragraphs.Load() != 0 || finished.TranslationsDone != 0 || finished.LayoutRevision == "" || !finished.EPUBManual || finished.Status != "paused" {
-				t.Fatal("EPUB reparse requested automatic translation", paragraphs.Load(), finished)
-			}
-			current, err := s.translations(d.ID, blocks)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, item := range current {
-				if item.Status != "idle" {
-					t.Fatal("EPUB reparse left runnable units", item)
-				}
-			}
-		})
-	}
-}
-
-func TestReparseEPUBResumesPublishedCacheBeforeReadyCheckpoint(t *testing.T) {
-	s := testServer(t)
-	response := upload(t, s, "book.epub", sample(t, "the-art-of-reading.epub"))
-	var d Document
-	if response.Code != 201 || json.Unmarshal(response.Body.Bytes(), &d) != nil {
-		t.Fatal(response.Code, response.Body.String())
-	}
-	p := queueReparseForTest(t, s, d.ID)
-	if _, err := s.Store.DB.Exec(`CREATE TRIGGER reject_epub_ready BEFORE UPDATE ON translation_restarts BEGIN SELECT RAISE(FAIL,'disk failure'); END`); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.refreshRetranslationLayout(t.Context(), &p); err == nil {
-		t.Fatal("ready checkpoint failure was hidden")
-	}
-	if _, err := s.Store.DB.Exec("DROP TRIGGER reject_epub_ready"); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeOriginal(s.Store.File(d), []byte("cannot parse this again")); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.refreshRetranslationLayout(context.Background(), &p); err != nil {
-		t.Fatal("published EPUB was parsed a second time", err)
-	}
-	if p.Retranslating || p.LayoutRevision == "" || p.Enabled {
-		t.Fatal("published EPUB did not resume to chapter-only state", p)
 	}
 }

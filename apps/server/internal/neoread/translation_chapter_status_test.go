@@ -10,7 +10,7 @@ import (
 
 func requestChapterStatus(t *testing.T, s *Server, body string) (int, translationChapterStatus) {
 	t.Helper()
-	w := request(t, s, "POST", "/api/documents/doc/translations/chapter-status", strings.NewReader(body))
+	w := request(t, s, "POST", "/api/documents/doc/translations/page-range-status", strings.NewReader(body))
 	var out translationChapterStatus
 	if w.Code == 200 {
 		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
@@ -18,48 +18,6 @@ func requestChapterStatus(t *testing.T, s *Server, body string) (int, translatio
 		}
 	}
 	return w.Code, out
-}
-
-func TestEPUBChapterStatusFollowsTheLocationChapter(t *testing.T) {
-	s, blocks := epubRangeFixture(t, []epubReaderLink{{Href: "a.xhtml#one", Title: "One"}, {Href: "a.xhtml#two", Title: " Two "}, {Href: "b.xhtml#three", Title: "Three"}})
-	items, _ := s.translations("doc", blocks)
-	done := items[2]
-	done.Status = "complete"
-	failed := items[3]
-	failed.Status, failed.Error = "failed", "timeout"
-	for _, item := range []TranslationBlock{done, failed} {
-		if err := s.saveTranslation("doc", item); err != nil {
-			t.Fatal(err)
-		}
-	}
-	body, _ := json.Marshal(map[string]any{"location": EPUBReadingLocation{Type: "epub", Href: "a.xhtml", BlockID: blocks[3].ID}})
-	code, got := requestChapterStatus(t, s, string(body))
-	if code != 200 || got.Key != blocks[2].ID || got.Title != "Two" || got.Total != 2 || got.Complete != 1 || got.Failed != 1 || got.Idle != 0 {
-		t.Fatalf("%d %+v", code, got)
-	}
-	// Requesting a finished chapter queues nothing and the status stays done.
-	if code, res := requestEPUBChapter(t, s, EPUBReadingLocation{Type: "epub", Href: "a.xhtml#two"}); code != 202 || res.Queued != 1 {
-		t.Fatalf("failed paragraph not retried: %d %+v", code, res)
-	}
-	_, got = requestChapterStatus(t, s, string(body))
-	if got.Pending != 1 || got.Complete != 1 {
-		t.Fatalf("%+v", got)
-	}
-	body, _ = json.Marshal(map[string]any{"location": EPUBReadingLocation{Type: "epub", Href: "b.xhtml"}})
-	if _, got = requestChapterStatus(t, s, string(body)); got.Title != "Three" || got.Idle != 2 || got.Key != blocks[4].ID {
-		t.Fatalf("%+v", got)
-	}
-}
-
-func TestEPUBChapterStatusWithoutTOCUsesOpeningWords(t *testing.T) {
-	s, _ := epubRangeFixture(t, nil)
-	_, got := requestChapterStatus(t, s, `{"location":{"type":"epub","href":"b.xhtml"}}`)
-	if got.Title != "Chapter three" || got.Total != 2 {
-		t.Fatalf("%+v", got)
-	}
-	if code, _ := requestChapterStatus(t, s, `{"location":{"type":"epub","href":"../x.xhtml"}}`); code != 400 {
-		t.Fatal("outside path accepted")
-	}
 }
 
 func TestBookPDFChapterStatusReportsUnparsedAndParsingPages(t *testing.T) {

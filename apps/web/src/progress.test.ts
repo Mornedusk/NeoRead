@@ -19,7 +19,7 @@ it("flushes a pending location before desktop shutdown and awaits the server", a
   scheduleProgress(
     "book",
     {
-      progress: { type: "epub", href: "chapter2.xhtml", progression: 0.5 },
+      progress: { type: "pdf", page: 2 },
       percentage: 0.4,
     },
     () => {},
@@ -109,7 +109,7 @@ it("keeps the latest position of every document when tabs change before the debo
   );
   scheduleProgress(
     "b",
-    { progress: { type: "epub", href: "ch3.xhtml" }, percentage: 0.3 },
+    { progress: { type: "pdf", page: 3 }, percentage: 0.3 },
     () => {},
   );
   scheduleProgress(
@@ -120,7 +120,7 @@ it("keeps the latest position of every document when tabs change before the debo
   await flushProgress();
   expect(update.mock.calls.map(([id, patch]) => [id, patch.progress])).toEqual([
     ["a", { type: "pdf", page: 5 }],
-    ["b", { type: "epub", href: "ch3.xhtml" }],
+    ["b", { type: "pdf", page: 3 }],
   ]);
 });
 it("saves other tabs even when one document fails and retries only its newest position", async () => {

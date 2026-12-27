@@ -125,78 +125,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/documents/{id}/blocks/{block}/image": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                block: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        /** Store the renderer's PNG of an EPUB SVG image block for image chat, preview and copy */
-        put: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                    block: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "image/png": string;
-                };
-            };
-            responses: {
-                /** @description Stored */
-                204: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Missing document or image block */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description The block's image is not SVG */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Image exceeds 16 MiB */
-                413: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Body is not a PNG */
-                415: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/documents/{id}/note-images": {
         parameters: {
             query?: never;
@@ -1413,7 +1341,7 @@ export interface paths {
         get?: never;
         /**
          * Store the renderer's first-page image as a PDF's cover
-         * @description EPUB covers come from the book. The cover is read from /pub/{capability}/{id}/neoread-cover.
+         * @description The cover is read from /pub/{capability}/{id}/neoread-cover.
          */
         put: {
             parameters: {
@@ -2295,54 +2223,6 @@ export interface paths {
         };
         trace?: never;
     };
-    "/api/documents/{id}/search": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: {
-            parameters: {
-                query: {
-                    q: string;
-                };
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Success */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["SearchResult"][];
-                    };
-                };
-                /** @description Error */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/documents/{id}/text": {
         parameters: {
             query?: never;
@@ -2350,7 +2230,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Readable text in reading order for the command line. PDFs have text only after layout parsing; units are pages for a PDF and reading-order chapters for an EPUB. */
+        /** @description Readable text in reading order for the command line. PDFs have text only after layout parsing; units are pages. */
         get: {
             parameters: {
                 query?: {
@@ -2417,8 +2297,7 @@ export interface paths {
                     "application/json": {
                         blockId: string;
                         contentHash: string;
-                        page?: number;
-                        href?: string;
+                        page: number;
                     };
                 };
             };
@@ -3171,7 +3050,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Queue a background reparse of the PDF paper, PDF book, or EPUB, keeping document identity and user data. The stored original is parsed again; the previous source stays readable until the new layout or publication cache validates and is published, and `layoutRevision` then changes. Reparse does not grant translation permission. The current automatic translation settings are captured when the request is accepted: a PDF paper whose new layout has at most `autoTranslateMaxPages` pages is retranslated automatically; above the limit, with the limit 0, or with legacy `autoTranslatePDF=false`, it waits for manual translation (`manualTranslation=true`). PDF books and EPUB are never translated automatically after reparse; their new units stay idle until a chapter or paragraph is requested. The response is returned once the job is persisted; the job continues after the request disconnects or the app restarts. */
+        /** @description Queue a background reparse of the PDF paper or PDF book, keeping document identity and user data. The stored original is parsed again; the previous source stays readable until the new layout validates and is published, and `layoutRevision` then changes. Reparse does not grant translation permission. The current automatic translation settings are captured when the request is accepted: a PDF paper whose new layout has at most `autoTranslateMaxPages` pages is retranslated automatically; above the limit, with the limit 0, or with legacy `autoTranslatePDF=false`, it waits for manual translation (`manualTranslation=true`). PDF books are never translated automatically after reparse; their new units stay idle until a chapter or paragraph is requested. The response is returned once the job is persisted; the job continues after the request disconnects or the app restarts. */
         post: {
             parameters: {
                 query?: never;
@@ -3234,153 +3113,6 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["PDFBlock"][];
-                    };
-                };
-                /** @description Error */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/documents/{id}/epub-chapters": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: {
-            parameters: {
-                query?: {
-                    /** @description Return spine metadata with empty blocks and estimated character counts, without reading chapter bodies. */
-                    summary?: "1";
-                };
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description EPUB in-document reader */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["EPUBChapters"];
-                    };
-                };
-                /** @description Error */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/documents/{id}/epub-chapter": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: {
-            parameters: {
-                query: {
-                    href: string;
-                };
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description EPUB in-document reader */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            blocks?: components["schemas"]["EPUBReadingBlock"][];
-                            /** @description Server sanitized reader-mode HTML; no publisher CSS */
-                            html: string;
-                        };
-                    };
-                };
-                /** @description Error */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/documents/{id}/epub-blocks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Ordered EPUB paragraphs with exact source locations */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["EPUBReadingBlock"][];
                     };
                 };
                 /** @description Error */
@@ -3720,7 +3452,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Export saved PDF or EPUB translations as Markdown or a ZIP with local images
+         * Export saved PDF translations as Markdown or a ZIP with local images
          * @description Uses completed visible translations, including previous results during retranslation. Marks untranslated or unparsed content. Does not start translation.
          */
         get: {
@@ -3957,7 +3689,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/documents/{id}/translations/chapter": {
+    "/api/documents/{id}/translations/page-range-status": {
         parameters: {
             query?: never;
             header?: never;
@@ -3966,7 +3698,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Queue the entire EPUB chapter at this location through the shared translation workers, retaining completed results. Top-level TOC boundaries (children of a sole book-title parent) take precedence; without a TOC use the spine file. Resumes paused work. No PDF page numbers. */
+        /** @description Count the translation units of the book chapter at the reader's position. Send the inclusive page range of its chapter. Failed units are counted separately and keep their own retry controls. */
         post: {
             parameters: {
                 query?: never;
@@ -3979,84 +3711,8 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        /**
-                         * @description Explicitly retranslate this finished book chapter, keeping old translations until replacements complete. Rejects pending or running chapter work.
-                         * @default false
-                         */
-                        retranslate?: boolean;
-                        location: {
-                            /** @enum {string} */
-                            type: "epub";
-                            href: string;
-                            blockId?: string;
-                            start?: number;
-                            end?: number;
-                        };
-                    };
-                };
-            };
-            responses: {
-                /** @description Chapter queued */
-                202: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            queued: number;
-                            characters: number;
-                            /** @description Legacy compatibility field; always false because the entire chapter is queued. */
-                            hasMore: boolean;
-                        };
-                    };
-                };
-                /** @description Error */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/documents/{id}/translations/chapter-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** @description Count the translation units of the book chapter at the reader's position. EPUB sends `location` and uses the same chapter boundaries as `/translations/chapter`; a book PDF sends the inclusive page range of its chapter. Failed units are counted separately and keep their own retry controls. */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        location?: {
-                            /** @enum {string} */
-                            type: "epub";
-                            href: string;
-                            blockId?: string;
-                        };
-                        fromPage?: number;
-                        toPage?: number;
+                        fromPage: number;
+                        toPage: number;
                     };
                 };
             };
@@ -4070,7 +3726,7 @@ export interface paths {
                         "application/json": {
                             /** @description Stable while the position stays in the same chapter. */
                             key: string;
-                            /** @description EPUB TOC title, or the chapter's opening words without a TOC. Empty for PDF; the reader names it from its outline or page range. */
+                            /** @description The reader names the chapter from its outline or page range. */
                             title: string;
                             total: number;
                             idle: number;
@@ -4178,10 +3834,7 @@ export interface paths {
         /** @description Authenticated translation subscription. Sends a snapshot on connection, then flushes each persisted translation block immediately. Reconnect obtains a new snapshot. Does not start or cancel generation. */
         get: {
             parameters: {
-                query?: {
-                    /** @description EPUB chapter hrefs. When provided, only these chapters are parsed and their translations subscribed to. */
-                    href?: string[];
-                };
+                query?: never;
                 header?: never;
                 path: {
                     id: string;
@@ -6073,7 +5726,7 @@ export interface components {
             }[];
             sentenceLink?: components["schemas"]["SentenceLink"];
             translation?: components["schemas"]["TranslationLocation"];
-        } | components["schemas"]["EPUBLocation"];
+        };
         Document: {
             /** @enum {unknown} */
             category: "book" | "article" | "paper";
@@ -6087,7 +5740,7 @@ export interface components {
             folders: string[];
             id: string;
             /** @enum {unknown} */
-            type: "pdf" | "epub";
+            type: "pdf";
             title: string;
             author: string;
             size: number;
@@ -6135,8 +5788,8 @@ export interface components {
         DocumentText: {
             documentId: string;
             /** @enum {string} */
-            type: "epub" | "pdf";
-            /** @description Page count of a PDF or chapter count of an EPUB. */
+            type: "pdf";
+            /** @description Page count of a PDF. */
             units: number;
             /** @description False for a PDF without a layout index; it then has no blocks. */
             parsed: boolean;
@@ -6146,10 +5799,8 @@ export interface components {
         };
         TextBlock: {
             id: string;
-            /** @description Page or chapter, starting at 1. */
+            /** @description Page, starting at 1. */
             unit: number;
-            /** @description EPUB chapter resource. */
-            href?: string;
             label: string;
             /** @description Source text, or a figure caption; empty on the translation side. */
             text: string;
@@ -6160,18 +5811,12 @@ export interface components {
             documentId: string;
             title: string;
             /** @enum {string} */
-            type: "epub" | "pdf";
+            type: "pdf";
             unit: number;
-            href?: string;
             blockId: string;
             /** @enum {string} */
             side: "source" | "translation";
             excerpt: string;
-        };
-        SearchResult: {
-            id: string;
-            excerpt: string;
-            location: components["schemas"]["DocumentLocation"];
         };
         SkillSummary: {
             name: string;
@@ -6362,8 +6007,6 @@ export interface components {
             /** @description Changes when a reparse publishes new source; readers reload source and translations. */
             readonly layoutRevision?: string;
             readonly autoTranslateMaxPages?: number;
-            /** @description EPUB work uses explicit chapter requests; the legacy automatic queue has been migrated. */
-            readonly epubManual?: boolean;
             translating?: components["schemas"]["ProcessingStage"];
             documentId: string;
             /** @enum {string} */
@@ -6705,51 +6348,7 @@ export interface components {
                 start: number;
                 end: number;
                 quote: string;
-                location?: components["schemas"]["EPUBLocation"];
             }[];
-        };
-        EPUBLocation: {
-            /** @constant */
-            type: "epub";
-            unresolved?: boolean;
-            /** @description Zero-based publication chapter and chapter-local block positions. */
-            order?: {
-                chapter: number;
-                block: number;
-            };
-            href: string;
-            blockId?: string;
-            start?: number;
-            end?: number;
-            endBlockId?: string;
-            endHref?: string;
-            progression?: number;
-            quote?: string;
-            sentenceLink?: components["schemas"]["SentenceLink"];
-            translation?: components["schemas"]["TranslationLocation"];
-        };
-        EPUBChapters: {
-            chapters: components["schemas"]["EPUBChapter"][];
-            toc: components["schemas"]["EPUBChapterLink"][] | null;
-        };
-        EPUBChapter: {
-            href: string;
-            title: string;
-            index: number;
-            characters: number;
-            blocks: components["schemas"]["EPUBReadingBlock"][];
-        };
-        EPUBChapterLink: {
-            href: string;
-            title: string;
-            children?: components["schemas"]["EPUBChapterLink"][];
-        };
-        EPUBReadingBlock: {
-            id: string;
-            label: string;
-            text: string;
-            location: components["schemas"]["EPUBLocation"];
-            image?: string;
         };
         ChatRun: {
             id: string;
@@ -6827,7 +6426,6 @@ export interface components {
             label?: string;
             blockId?: string;
             page?: number;
-            href?: string;
             annotationId?: string;
             contentHash?: string;
         };

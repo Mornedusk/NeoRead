@@ -2,47 +2,39 @@ import { reducedMotion } from "../motion";
 import { DeferredBlockFocus } from "./deferred-block-focus";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { EPUBReadingBlock, PDFBlockAction } from "@neoread/core";
+import type { PDFBlock, PDFBlockAction } from "@neoread/core";
 import {
   BlockActions,
   blockActionsHold,
   type BlockTool,
 } from "../BlockActions";
 
-// EPUB paragraphs are already DOM blocks: hover, counterpart and focus boxes
-// follow the rendered element (or the text runs of a mixed container) instead
-// of a parsed page layout, matching the PDF block interaction. Reflowed text
-// marks each paragraph's parts (source text and translation) with
-// data-reflow-block, so one box covers the whole bilingual paragraph.
+// A single outline surrounds the source and translation in a reflowed PDF paragraph.
 
-const blockSelector = "[data-epub-run], [data-epub-block], [data-reflow-block]";
+const blockSelector = "[data-reflow-block]";
 // Includes the toolbar's padding, which bridges the gap above the block.
 const blockActionTarget = "[data-block-action], .block-actions";
 // Breathing room around the text, like the margin of a parsed PDF block.
 const padX = 8,
   padY = 4;
 
-export function epubBlockId(target: EventTarget | null) {
+export function reflowBlockId(target: EventTarget | null) {
   const element =
     target instanceof Element
       ? target.closest<HTMLElement>(blockSelector)
       : null;
-  return (
-    element?.dataset.epubRun ??
-    element?.dataset.epubBlock ??
-    element?.dataset.reflowBlock
-  );
+  return element?.dataset.reflowBlock;
 }
 
 /** Viewport rect covering every rendered part of a block. */
-export function epubBlockRect(container: HTMLElement, id: string) {
+export function reflowBlockRect(container: HTMLElement, id: string) {
   const value = JSON.stringify(id);
   let top = Infinity,
     left = Infinity,
     right = -Infinity,
     bottom = -Infinity;
   for (const node of container.querySelectorAll<HTMLElement>(
-    `[data-epub-block=${value}], [data-epub-run=${value}], [data-reflow-block=${value}]`,
+    `[data-reflow-block=${value}]`,
   )) {
     const r = node.getBoundingClientRect();
     if (!r.width && !r.height) continue;
@@ -62,7 +54,7 @@ export function epubBlockRect(container: HTMLElement, id: string) {
 
 type OverlayBlock = { id: string; image?: string };
 
-export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
+export class ReflowBlockOverlay<Block extends OverlayBlock = PDFBlock> {
   private hover = this.box("neoread-block-hover");
   private linked = this.box("neoread-block-hover neoread-block-counterpart");
   private focusBox = this.box("neoread-block-hover neoread-block-focus");
@@ -115,7 +107,7 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
   }
 
   private place(element: HTMLElement, id: string) {
-    const rect = epubBlockRect(this.container, id);
+    const rect = reflowBlockRect(this.container, id);
     if (!rect) {
       element.remove();
       return false;
@@ -128,12 +120,9 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
       height: `${rect.height}px`,
     });
     element.dataset.blockId = id;
-    element.dataset.blockKind =
-      this.container.querySelector(
-        `img[data-epub-block=${JSON.stringify(id)}]`,
-      ) || this.blocks().find((b) => b.id === id)?.image
-        ? "image"
-        : "text";
+    element.dataset.blockKind = this.blocks().find((b) => b.id === id)?.image
+      ? "image"
+      : "text";
     if (element === this.hover) {
       this.fade?.cancel();
       this.fade = undefined;
@@ -150,10 +139,10 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
    * to the toolbar above it.
    */
   private blockAt(event: MouseEvent) {
-    const id = epubBlockId(event.target);
+    const id = reflowBlockId(event.target);
     if (id) return id;
     const current = this.hovered ?? this.pressed?.id;
-    const rect = current && epubBlockRect(this.container, current);
+    const rect = current && reflowBlockRect(this.container, current);
     if (
       rect &&
       event.clientX >= rect.left &&
@@ -294,14 +283,14 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
    * its top. The box shows while moving and fades once the block arrives.
    */
   async focus(id: string) {
-    if (!epubBlockRect(this.container, id)) return false;
+    if (!reflowBlockRect(this.container, id)) return false;
     const operation = ++this.operation;
     this.focusId = id;
     delete this.focusBox.dataset.fading;
     this.hover.remove();
     this.linked.remove();
     const target = () => {
-      const rect = epubBlockRect(this.container, id);
+      const rect = reflowBlockRect(this.container, id);
       if (!rect) return;
       const view = this.container.getBoundingClientRect();
       const offset = Math.max(

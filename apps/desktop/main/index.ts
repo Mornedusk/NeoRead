@@ -342,11 +342,10 @@ async function importPaths(
   allowLarge = false,
   folder = "",
 ) {
-  const accepted = library === "papers" ? /\.pdf$/i : documentFile;
   const large: Array<{ id: string; name: string; pages: number }> = [];
   const documents: string[] = [];
   for (const path of paths) {
-    if (!accepted.test(path)) continue;
+    if (!documentFile.test(path)) continue;
     const data = await readFile(path);
     const name = path.split(/[\\/]/).pop()!;
     const form = new FormData();
@@ -419,10 +418,7 @@ app.on("second-instance", (_event, argv, workingDirectory) => {
   const link = linkArgument(process.argv);
   if (link) openLink(link);
 }
-// Documents opened from Finder or Explorer are imported like any other file:
-// PDFs into papers, where long ones wait for the reader's choice, and EPUBs
-// into books. An identical file resolves to the existing document. The
-// renderer opens the first of each batch once it may be read.
+// Open With imports PDFs into papers, pending confirmation for large files.
 type OpenedFiles = {
   documents: string[];
   large: Array<{ id: string; name: string; pages: number }>;
@@ -445,10 +441,7 @@ async function flushFiles() {
   const opened: OpenedFiles = { documents: [], large: [] };
   try {
     for (const path of paths) {
-      const { documents, large } = await importPaths(
-        [path],
-        /\.pdf$/i.test(path) ? "papers" : "books",
-      );
+      const { documents, large } = await importPaths([path], "papers");
       opened.documents.push(...documents);
       opened.large.push(...large);
     }
@@ -1222,15 +1215,11 @@ app
         if (
           typeof id !== "string" ||
           !/^[0-9a-f]{32}$/.test(id) ||
-          (type !== "pdf" && type !== "epub") ||
+          type !== "pdf" ||
           (action !== "show" && action !== "open")
         )
           throw new Error("Invalid document");
-        const file = join(
-          activeLibrary!,
-          type === "pdf" ? "papers" : "books",
-          `${id}.${type}`,
-        );
+        const file = join(activeLibrary!, "papers", `${id}.${type}`);
         if (action === "show") shell.showItemInFolder(file);
         else {
           const error = await shell.openPath(file);
@@ -1538,10 +1527,7 @@ app
           throw new Error("Invalid folder");
         const selected = await dialog.showOpenDialog(window, {
           properties: ["openFile", "multiSelections"],
-          filters:
-            library === "papers"
-              ? [{ name: "PDF", extensions: ["pdf"] }]
-              : [{ name: "EPUB / PDF", extensions: ["epub", "pdf"] }],
+          filters: [{ name: "PDF", extensions: ["pdf"] }],
         });
         return selected.canceled
           ? []

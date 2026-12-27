@@ -65,6 +65,8 @@ type translationMarkSpan struct {
 	note                 *translationExportNote
 }
 
+func utf16Length(s string) int { return len(utf16.Encode([]rune(s))) }
+
 func (s *Server) translationExportMarks(documentID string) (*translationExportMarks, error) {
 	rows, err := s.Store.DB.Query("SELECT body FROM annotations WHERE document_id=? AND json_type(body,'$.location.translation')='object' ORDER BY rowid", documentID)
 	if err != nil {

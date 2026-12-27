@@ -23,7 +23,7 @@ func TestPaperRefreshEligibility(t *testing.T) {
 		{"manual title", Document{Library: "papers", Type: "pdf", Metadata: PaperMetadata{Sources: map[string]string{"title": "manual"}}}, true},
 		{"trashed", Document{Library: "papers", Type: "pdf", DeletedAt: "now"}, false},
 		{"book", Document{Library: "books", Type: "pdf"}, false},
-		{"epub", Document{Library: "papers", Type: "epub"}, false},
+		{"unsupported", Document{Library: "papers", Type: "unsupported"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := paperRefreshEligible(tc.doc); got != tc.want {

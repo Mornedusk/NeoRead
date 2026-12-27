@@ -171,7 +171,6 @@ export function useShortcut(
     return () => window.removeEventListener("keydown", key);
   }, [id, action, enabled]);
 }
-/** Keyboard events inside Readium frames do not bubble to the renderer window. */
 export function forwardReaderShortcut(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.repeat) return;
   if (

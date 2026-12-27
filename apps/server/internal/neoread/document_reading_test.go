@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -173,13 +171,11 @@ func TestPartialCorpusDisclosesGapsWithoutBudgetStop(t *testing.T) {
 	}))
 	defer upstream.Close()
 	configureDocumentAPI(t, s, upstream.URL)
-	if err := os.WriteFile(filepath.Join(s.Store.Root, "cache", "doc", "b.xhtml"), []byte("<html><body></body></html>"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeCorpusPDF(t, s, "doc", []string{"Definition", "The cobalt protocol uses the nonce COBALT-19.", "It applies only to serial transactions."}, nil)
 	var err error
 	a.corpus, err = s.documentCorpus(t.Context(), "doc", nil)
 	if err != nil || a.corpus.Coverage.Status != "partial" {
-		t.Fatal("fixture did not lose a chapter", err)
+		t.Fatal("fixture did not lose a page", err)
 	}
 
 	r := conversationRequest(t, s, "api", "请核对原文")

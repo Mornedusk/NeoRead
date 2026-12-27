@@ -11,13 +11,11 @@ import (
 
 // Plain-text access for the `neoread` command line. PDFs are read from the
 // layout index, so a PDF has text only after its layout has been parsed.
-// EPUB text comes from the chapters. Units are pages for a PDF and reading-order
-// chapters for an EPUB.
 
 type textBlock struct {
-	ID          string `json:"id"`
-	Unit        int    `json:"unit"`
-	Href        string `json:"href,omitempty"`
+	ID   string `json:"id"`
+	Unit int    `json:"unit"`
+
 	Label       string `json:"label"`
 	Text        string `json:"text"`
 	Translation string `json:"translation,omitempty"`
@@ -25,7 +23,7 @@ type textBlock struct {
 type documentText struct {
 	DocumentID string `json:"documentId"`
 	Type       string `json:"type"`
-	// Units is the page count of a PDF or the chapter count of an EPUB.
+	// Units is the page count.
 	Units int `json:"units"`
 	// Parsed is false for a PDF without a layout index; it then has no text.
 	Parsed bool `json:"parsed"`
@@ -44,68 +42,38 @@ func libraryPDFText(block PDFBlock) string {
 // readDocumentText returns the readable blocks of a document in reading order.
 func (s *Server) readDocumentText(d Document, translations bool) (documentText, error) {
 	out := documentText{DocumentID: d.ID, Type: d.Type, Blocks: []textBlock{}}
-	var source translationInput
-	switch d.Type {
-	case "pdf":
-		m, err := s.readLayout(d.ID)
-		if errors.Is(err, fs.ErrNotExist) {
-			return out, nil
-		}
-		if err != nil {
-			var fileError *fs.PathError
-			if errors.As(err, &fileError) {
-				return out, libraryFailure("read_source", "pdf_layout_read_failed", "无法读取 PDF 版面索引，请检查书库文件。")
-			}
-			return out, libraryFailure("read_source", "pdf_layout_invalid", "PDF 版面索引无效，请重新解析文档。")
-		}
-		source = m
-	case "epub":
-		chapters, err := s.readEPUBBlocks(d.ID)
-		if errors.Is(err, fs.ErrNotExist) {
-			return out, libraryFailure("read_source", "epub_source_missing", "EPUB 的章节缓存不可用，请在阅读器重新解析。")
-		}
-		if err != nil {
-			return out, libraryFailure("read_source", "epub_text_read_failed", "无法读取 EPUB 章节，请检查文件或重新解析。")
-		}
-		source = chapters
-	default:
+	if d.Type != "pdf" {
 		return out, libraryFailure("read_source", "unsupported_document_type", "这个文档格式无法读取正文。")
 	}
-	switch m := source.(type) {
-	case layoutManifest:
-		out.Parsed = true
-		out.Units = m.Pages
-		out.ParsedPages = m.ParsedPages
-		for _, b := range m.Blocks {
-			if isPDFPageDecoration(b) {
-				continue
-			}
-			text := libraryPDFText(b)
-			// A captionless table has no source text but may have converted Markdown.
-			if text == "" && !(translations && isTable(b)) {
-				continue
-			}
-			out.Blocks = append(out.Blocks, textBlock{ID: b.ID, Unit: b.Page, Label: b.Label, Text: text})
+	m, err := s.readLayout(d.ID)
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		var fileError *fs.PathError
+		if errors.As(err, &fileError) {
+			return out, libraryFailure("read_source", "pdf_layout_read_failed", "无法读取 PDF 版面索引，请检查书库文件。")
 		}
-	case epubTranslationDocument:
-		out.Parsed = true
-		chapter := map[string]int{}
-		for _, b := range m {
-			if _, ok := chapter[b.Location.Href]; !ok {
-				chapter[b.Location.Href] = len(chapter) + 1
-			}
-			text := strings.TrimSpace(b.Text)
-			if text == "" {
-				continue
-			}
-			out.Blocks = append(out.Blocks, textBlock{ID: b.ID, Unit: chapter[b.Location.Href], Href: b.Location.Href, Label: b.Label, Text: text})
+		return out, libraryFailure("read_source", "pdf_layout_invalid", "PDF 版面索引无效，请重新解析文档。")
+	}
+	out.Parsed = true
+	out.Units = m.Pages
+	out.ParsedPages = m.ParsedPages
+	for _, b := range m.Blocks {
+		if isPDFPageDecoration(b) {
+			continue
 		}
-		out.Units = len(chapter)
+		text := libraryPDFText(b)
+		// A captionless table has no source text but may have converted Markdown.
+		if text == "" && !(translations && isTable(b)) {
+			continue
+		}
+		out.Blocks = append(out.Blocks, textBlock{ID: b.ID, Unit: b.Page, Label: b.Label, Text: text})
 	}
 	if !translations {
 		return out, nil
 	}
-	items, err := s.translations(d.ID, source)
+	items, err := s.translations(d.ID, m)
 	if err != nil {
 		return out, libraryFailure("read_translation", "translation_read_failed", "无法读取已有译文，可先读取原文。")
 	}
@@ -202,7 +170,7 @@ type searchHit struct {
 	Title      string `json:"title"`
 	Type       string `json:"type"`
 	Unit       int    `json:"unit"`
-	Href       string `json:"href,omitempty"`
+
 	BlockID    string `json:"blockId"`
 	Side       string `json:"side"`
 	Excerpt    string `json:"excerpt"`
@@ -300,7 +268,7 @@ func (s *Server) searchLibrary(ctx context.Context, docs []Document, terms []str
 					offset--
 					break
 				}
-				hit := searchHit{DocumentID: d.ID, Title: d.Title, Type: d.Type, Unit: b.Unit, Href: b.Href, BlockID: b.ID, Side: side.name, Excerpt: searchExcerpt(side.text, terms[0])}
+				hit := searchHit{DocumentID: d.ID, Title: d.Title, Type: d.Type, Unit: b.Unit, BlockID: b.ID, Side: side.name, Excerpt: searchExcerpt(side.text, terms[0])}
 				if coverage != nil {
 					hit.SourceHash = libraryContentHash(b.Text)
 				}

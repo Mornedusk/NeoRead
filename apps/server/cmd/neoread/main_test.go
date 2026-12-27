@@ -16,7 +16,7 @@ import (
 var testDocuments = []document{
 	{ID: "aaaa1111000000000000000000000001", Type: "pdf", Title: "Oze: Concurrency Control", Library: "papers", Tags: []string{"db"}, Folders: []string{"systems/storage"}, ReadingStatus: "reading", Metadata: metadata{Date: "2025-03", Venue: "VLDB", Creators: []creator{{Given: "Ada", Family: "Lovelace"}}}},
 	{ID: "aaaa2222000000000000000000000002", Type: "pdf", Title: "Concurrency Notes", Library: "papers", ReadingStatus: "unread"},
-	{ID: "bbbb3333000000000000000000000003", Type: "epub", Title: "阅读的结构", Library: "books", ReadingStatus: "read"},
+	{ID: "bbbb3333000000000000000000000003", Type: "pdf", Title: "阅读的结构", Library: "books", ReadingStatus: "read"},
 }
 
 // fakeReader serves the API the command line uses and records requests.
@@ -150,7 +150,7 @@ func TestListFilters(t *testing.T) {
 	}{
 		{"aaaa1111 aaaa2222 bbbb3333", []string{"list"}},
 		{"aaaa1111 aaaa2222", []string{"list", "--library", "papers"}},
-		{"bbbb3333", []string{"list", "--type", "epub"}},
+		{"bbbb3333", []string{"list", "--type", "pdf", "--library", "books"}},
 		{"aaaa1111", []string{"list", "--tag", "DB", "--status", "reading"}},
 		{"aaaa1111", []string{"list", "--folder", "systems"}},
 		{"aaaa2222", []string{"list", "--query", "notes"}},
@@ -202,9 +202,6 @@ func TestReadFormatsPagesAndTranslations(t *testing.T) {
 	if strings.Contains(out, "Oze wins.") || !strings.Contains(out, "### 评估") {
 		t.Fatalf("translation side:\n%s", out)
 	}
-	if _, err = runCLI(t, "read", "阅读", "--pages", "1"); exitCode(err) != 2 {
-		t.Fatal("pages accepted for an EPUB")
-	}
 	if _, err = runCLI(t, "read", "oze", "--chapters", "1"); exitCode(err) != 2 {
 		t.Fatal("chapters accepted for a PDF")
 	}
@@ -250,7 +247,7 @@ func TestImportReportsEachFile(t *testing.T) {
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "3 个文件导入失败") {
 		t.Fatalf("%v", err)
 	}
-	for _, want := range []string{"已导入  cccc4444  papers:fresh.pdf", "已存在  aaaa2222  Concurrency Notes（论文库）", "80 页", "--allow-large", "notes.txt：只支持 PDF 和 EPUB", "gone.pdf：无法读取文件"} {
+	for _, want := range []string{"已导入  cccc4444  papers:fresh.pdf", "已存在  aaaa2222  Concurrency Notes（论文库）", "80 页", "--allow-large", "notes.txt：只支持 PDF", "gone.pdf：无法读取文件"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in\n%s", want, out)
 		}

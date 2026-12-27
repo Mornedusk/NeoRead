@@ -16,11 +16,6 @@ func TestTranslationPromptAsksForKaTeXInlineMath(t *testing.T) {
 	if strings.Contains(prompt, "公式和符号保持原样") || strings.Contains(prompt, "无法确定的符号照抄原文") {
 		t.Fatal("PDF prompt contradicts the inline math rule")
 	}
-	// EPUB source is verbatim, so it never carries LaTeX.
-	epub := translationPrompt(Document{Title: "t", Type: "epub"}, layoutManifest{Pages: 1}, translationBatch{}, "")
-	if !strings.Contains(epub, "sentences.source 必须逐字保留") || !strings.Contains(epub, "source 不写成 LaTeX") || strings.Contains(epub, "行内数学是例外") {
-		t.Fatal("EPUB prompt must keep source verbatim")
-	}
 }
 
 func TestTranslationAcceptsKaTeXSourceWithExtractedAnchors(t *testing.T) {
@@ -63,21 +58,20 @@ func TestSimilarTextIgnoresGreekVariablesOnBothSides(t *testing.T) {
 }
 
 func TestTranslationPromptSplitsParagraphsIntoSentences(t *testing.T) {
-	for _, doc := range []Document{{Title: "t"}, {Title: "t", Type: "epub"}} {
-		prompt := translationPrompt(doc, layoutManifest{Pages: 1}, translationBatch{}, "")
-		for _, rule := range []string{"必须按原文句子拆分", "不能把整段放进一个元素", "不沿用已输出行的格式"} {
-			if !strings.Contains(prompt, rule) {
-				t.Fatalf("%s prompt lacks %q", doc.Type, rule)
-			}
+	doc := Document{Title: "t", Type: "pdf"}
+	prompt := translationPrompt(doc, layoutManifest{Pages: 1}, translationBatch{}, "")
+	for _, rule := range []string{"必须按原文句子拆分", "不能把整段放进一个元素", "不沿用已输出行的格式"} {
+		if !strings.Contains(prompt, rule) {
+			t.Fatalf("%s prompt lacks %q", doc.Type, rule)
 		}
-		// The split rule is restated after the document data, the last thing read before output.
-		_, tail, _ := strings.Cut(prompt, "输入资料：\n")
-		if !strings.Contains(tail[strings.LastIndex(tail, "}")+1:], "多句段落必须输出多个元素") {
-			t.Fatalf("%s prompt does not restate the split rule after the data", doc.Type)
-		}
-		// Paragraph rules must not read as forbidding sentence splits.
-		if strings.Contains(prompt, "不合并、拆分或遗漏") {
-			t.Fatalf("%s prompt forbids splitting next to sentences", doc.Type)
-		}
+	}
+	// The split rule is restated after the document data, the last thing read before output.
+	_, tail, _ := strings.Cut(prompt, "输入资料：\n")
+	if !strings.Contains(tail[strings.LastIndex(tail, "}")+1:], "多句段落必须输出多个元素") {
+		t.Fatalf("%s prompt does not restate the split rule after the data", doc.Type)
+	}
+	// Paragraph rules must not read as forbidding sentence splits.
+	if strings.Contains(prompt, "不合并、拆分或遗漏") {
+		t.Fatalf("%s prompt forbids splitting next to sentences", doc.Type)
 	}
 }

@@ -53,14 +53,11 @@ export function applySavedAnnotation(
 export function documentOrder(a: Annotation, b: Annotation) {
   const x = a.location,
     y = b.location;
-  if (x.type === "pdf" && y.type === "pdf")
-    return (
-      x.page - y.page ||
-      (x.rects?.[0]?.y ?? x.y ?? 0) - (y.rects?.[0]?.y ?? y.y ?? 0) ||
-      (x.rects?.[0]?.x ?? 0) - (y.rects?.[0]?.x ?? 0)
-    );
-  if (x.type === "epub" && y.type === "epub") return epubAnnotationOrder(a, b);
-  return a.createdAt.localeCompare(b.createdAt);
+  return (
+    x.page - y.page ||
+    (x.rects?.[0]?.y ?? x.y ?? 0) - (y.rects?.[0]?.y ?? y.y ?? 0) ||
+    (x.rects?.[0]?.x ?? 0) - (y.rects?.[0]?.x ?? 0)
+  );
 }
 
 /** Default highlight colors; the first is the color of older marks. */
@@ -109,40 +106,4 @@ export async function saveAnnotationParts<T extends Annotation>(
     first ??= result;
   }
   return first!;
-}
-
-/** EPUB block IDs are opaque; persist reading order with each annotation. */
-export function epubAnnotationOrder(a: Annotation, b: Annotation) {
-  const position = (annotation: Annotation): number[] | undefined => {
-    const location = annotation.location;
-    if (location.type !== "epub" || location.unresolved) return;
-    const translated = location.translation;
-    const source = translated?.ranges?.[0]?.location;
-    const order = location.order ?? source?.order;
-    if (
-      !order ||
-      !Number.isSafeInteger(order.chapter) ||
-      !Number.isSafeInteger(order.block) ||
-      order.chapter < 0 ||
-      order.block < 0
-    )
-      return;
-    return [
-      order.chapter,
-      order.block,
-      location.start ?? source?.start ?? 0,
-      translated ? 1 : 0,
-      translated?.ranges?.[0]?.start ?? translated?.start ?? 0,
-    ];
-  };
-  const x = position(a),
-    y = position(b);
-  if (x && y) {
-    for (let i = 0; i < x.length; i++) {
-      const difference = x[i] - y[i];
-      if (difference) return difference;
-    }
-  } else if (x || y) return x ? -1 : 1;
-  // Historical or unresolved marks stay accessible without a full-book backfill.
-  return a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
 }

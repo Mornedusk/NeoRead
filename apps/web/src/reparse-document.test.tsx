@@ -112,11 +112,12 @@ const cover = () => host.querySelector("img")?.src;
 
 it("reports an accepted book reparse without promising translation and keeps the cover until publication", async () => {
   const doc = {
-    id: "epub-started",
-    type: "epub",
+    id: "pdf-started",
+    type: "pdf",
     library: "books",
     title: "Book",
   } as Document;
+  renderablePDF();
   await act(async () => root.render(<BookCoverImage doc={doc} />));
   const old = cover();
   await act(async () => reparseDocument(doc));
@@ -131,7 +132,7 @@ it("reports an accepted book reparse without promising translation and keeps the
   observeReparsedLayouts([published(doc.id)]);
   await settle();
   expect(cover()).not.toBe(old);
-  expect(mocks.saveCover).not.toHaveBeenCalled();
+  expect(mocks.saveCover).toHaveBeenCalled();
 });
 
 it("refreshes the cover after a restart accepted through the reader", async () => {
@@ -170,19 +171,6 @@ it("refreshes the cover after a restart accepted through the reader", async () =
   observeReparsedLayouts([published(doc.id)]);
   await settle();
   expect(cover()).not.toBe(old);
-});
-
-it("reloads a missing EPUB cover once the reparse publishes", async () => {
-  const doc = { id: "epub-missing", type: "epub", title: "Book" } as Document;
-  await act(async () => root.render(<BookCoverImage doc={doc} />));
-  await act(async () =>
-    host.querySelector("img")!.dispatchEvent(new Event("error")),
-  );
-  expect(cover()).toBeUndefined();
-  await act(async () => reparseDocument(doc));
-  observeReparsedLayouts([published(doc.id)]);
-  await settle();
-  expect(cover()).toBeDefined();
 });
 
 it("renders and saves a fresh PDF first page after publication", async () => {
@@ -228,7 +216,7 @@ it("ignores a poll issued before the job was accepted", async () => {
 });
 
 it("keeps the old cover when the request is rejected", async () => {
-  const doc = { id: "rejected-epub", type: "epub", title: "Book" } as Document;
+  const doc = { id: "rejected-pdf", type: "pdf", title: "Book" } as Document;
   mocks.reparse.mockRejectedValueOnce(new Error("文档正在处理"));
   await act(async () => root.render(<BookCoverImage doc={doc} />));
   const old = cover();

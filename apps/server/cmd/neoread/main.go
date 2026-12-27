@@ -25,10 +25,10 @@ const usage = `neoread：在终端里读取和导入 NeoRead 书库中的文档�
   list                           列出文档
   show <文档>                    文档信息与摘要
   search <关键词…>               在全部文档的原文和译文中搜索
-  read <文档>                    按页（PDF）或章节（EPUB）读取正文
+  read <文档>                    按页读取正文
   annotations <文档>             列出高亮、笔记和问题
   note <文档>                    读取论文笔记
-  import <文件…>                 导入 PDF 或 EPUB
+  import <文件…>                 导入 PDF
 
 <文档> 可以是 ID、ID 前缀（如 list 显示的 8 位），或标题中的一段文字。
 所有命令都支持 --json 输出，以及 --data <目录> 指定书库目录（也可设置 NEOREAD_DATA）。
@@ -58,16 +58,16 @@ type command struct {
 type options struct {
 	json, allowLarge                          bool
 	data, library, tag, folder, status, query string
-	docType, kind, pages, chapters, side, doc string
+	docType, kind, pages, side, doc           string
 	limit                                     int
 }
 
 var commands = map[string]command{
 	"status":      {summary: "status", run: runStatus},
-	"list":        {summary: "list [--library papers|books] [--type pdf|epub] [--tag 标签] [--folder 分类] [--status unread|reading|read] [--query 文字] [--limit N]", run: runList, flags: listFlags},
+	"list":        {summary: "list [--library papers|books] [--type pdf] [--tag 标签] [--folder 分类] [--status unread|reading|read] [--query 文字] [--limit N]", run: runList, flags: listFlags},
 	"show":        {summary: "show <文档>", run: runShow},
 	"search":      {summary: "search <关键词…> [--doc 文档] [--library papers|books] [--limit N]", run: runSearch, flags: searchFlags},
-	"read":        {summary: "read <文档> [--pages 3-5] [--chapters 2] [--side source|translation|both]", run: runRead, flags: readFlags},
+	"read":        {summary: "read <文档> [--pages 3-5] [--side source|translation|both]", run: runRead, flags: readFlags},
 	"annotations": {summary: "annotations <文档> [--kind highlight|underline|note|question|bookmark]", run: runAnnotations, flags: annotationFlags},
 	"note":        {summary: "note <文档>", run: runNote},
 	"import":      {summary: "import <文件…> [--library papers|books] [--allow-large]", run: runImport, flags: importFlags},

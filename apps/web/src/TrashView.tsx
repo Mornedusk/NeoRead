@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, FileText, RotateCcw, Trash2 } from "lucide-react";
+import { FileText, RotateCcw, Trash2 } from "lucide-react";
 import type { Document } from "@neoread/core";
 import { api } from "@neoread/api";
 import { toast } from "sonner";
@@ -96,7 +96,7 @@ export function TrashView({
             tabIndex={focusedId === d.id ? -1 : undefined}
             ref={focusedId === d.id ? target : undefined}
           >
-            {d.type === "epub" ? <BookOpen /> : <FileText />}
+            <FileText />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm" title={d.title}>
                 {d.title}

@@ -73,11 +73,11 @@ it.skipIf(!readyFile)(
   "real backend SDK -> session -> saved messages, followed by cancellation reconciliation",
   async () => {
     const bytes = await readFile(
-      new URL("../../public/samples/the-art-of-reading.epub", import.meta.url),
+      new URL("../../public/samples/reading-notes.pdf", import.meta.url),
     );
     const document = await api.import(
-      new File([bytes], `streaming-smoke-${provider}.epub`, {
-        type: "application/epub+zip",
+      new File([bytes], `streaming-smoke-${provider}.pdf`, {
+        type: "application/pdf",
       }),
     );
     const started = performance.now();
