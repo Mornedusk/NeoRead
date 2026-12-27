@@ -177,7 +177,8 @@ function startAgent(
   if (input.endpoint && new URL(input.endpoint).origin !== upstream.origin)
     throw new Error("模型端点不匹配");
   const fetch = nativeFetch;
-  const cwd = `\n<cwd>\n${workDir}\n</cwd>`;
+  // Pi uses forward slashes in its system prompt even on Windows.
+  const cwd = `\n<cwd>\n${workDir.replaceAll("\\", "/")}\n</cwd>`;
   const diagnostics = new RunDiagnostics();
   let errorCode = "";
   const fetchModel: typeof fetch = async (url, init) => {
