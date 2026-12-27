@@ -7,13 +7,11 @@ module.exports = {
   asar: true,
   // Electron UI translations only; document languages and fonts are unaffected.
   electronLanguages: ["en", "zh-CN", "zh-TW"],
-  // Keep maximum compression for Windows NSIS.
-  compression: "maximum",
   npmRebuild: false,
   publish: null,
   protocols: [{ name: "NeoRead", schemes: ["neoread"] }],
   win: {
-    target: ["nsis"],
+    target: ["dir"],
     icon: "../../assets/icons/windows/icon.ico",
     // Skip only code signing; resource editing still embeds the icon and version info.
     signExecutable: false,

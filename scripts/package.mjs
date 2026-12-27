@@ -28,10 +28,6 @@ const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 const app = JSON.parse(await readFile(join(desktop, "package.json"), "utf8"));
 if (manifest.version !== app.version)
   throw new Error("Root and desktop versions must match.");
-if (process.env.RELEASE_TAG && process.env.RELEASE_TAG !== `v${app.version}`)
-  throw new Error(
-    `Release tag must be v${app.version}, got ${process.env.RELEASE_TAG}`,
-  );
 
 run(process.execPath, [pnpm, "build"]);
 await rm(staging, { recursive: true, force: true });
@@ -66,7 +62,7 @@ const agentDirectory = join(staging, "agent");
 const agentArchive = join(staging, "agent.asar");
 const archiveStarted = Date.now();
 await createPackageWithOptions(agentDirectory, agentArchive, {
-  unpack: "**/*.{node,dll,exe,dylib,so}",
+  unpack: "**/*.{node,dll,exe}",
 });
 console.log(
   JSON.stringify({
@@ -88,7 +84,7 @@ await cp(join(root, "apps/web/dist"), join(staging, "web"), {
 });
 await mkdir(join(staging, "bin"));
 for (const name of ["neoread-server", "neoread"]) {
-  const binary = `${name}${process.platform === "win32" ? ".exe" : ""}`;
+  const binary = `${name}.exe`;
   await cp(join(desktop, "bin", binary), join(staging, "bin", binary));
 }
 // onnxruntime-node ships other platforms too. Keep the native runner's ABI only.
@@ -112,8 +108,9 @@ run(
     "builder.config.cjs",
     "--publish",
     "never",
-    `--${process.arch}`,
-    ...(process.argv.includes("--dir") ? ["--dir"] : []),
+    "--x64",
+    "--win",
+    process.argv.includes("--dir") ? "dir" : "nsis",
   ],
   desktop,
 );
