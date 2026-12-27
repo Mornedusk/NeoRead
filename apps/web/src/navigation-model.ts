@@ -111,6 +111,88 @@ function normalizeParents(nodes: NavigationItem[]) {
     path.push(n.id);
   }
 }
+// Numeric paths describe ancestry, not indentation alone. A missing chapter
+// must not make 6.1 a child of Chapter 4, a paper title or References.
+function headingPath(block: PDFBlock, root?: string): string[] {
+  const text = block.text.normalize("NFKC").trim();
+  const appendix =
+    /^(?:appendix\s+|附录\s*)([A-Z]|\d+)(?=\b|[\u3400-\u9fff])/i.exec(text);
+  if (appendix) return [appendix[1].toUpperCase()];
+  const chapter = /^第\s*([零〇一二三四五六七八九十百千\d]+)\s*章/u.exec(text);
+  if (chapter) {
+    const digits = "零一二三四五六七八九";
+    let total = 0,
+      unit = 0;
+    for (const char of chapter[1].replaceAll("〇", "零")) {
+      const scale = ({ 十: 10, 百: 100, 千: 1000 } as Record<string, number>)[
+        char
+      ];
+      if (scale) {
+        total += (unit || 1) * scale;
+        unit = 0;
+      } else
+        unit =
+          unit * 10 +
+          (digits.includes(char) ? digits.indexOf(char) : Number(char));
+    }
+    return [String(total + unit)];
+  }
+  if (block.label === "doc_title" && !/^chapter\s/i.test(text)) return [];
+  const numbered =
+    /^(?:chapter\s+)?((?:\d+|[A-Z](?=\.\d)|[IVXLCDM]+)(?:\.\d+)*)(?=$|[\s.:、)）\-–—\u3400-\u9fff])/i.exec(
+      text,
+    );
+  if (!numbered) return [];
+  const path = numbered[1].toUpperCase().split(".");
+  // Roman chapter markers may introduce decimal subsections.
+  if (/^[IVXLCDM]+$/.test(path[0]) && (path.length === 1 || path[0] !== root)) {
+    const values: Record<string, number> = {
+      I: 1,
+      V: 5,
+      X: 10,
+      L: 50,
+      C: 100,
+      D: 500,
+      M: 1000,
+    };
+    const roman = Array.from(path[0], (letter) => values[letter]);
+    path[0] = String(
+      roman.reduce((sum, n, i) => sum + (n < roman[i + 1] ? -n : n), 0),
+    );
+  }
+  return path;
+}
+
+function layoutOutline(headings: PDFBlock[]): TOCItem[] {
+  const occurrences = new Map<string, number>();
+  const roots: TOCItem[] = [];
+  const ancestors: { path: string[]; item: TOCItem }[] = [];
+  for (const b of headings) {
+    const path = headingPath(b, ancestors[0]?.path[0]);
+    while (ancestors.length) {
+      const parent = ancestors[ancestors.length - 1].path;
+      if (
+        parent.length < path.length &&
+        parent.every((part, i) => path[i] === part)
+      )
+        break;
+      ancestors.pop();
+    }
+    const key = headingKey(b),
+      occurrence = occurrences.get(key) ?? 0;
+    occurrences.set(key, occurrence + 1);
+    const item: TOCItem = {
+      id: key + ":" + occurrence,
+      label: b.text.trim(),
+      location: { type: "pdf", page: b.page, x: b.bounds.x, y: b.bounds.y },
+      children: [],
+    };
+    const siblings = ancestors.at(-1)?.item.children ?? roots;
+    siblings.push(item);
+    if (path.length) ancestors.push({ path, item });
+  }
+  return roots;
+}
 export function buildNavigation(
   outline: TOCItem[],
   blocks: PDFBlock[],
@@ -123,26 +205,8 @@ export function buildNavigation(
       (b.label === "paragraph_title" || b.label === "doc_title") &&
       b.text.trim(),
   );
-  const occurrences = new Map<string, number>();
-  const base: TOCItem[] =
-    hasOutline || !headings.length
-      ? outline
-      : headings.map((b) => {
-          const key = headingKey(b),
-            occurrence = occurrences.get(key) ?? 0;
-          occurrences.set(key, occurrence + 1);
-          return {
-            id: `${key}:${occurrence}`,
-            label: b.text.trim(),
-            location: {
-              type: "pdf",
-              page: b.page,
-              x: b.bounds.x,
-              y: b.bounds.y,
-            },
-            children: [],
-          };
-        });
+  const base =
+    hasOutline || !headings.length ? outline : layoutOutline(headings);
   const nodes: NavigationItem[] = [];
   function add(items: TOCItem[], parentId: string | null) {
     for (const item of items) {
@@ -260,10 +324,7 @@ export function moveNavigation(
 ): string | null {
   const nodes = flattenTOC(tree).map((n) => ({ ...n }));
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  if (
-    ids.some((id) => id.startsWith("page-")) ||
-    parentId?.startsWith("page-")
-  )
+  if (ids.some((id) => id.startsWith("page-")) || parentId?.startsWith("page-"))
     return "页码占位条目不支持层级编辑";
   if (
     !ids.length ||

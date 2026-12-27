@@ -81,16 +81,8 @@ it("validates a multi-entry move as one batch", () => {
 it("moves a selected parent without its selected descendants", () => {
   const a = heading("a", 1);
   a.children = [heading("b", 2)];
-  const tree = buildNavigation(
-    [a, heading("c", 3)],
-    [],
-    [],
-    emptyNavigation(),
-  );
-  expect(topmostNavigation(tree, new Set(["c", "b", "a"]))).toEqual([
-    "a",
-    "c",
-  ]);
+  const tree = buildNavigation([a, heading("c", 3)], [], [], emptyNavigation());
+  expect(topmostNavigation(tree, new Set(["c", "b", "a"]))).toEqual(["a", "c"]);
   // Moving b along with its parent a under a would form a cycle.
   expect(moveNavigation(tree, ["a", "b"], "c")).toBeTruthy();
 });
@@ -197,4 +189,125 @@ it("deletes only selected entries and promotes surviving descendants in source o
       entries: { "bookmark:b": { deleted: true } },
     }),
   ).toEqual([]);
+});
+
+const layoutHeading = (
+  text: string,
+  page: number,
+  label = "paragraph_title",
+): PDFBlock => ({
+  id: "h" + page,
+  page,
+  label,
+  text,
+  bounds: { x: 0.1, y: 0.25, width: 0.55, height: 0.04 },
+});
+const inferred = (...labels: string[]) =>
+  buildNavigation(
+    [],
+    labels.map((l, i) => layoutHeading(l, i + 1)),
+    [],
+    emptyNavigation(),
+  );
+it("uses only contiguous numbered ancestors and resets at unnumbered sections", () => {
+  const tree = inferred(
+    "Abstract",
+    "1 Intro",
+    "1.1 A",
+    "1.1.1 Details",
+    "1.1.2 More",
+    "1.2 B",
+    "2. Results",
+    "2.1 Data",
+    "References",
+    "2.2 Orphan",
+    "Appendix A",
+    "A.1 Proofs",
+    "A.1.1 Lemma",
+    "Appendix B",
+    "B.1 Tables",
+  );
+  expect(tree.map((n) => n.label)).toEqual([
+    "Abstract",
+    "1 Intro",
+    "2. Results",
+    "References",
+    "2.2 Orphan",
+    "Appendix A",
+    "Appendix B",
+  ]);
+  expect(tree[1].children.map((n) => n.label)).toEqual(["1.1 A", "1.2 B"]);
+  expect(tree[1].children[0].children.map((n) => n.label)).toEqual([
+    "1.1.1 Details",
+    "1.1.2 More",
+  ]);
+  expect(tree[2].children[0].label).toBe("2.1 Data");
+  expect(tree[5].children[0].children[0].label).toBe("A.1.1 Lemma");
+  expect(tree[6].children[0].label).toBe("B.1 Tables");
+});
+it.each([
+  ["Chapter 4", "4.1"],
+  ["第十二章 微分形式", "12.1"],
+  ["第２章", "２．１"],
+  ["I. Introduction", "1.1"],
+  ["Chapter IV", "4.1"],
+  ["I. Principles", "I.1"],
+  ["Appendix C", "C.1"],
+])(
+  "attaches sections below %s and retains collapsible edits",
+  (chapter, section) => {
+    const blocks = [
+      layoutHeading(chapter, 1),
+      layoutHeading(section + " Title", 2),
+      layoutHeading(section + ".1 Topic", 3),
+    ];
+    const [root] = buildNavigation([], blocks, [], emptyNavigation());
+    const tree = buildNavigation([heading("page-1", 1)], blocks, [], {
+      revision: 1,
+      entries: { [root.id]: { collapsed: true, label: "Edited" } },
+    });
+    expect(tree).toHaveLength(1);
+    expect(tree[0]).toMatchObject({ collapsed: true, label: "Edited" });
+    expect(tree[0].children[0].children[0].location).toMatchObject({ page: 3 });
+  },
+);
+it("keeps the actual PP-DocLayoutV4 Bachman excerpt headings without inventing missing chapters", () => {
+  const blocks = [
+    layoutHeading("4.2 Integrating differential 2-forms", 2),
+    layoutHeading("4.3 Orientations", 9),
+    layoutHeading("6.1 Cells and chains", 11),
+    layoutHeading("6.2 The generalized Stokes’ Theorem", 14),
+    layoutHeading("6.4 Application: Maxwell’s Equations", 20),
+  ];
+  const tree = buildNavigation([], blocks, [], emptyNavigation());
+  expect(tree.map((n) => n.label)).toEqual(blocks.map((b) => b.text));
+  expect(tree.every((n) => n.children.length === 0)).toBe(true);
+  expect(tree.map((n) => n.location.page)).toEqual([2, 9, 11, 14, 20]);
+});
+it("never adds non-title blocks and keeps embedded outlines authoritative", () => {
+  const blocks = [
+    layoutHeading("1 Document", 1, "doc_title"),
+    layoutHeading("1.1 Orphan", 2),
+    ...[
+      "table",
+      "figure_title",
+      "display_formula",
+      "formula_number",
+      "image",
+      "text",
+    ].map((label, i) => layoutHeading("1.2 Excluded", i + 3, label)),
+  ];
+  expect(
+    buildNavigation([], blocks, [], emptyNavigation()).map((n) => n.label),
+  ).toEqual(["1 Document", "1.1 Orphan"]);
+  expect(
+    buildNavigation([heading("Real", 1)], blocks, [], emptyNavigation()).map(
+      (n) => n.label,
+    ),
+  ).toEqual(["Real"]);
+  expect(
+    inferred("Chapter 4", "4.2 Title", "6.1 Missing chapter").map(
+      (n) => n.label,
+    ),
+  ).toEqual(["Chapter 4", "6.1 Missing chapter"]);
 });
