@@ -399,6 +399,9 @@ func (s *modelService) downloadLocalModel(w http.ResponseWriter, r *http.Request
 			}
 			m.mu.Unlock()
 			if err == nil {
+				if s.Store != nil {
+					_, _ = s.Store.DB.Exec("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", "models."+key, "")
+				}
 				s.refreshModel(key)
 			}
 			s.diagnosticEvent(level, "models.download_finish", "taskId", task, "model", key, "source", source, "status", outcome, "bytes", job.bytes.Load())

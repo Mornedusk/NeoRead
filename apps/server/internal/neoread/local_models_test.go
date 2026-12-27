@@ -221,3 +221,31 @@ func TestLocalModelWorkerSwitch(t *testing.T) {
 	}
 	run(custom)
 }
+
+func TestLocalModelDownloadClearsBrokenCustomPath(t *testing.T) {
+	s := testServer(t)
+	defer s.Close()
+	tinyModel(t, "layout")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "test")
+	}))
+	defer server.Close()
+	old := catalog.Sources[0]
+	catalog.Sources[0].URL = server.URL + "/{file}"
+	t.Cleanup(func() { catalog.Sources[0] = old })
+	missing := filepath.Join(t.TempDir(), "unplugged-usb.onnx")
+	if _, err := s.Store.DB.Exec("INSERT INTO settings(key,value) VALUES('models.layout',?)", missing); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.model.localModelStatus("layout"); st.State != "failed" || st.CustomPath != missing {
+		t.Fatal(st)
+	}
+	if w := request(t, s, "POST", "/api/local-models/layout/download", nil); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	s.model.downloads.wg.Wait()
+	st := s.model.localModelStatus("layout")
+	if st.State != "ready" || st.Origin != "downloaded" || st.CustomPath != "" {
+		t.Fatalf("expected downloaded ready after clearing broken customPath, got %+v", st)
+	}
+}
