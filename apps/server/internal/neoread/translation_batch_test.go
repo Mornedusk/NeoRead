@@ -147,7 +147,9 @@ func TestTranslationRunsThreeBatchesAndSavesBeforeProviderCompletes(t *testing.T
 		}
 		started <- batch.Paragraphs[0].BlockID
 		w.Header().Set("Content-Type", "text/event-stream")
-		sendTranslationDelta(w, translationParagraphLine(batch.Paragraphs[0]))
+		// A repeated JSONL record must not advance the persisted progress twice.
+		line := translationParagraphLine(batch.Paragraphs[0])
+		sendTranslationDelta(w, line+line)
 		select {
 		case <-released:
 		case <-r.Context().Done():

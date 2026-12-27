@@ -135,42 +135,6 @@ func (c *blockComposer) apply(t TranslationBlock) TranslationBlock {
 	return composeBlock(b, base, c.rows[t.BlockID])
 }
 
-// conversionCounts counts requested conversions in composed entries: formula
-// and captionless table entries are conversion rows, a captioned table carries
-// its conversion in Table.
-func conversionCounts(items []TranslationBlock) (done, total int) {
-	done, _, total = conversionProgress(items)
-	return done, total
-}
-
-// conversionProgress also counts failed conversions, which wait for a manual
-// retry and so settle the stage like finished ones.
-func conversionProgress(items []TranslationBlock) (done, failed, total int) {
-	for _, item := range items {
-		status := ""
-		switch {
-		case item.OCRStatus != "":
-			status = item.OCRStatus
-		case item.Conversion != "":
-			status = item.Status
-		case item.Table != nil:
-			status = item.Table.Status
-		default:
-			continue
-		}
-		switch status {
-		case "", "idle":
-			continue
-		case "complete":
-			done++
-		case "failed":
-			failed++
-		}
-		total++
-	}
-	return done, failed, total
-}
-
 // Admit a layout in one transaction. An explicit request can redo a
 // finished crop or promote pending work, but never reset a running crop.
 func (s *processingService) queueConversions(documentID string, blocks []PDFBlock, explicit bool) error {
@@ -285,7 +249,7 @@ func (s *processingService) claimConversion(ctx context.Context) (string, PDFBlo
 		blocks, read := layouts[doc]
 		if !read {
 			// A document without a readable layout keeps its rows for later.
-			if m, err := s.readLayout(doc); err == nil {
+			if m, err := s.cachedLayout(doc); err == nil {
 				blocks = m.Blocks
 			}
 			layouts[doc] = blocks
@@ -432,12 +396,27 @@ func (s *processingService) updateConversionProgress(documentID string, m layout
 	}
 }
 
+const conversionProgressSQL = `SELECT
+ count(*) FILTER (WHERE t.status='complete'),count(*) FILTER (WHERE t.status='failed'),count(*)
+ FROM json_each(?) k CROSS JOIN translations t
+ WHERE t.document_id=? AND t.block_id=json_extract(k.value,'$[0]') AND t.source_hash=json_extract(k.value,'$[1]')
+ AND t.status NOT IN ('idle','')`
+
 func (s *processingService) conversionProgress(p *Processing, m layoutManifest) error {
-	items, err := s.translations(p.DocumentID, m)
-	if err != nil {
-		return err
+	// The manifest defines the current source hashes. Older revisions and
+	// captions can share a block ID, so count only exact conversion keys.
+	var keys [][2]string
+	for _, block := range m.Blocks {
+		if item, ok := conversionItem(block); ok {
+			keys = append(keys, [2]string{block.ID, item.SourceHash})
+		}
 	}
-	done, failed, total := conversionProgress(items)
+	var done, failed, total int
+	if len(keys) > 0 {
+		if err := s.Store.DB.QueryRow(conversionProgressSQL, jsonText(keys), p.DocumentID).Scan(&done, &failed, &total); err != nil {
+			return err
+		}
+	}
 	p.ConversionsDone, p.ConversionsTotal = done, total
 	switch {
 	case total == 0:

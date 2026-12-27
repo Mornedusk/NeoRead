@@ -159,7 +159,7 @@ func TestRetranslationWaitsForProviderCompletionAndRetainsFailedOutput(t *testin
 				if attempt.err != nil || visible[0].Sentences[0].Target != "译文。" {
 					t.Fatal(attempt.err, visible)
 				}
-				previous, _ := s.translation.translationPrevious("doc")
+				previous, _ := s.translation.translationPrevious("doc", m.translationParagraphs())
 				if len(previous) != 0 {
 					t.Fatal("successful replacement retained stale overlay")
 				}
@@ -177,7 +177,7 @@ func TestRetranslationQueueRollsBackAndJoinsOldWorker(t *testing.T) {
 		t.Fatal("transaction failure not returned")
 	}
 	items, _ := s.translations("doc", m)
-	previous, _ := s.translation.translationPrevious("doc")
+	previous, _ := s.translation.translationPrevious("doc", m.translationParagraphs())
 	if items[0].Status != "complete" || len(previous) != 0 {
 		t.Fatal("partially committed restart", items, previous)
 	}
@@ -254,7 +254,7 @@ func TestRetranslationFailureVisibleWithPreviousTranslationPreserved(t *testing.
 	if err != nil || current[0].Status != "failed" {
 		t.Fatalf("failed replacement no longer retryable: %+v %v", current, err)
 	}
-	previous, err := s.translation.translationPrevious("doc")
+	previous, err := s.translation.translationPrevious("doc", m.translationParagraphs())
 	if err != nil || !previous[item.BlockID+":"+item.SourceHash] {
 		t.Fatal("previous translation lost", err)
 	}

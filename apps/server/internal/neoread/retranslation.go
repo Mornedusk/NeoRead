@@ -68,8 +68,12 @@ func (s *translationService) retranslationOptions(p *Processing) (*translationRu
 	return &options, nil
 }
 
-func (s *translationService) translationPrevious(documentID string) (map[string]bool, error) {
-	rows, err := s.Store.DB.Query("SELECT block_id,source_hash FROM translation_previous WHERE document_id=?", documentID)
+func (s *translationService) translationPrevious(documentID string, paragraphs []translationParagraph) (map[string]bool, error) {
+	ids := make([]string, len(paragraphs))
+	for i, paragraph := range paragraphs {
+		ids[i] = paragraph.BlockID
+	}
+	rows, err := s.Store.DB.Query("SELECT block_id,source_hash FROM translation_previous WHERE document_id=? AND block_id IN (SELECT value FROM json_each(?))", documentID, jsonText(ids))
 	if err != nil {
 		return nil, err
 	}

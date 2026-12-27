@@ -287,7 +287,7 @@ const translationFailureLogs = 10
 
 func (s *translationService) translationAttempt(ctx context.Context, doc Document, m translationInput, batch translationBatch, service *GenerationService, progress func()) (*translationAttempt, error) {
 	a := &translationAttempt{paragraphs: len(batch.Paragraphs)}
-	previous, err := s.translationPrevious(doc.ID)
+	previous, err := s.translationPrevious(doc.ID, batch.Paragraphs)
 	if err != nil {
 		return nil, err
 	}
@@ -510,13 +510,7 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		items, err = s.textTranslations(p.DocumentID, m)
-		if err != nil {
-			return err
-		}
-		if err = s.refreshTranslationCounts(p, m); err != nil {
-			return err
-		}
+		p.TranslationsDone, p.TranslationsTotal = translationCounts(items)
 		if len(items) > 0 {
 			p.Phase = "translating"
 			p.Detail = fmt.Sprintf("正在翻译正文 · %d / %d 段", p.TranslationsDone, p.TranslationsTotal)
@@ -536,10 +530,10 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 		progress := func() {
 			progressMu.Lock()
 			defer progressMu.Unlock()
-			if err := s.refreshTranslationCounts(p, m); err != nil {
-				log.Printf("cannot read translation progress: %v", err)
-				return
-			}
+			// The decoder admits each requested paragraph once, after commit.
+			// Retries only include missing IDs. Reconcile with the database at
+			// the batch boundary instead of decoding every row on each line.
+			p.TranslationsDone++
 			p.Detail = fmt.Sprintf("正在翻译正文 · %d / %d 段", p.TranslationsDone, p.TranslationsTotal)
 			if err := s.Store.saveProcessing(*p); err != nil {
 				log.Printf("cannot save translation progress: %v", err)
@@ -595,6 +589,10 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 			if failure != nil {
 				return failure
 			}
+		}
+		items, err = s.textTranslations(p.DocumentID, m)
+		if err != nil {
+			return err
 		}
 	}
 }

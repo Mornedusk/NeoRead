@@ -246,3 +246,52 @@ func TestConvertedTableOutputBeforeCaption(t *testing.T) {
 		t.Fatalf("export: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// conversionCounts counts requested conversions in composed entries: formula
+// and captionless table entries are conversion rows, a captioned table carries
+// its conversion in Table.
+func conversionCounts(items []TranslationBlock) (done, total int) {
+	for _, item := range items {
+		status := ""
+		switch {
+		case item.OCRStatus != "":
+			status = item.OCRStatus
+		case item.Conversion != "":
+			status = item.Status
+		case item.Table != nil:
+			status = item.Table.Status
+		default:
+			continue
+		}
+		switch status {
+		case "", "idle":
+			continue
+		case "complete":
+			done++
+		}
+		total++
+	}
+	return done, total
+}
+
+func TestConversionProgressMatchesOnlyCurrentImages(t *testing.T) {
+	s, p, m := formulaFixture(t)
+	saveCompleteTable(t, s, m.Blocks[1])
+	old, _ := conversionItem(m.Blocks[0])
+	old.Status = "complete"
+	if err := s.processing.saveConversionRow("doc", old); err != nil {
+		t.Fatal(err)
+	}
+	m.Blocks[0].Text = "updated formula"
+	current, _ := conversionItem(m.Blocks[0])
+	current.Status = "failed"
+	if err := s.processing.saveConversionRow("doc", current); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.processing.conversionProgress(&p, m); err != nil {
+		t.Fatal(err)
+	}
+	if p.ConversionsDone != 1 || p.ConversionsTotal != 2 || p.Converting == nil || p.Converting.Detail != "部分内容识别失败" {
+		t.Fatal(p)
+	}
+}

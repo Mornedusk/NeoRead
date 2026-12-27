@@ -15,6 +15,7 @@ func TestIndexedLibraryQueries(t *testing.T) {
 		{"documents_recent", listDocumentsSQL, nil},
 		{"translations_document_status", "SELECT body FROM translations WHERE document_id=? AND status='pending'", []any{"doc"}},
 		{"translations_queue", conversionCandidates + conversionOrder, []any{conversionFormula, conversionTable, conversionOCR}},
+		{"sqlite_autoindex_translations_1", conversionProgressSQL, []any{`[["p1-b2","hash"]]`, "doc"}},
 		{"processing_queue", claimProcessingSQL, []any{"learning"}},
 		{"processing_usage_document", "SELECT body FROM processing_usage WHERE document_id=?", []any{"doc"}},
 		{"processing_intervals_document", "SELECT stage FROM processing_intervals WHERE document_id=?", []any{"doc"}},
@@ -34,7 +35,8 @@ func TestIndexedLibraryQueries(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Log(detail)
-				if strings.HasPrefix(detail, "SCAN ") || strings.Contains(detail, "TEMP B-TREE") {
+				// json_each iterates only the supplied keys, never persisted rows.
+				if strings.HasPrefix(detail, "SCAN ") && !strings.Contains(detail, "VIRTUAL TABLE") || strings.Contains(detail, "TEMP B-TREE") {
 					t.Error(detail)
 				}
 				if strings.HasPrefix(detail, "SEARCH ") && strings.Contains(detail, tc.index+" ") {
