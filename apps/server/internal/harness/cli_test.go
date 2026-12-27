@@ -15,11 +15,12 @@ func TestCLIErrorDetails(t *testing.T) {
 		parse       func(*cliStream, []byte) error
 		event, want string
 	}{
-		{parseAgy, `{"event":"result","result":{"status":"ERROR","error":{"message":"model offline"}}}`, "model offline"},
+		{parseAgy, `{"event":"result","result":{"status":"ERROR","error":{"code":503,"message":"model offline"}}}`, "model offline"},
 		{parseAgy, `{"event":"error","error":"no capacity"}`, "no capacity"},
 		{parseAgy, `{"event":"result","result":{"status":"ERROR","response":"rejected"}}`, "rejected"},
 		{parseDSH, `{"type":"final","reason":{"kind":"error","error":{"code":"NEW","message":"slow down"}}}`, "NEW: slow down"},
 		{parseDSH, `{"type":"error","error":{"message":"unavailable"}}`, "unavailable"},
+		{parseDSH, `{"type":"error","code":429,"message":"try later"}`, "429: try later"},
 		{parseCodex, `{"type":"error","message":"network down"}`, "network down"},
 		{parseCodex, `{"type":"turn.failed","error":{"message":"out of quota"}}`, "out of quota"},
 		{parseClaude, `{"type":"assistant","error":"authentication_failed","message":{"content":[{"type":"text","text":"Sign in again"}]}}`, "Sign in again"},

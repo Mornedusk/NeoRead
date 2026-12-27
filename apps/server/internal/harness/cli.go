@@ -95,11 +95,27 @@ func cliError(kind fault.Kind, fields ...string) error {
 }
 
 // CLI error fields may be a literal string or a structured error.
-type errorDetail struct{ Code, Message, Detail string }
+type errorDetail struct {
+	Code            errorCode
+	Message, Detail string
+}
 
 func (d *errorDetail) UnmarshalJSON(raw []byte) error {
 	type object errorDetail
 	return decodeMessage(raw, &d.Message, (*object)(d))
+}
+
+// Preserve symbolic and numeric codes without interpreting provider wording.
+type errorCode string
+
+func (c *errorCode) UnmarshalJSON(raw []byte) error {
+	if raw[0] == '"' {
+		return json.Unmarshal(raw, (*string)(c))
+	}
+	if raw[0] == '-' || raw[0] >= '0' && raw[0] <= '9' {
+		*c = errorCode(raw)
+	}
+	return nil
 }
 
 func decodeMessage(raw []byte, message *string, object any) error {

@@ -196,9 +196,10 @@ func (h dshHarness) Stream(ctx context.Context, r Request, emit func(Event) erro
 }
 func parseDSH(s *cliStream, line []byte) error {
 	var e struct {
-		Type, Text, Message, Code string
-		Error                     errorDetail
-		Reason                    struct {
+		Type, Text, Message string
+		Code                errorCode
+		Error               errorDetail
+		Reason              struct {
 			Kind  string
 			Error errorDetail
 		}
@@ -212,7 +213,7 @@ func parseDSH(s *cliStream, line []byte) error {
 	case "text":
 		return s.send(Event{Text: e.Text})
 	case "final", "error":
-		code := cmp.Or(e.Reason.Error.Code, e.Error.Code, e.Code)
+		code := string(cmp.Or(e.Reason.Error.Code, e.Error.Code, e.Code))
 		kind := fault.ErrorUpstream
 		if code == "ACCOUNT_SIGN_IN_REQUIRED" || code == "MISSING_CREDENTIAL" {
 			kind = fault.ErrorAuthentication

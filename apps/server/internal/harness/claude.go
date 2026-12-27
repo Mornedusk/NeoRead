@@ -75,7 +75,7 @@ func parseClaude(s *cliStream, line []byte) error {
 				text = append(text, b.Text)
 			}
 		}
-		return cliError(kind, e.Result, e.Message.Message, strings.Join(text, "\n"), e.Error.Message, e.Error.Detail, e.Error.Code)
+		return cliError(kind, e.Result, e.Message.Message, strings.Join(text, "\n"), e.Error.Message, e.Error.Detail, string(e.Error.Code))
 	}
 	switch e.Type {
 	case "assistant":

@@ -77,7 +77,7 @@ func parseAgy(s *cliStream, line []byte) error {
 		r := event.Result
 		if event.Event == "error" || r.Status != "SUCCESS" {
 			return cliError(fault.ErrorUpstream, r.Error.Message, r.Error.Detail, r.Message, r.Detail,
-				event.Error.Message, event.Error.Detail, event.Message.Message, event.Detail, r.Response, r.Error.Code, event.Error.Code)
+				event.Error.Message, event.Error.Detail, event.Message.Message, event.Detail, r.Response, string(r.Error.Code), string(event.Error.Code))
 		}
 		u := event.Result.Usage
 		if u.Input+u.Output > 0 {

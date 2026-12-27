@@ -123,7 +123,7 @@ func parseCodex(s *cliStream, line []byte) error {
 		}
 		return s.finish("")
 	case "error", "turn.failed":
-		return cliError(fault.ErrorUpstream, e.Message, e.Error.Message, e.Error.Detail, e.Error.Code)
+		return cliError(fault.ErrorUpstream, e.Message, e.Error.Message, e.Error.Detail, string(e.Error.Code))
 	}
 	return nil
 }
