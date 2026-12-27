@@ -255,7 +255,9 @@ export class PDFReaderAdapter implements ReaderAdapter {
     };
     this.bus.on("pagerender", (event: { source: PDFPageView }) => {
       markPainted(event);
-      if (event.source) this.viewer.checkRender(event.source);
+      const page =
+        event.source?.id && this.viewer.getPageView(event.source.id - 1);
+      if (page) this.viewer.checkRender(page);
     });
     this.bus.on(
       "pagerendered",
