@@ -4391,7 +4391,7 @@
         {
           "get":
             {
-              "summary": "List local Work directories",
+              "summary": "List previously selected working directories",
               "responses":
                 {
                   "200":
@@ -6541,16 +6541,14 @@
           "ChatWorkspace":
             {
               "type": "object",
-              "required": ["id", "directory", "name", "isDefault"],
+              "required": ["id", "directory", "name"],
               "properties":
                 {
                   "id": { "type": "string" },
                   "directory": { "type": "string" },
                   "name": { "type": "string" },
-                  "isDefault": { "type": "boolean" },
                 },
             },
-          "WorkPermission": { "enum": ["read-only", "workspace-write", "full-access"] },
           "UpdateDocumentChatSession":
             {
               "type": "object",
@@ -6559,17 +6557,15 @@
                 {
                   "title": { "type": "string", "maxLength": 80 },
                   "provider": { "type":"string" },
-                  "mode": { "enum": ["chat", "work"] },
-                  "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
                   "workspaceId":
                     {
                       "type": "string",
-                      "description": "Select a registered workspace. Work without a workspace ID or directory initializes or reuses the default.",
+                      "description": "Select a registered working directory instead of specifying workDirectory.",
                     },
                   "workDirectory":
                     {
                       "type": "string",
-                      "description": "An existing absolute directory selected by a native picker. Registers and selects it in Work mode.",
+                      "description": "Bind an existing absolute directory. Send an empty string to clear the binding. Omit to keep it unchanged.",
                     },
                 },
             },
@@ -6582,10 +6578,8 @@
                   "documentId",
                   "title",
                   "provider",
-                  "mode",
                   "createdAt",
                   "updatedAt",
-                  "workPermission",
                 ],
               "properties":
                 {
@@ -6593,9 +6587,7 @@
                   "documentId": { "type": "string" },
                   "title": { "type": "string" },
                   "provider": { "type": "string" },
-                  "mode": { "enum": ["chat", "work"] },
                   "workDirectory": { "type": "string" },
-                  "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
                   "createdAt": { "type": "string" },
                   "updatedAt": { "type": "string" },
                   "latestRun": { "$ref": "#/components/schemas/ChatRun" },

@@ -698,7 +698,7 @@ export function Settings({
             </div>
           </TabsContent>
           <TabsContent value="agent" className="settings-panel" keepMounted>
-            <section data-detecting={loading}>
+            <section>
               <div id="settings-agent-connection">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-medium">本机助手</h3>

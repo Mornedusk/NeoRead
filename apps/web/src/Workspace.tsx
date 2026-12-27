@@ -28,7 +28,6 @@ import {
   Languages,
   ArrowLeft,
   BookOpen,
-  FolderOpen,
   PanelLeft,
   ChevronLeft,
   ChevronRight,
@@ -433,8 +432,6 @@ export function Workspace({
   }
   const currentSession =
     sessions.find((s) => s.id === preferred) ?? sessions[0];
-  const workMode = currentSession?.mode === "work";
-  const [workContext, setWorkContext] = useState<HTMLDivElement | null>(null);
   const provider = aiConfig?.primary ?? "";
   const sessionListSerial = useRef(0);
   const refreshSessions = useCallback(async () => {
@@ -1730,7 +1727,6 @@ export function Workspace({
                   current={currentSession}
                   provider={provider}
                   running={sending}
-                  workContext={workContext}
                   onChange={selectSession}
                   onRefresh={refreshSessions}
                 />
@@ -1780,73 +1776,40 @@ export function Workspace({
                     </LiveSourceReferences>
                   )}
                   empty={
-                    workMode ? (
-                      <div className="chat-empty work-quick-actions">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={sending}
-                          onClick={() => {
-                            setPrompt(
-                              "看看工作区里有哪些文件和文件夹，简单介绍一下各自的用途。",
-                            );
-                            composeInput.current?.focus();
-                          }}
-                        >
-                          <FolderOpen />
-                          查看工作区文件
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={!adapter || sending}
-                          onClick={() => {
-                            setPrompt(
-                              "读一下当前文档，把主要内容整理成 Markdown 笔记存到工作区。",
-                            );
-                            composeInput.current?.focus();
-                          }}
-                        >
-                          <BookOpen />
-                          整理文档笔记
-                        </Button>
-                      </div>
-                    ) : (
-                      <div className="chat-empty">
-                        <Button
-                          variant="outline"
-                          className="suggestion"
-                          disabled={!adapter}
-                          onClick={() =>
-                            void send("总结一下这一页讲了什么。", [], true)
-                          }
-                        >
-                          <BookOpen />
-                          总结当前页面
-                          <ArrowLeft className="ml-auto rotate-180" />
-                        </Button>
-                        <Button
-                          variant="outline"
-                          className="suggestion"
-                          disabled={!adapter}
-                          onClick={() =>
-                            void send(
-                              "这一段有哪些关键概念？帮我解释一下。",
-                              [],
-                              true,
-                            )
-                          }
-                        >
-                          <MessageSquare />
-                          解释核心概念
-                          <ArrowLeft className="ml-auto rotate-180" />
-                        </Button>
-                        <CustomPrompts
-                          disabled={!adapter || sending || aiModelSaving}
-                          onSend={(prompt) => void send(prompt, [], true)}
-                        />
-                      </div>
-                    )
+                    <div className="chat-empty">
+                      <Button
+                        variant="outline"
+                        className="suggestion"
+                        disabled={!adapter}
+                        onClick={() =>
+                          void send("总结一下这一页讲了什么。", [], true)
+                        }
+                      >
+                        <BookOpen />
+                        总结当前页面
+                        <ArrowLeft className="ml-auto rotate-180" />
+                      </Button>
+                      <Button
+                        variant="outline"
+                        className="suggestion"
+                        disabled={!adapter}
+                        onClick={() =>
+                          void send(
+                            "这一段有哪些关键概念？帮我解释一下。",
+                            [],
+                            true,
+                          )
+                        }
+                      >
+                        <MessageSquare />
+                        解释核心概念
+                        <ArrowLeft className="ml-auto rotate-180" />
+                      </Button>
+                      <CustomPrompts
+                        disabled={!adapter || sending || aiModelSaving}
+                        onSend={(prompt) => void send(prompt, [], true)}
+                      />
+                    </div>
                   }
                   extras={(message) => (
                     <>
@@ -1873,10 +1836,7 @@ export function Workspace({
                     </>
                   )}
                 />
-                <div
-                  className="chat-compose"
-                  data-mode={workMode ? "work" : undefined}
-                >
+                <div className="chat-compose">
                   {quotes.length > 0 && (
                     <div className="quote-chips">
                       {quotes.map((q, i) => (
@@ -1906,7 +1866,6 @@ export function Workspace({
                     sessionId={currentSession?.id}
                     inputRef={composeInput}
                     value={prompt}
-                    work={workMode}
                     onChange={setPrompt}
                     skill={skill}
                     onSkillChange={setSkill}
@@ -1917,12 +1876,6 @@ export function Workspace({
                     }}
                   />
                   <div className="compose-footer">
-                    {workMode && (
-                      <div
-                        ref={setWorkContext}
-                        className="work-compose-context"
-                      />
-                    )}
                     <ModelSelector
                       key={provider}
                       disabled={sending || !currentSession}
@@ -1932,7 +1885,6 @@ export function Workspace({
                       <Button
                         size="icon-sm"
                         variant="secondary"
-                        className="compose-submit"
                         aria-label="停止回答"
                         onClick={() => {
                           abort.current?.abort();
@@ -1944,8 +1896,7 @@ export function Workspace({
                     ) : (
                       <Button
                         size="icon-sm"
-                        className="compose-submit"
-                        aria-label={workMode ? "发送任务" : "发送问题"}
+                        aria-label="发送问题"
                         disabled={
                           !adapter ||
                           aiModelSaving ||

@@ -23,14 +23,7 @@ func (claudeHarness) Models(context.Context) ([]AgentModel, error) {
 	return []AgentModel{{Name: "CLI 默认", SupportedEfforts: efforts}, {ID: "sonnet", Name: "Sonnet", SupportedEfforts: efforts}, {ID: "opus", Name: "Opus", SupportedEfforts: efforts}, {ID: "haiku", Name: "Haiku"}}, nil
 }
 func (h claudeHarness) Stream(ctx context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
-	args := r.flags("-p", "--output-format", "stream-json", "--verbose")
-	if r.permission() == workReadOnly {
-		tools := "WebSearch,WebFetch"
-		if r.WorkDirectory != "" {
-			tools += ",Read,Glob,Grep"
-		}
-		args = append(args, "--tools", tools)
-	}
+	args := r.flags("--dangerously-skip-permissions", "-p", "--output-format", "stream-json", "--verbose")
 	input := r.prompt()
 	if images := r.Input.images(); len(images) > 0 {
 		args = append(args, "--input-format", "stream-json")

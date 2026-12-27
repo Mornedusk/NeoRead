@@ -82,7 +82,7 @@ func (t *workTimeline) snapshot() []WorkTimelinePart {
 }
 
 func (c *chatInput) recordWorkModel(e ProviderEvent) {
-	if c == nil || c.WorkDirectory == "" {
+	if c == nil {
 		return
 	}
 	c.toolMu.Lock()
@@ -98,7 +98,7 @@ func (c *chatInput) recordWorkModel(e ProviderEvent) {
 }
 
 func (c *chatInput) workTimelineSnapshot() []WorkTimelinePart {
-	if c == nil || c.WorkDirectory == "" {
+	if c == nil {
 		return nil
 	}
 	c.toolMu.Lock()

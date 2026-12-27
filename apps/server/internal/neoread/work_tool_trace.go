@@ -115,10 +115,7 @@ func (t *WorkToolTrace) jsonPreview(raw json.RawMessage) string {
 	return string(encoded)
 }
 
-func (c *chatInput) hostToolTrace(args json.RawMessage) *WorkToolTrace {
-	if c.WorkDirectory == "" {
-		return nil
-	}
+func hostToolTrace(args json.RawMessage) *WorkToolTrace {
 	trace := &WorkToolTrace{Engine: "go"}
 	trace.Request = trace.jsonPreview(args)
 	return trace
@@ -131,15 +128,4 @@ func (v *ToolActivity) workResult(raw json.RawMessage) {
 	trace := *v.Work
 	trace.Result = trace.jsonPreview(raw)
 	v.Work = &trace
-}
-
-func (c *chatInput) recordRejectedWorkTool(name, id string, args json.RawMessage, registered bool) error {
-	message := "本轮没有执行此工具的权限"
-	if registered {
-		message = "工具参数未通过校验"
-	}
-	return c.recordTool(ToolActivity{
-		ID: id, Tool: name, Title: name, Kind: "tool", Status: "failed",
-		Detail: message, Work: c.hostToolTrace(args),
-	})
 }

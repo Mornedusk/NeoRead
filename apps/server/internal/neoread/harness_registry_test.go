@@ -79,7 +79,7 @@ func TestHarnessWorkSession(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	session := createSessionTest(t, s)
 	dir := t.TempDir()
-	w := request(t, s, "PATCH", "/api/documents/doc/chat-sessions/"+session.ID, strings.NewReader(jsonText(map[string]string{"mode": "work", "workDirectory": dir})))
+	w := request(t, s, "PATCH", "/api/documents/doc/chat-sessions/"+session.ID, strings.NewReader(jsonText(map[string]string{"workDirectory": dir})))
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}

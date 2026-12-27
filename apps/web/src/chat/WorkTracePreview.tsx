@@ -164,7 +164,6 @@ export default function WorkTracePreview() {
   const [dark, setDark] = useState(
     () => new URLSearchParams(location.search).get("theme") === "dark",
   );
-  const [work, setWork] = useState(true);
   const [outputLines, setOutputLines] = useState(1);
   useEffect(() => {
     if (mode !== "running" || outputLines >= 4) return;
@@ -192,22 +191,6 @@ export default function WorkTracePreview() {
       <div className="mx-auto max-w-2xl">
         <h1 className="mb-4 text-xl font-semibold">执行过程预览</h1>
         <div className="mb-4 flex flex-wrap gap-2" aria-label="预览设置">
-          <Button
-            size="sm"
-            variant={work ? "secondary" : "outline"}
-            aria-pressed={work}
-            onClick={() => setWork(true)}
-          >
-            Work
-          </Button>
-          <Button
-            size="sm"
-            variant={!work ? "secondary" : "outline"}
-            aria-pressed={!work}
-            onClick={() => setWork(false)}
-          >
-            Chat
-          </Button>
           {modes.map((state) => (
             <Button
               key={state}
@@ -238,10 +221,8 @@ export default function WorkTracePreview() {
             核对阅读笔记里的引用
           </div>
           <ToolActivities
-            tools={
-              work ? tools : tools.map((tool) => ({ ...tool, work: undefined }))
-            }
-            timeline={work ? timeline : undefined}
+            tools={tools}
+            timeline={timeline}
             thinking={{
               text: "先检查阅读笔记，再对照文档原文和文献库资料。",
               active: false,

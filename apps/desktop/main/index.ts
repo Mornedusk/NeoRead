@@ -167,12 +167,6 @@ async function startServer() {
     ? join(process.resourcesPath, "web")
     : join(root, "web", "dist");
   if (quitting) throw new Error("Startup cancelled");
-  let documentsDirectory: string | undefined;
-  try {
-    documentsDirectory = app.getPath("documents");
-  } catch {
-    // The server can try its system lookup when Work is first opened.
-  }
   child = spawn(
     binary,
     [
@@ -193,7 +187,6 @@ async function startServer() {
       env: {
         ...childEnv,
         NEOREAD_TOKEN: serverToken,
-        NEOREAD_DOCUMENTS_DIRECTORY: documentsDirectory,
         NEOREAD_NODE: process.execPath,
         NEOREAD_PADDLE_VL: app.isPackaged
           ? join(process.resourcesPath, "paddle-vl")

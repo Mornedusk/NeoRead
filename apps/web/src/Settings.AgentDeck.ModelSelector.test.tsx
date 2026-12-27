@@ -113,6 +113,32 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("shows each built-in harness icon in local assistant settings", async () => {
+  const ids = ["agy", "dsh", "codex", "claude"];
+  vi.mocked(api.providers).mockResolvedValue(
+    ids.map((id) => ({
+      id,
+      name: id,
+      available: true,
+      binary: id,
+      detail: "",
+    })),
+  );
+  await render();
+  expect(host.querySelector("#settings-agent-connection h3")?.textContent).toBe(
+    "本机助手",
+  );
+  for (const id of ids) {
+    const icon = host.querySelector('[data-agent="' + id + '"] .size-5');
+    if (id === "codex")
+      expect((icon as HTMLElement).style.mask).toContain("url(");
+    else
+      expect(icon?.getAttribute("src")).toMatch(
+        /^(data:image\/svg\+xml,|.+\.svg)/,
+      );
+  }
+});
+
 it("renders arbitrary registered harnesses and probes only the requested binary", async () => {
   await render();
   expect(host.textContent).toContain("/opt/bin/example");

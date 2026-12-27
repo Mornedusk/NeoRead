@@ -882,12 +882,8 @@ export interface ChatRun {
   startedAt: string;
   finishedAt?: string;
 }
-export type ChatSessionMode = "chat" | "work";
-export type WorkPermission = "read-only" | "workspace-write" | "full-access";
 export interface DocumentChatSession {
-  mode?: ChatSessionMode;
   workDirectory?: string;
-  workPermission?: WorkPermission;
   id: string;
   documentId: string;
   title: string;

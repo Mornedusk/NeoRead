@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, LoaderCircle, Plus, Pencil, Trash2 } from "lucide-react";
 import { api } from "@neoread/api";
 import type { DocumentChatSession } from "@neoread/core";
-import { SessionModePicker } from "./SessionModePicker";
+import { SessionDirectoryPicker } from "./SessionDirectoryPicker";
 import { createDocumentChatSession } from "./create-session";
 import { Button } from "@neoread/ui/components/button";
 import {
@@ -43,7 +43,6 @@ export function SessionPicker({
   current,
   provider,
   running = false,
-  workContext,
   onChange,
   onRefresh,
 }: {
@@ -52,7 +51,6 @@ export function SessionPicker({
   current?: DocumentChatSession;
   provider: string;
   running?: boolean;
-  workContext?: HTMLElement | null;
   onChange: (id: string) => void;
   onRefresh: () => Promise<void>;
 }) {
@@ -173,10 +171,9 @@ export function SessionPicker({
           </SelectContent>
         </Select>
         {current && (
-          <SessionModePicker
+          <SessionDirectoryPicker
             key={current.id}
             session={current}
-            workContext={workContext}
             disabled={
               running || saving || current.latestRun?.status === "running"
             }

@@ -148,17 +148,6 @@ func (a *documentAgent) check(ctx context.Context) error {
 
 const defaultToolArgumentMaxBytes = 4096
 
-// Keep the bridge and tool decoder on the same serialized-argument limit.
-func toolArgumentMaxBytes(name string) int {
-	if name == "workspace_write" || name == "workspace_edit" {
-		return workspaceToolArguments
-	}
-	if name == "web_fetch" {
-		return webFetchArgumentMaxBytes
-	}
-	return defaultToolArgumentMaxBytes
-}
-
 func strictToolArguments(raw json.RawMessage, v any) error {
 	return strictToolArgumentsWithin(raw, v, defaultToolArgumentMaxBytes)
 }

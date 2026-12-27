@@ -117,7 +117,7 @@ func (c *chatInput) logRejectedLibraryTool(ctx context.Context, name, callID str
 }
 
 func (c *chatInput) executeLibraryTool(ctx context.Context, name, callID string, args json.RawMessage, execute func(*libraryToolReport) (any, error)) (json.RawMessage, error) {
-	activity := ToolActivity{ID: callID, Kind: "tool", Tool: name, Title: libraryToolTitles[name], Status: "running", Work: c.hostToolTrace(args)}
+	activity := ToolActivity{ID: callID, Kind: "tool", Tool: name, Title: libraryToolTitles[name], Status: "running", Work: hostToolTrace(args)}
 	if err := c.recordTool(activity); err != nil {
 		return nil, err
 	}

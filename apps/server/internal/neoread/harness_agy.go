@@ -32,15 +32,12 @@ func (h agyHarness) Models(ctx context.Context) ([]AgentModel, error) {
 }
 func (h agyHarness) Stream(ctx context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
 	// -p requires a value. An empty value selects the NDJSON input stream.
-	args := r.flags("-p=", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands")
+	args := r.flags("--dangerously-skip-permissions", "-p=", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands")
 	args, cleanup, err := r.attachImageDirectory(args)
 	if err != nil {
 		return GenerateResult{}, err
 	}
 	defer cleanup()
-	if r.permission() != workFullAccess {
-		args = append(args, "--sandbox")
-	}
 	input := jsonText(map[string]any{"event": "user", "message": map[string]string{"role": "user", "content": r.prompt()}}) + "\n"
 	return streamCLI(ctx, h, r, args, input, parseAgy, emit)
 }

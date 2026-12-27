@@ -188,9 +188,6 @@ func (h dshHarness) Stream(ctx context.Context, r HarnessRequest, emit func(Prov
 		return GenerateResult{}, err
 	}
 	defer cleanup()
-	if r.permission() != workFullAccess {
-		args = append(args, "--permission-mode", r.permission())
-	}
 	args = append(args, "-")
 	return streamCLI(ctx, h, r, args, r.prompt(), parseDSH, emit)
 }

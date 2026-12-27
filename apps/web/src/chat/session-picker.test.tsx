@@ -136,10 +136,7 @@ const buttonWithText = (text: string) =>
     (b) => b.textContent === text,
   ) as HTMLButtonElement;
 
-async function renderWorkspaceSession(
-  current: DocumentChatSession,
-  workContext?: HTMLElement,
-) {
+async function renderWorkspaceSession(current: DocumentChatSession) {
   await act(async () =>
     root.render(
       <SessionPicker
@@ -147,7 +144,6 @@ async function renderWorkspaceSession(
         sessions={[current, session("other", "结论问题")]}
         current={current}
         provider="api"
-        workContext={workContext}
         onChange={() => {}}
         onRefresh={async () => {}}
       />,
@@ -155,23 +151,16 @@ async function renderWorkspaceSession(
   );
 }
 
-it("activates the default workspace on first use and can return to Chat", async () => {
-  const current = session("current", "方法问题");
-  const workDirectory = "/tmp/Documents/NeoRead/default-workspace";
+it("clears a bound folder without changing the session", async () => {
   mocks.workspaces.mockResolvedValue([]);
-  await renderWorkspaceSession(current);
-  expect(buttonWithText("Chat").getAttribute("aria-pressed")).toBe("true");
-  expect(mocks.workspaces).not.toHaveBeenCalled();
-  await act(async () => buttonWithText("Work").click());
-  expect(mocks.update).toHaveBeenNthCalledWith(1, "doc", "current", {
-    mode: "work",
+  await renderWorkspaceSession({
+    ...session("current", "方法问题"),
+    workDirectory: "/tmp/Project",
   });
-  expect(document.querySelector('[role="dialog"]')).toBeNull();
-  await renderWorkspaceSession({ ...current, mode: "work", workDirectory });
-  expect(buttonWithText("Work").getAttribute("aria-pressed")).toBe("true");
-  await act(async () => buttonWithText("Chat").click());
-  expect(mocks.update).toHaveBeenNthCalledWith(2, "doc", "current", {
-    mode: "chat",
+  await act(async () => buttonWithText("Project").click());
+  await act(async () => buttonWithText("解除绑定").click());
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith("doc", "current", {
+    workDirectory: "",
   });
 });
 
@@ -188,127 +177,73 @@ it("reuses registered folders and only saves a native pick when confirmed", asyn
       id: "project",
       directory: "/tmp/Project",
       name: "Project",
-      isDefault: false,
     },
   ]);
   await renderWorkspaceSession(current);
-  await act(async () => buttonWithText("Work").click());
+  await act(async () => button("选择工作目录").click());
   expect(document.querySelector('[role="dialog"] input')).toBeNull();
-  await act(async () => buttonWithText("添加工作区").click());
+  await act(async () => buttonWithText("选择其他文件夹").click());
   expect(mocks.update).not.toHaveBeenCalled();
   await act(async () => buttonWithText("Project").click());
   expect(mocks.update).toHaveBeenNthCalledWith(1, "doc", "current", {
-    mode: "work",
     workspaceId: "project",
   });
-  await act(async () => buttonWithText("Work").click());
-  await act(async () => buttonWithText("添加工作区").click());
+  await act(async () => button("选择工作目录").click());
+  await act(async () => buttonWithText("选择其他文件夹").click());
   expect(mocks.update).toHaveBeenNthCalledWith(2, "doc", "current", {
-    mode: "work",
     workDirectory,
   });
 });
 
-it("searches Work directories from the composer workspace control", async () => {
-  const context = document.createElement("div");
-  document.body.append(context);
+it("searches previously bound directories", async () => {
   const current: DocumentChatSession = {
     ...session("workspace-search", "方法问题"),
-    mode: "work",
     workDirectory: "/tmp/Alpha",
   };
   mocks.workspaces.mockResolvedValue([
-    { id: "alpha", directory: "/tmp/Alpha", name: "Alpha", isDefault: false },
-    { id: "beta", directory: "/tmp/Beta", name: "Beta", isDefault: false },
+    { id: "alpha", directory: "/tmp/Alpha", name: "Alpha" },
+    { id: "beta", directory: "/tmp/Beta", name: "Beta" },
   ]);
-  try {
-    await renderWorkspaceSession(current, context);
-    const trigger = context.querySelector<HTMLButtonElement>(
-      '[aria-label="切换工作区，当前为Alpha"]',
-    )!;
-    expect(trigger.textContent).toContain("Alpha");
-    await act(async () => trigger.click());
-    const query = document.querySelector<HTMLInputElement>(
-      '[aria-label="搜索工作区"]',
-    )!;
-    const setValue = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )!.set!;
-    await act(async () => {
-      setValue.call(query, "beta");
-      query.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    expect(buttonWithText("Alpha")).toBe(trigger);
-    expect(buttonWithText("Beta")).toBeDefined();
-    await act(async () => {
-      query.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-      );
-    });
-    expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
-      "doc",
-      "workspace-search",
-      { mode: "work", workspaceId: "beta" },
+  await renderWorkspaceSession(current);
+  const trigger = host.querySelector<HTMLButtonElement>(
+    '[aria-label="切换工作目录，当前为Alpha"]',
+  )!;
+  expect(trigger.textContent).toContain("Alpha");
+  await act(async () => trigger.click());
+  const query = document.querySelector<HTMLInputElement>(
+    '[aria-label="搜索工作目录"]',
+  )!;
+  const setValue = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  )!.set!;
+  await act(async () => {
+    setValue.call(query, "beta");
+    query.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(buttonWithText("Alpha")).toBe(trigger);
+  expect(buttonWithText("Beta")).toBeDefined();
+  await act(async () => {
+    query.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
     );
-  } finally {
-    context.remove();
-  }
-});
-
-it("sets one of the three permissions for the selected Work session", async () => {
-  const context = document.createElement("div");
-  document.body.append(context);
-  mocks.workspaces.mockResolvedValue([]);
-  try {
-    await renderWorkspaceSession(
-      {
-        ...session("permission", "方法问题"),
-        mode: "work",
-        workDirectory: "/tmp/Alpha",
-      },
-      context,
-    );
-    const trigger = context.querySelector<HTMLButtonElement>(
-      '[aria-label="Work 权限，当前为完全权限"]',
-    )!;
-    await act(async () => trigger.click());
-    const options = [
-      ...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
-    ];
-    expect(options.map((option) => option.textContent?.trim())).toEqual([
-      "仅可查看",
-      "工作区内修改",
-      "完全权限",
-    ]);
-    expect(options[2].getAttribute("aria-checked")).toBe("true");
-    await act(async () => options[1].click());
-    expect(mocks.update).toHaveBeenCalledExactlyOnceWith("doc", "permission", {
-      workPermission: "workspace-write",
-    });
-  } finally {
-    context.remove();
-  }
+  });
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+    "doc",
+    "workspace-search",
+    { workspaceId: "beta" },
+  );
 });
 
 it("uses the local host folder chooser in the browser", async () => {
   const current = session("browser", "读取论文");
   const directory = "/tmp/Browser Project";
-  mocks.workspaces.mockResolvedValue([
-    {
-      id: "default",
-      directory: "/tmp/default-workspace",
-      name: "默认工作区",
-      isDefault: true,
-    },
-  ]);
+  mocks.workspaces.mockResolvedValue([]);
   mocks.chooseDirectory.mockResolvedValue({ directory });
   await renderWorkspaceSession(current);
-  await act(async () => buttonWithText("Work").click());
-  await act(async () => buttonWithText("添加工作区").click());
+  await act(async () => button("选择工作目录").click());
   expect(mocks.chooseDirectory).toHaveBeenCalledOnce();
   expect(mocks.update).toHaveBeenCalledExactlyOnceWith("doc", "browser", {
-    mode: "work",
     workDirectory: directory,
   });
 });

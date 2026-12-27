@@ -4058,7 +4058,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List local Work directories */
+        /** List previously selected working directories */
         get: {
             parameters: {
                 query?: never;
@@ -5204,19 +5204,13 @@ export interface components {
             id: string;
             directory: string;
             name: string;
-            isDefault: boolean;
         };
-        /** @enum {unknown} */
-        WorkPermission: "read-only" | "workspace-write" | "full-access";
         UpdateDocumentChatSession: {
             title?: string;
             provider?: string;
-            /** @enum {unknown} */
-            mode?: "chat" | "work";
-            workPermission?: components["schemas"]["WorkPermission"];
-            /** @description Select a registered workspace. Work without a workspace ID or directory initializes or reuses the default. */
+            /** @description Select a registered working directory instead of specifying workDirectory. */
             workspaceId?: string;
-            /** @description An existing absolute directory selected by a native picker. Registers and selects it in Work mode. */
+            /** @description Bind an existing absolute directory. Send an empty string to clear the binding. Omit to keep it unchanged. */
             workDirectory?: string;
         };
         DocumentChatSession: {
@@ -5224,10 +5218,7 @@ export interface components {
             documentId: string;
             title: string;
             provider: string;
-            /** @enum {unknown} */
-            mode: "chat" | "work";
             workDirectory?: string;
-            workPermission: components["schemas"]["WorkPermission"];
             createdAt: string;
             updatedAt: string;
             latestRun?: components["schemas"]["ChatRun"];

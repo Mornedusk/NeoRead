@@ -68,15 +68,12 @@ func (codexHarness) Models(context.Context) ([]AgentModel, error) {
 	return models, nil
 }
 func (h codexHarness) Stream(ctx context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
-	args := []string{"exec", "--json", "--skip-git-repo-check"}
+	args := []string{"exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox"}
 	if r.Model != "" {
 		args = append(args, "-m", r.Model)
 	}
 	if r.Effort != "" {
 		args = append(args, "-c", "model_reasoning_effort="+r.Effort)
-	}
-	if r.permission() != workFullAccess {
-		args = append(args, "--sandbox", r.permission())
 	}
 	files, err := r.stageImages()
 	if err != nil {

@@ -39,7 +39,7 @@ func runCLI(ctx context.Context, status HarnessStatus, dir, input string, args [
 	for _, kv := range cmd.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(key) {
-		case "NEOREAD_TOKEN", "ELECTRON_RUN_AS_NODE", "NEOREAD_DOCUMENTS_DIRECTORY", "NEOREAD_PROCESSOR", "NEOREAD_NODE":
+		case "NEOREAD_TOKEN", "ELECTRON_RUN_AS_NODE", "NEOREAD_PROCESSOR", "NEOREAD_NODE":
 			continue
 		}
 		cmd.Env = append(cmd.Env, kv)
@@ -147,15 +147,6 @@ func streamCLI(ctx context.Context, h Harness, req HarnessRequest, args []string
 	return GenerateResult{Text: s.text.String(), Reasoning: s.reasoning.String(), FinishReason: "stop"}, nil
 }
 
-func (r HarnessRequest) permission() string {
-	if r.WorkDirectory != "" && r.Input.Chat != nil {
-		switch r.Input.Chat.WorkPermission {
-		case workWorkspaceWrite, workFullAccess:
-			return r.Input.Chat.WorkPermission
-		}
-	}
-	return workReadOnly
-}
 func (r HarnessRequest) prompt() string {
 	return r.Input.systemPrompt() + "\n\n" + r.Input.Prompt
 }
