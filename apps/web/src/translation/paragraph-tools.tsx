@@ -1,6 +1,6 @@
 import type { PDFBlock, ReaderTheme, TranslationBlock } from "@neoread/core";
 import { Languages, RotateCcw, Sigma, Table2 } from "lucide-react";
-import type { ReactNode } from "react";
+import type { BlockTool } from "../BlockActions";
 
 /** Blocks shown as their original instead of a translation. */
 export const preservedLabels = [
@@ -14,16 +14,6 @@ export const preservedLabels = [
   "number",
 ];
 
-/**
- * A paragraph action beside preview, copy and ask-AI: `convert` redoes the
- * block's formula or table image, `translate` requests its text again.
- */
-export type ParagraphTool = {
-  action: "convert" | "translate";
-  label: string;
-  icon: ReactNode;
-};
-
 /** Whether translation panes show a formula's or table's image, not its conversion. */
 export function originalAssets(
   theme: Pick<ReaderTheme, "formulaOriginal" | "tableOriginal">,
@@ -34,36 +24,59 @@ export function originalAssets(
   };
 }
 
-type ToolBlock = Pick<PDFBlock, "label" | "image" | "caption">;
+type ToolBlock = Pick<PDFBlock, "label" | "text" | "image" | "caption">;
 
 /** The actions a paragraph offers for its current translation state. */
 export function paragraphTools(
   block: ToolBlock,
   translation: TranslationBlock | undefined,
   {
+    retry,
+    convertTable = retry,
     paused = false,
     showTranslation = true,
     formulaOriginal = false,
     tableOriginal = false,
-  } = {},
-): ParagraphTool[] {
-  if (!showTranslation) return [];
-  const tools: ParagraphTool[] = [];
+  }: {
+    retry: () => void;
+    convertTable?: () => void;
+    paused?: boolean;
+    showTranslation?: boolean;
+    formulaOriginal?: boolean;
+    tableOriginal?: boolean;
+  },
+): BlockTool[] {
+  const tools: BlockTool[] = [];
   const status = translation?.status;
   const halted = paused && status === "pending";
   if (["display_formula", "inline_formula"].includes(block.label)) {
     if (
+      showTranslation &&
       block.image &&
       !formulaOriginal &&
       (status === "failed" || status === "idle")
     )
       tools.push({
         action: "convert",
+        run: convertTable,
         label: status === "failed" ? "重试公式" : "识别公式",
         icon: <Sigma />,
       });
+    const text = translation?.formulaMarkdown?.trim()
+      ? translation.formulaMarkdown
+      : block.text;
+    if (text.trim())
+      tools.push({ action: "copyLatex", label: "复制 LaTeX", text });
     return tools;
   }
+  const markdown = translation?.table?.markdown;
+  if (block.label === "table" && markdown?.trim())
+    tools.push({
+      action: "copyMarkdown",
+      label: "复制 Markdown",
+      text: markdown,
+    });
+  if (!showTranslation) return tools;
   // A captioned table's record status belongs to its caption; the
   // conversion keeps its own.
   const conversion =
@@ -71,9 +84,19 @@ export function paragraphTools(
   if (conversion && !conversion.markdown && !tableOriginal) {
     const converting = block.caption?.trim() ? conversion.status : status;
     if (converting === "failed")
-      tools.push({ action: "convert", label: "重试表格", icon: <Table2 /> });
+      tools.push({
+        action: "convert",
+        run: convertTable,
+        label: "重试表格",
+        icon: <Table2 />,
+      });
     else if (converting !== "pending" && converting !== "running")
-      tools.push({ action: "convert", label: "识别表格", icon: <Table2 /> });
+      tools.push({
+        action: "convert",
+        run: convertTable,
+        label: "识别表格",
+        icon: <Table2 />,
+      });
   }
   const asset =
     !!block.image ||
@@ -83,10 +106,16 @@ export function paragraphTools(
   if (status === "complete" || status === "failed")
     tools.push({
       action: "translate",
+      run: retry,
       label: "重新翻译此段",
       icon: <RotateCcw />,
     });
   else if (status === "idle" || halted)
-    tools.push({ action: "translate", label: "翻译此段", icon: <Languages /> });
+    tools.push({
+      action: "translate",
+      run: retry,
+      label: "翻译此段",
+      icon: <Languages />,
+    });
   return tools;
 }

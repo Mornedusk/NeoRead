@@ -742,3 +742,16 @@ it("does not repeat a merged equation number beside its original crop", async ()
   expect(host.querySelector("img")).not.toBeNull();
   expect(host.querySelector(".translation-formula-number")).toBeNull();
 });
+
+it("copies fallback formula text but never treats table text as Markdown", async () => {
+  const writeClipboardText = vi.fn(async () => {});
+  vi.stubGlobal("neoreadDesktop", { writeClipboardText });
+  const text = "$x_i$";
+  await render({ ...base, label: "inline_formula", text });
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="复制 LaTeX"]')!.click(),
+  );
+  expect(writeClipboardText).toHaveBeenCalledExactlyOnceWith(text);
+  await render({ ...base, label: "table", text });
+  expect(host.querySelector('[aria-label="复制 Markdown"]')).toBeNull();
+});

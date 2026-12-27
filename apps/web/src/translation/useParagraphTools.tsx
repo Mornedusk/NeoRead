@@ -95,18 +95,14 @@ export function useParagraphTools({
       block,
       translations.find((t) => t.blockId === block.id),
       {
+        retry: () => rowEvents.retry(block.id),
+        convertTable: () => rowEvents.convertTable(block.id),
         paused:
           processing?.enabled === false || processing?.status === "paused",
         showTranslation: !sourceOnly,
         ...originalAssets(theme),
       },
-    ).map((tool) => ({
-      ...tool,
-      run: () =>
-        tool.action === "convert"
-          ? rowEvents.convertTable(block.id)
-          : rowEvents.retry(block.id),
-    }));
+    );
   };
   const overlay = useRef<ReflowBlockOverlay<PDFBlock> | undefined>(undefined);
   useEffect(() => {

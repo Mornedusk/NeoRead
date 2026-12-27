@@ -18,7 +18,10 @@ const table: PDFBlock = {
 const pane = document.createElement("div");
 pane.innerHTML = `<section data-translation-block="p1-b2"></section>`;
 document.body.append(pane);
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 // The capsule carries the paragraph's own actions, and follows its state
 // while the pointer stays on it: a failed table offers a retry, which goes
@@ -37,10 +40,10 @@ it("shows and refreshes a paragraph's tools in the hover capsule", async () => {
     () => {},
     () => {},
     (block) =>
-      paragraphTools(block, translation).map((tool) => ({
-        ...tool,
-        run: tool.action === "convert" ? convert : () => {},
-      })),
+      paragraphTools(block, translation, {
+        retry: () => {},
+        convertTable: convert,
+      }),
   );
   const label = () =>
     [...pane.querySelectorAll("[data-block-action]")].map((button) =>
@@ -64,3 +67,49 @@ it("shows and refreshes a paragraph's tools in the hover capsule", async () => {
   expect(label()).not.toContain("重试表格");
   hover.destroy();
 });
+
+it.each([
+  ["display_formula", "复制 LaTeX", "$$\nx=1\n\\tag*{(1)}\n$$\n"],
+  ["table", "复制 Markdown", "| X | Y |\n| --- | --- |\n| 1 | 2 |\n"],
+])(
+  "copies the current %s source without changing its markup",
+  async (label, title, source) => {
+    const writeClipboardText = vi.fn(async () => {});
+    vi.stubGlobal("neoreadDesktop", { writeClipboardText });
+    const block = { ...table, label, text: "  " };
+    let translation: TranslationBlock = {
+      blockId: block.id,
+      sourceHash: "source",
+      status: "complete",
+      sentences: [],
+    };
+    const hover = new TranslationHover<PDFBlock>(
+      () => {},
+      () => {},
+      (current) => paragraphTools(current, translation, { retry: () => {} }),
+    );
+    const button = () =>
+      pane.querySelector<HTMLButtonElement>('[aria-label="' + title + '"]');
+    try {
+      await act(async () => hover.set(pane, block.id, [block], true));
+      expect(button()).toBeNull();
+      for (const text of ["old", source]) {
+        translation =
+          label === "table"
+            ? {
+                ...translation,
+                table: { source: "image", status: "complete", markdown: text },
+              }
+            : { ...translation, formulaMarkdown: text };
+        await act(async () => hover.refresh());
+        expect(button()).not.toBeNull();
+      }
+      const copy = button()!;
+      await act(async () => copy.click());
+      expect(writeClipboardText).toHaveBeenCalledExactlyOnceWith(source);
+      expect(copy.getAttribute("aria-label")).toBe("已复制");
+    } finally {
+      hover.destroy();
+    }
+  },
+);

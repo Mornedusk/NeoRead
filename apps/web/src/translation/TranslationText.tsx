@@ -101,12 +101,7 @@ export const TranslationText = memo(function TranslationText({
   inlineTools?: boolean;
 }) {
   const tools = inlineTools
-    ? paragraphTools(props.block, props.translation, {
-        paused: props.paused,
-        showTranslation: props.showTranslation,
-        formulaOriginal: props.formulaOriginal,
-        tableOriginal: props.tableOriginal,
-      })
+    ? paragraphTools(props.block, props.translation, props)
     : [];
   return (
     <ErrorBoundary
@@ -119,13 +114,7 @@ export const TranslationText = memo(function TranslationText({
             block={props.block}
             onAction={() => {}}
             shared={false}
-            tools={tools.map((tool) => ({
-              ...tool,
-              run:
-                tool.action === "convert"
-                  ? (props.convertTable ?? props.retry)
-                  : props.retry,
-            }))}
+            tools={tools}
           />
         </div>
       )}

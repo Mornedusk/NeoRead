@@ -6,6 +6,7 @@ import type { PDFBlock, PDFBlockAction } from "@neoread/core";
 import {
   BlockActions,
   blockActionsHold,
+  blockToolsKey,
   type BlockTool,
 } from "../BlockActions";
 
@@ -184,12 +185,13 @@ export class ReflowBlockOverlay<Block extends OverlayBlock = PDFBlock> {
   private showActions(id: string) {
     const block = this.blocks().find((b) => b.id === id);
     const tools = block ? this.tools(block) : [];
-    const key = `${block?.id}\0${tools.map((tool) => tool.label).join("\0")}`;
+    const key = `${block?.id}\0${blockToolsKey(tools)}`;
     if (this.actionsFor === key) return;
     this.actionsFor = key;
     this.actions.render(
       block
         ? createElement(BlockActions<Block>, {
+            key: block.id,
             block,
             onAction: this.onAction,
             tools,

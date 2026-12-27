@@ -9,6 +9,7 @@ import type {
 import {
   BlockActions,
   blockActionsHold,
+  blockToolsKey,
   type BlockTool,
 } from "../BlockActions";
 import { copyText } from "../chat/clipboard";
@@ -31,7 +32,7 @@ export class TranslationHover<B extends PDFBlock> {
   private id?: string;
   private marked?: HTMLElement;
   private leaving?: ReturnType<typeof setTimeout>;
-  /** The tool labels last rendered, so a state change re-renders only when needed. */
+  /** The tools last rendered, so a state change re-renders only when needed. */
   private toolKey = "";
 
   constructor(
@@ -99,12 +100,17 @@ export class TranslationHover<B extends PDFBlock> {
 
   private render(block: B) {
     const tools = this.tools(block);
-    const key = tools.map((tool) => tool.label).join("\0");
+    const key = blockToolsKey(tools);
     if (this.block === block && this.toolKey === key) return;
     this.block = block;
     this.toolKey = key;
     this.root.render(
-      createElement(BlockActions<B>, { block, onAction: this.onAction, tools }),
+      createElement(BlockActions<B>, {
+        key: block.id,
+        block,
+        onAction: this.onAction,
+        tools,
+      }),
     );
   }
 

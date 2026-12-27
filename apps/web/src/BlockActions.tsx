@@ -2,6 +2,7 @@ import { useSyncExternalStore, type ReactNode } from "react";
 import { Expand, MessageSquarePlus, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import type { PDFBlockAction, SelectionAnchor } from "@neoread/core";
+import { copyText } from "./chat/clipboard";
 import { CopyButton } from "./CopyButton";
 /**
  * After the pointer leaves a block, its toolbar stays clickable this long, so
@@ -41,12 +42,23 @@ const subscribeNoted = (listener: () => void) => {
   };
 };
 /** A block-specific icon action shown before the shared ones. */
-export type BlockTool = {
-  action: string;
-  label: string;
-  icon: ReactNode;
-  run: () => void;
-};
+export type BlockTool =
+  | {
+      action: "convert" | "translate";
+      label: string;
+      icon: ReactNode;
+      run: () => void;
+    }
+  | { action: "copyLatex" | "copyMarkdown"; label: string; text: string };
+
+// A new recognition result can change the clipboard payload without changing the label.
+export function blockToolsKey(tools: BlockTool[]) {
+  return tools
+    .map((tool) =>
+      "text" in tool ? tool.label + "\0" + tool.text : tool.label,
+    )
+    .join("\0");
+}
 export function BlockActions<Block extends { image?: string }>({
   block,
   onAction,
@@ -86,28 +98,39 @@ export function BlockActions<Block extends { image?: string }>({
   );
   return (
     <div className="block-actions">
-      {tools.map((tool) => (
-        <Button
-          key={tool.label}
-          data-block-action={tool.action}
-          size="icon-xs"
-          variant="secondary"
-          aria-label={tool.label}
-          title={tool.label}
-          onClick={(event) => {
-            event.stopPropagation();
-            tool.run();
-          }}
-        >
-          {tool.icon}
-        </Button>
-      ))}
+      {tools.map((tool) =>
+        "text" in tool ? (
+          <CopyButton
+            key={tool.text}
+            data-block-action={tool.action}
+            variant="secondary"
+            label={tool.label}
+            onCopy={(event) => {
+              event.stopPropagation();
+              return copyText(tool.text);
+            }}
+          />
+        ) : (
+          <Button
+            key={tool.label}
+            data-block-action={tool.action}
+            size="icon-xs"
+            variant="secondary"
+            aria-label={tool.label}
+            title={tool.label}
+            onClick={(event) => {
+              event.stopPropagation();
+              tool.run();
+            }}
+          >
+            {tool.icon}
+          </Button>
+        ),
+      )}
       {shared &&
         block.image &&
         action("note", "批注此图", <MessageSquarePlus />)}
-      {shared &&
-        noted &&
-        action("removeNote", "删除批注", <Trash2 />)}
+      {shared && noted && action("removeNote", "删除批注", <Trash2 />)}
       {shared && block.image && action("preview", "放大查看原图", <Expand />)}
       {shared && (
         <CopyButton
