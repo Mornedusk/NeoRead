@@ -3,6 +3,7 @@ import {
   useState,
   type ComponentProps,
   type MouseEvent,
+  type ReactNode,
 } from "react";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
@@ -15,12 +16,14 @@ export function CopyButton({
   onCopy,
   size = "icon-xs",
   variant = "ghost",
+  icon,
   iconClassName,
   ...props
 }: Omit<ComponentProps<typeof Button>, "onClick" | "children"> & {
   label?: string;
   /** Resolves false when the copy failed; the copy helper reports the error. */
   onCopy: (event: MouseEvent<HTMLButtonElement>) => boolean | Promise<boolean>;
+  icon?: ReactNode;
   iconClassName?: string;
 }) {
   // Counts copies so a repeated click restarts the hold and replays the check.
@@ -49,7 +52,7 @@ export function CopyButton({
           className={`chat-copy-check text-emerald-600 dark:text-emerald-400 ${iconClassName ?? ""}`}
         />
       ) : (
-        <Copy aria-hidden="true" className={iconClassName} />
+        icon ?? <Copy aria-hidden="true" className={iconClassName} />
       )}
     </Button>
   );

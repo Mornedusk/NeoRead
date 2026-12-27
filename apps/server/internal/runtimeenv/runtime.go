@@ -127,6 +127,9 @@ func Proxy(request *http.Request) (*url.URL, error) {
 	// Avoid net/http's process-wide environment cache before desktop discovery.
 	return httpproxy.FromEnvironment().ProxyFunc()(request.URL)
 }
+func WaitNetwork(ctx context.Context) error {
+	return Default.wait(ctx, Default.network)
+}
 func CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
 	err := Default.wait(ctx, Default.network)
 	cmd := exec.CommandContext(ctx, name, args...)

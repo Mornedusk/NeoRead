@@ -19,6 +19,7 @@ import (
 	"neoread.local/server/internal/diagnostics"
 	"neoread.local/server/internal/fault"
 	"neoread.local/server/internal/proctree"
+	"neoread.local/server/internal/runtimeenv"
 )
 
 const stderrLimit = 8 << 10
@@ -136,6 +137,9 @@ func runCLI(ctx context.Context, status Status, dir, input string, args []string
 	if !status.Available {
 		return fault.New(fault.ErrorConfiguration, status.Detail)
 	}
+	if err := runtimeenv.WaitNetwork(ctx); err != nil {
+		return err
+	}
 	if dir == "" {
 		temp, err := os.MkdirTemp("", "neoread-cli-*")
 		if err != nil {
@@ -172,11 +176,15 @@ func runCLI(ctx context.Context, status Status, dir, input string, args []string
 	defer stop()
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 64<<10), 8<<20)
+	var badStdout string
 	for scanner.Scan() {
 		if len(scanner.Bytes()) == 0 {
 			continue
 		}
 		if err = consume(scanner.Bytes()); err != nil {
+			if fault.KindOf(err) == fault.ErrorProtocol {
+				badStdout = string(scanner.Bytes())
+			}
 			break
 		}
 	}
@@ -211,6 +219,8 @@ func runCLI(ctx context.Context, status Status, dir, input string, args []string
 		if err.Error() != "" {
 			raw = err.Error()
 		}
+	} else if kind == fault.ErrorProtocol && cleanCLIText(raw) == "" && cleanCLIText(badStdout) != "" {
+		raw = badStdout
 	} else if err != nil && (kind != fault.ErrorProtocol || cleanCLIText(raw) == "") {
 		return err
 	}

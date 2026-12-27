@@ -58,6 +58,8 @@ func TestRunCLIError(t *testing.T) {
 		case "json":
 			fmt.Println(`{"type":"error","message":"native detail"}`)
 			fmt.Fprintln(os.Stderr, "secondary")
+		case "stdout-plain":
+			fmt.Println("Please run login first")
 		}
 		os.Exit(7)
 	}
@@ -67,12 +69,21 @@ func TestRunCLIError(t *testing.T) {
 	}
 	name := strings.TrimSuffix(filepath.Base(exe), filepath.Ext(exe))
 	t.Setenv("NEOREAD_TOKEN", "private")
-	for mode, want := range map[string]string{"stderr": ": stderr detail", "empty": ": late detail", "json": ": native detail", "silent": " 异常退出（exit 7）"} {
+	for mode, tc := range map[string]struct {
+		kind fault.Kind
+		want string
+	}{
+		"stderr":       {fault.ErrorUpstream, ": stderr detail"},
+		"empty":        {fault.ErrorUpstream, ": late detail"},
+		"json":         {fault.ErrorUpstream, ": native detail"},
+		"stdout-plain": {fault.ErrorProtocol, ": Please run login first"},
+		"silent":       {fault.ErrorUpstream, " 异常退出（exit 7）"},
+	} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv(key, mode)
 			err := runCLI(t.Context(), Status{Available: true, Binary: exe}, "", "", []string{"-test.run=^TestRunCLIError$"}, func(line []byte) error { return parseCodex(&cliStream{}, line) })
-			if err == nil || fault.KindOf(err) != fault.ErrorUpstream || err.Error() != name+want {
-				t.Fatalf("got %v, want %q", err, name+want)
+			if err == nil || fault.KindOf(err) != tc.kind || err.Error() != name+tc.want {
+				t.Fatalf("got %v, want %q (%s)", err, name+tc.want, tc.kind)
 			}
 		})
 	}

@@ -1,5 +1,5 @@
 import { useSyncExternalStore, type ReactNode } from "react";
-import { Expand, MessageSquarePlus, Sparkles, Trash2 } from "lucide-react";
+import { Code2, Expand, MessageSquarePlus, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import type { PDFBlockAction, SelectionAnchor } from "@neoread/core";
 import { copyText } from "./chat/clipboard";
@@ -105,6 +105,7 @@ export function BlockActions<Block extends { image?: string }>({
             data-block-action={tool.action}
             variant="secondary"
             label={tool.label}
+            icon={<Code2 aria-hidden="true" />}
             onCopy={(event) => {
               event.stopPropagation();
               return copyText(tool.text);

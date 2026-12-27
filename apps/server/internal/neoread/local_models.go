@@ -19,8 +19,15 @@ import (
 	"sync/atomic"
 	"time"
 
+	"neoread.local/server/internal/runtimeenv"
 	"neoread.local/server/internal/vision"
 )
+
+func localModelHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = runtimeenv.Proxy
+	return &http.Client{Transport: transport}
+}
 
 //go:embed local_models.json
 var modelManifest []byte
@@ -373,7 +380,7 @@ func (s *modelService) downloadLocalModel(w http.ResponseWriter, r *http.Request
 			defer m.wg.Done()
 			defer cancel()
 			s.diagnosticEvent(slog.LevelInfo, "models.download_start", "taskId", task, "model", key, "source", source)
-			err := job.install(ctx, http.DefaultClient, s.modelDir(key), spec, mirror(source))
+			err := job.install(ctx, localModelHTTPClient(), s.modelDir(key), spec, mirror(source))
 			outcome := "complete"
 			level := slog.LevelInfo
 			m.mu.Lock()
