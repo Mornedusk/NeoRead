@@ -663,7 +663,10 @@ it("resizes one table column from its handle", async () => {
 });
 
 it.each([
-  ["complete", { source: "image", status: "complete", markdown: tableMarkdown }],
+  [
+    "complete",
+    { source: "image", status: "complete", markdown: tableMarkdown },
+  ],
   ["failed", { source: "image", status: "failed", error: "表格识别失败" }],
 ] as const)(
   "shows the %s table's original image when tables show originals",
@@ -676,7 +679,9 @@ it.each([
             blockId: base.id,
             sourceHash: "caption",
             status: "complete",
-            sentences: [{ source: "Table 2. Results.", target: "表 2. 结果。" }],
+            sentences: [
+              { source: "Table 2. Results.", target: "表 2. 结果。" },
+            ],
             table,
           }}
           documentId="doc"
@@ -725,3 +730,25 @@ it.each([
     expect(host.textContent).toContain(status === "complete" ? "(3)" : "(9)");
   },
 );
+
+it("does not repeat a merged equation number beside its original crop", async () => {
+  await act(async () =>
+    root.render(
+      <TranslationText
+        block={{ ...base, label: "display_formula" }}
+        translation={{
+          blockId: base.id,
+          sourceHash: "formula",
+          status: "complete",
+          sentences: [],
+          formulaMarkdown: "$$\nx=1\n\\tag*{(1)}\n$$\n",
+        }}
+        documentId="doc"
+        retry={() => {}}
+        formulaOriginal
+      />,
+    ),
+  );
+  expect(host.querySelector("img")).not.toBeNull();
+  expect(host.querySelector(".translation-formula-number")).toBeNull();
+});

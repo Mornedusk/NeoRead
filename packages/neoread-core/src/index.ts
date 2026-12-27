@@ -413,8 +413,6 @@ export interface ReaderTheme {
   autoTranslateMaxPages?: number;
   /** Minimum layout score for figure panels, 0.2–0.5; lower finds more subfigures. */
   figurePanelConfidence?: number;
-  /** Concurrent formula and table image conversions, 1–5. */
-  formulaConcurrency?: number;
   /** Concurrent text translation batches, 1–5. */
   textTranslationConcurrency?: number;
   /** How figures and embedded images are displayed when a PDF uses dark mode. */

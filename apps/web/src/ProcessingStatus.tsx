@@ -9,8 +9,64 @@ import { toast } from "sonner";
 const activePollMs = 1200;
 const idlePollMs = 10_000;
 
+export function conversionActive(job: Processing) {
+  return (
+    job.converting?.status === "queued" || job.converting?.status === "running"
+  );
+}
+
+function recognitionValue(job: Processing) {
+  if (job.converting?.status === "queued" || !job.conversionsTotal) return null;
+  return Math.min(
+    100,
+    (100 * (job.conversionsDone ?? 0)) / job.conversionsTotal,
+  );
+}
+
+export function RecognitionProgress({ job }: { job: Processing }) {
+  const active = conversionActive(job);
+  const [visible, setVisible] = useState(active);
+  useEffect(() => {
+    if (active) {
+      setVisible(true);
+      return;
+    }
+    if (!visible) return;
+    const timer = setTimeout(() => setVisible(false), 420);
+    return () => clearTimeout(timer);
+  }, [active, visible]);
+  if (!visible && !active) return null;
+  const value = recognitionValue(job);
+  const label = value === null ? "本地引擎启动中…" : "本地识别公式与表格";
+  return (
+    <div
+      className="recognition-progress"
+      data-leaving={!active}
+      aria-hidden={!active}
+    >
+      <div className="flex items-center gap-3">
+        <span className="truncate">{label}</span>
+        {value !== null && (
+          <>
+            <span className="ml-auto text-muted-foreground">
+              {job.conversionsDone ?? 0} / {job.conversionsTotal}
+            </span>
+            <span className="min-w-8 text-right">{Math.floor(value)}%</span>
+          </>
+        )}
+      </div>
+      <Progress
+        aria-label={label}
+        value={value}
+        className="processing-progress"
+      />
+    </div>
+  );
+}
+
 function isActive(job: Processing) {
   return (
+    conversionActive(job) ||
     job.status === "queued" ||
     job.status === "running" ||
     job.bookLayout?.status === "queued" ||
@@ -83,11 +139,7 @@ export function processingStages(job: Processing) {
   return [
     {
       key: "learning",
-      label: learned
-        ? job.incomplete
-          ? "已处理部分"
-          : "处理完成"
-        : "处理中",
+      label: learned ? (job.incomplete ? "已处理部分" : "处理完成") : "处理中",
       icon: ScanLine,
       done: learned,
       active: !learned && job.status === "running",
@@ -125,29 +177,25 @@ export function processingStages(job: Processing) {
             label:
               job.converting?.status === "complete"
                 ? "识别完成"
-                : job.converting?.status === "waiting"
-                  ? "等待识图功能就绪"
-                  : "识别中",
+                : job.converting?.status === "queued"
+                  ? "本地引擎启动中…"
+                  : "本地识别中",
             icon: ImageIcon,
             done: job.converting?.status === "complete",
-            active: job.converting?.status === "running",
-            value: Math.min(
-              100,
-              ((job.conversionsDone ?? 0) / (job.conversionsTotal ?? 1)) * 100,
-            ),
+            active: conversionActive(job),
+            value: recognitionValue(job),
             count: `${job.conversionsDone ?? 0} / ${job.conversionsTotal ?? 0}`,
           },
         ]
       : []),
   ];
 }
-// Learning advances to a compact translation row; hide it once translation finishes.
 function coverPhase(job: Processing) {
-  return job.phase === "learning"
-    ? "learning"
-    : job.phase === "ready"
-      ? "ready"
-      : "processing";
+  if (job.phase === "learning" && job.status !== "paused") return "learning";
+  if (conversionActive(job)) return "converting";
+  return job.phase === "ready" || job.status === "paused"
+    ? "ready"
+    : "translating";
 }
 function stageLabel(
   label: string,
@@ -172,7 +220,8 @@ export function CoverProcessing({
   learningName?: "处理" | "学习" | "解析";
 }) {
   const nextPhase = coverPhase(job);
-  const [phase, setPhase] = useState(nextPhase);
+  const [previous, setPhase] = useState(nextPhase);
+  const phase = previous === "ready" ? nextPhase : previous;
   const [retrying, setRetrying] = useState(false);
   const retryLock = useRef(false);
   useEffect(() => {
@@ -181,12 +230,14 @@ export function CoverProcessing({
   }, [job.updatedAt]);
   const leaving = phase !== nextPhase;
   useEffect(() => {
+    if (previous === "ready") {
+      setPhase(nextPhase);
+      return;
+    }
     if (!leaving) return;
     const timer = setTimeout(() => setPhase(nextPhase), 750);
     return () => clearTimeout(timer);
-  }, [leaving, nextPhase]);
-  if (job.status === "paused")
-    return job.bookLayout ? <CoverBookLayout layout={job.bookLayout} /> : null;
+  }, [leaving, nextPhase, previous]);
   if (phase === "ready")
     return job.bookLayout ? (
       <CoverBookLayout layout={job.bookLayout} />
@@ -195,13 +246,10 @@ export function CoverProcessing({
         正文不完整
       </span>
     ) : null;
-  const stages = processingStages(job).filter((stage) => {
-    if (phase === "learning") return stage.key === "learning";
-    if (stage.key === "learning") return false;
-    return !(stage.done && job.translationsTotal === 0);
-  });
+  const stages = processingStages(job).filter((stage) => stage.key === phase);
   const status = (key: string, done: boolean): Processing["status"] => {
     if (done) return "complete";
+    if (key === "converting") return "running";
     if (key === "translating" && job.translating) return job.translating.status;
     return key === job.phase ? job.status : "queued";
   };
@@ -231,6 +279,7 @@ export function CoverProcessing({
               job.warning,
               job.translating?.detail,
               job.translating?.warning,
+              job.converting?.detail,
             ]
               .filter(Boolean)
               .join("\n")
@@ -259,7 +308,11 @@ export function CoverProcessing({
             data-active={!unavailable && !leaving && stage.active}
             data-done={stage.done || undefined}
             title={
-              stage.key === "translating" ? job.translating?.detail : job.detail
+              stage.key === "converting"
+                ? job.converting?.detail
+                : stage.key === "translating"
+                  ? job.translating?.detail
+                  : job.detail
             }
           >
             <div className="processing-step-heading" role="status">
@@ -280,7 +333,9 @@ export function CoverProcessing({
                   size="xs"
                   variant="ghost"
                   className="cover-processing-action"
-                  aria-label={state === "waiting" ? "需要先设置 AI" : "重试翻译"}
+                  aria-label={
+                    state === "waiting" ? "需要先设置 AI" : "重试翻译"
+                  }
                   disabled={state === "failed" && (retrying || unavailable)}
                   onClick={state === "waiting" ? onSettings : retry}
                 >
@@ -311,7 +366,7 @@ export function CoverProcessing({
                 </Button>
               )}
             </div>
-            {phase === "learning" && (
+            {(phase === "learning" || phase === "converting") && (
               <Progress
                 aria-label={label}
                 value={stage.value ?? (stage.active && !unavailable ? null : 0)}

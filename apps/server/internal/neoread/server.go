@@ -69,36 +69,40 @@ type Server struct {
 	workWorkers            piWorkWorkers
 	translationMu          sync.Mutex
 	translationSubscribers map[string]map[chan TranslationBlock]struct{}
-	// conversionMu guards conversionRuns, the image conversions in flight.
-	conversionMu           sync.Mutex
-	conversionRuns         map[string]map[*conversionRun]struct{}
+	paddle                 *paddleVL
+	recognize              recognizeImage
 	processingMu           sync.Mutex
 	// processingWakes counts wakeProcessing runs, so work that hit a provider
 	// rejection can tell whether the user changed a connection meanwhile.
-	processingWakes        atomic.Uint64
-	bookLayout             bookLayoutState
-	layoutCPUOnly          atomic.Bool
-	ocrDownload            ocrDownload
-	ocrProbes              ocrProbes
-	processingControlMu    sync.Mutex
-	activeProcessing       map[string]*documentTask
-	blockedProcessing      map[string]bool
-	modelMu                sync.Mutex
-	modelCache             map[string]modelCatalogEntry
-	modelLoads             map[string]*modelCatalogLoad
-	paperRefresh           paperRefreshState
-	paperTitleBackfill      atomic.Bool
-	scholarMu              sync.Mutex
-	scholar                *scholar.Client
-	journalRankMu          sync.Mutex
-	journalRankLast        time.Time
-	journalRankRequests    singleflight.Group
-	capabilityRecheckMu    sync.Mutex
-	capabilityRechecks     map[string]capabilityRecheck
+	processingWakes     atomic.Uint64
+	bookLayout          bookLayoutState
+	layoutCPUOnly       atomic.Bool
+	ocrDownload         ocrDownload
+	ocrProbes           ocrProbes
+	processingControlMu sync.Mutex
+	activeProcessing    map[string]*documentTask
+	blockedProcessing   map[string]bool
+	modelMu             sync.Mutex
+	modelCache          map[string]modelCatalogEntry
+	modelLoads          map[string]*modelCatalogLoad
+	paperRefresh        paperRefreshState
+	paperTitleBackfill  atomic.Bool
+	scholarMu           sync.Mutex
+	scholar             *scholar.Client
+	journalRankMu       sync.Mutex
+	journalRankLast     time.Time
+	journalRankRequests singleflight.Group
+	capabilityRecheckMu sync.Mutex
+	capabilityRechecks  map[string]capabilityRecheck
 }
 
-func NewServer(s *Store, token, web string) *Server { return &Server{Store: s, Token: token, Web: web} }
-func id() string                                    { b := make([]byte, 16); _, _ = rand.Read(b); return hex.EncodeToString(b) }
+func NewServer(s *Store, token, web string) *Server {
+	srv := &Server{Store: s, Token: token, Web: web}
+	srv.paddle = newPaddleVL(srv)
+	srv.recognize = srv.paddle.recognize
+	return srv
+}
+func id() string { b := make([]byte, 16); _, _ = rand.Read(b); return hex.EncodeToString(b) }
 func respond(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -333,13 +337,6 @@ func (s *Server) Handler() http.Handler {
 			n, ok := value.(float64)
 			if !ok || n < minLayoutPanelConfidence || n > maxLayoutPanelConfidence {
 				fail(w, 400, "子图置信度须在 0.2—0.5 之间")
-				return
-			}
-		}
-		if value, exists := v["formulaConcurrency"]; exists {
-			n, ok := value.(float64)
-			if !ok || n < minFormulaConcurrency || n > maxFormulaConcurrency || n != float64(int(n)) {
-				fail(w, 400, "公式与表格转换并发数须为 1—5 的整数")
 				return
 			}
 		}
@@ -1168,6 +1165,9 @@ func (s *Server) Close() {
 	s.workWorkers.close()
 	for _, task := range tasks {
 		<-task.done
+	}
+	if s.paddle != nil {
+		s.paddle.close()
 	}
 	s.ocrDownload.close()
 }

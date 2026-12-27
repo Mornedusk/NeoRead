@@ -1,12 +1,8 @@
 package neoread
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 )
 
 const tableResult = "| A |\n| --- |\n| 1 |\n"
@@ -27,12 +23,12 @@ func saveCompleteTable(t *testing.T, s *Server, table PDFBlock) {
 
 // The reader's entry for a captioned table is its caption row, so admitting a
 // run must consult the stored conversion row: a finished table is kept, not
-// requeued and billed again, and it counts toward conversion progress.
+// requeued, and it counts toward conversion progress.
 func TestRunKeepsFinishedCaptionedTableConversion(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	table := m.Blocks[1]
 	saveCompleteTable(t, s, table)
-	if err := s.queueConversions("doc", m.Blocks, false, 0); err != nil {
+	if err := s.queueConversions("doc", m.Blocks, false); err != nil {
 		t.Fatal(err)
 	}
 	if row := conversionStatus(t, s, table); row.Status != "complete" || row.TableMarkdown != tableResult {
@@ -53,7 +49,7 @@ func TestStaleConversionRowDoesNotBlockQueue(t *testing.T) {
 	if err := s.saveConversionRow("doc", stale); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.requestConversion("doc", m.Blocks[1], 1); err != nil {
+	if err := s.queueConversions("doc", []PDFBlock{m.Blocks[1]}, true); err != nil {
 		t.Fatal(err)
 	}
 	_, block, _, ok := s.claimConversion(t.Context())
@@ -63,70 +59,6 @@ func TestStaleConversionRowDoesNotBlockQueue(t *testing.T) {
 	var status string
 	if err := s.Store.DB.QueryRow("SELECT status FROM translations WHERE block_id='p9-b9'").Scan(&status); err != nil || status != "idle" {
 		t.Fatalf("stale row not retired: %q %v", status, err)
-	}
-}
-
-// One document's conversions run in parallel up to the configured limit.
-func TestOneDocumentClaimsSeveralConversions(t *testing.T) {
-	s, _, m := formulaFixture(t)
-	for _, b := range m.Blocks {
-		if err := s.requestConversion("doc", b, 1); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for i := range m.Blocks {
-		if _, _, _, ok := s.claimConversion(t.Context()); !ok {
-			t.Fatalf("claim %d refused while another conversion of the document ran", i)
-		}
-	}
-}
-
-// A provider rejection the user must resolve makes the document wait instead
-// of retrying every second; a connection change resumes it.
-func TestConversionRejectionWaitsUntilWoken(t *testing.T) {
-	s, _, m := formulaFixture(t)
-	var accepted atomic.Bool
-	var calls atomic.Int32
-	images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		if !accepted.Load() {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(401)
-			_, _ = w.Write([]byte(`{"error":{"message":"rejected"}}`))
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		sendTranslationDelta(w, "$$x=1$$")
-		finishTranslationStream(w)
-	}))
-	defer images.Close()
-	configureFormulaTest(t, s, images.URL, images.URL)
-	if err := s.requestConversion("doc", m.Blocks[0], 1); err != nil {
-		t.Fatal(err)
-	}
-	drainConversions(t, s, 1)
-	if calls.Load() != 1 {
-		t.Fatalf("rejected conversion retried %d times", calls.Load())
-	}
-	p, _ := s.Store.processing("doc")
-	if p.Converting == nil || p.Converting.Status != "waiting" || p.WaitReason != "authentication" {
-		t.Fatalf("rejection did not wait: %+v %q", p.Converting, p.WaitReason)
-	}
-	if row := conversionStatus(t, s, m.Blocks[0]); row.Status != "pending" {
-		t.Fatalf("rejected row not kept for retry: %+v", row)
-	}
-	accepted.Store(true)
-	s.wakeProcessing()
-	drainConversions(t, s, 1)
-	if row := conversionStatus(t, s, m.Blocks[0]); row.Status != "complete" {
-		t.Fatalf("conversion did not resume after wake: %+v", row)
-	}
-	// The wake lifts the wait only; the never requested table stays idle.
-	if row := conversionStatus(t, s, m.Blocks[1]); row.Status != "idle" {
-		t.Fatalf("wake queued unrequested work: %+v", row)
-	}
-	if p, _ = s.Store.processing("doc"); p.Converting == nil || p.Converting.Status != "complete" || p.WaitReason != "" {
-		t.Fatalf("stage not resumed: %+v %q", p.Converting, p.WaitReason)
 	}
 }
 
@@ -175,8 +107,8 @@ func TestChapterRequestDoesNotRedoFinishedConversions(t *testing.T) {
 	}
 }
 
-// Retranslating a chapter redoes its captioned tables' conversions too.
-func TestChapterRetranslationRedoesCaptionedTable(t *testing.T) {
+// Chapter text retranslation leaves local image results untouched.
+func TestChapterRetranslationKeepsCaptionedTable(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	table := m.Blocks[1]
 	saveCompleteTable(t, s, table)
@@ -187,8 +119,8 @@ func TestChapterRetranslationRedoesCaptionedTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row := conversionStatus(t, s, table); row.Status != "pending" || row.TableMarkdown != "" {
-		t.Fatalf("captioned table not redone: %+v", row)
+	if row := conversionStatus(t, s, table); row.Status != "complete" || row.TableMarkdown != tableResult {
+		t.Fatalf("captioned table reset: %+v", row)
 	}
 }
 
@@ -206,42 +138,10 @@ func TestLaneSaveKeepsConversionStage(t *testing.T) {
 	}
 }
 
-// Released versions stored formula rows without a conversion kind. They still
-// read as conversions, leave text progress, and an interrupted one is requeued
-// by the next run so the image queue can take it.
-func TestLegacyFormulaRowsReadAsConversions(t *testing.T) {
-	s, p, m := formulaFixture(t)
-	formula := m.Blocks[0]
-	conv, _ := conversionItem(formula)
-	legacy := `{"blockId":"` + formula.ID + `","sourceHash":"` + conv.SourceHash + `","status":"pending","sentences":[]}`
-	configureFormulaTest(t, s, "http://127.0.0.1:1", "http://127.0.0.1:1")
-	if _, err := s.Store.DB.Exec("INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES('doc',?,?,'pending',?)", formula.ID, conv.SourceHash, legacy); err != nil {
-		t.Fatal(err)
-	}
-	items, _ := s.translations("doc", m)
-	if items[0].Conversion != conversionFormula {
-		t.Fatalf("legacy formula read as text: %+v", items[0])
-	}
-	if _, total := translationCounts(items); total != 1 {
-		t.Fatalf("legacy formula counted as a paragraph: %d", total)
-	}
-	if _, _, _, ok := s.claimConversion(t.Context()); ok {
-		t.Fatal("unmarked row claimed before requeue")
-	}
-	if err := s.startConversions(&p, m); err != nil {
-		t.Fatal(err)
-	}
-	_, block, _, ok := s.claimConversion(t.Context())
-	if !ok || block.ID != formula.ID {
-		t.Fatalf("legacy pending formula not requeued: %v %s", ok, block.ID)
-	}
-}
-
-// Asking again while a conversion runs does not start a second provider call.
+// Asking again while a conversion runs does not start a second inference request.
 func TestConversionRequestKeepsRunningRow(t *testing.T) {
 	s, _, m := formulaFixture(t)
-	configureFormulaTest(t, s, "http://127.0.0.1:1", "http://127.0.0.1:1")
-	if err := s.requestConversion("doc", m.Blocks[1], 1); err != nil {
+	if err := s.queueConversions("doc", []PDFBlock{m.Blocks[1]}, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, _, ok := s.claimConversion(t.Context()); !ok {
@@ -280,30 +180,10 @@ func TestConversionStageSaveKeepsLaneProgress(t *testing.T) {
 	}
 }
 
-// Concurrency is 1–5: 0 is rejected, and a 0 saved by an older release, when
-// it meant "off", now runs one conversion at a time.
-func TestConversionConcurrencyNeverZero(t *testing.T) {
-	s, _, _ := formulaFixture(t)
-	for _, body := range []string{`{"formulaConcurrency":0}`, `{"formulaConcurrency":6}`} {
-		if w := request(t, s, "PUT", "/api/settings", strings.NewReader(body)); w.Code != 400 {
-			t.Fatalf("accepted %s: %d", body, w.Code)
-		}
-	}
-	if _, err := s.Store.DB.Exec(`INSERT INTO settings VALUES('neoread','{"formulaConcurrency":0}') ON CONFLICT(key) DO UPDATE SET value=excluded.value`); err != nil {
-		t.Fatal(err)
-	}
-	if n := s.conversionConcurrency(); n != 1 {
-		t.Fatalf("stored 0 read as %d", n)
-	}
-}
-
-// The reader reads an entry's sentences without a null check, so a conversion
-// row always carries an array: rows saved now, and rows an earlier build of
-// this branch stored as null.
 func TestConversionRowsKeepSentenceArray(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	formula := m.Blocks[0]
-	if err := s.requestConversion("doc", formula, 1); err != nil {
+	if err := s.queueConversions("doc", []PDFBlock{formula}, true); err != nil {
 		t.Fatal(err)
 	}
 	conv, _ := conversionItem(formula)
@@ -313,54 +193,6 @@ func TestConversionRowsKeepSentenceArray(t *testing.T) {
 	}
 	if !strings.Contains(body, `"sentences":[]`) {
 		t.Fatalf("stored row: %s", body)
-	}
-	captionless := m.Blocks[1]
-	captionless.ID, captionless.Caption, captionless.Image = "p1-b3", "", "assets/p1-b3.png"
-	m.Blocks = append(m.Blocks, captionless)
-	old, _ := conversionItem(captionless)
-	stored := `{"blockId":"p1-b3","sourceHash":"` + old.SourceHash + `","status":"failed","sentences":null,"conversion":"table","error":"boom"}`
-	if _, err := s.Store.DB.Exec("INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES('doc','p1-b3',?,'failed',?)", old.SourceHash, stored); err != nil {
-		t.Fatal(err)
-	}
-	items, err := s.translations("doc", m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(items) != 3 {
-		t.Fatalf("entries: %+v", items)
-	}
-	for _, item := range items {
-		if item.Sentences == nil {
-			t.Fatalf("entry without a sentence array: %+v", item)
-		}
-	}
-}
-
-// A release whose translation stage ran conversions left an interrupted
-// formula row running, without a kind. The next run covering it requeues it;
-// once this queue has claimed it, it is never reset again.
-func TestLegacyRunningFormulaIsRequeued(t *testing.T) {
-	s, p, m := formulaFixture(t)
-	formula := m.Blocks[0]
-	conv, _ := conversionItem(formula)
-	legacy := `{"blockId":"` + formula.ID + `","sourceHash":"` + conv.SourceHash + `","status":"running","sentences":[]}`
-	configureFormulaTest(t, s, "http://127.0.0.1:1", "http://127.0.0.1:1")
-	if _, err := s.Store.DB.Exec("INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES('doc',?,?,'running',?)", formula.ID, conv.SourceHash, legacy); err != nil {
-		t.Fatal(err)
-	}
-	s.recoverConversions()
-	if err := s.startConversions(&p, m); err != nil {
-		t.Fatal(err)
-	}
-	_, block, _, ok := s.claimConversion(t.Context())
-	if !ok || block.ID != formula.ID {
-		t.Fatalf("legacy running formula not requeued: %v %s", ok, block.ID)
-	}
-	if err := s.startConversions(&p, m); err != nil {
-		t.Fatal(err)
-	}
-	if row := conversionStatus(t, s, formula); row.Status != "running" || row.legacy {
-		t.Fatalf("claimed conversion reset: %+v", row)
 	}
 }
 
@@ -380,7 +212,7 @@ func TestCompletedConversionReplacesPreviousSnapshot(t *testing.T) {
 SELECT document_id,block_id,source_hash,body FROM translations WHERE document_id='doc' AND status='complete'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.queueConversions("doc", []PDFBlock{formula}, true, 0); err != nil {
+	if err := s.queueConversions("doc", []PDFBlock{formula}, true); err != nil {
 		t.Fatal(err)
 	}
 	conv.FormulaMarkdown = "$$new$$"
@@ -393,102 +225,6 @@ SELECT document_id,block_id,source_hash,body FROM translations WHERE document_id
 	}
 	if shown[0].FormulaMarkdown != "$$new$$" {
 		t.Fatalf("reader still shows the snapshot: %q", shown[0].FormulaMarkdown)
-	}
-}
-
-// The earlier table build saved a captioned table's result inside its caption
-// row. After upgrading, the table still shows, a run does not convert it
-// again, and retranslating the caption keeps it.
-func TestNestedTableResultFromEarlierBuild(t *testing.T) {
-	s, p, m := formulaFixture(t)
-	configureFormulaTest(t, s, "http://127.0.0.1:1", "http://127.0.0.1:1")
-	table := m.Blocks[1]
-	conv, _ := conversionItem(table)
-	caption := newTranslation(table)
-	caption.Status = "complete"
-	caption.Sentences = []TranslationSentence{{Source: table.Caption, Target: "表 5. 结果。"}}
-	caption.Table = &TableConversion{Source: conv.SourceHash, Status: "complete", Markdown: tableResult}
-	if _, err := s.Store.DB.Exec("INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES('doc',?,?,'complete',?)", table.ID, caption.SourceHash, jsonText(caption)); err != nil {
-		t.Fatal(err)
-	}
-	shown := func() *TableConversion {
-		t.Helper()
-		items, err := s.visibleTranslations("doc", m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return items[1].Table
-	}
-	if got := shown(); got == nil || got.Status != "complete" || got.Markdown != tableResult {
-		t.Fatalf("nested result not shown: %+v", got)
-	}
-	if err := s.startConversions(&p, m); err != nil {
-		t.Fatal(err)
-	}
-	if row := conversionStatus(t, s, table); row.Status != "complete" {
-		t.Fatalf("nested result queued again: %+v", row)
-	}
-	p.Phase, p.Status, p.Enabled = "ready", "complete", true
-	if _, err := s.Store.DB.Exec("UPDATE document_processing SET phase=?,status=?,body=? WHERE document_id='doc'", p.Phase, p.Status, jsonText(p)); err != nil {
-		t.Fatal(err)
-	}
-	if w := request(t, s, "POST", "/api/documents/doc/translations", strings.NewReader(`{"blockId":"p1-b2","force":true}`)); w.Code != 202 {
-		t.Fatalf("%d %s", w.Code, w.Body.String())
-	}
-	// The current rows, not the snapshot the reader shows while it retranslates.
-	items, err := s.translations("doc", m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := items[1].Table; items[1].Status != "pending" || got == nil || got.Markdown != tableResult {
-		t.Fatalf("caption retry dropped the nested result: %s %+v", items[1].Status, got)
-	}
-}
-
-// Pausing a document stops its automatic conversions already in flight: the
-// provider call is cancelled and the row waits in the queue for resume.
-func TestPauseCancelsAutomaticConversion(t *testing.T) {
-	s, p, m := formulaFixture(t)
-	started := make(chan struct{}, 1)
-	stop := make(chan struct{})
-	images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		started <- struct{}{}
-		select {
-		case <-r.Context().Done():
-		case <-stop:
-		}
-	}))
-	defer images.Close()
-	// Runs first: a failing test must not leave the handler blocking Close.
-	defer close(stop)
-	configureFormulaTest(t, s, images.URL, images.URL)
-	p.Phase, p.Status, p.Enabled = "translating", "running", true
-	if _, err := s.Store.DB.Exec("UPDATE document_processing SET phase=?,status=?,body=? WHERE document_id='doc'", p.Phase, p.Status, jsonText(p)); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.requestConversion("doc", m.Blocks[0], 0); err != nil {
-		t.Fatal(err)
-	}
-	doc, block, row, ok := s.claimConversion(t.Context())
-	if !ok {
-		t.Fatal("not claimed")
-	}
-	finished := make(chan struct{})
-	go func() { s.convertImage(t.Context(), doc, block, row); close(finished) }()
-	waitFormulaSignal(t, started)
-	if w := request(t, s, "POST", "/api/documents/doc/assistance", strings.NewReader(`{"action":"pause"}`)); w.Code != 200 {
-		t.Fatalf("%d %s", w.Code, w.Body.String())
-	}
-	select {
-	case <-finished:
-	case <-time.After(10 * time.Second):
-		t.Fatal("pause left the conversion running")
-	}
-	if row := conversionStatus(t, s, m.Blocks[0]); row.Status != "pending" {
-		t.Fatalf("cancelled conversion not returned to the queue: %+v", row)
-	}
-	if _, _, _, ok := s.claimConversion(t.Context()); ok {
-		t.Fatal("paused document's automatic conversion claimed again")
 	}
 }
 

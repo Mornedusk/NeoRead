@@ -2,8 +2,6 @@ package neoread
 
 import (
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -83,24 +81,17 @@ func TestCaptionlessTableConvertsAsOwnRecord(t *testing.T) {
 	table := m.Blocks[1]
 	table.Caption = ""
 	m.Blocks = []PDFBlock{table}
-	images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		sendTranslationDelta(w, "| A |\n| --- |\n| 1 |")
-		finishTranslationStream(w)
-	}))
-	defer images.Close()
-	configureFormulaTest(t, s, images.URL, images.URL)
 	items, _ := s.translations("doc", m)
 	if done, total := translationCounts(items); len(items) != 1 || items[0].Status != "idle" || total != 0 || done != 0 {
 		t.Fatalf("unrequested captionless table counted: %+v", items)
 	}
-	if err := s.queueConversions("doc", m.Blocks, true, 0); err != nil {
+	if err := s.queueConversions("doc", m.Blocks, true); err != nil {
 		t.Fatal(err)
 	}
 	if items, _ = s.translations("doc", m); items[0].Status != "pending" {
 		t.Fatalf("run did not queue the table: %+v", items[0])
 	}
-	drainConversions(t, s, 1)
+	drainConversions(t, s)
 	items, _ = s.translations("doc", m)
 	if done, total := conversionCounts(items); done != 1 || total != 1 || items[0].Table.Markdown != "| A |\n| --- |\n| 1 |\n" {
 		t.Fatalf("%+v %+v", items[0], items[0].Table)
@@ -130,20 +121,13 @@ func TestConversionRequestKeepsCaptionTranslation(t *testing.T) {
 	if err := s.saveTranslation("doc", caption); err != nil {
 		t.Fatal(err)
 	}
-	images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		sendTranslationDelta(w, "| A |\n| --- |\n| 1 |")
-		finishTranslationStream(w)
-	}))
-	defer images.Close()
-	configureFormulaTest(t, s, images.URL, images.URL)
-	if err := s.requestConversion("doc", table, 1); err != nil {
+	if err := s.queueConversions("doc", []PDFBlock{table}, true); err != nil {
 		t.Fatal(err)
 	}
 	if row := conversionStatus(t, s, table); row.Status != "pending" || row.Priority != 1 {
 		t.Fatalf("%+v", row)
 	}
-	drainConversions(t, s, 1)
+	drainConversions(t, s)
 	items, _ := s.translations("doc", m)
 	got := items[1]
 	if got.Status != "complete" || len(got.Sentences) != 1 || got.Table == nil || got.Table.Markdown != "| A |\n| --- |\n| 1 |\n" {
@@ -151,8 +135,7 @@ func TestConversionRequestKeepsCaptionTranslation(t *testing.T) {
 	}
 }
 
-// An explicit request runs for a paused document: the queue only holds
-// automatic work back.
+// An explicit conversion is prioritized even when translation is paused.
 func TestConversionRequestRunsWhilePaused(t *testing.T) {
 	s, p, m := formulaFixture(t)
 	p.Enabled = false
@@ -160,10 +143,37 @@ func TestConversionRequestRunsWhilePaused(t *testing.T) {
 		t.Fatal(err)
 	}
 	table := m.Blocks[1]
-	if err := s.requestConversion("doc", table, 1); err != nil {
+	if err := s.queueConversions("doc", []PDFBlock{table}, true); err != nil {
 		t.Fatal(err)
 	}
 	if row := conversionStatus(t, s, table); row.Status != "pending" || row.Priority != 1 {
 		t.Fatalf("%+v", row)
+	}
+}
+
+func TestPaddleVLTableNormalization(t *testing.T) {
+	raw := `<table><thead><tr><th rowspan="2">A | B</th><th colspan="2">C</th></tr><tr><td>D</td><td>E</td></tr></thead>
+ <tbody><tr><td><b>a</b><br>b</td><td>1 &amp; 2</td></tr></tbody></table>`
+	want := "| A \\| B | C |  |\n| --- | --- | --- |\n|  | D | E |\n| a b | 1 & 2 |  |\n"
+	if got, err := normalizeTable(raw); err != nil || got != want {
+		t.Fatalf("%q %v", got, err)
+	}
+	if got, err := normalizeTable("```markdown\n" + tableResult + "```"); err != nil || got != tableResult {
+		t.Fatal(got, err)
+	}
+	for _, raw := range []string{"<table></table>", "<table><tr><td colspan=9000000000>x</td></tr></table>"} {
+		if _, err := normalizeTable(raw); err == nil {
+			t.Fatal(raw)
+		}
+	}
+}
+
+func TestPaddleVLTableOTSL(t *testing.T) {
+	raw := "<fcel>A<fcel>B<lcel><nl><ucel><fcel>C | D<ecel><nl>"
+	if got, err := normalizeTable(raw); err != nil || got != "| A | B |  |\n| --- | --- | --- |\n|  | C \\| D |  |\n" {
+		t.Fatal(got, err)
+	}
+	if _, err := normalizeTable("<fcel>x<fcel>y<nl><fcel>partial<nl>"); err == nil {
+		t.Fatal("accepted short row")
 	}
 }

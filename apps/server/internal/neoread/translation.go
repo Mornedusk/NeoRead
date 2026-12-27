@@ -34,10 +34,8 @@ type TranslationBlock struct {
 	// Conversion marks a row as image work; text rows leave it empty.
 	Conversion string `json:"conversion,omitempty"`
 	// Priority above zero marks an explicit conversion request.
-	Priority int `json:"priority,omitempty"`
-	// legacy marks a conversion row stored without its kind.
-	legacy bool
-	Error  string `json:"error,omitempty"`
+	Priority int    `json:"priority,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 func translationSource(b PDFBlock) string {
@@ -215,16 +213,10 @@ func composeRows(blocks []PDFBlock, saved map[string]TranslationBlock, translate
 		}
 		conv, hasConv := conversionItem(b)
 		if hasConv {
-			if value, found := saved[b.ID+":"+conv.SourceHash]; found {
-				// Released formula rows carry no kind; the layout supplies it.
-				value.Conversion = conv.Conversion
+			if value, found := saved[b.ID+":"+conv.SourceHash]; found && value.Conversion == conv.Conversion {
 				conv = value
-			} else if text {
-				conv, _ = nestedConversion(item, conv)
 			}
 			rows[conv.SourceHash] = conv
-			// The caption row's nested copy is read above; the composed view
-			// is rebuilt from the conversion row.
 			item.Table = nil
 			if !text {
 				item = conv
@@ -247,7 +239,7 @@ func (s *Server) retryFailedTranslations(documentID string) error {
 		return err
 	}
 	for _, t := range items {
-		if t.Status == "failed" {
+		if t.Conversion == "" && t.Status == "failed" {
 			t.Status = "pending"
 			t.Error = ""
 			if err = s.saveTranslation(documentID, t); err != nil {
@@ -269,22 +261,9 @@ func (s *Server) saveTranslation(documentID string, t TranslationBlock, source .
 }
 
 // writeTranslation saves one record. Callers hold translationMu, and
-// annotationMu when the record is complete. A record without a table keeps
-// the saved conversion: text batches write fresh caption records while the
-// table converts concurrently.
+// annotationMu when the record is complete.
 func (s *Server) writeTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
-	if t.Table == nil {
-		var saved TranslationBlock
-		var raw string
-		err := s.Store.DB.QueryRow("SELECT body FROM translations WHERE document_id=? AND block_id=? AND source_hash=?", documentID, t.BlockID, t.SourceHash).Scan(&raw)
-		if err == nil {
-			err = json.Unmarshal([]byte(raw), &saved)
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		t.Table = saved.Table
-	}
+	t.Table = nil
 	body, err := json.Marshal(t)
 	if err != nil {
 		return err
@@ -401,7 +380,7 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		selected := selectTranslationBlocks(m, []string{req.BlockID})
-		items, readErr := s.translations(d.ID, selected)
+		items, readErr := s.textTranslations(d.ID, selected)
 		if readErr != nil {
 			fail(w, 500, "无法读取译文")
 			return
@@ -419,7 +398,7 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 		respond(w, 202, map[string]bool{"queued": true})
 		return
 	}
-	items, err := s.translations(d.ID, m)
+	items, err := s.textTranslations(d.ID, m)
 	if err != nil {
 		fail(w, 500, "无法读取译文")
 		return

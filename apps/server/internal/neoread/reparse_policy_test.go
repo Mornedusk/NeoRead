@@ -89,7 +89,7 @@ func TestReparseAutomaticPaperPolicy(t *testing.T) {
 	}
 }
 
-func TestReparseDeniedPolicyMakesNoTextOrFormulaCalls(t *testing.T) {
+func TestReparseManualPolicyQueuesOfflineFormulaWithoutCloudCalls(t *testing.T) {
 	for _, tc := range []struct {
 		library  string
 		settings string
@@ -122,6 +122,12 @@ func TestReparseDeniedPolicyMakesNoTextOrFormulaCalls(t *testing.T) {
 			p := queueReparseForTest(t, s, "doc")
 			if err := s.processTranslation(t.Context(), &p); err != nil || calls.Load() != 0 || p.Status != "paused" {
 				t.Fatal("policy gate ran after a provider", p, calls.Load(), err)
+			}
+			if p.Converting == nil || p.ConversionsTotal != 1 {
+				t.Fatal(p)
+			}
+			if _, _, _, ok := s.claimConversion(t.Context()); !ok {
+				t.Fatal("reparse skipped image recognition")
 			}
 		})
 	}

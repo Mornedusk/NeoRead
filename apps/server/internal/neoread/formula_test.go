@@ -1,17 +1,20 @@
 package neoread
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func TestFormulaMarkdownRequiresFormulaOnlyResponse(t *testing.T) {
@@ -83,6 +86,13 @@ func formulaFixture(t *testing.T) (*Server, Processing, layoutManifest) {
 			t.Fatal(err)
 		}
 	}
+	s.recognize = func(ctx context.Context, prompt string, image []byte, ready func()) (string, error) {
+		ready()
+		if prompt == "Table Recognition:" {
+			return tableResult, nil
+		}
+		return "x_t=yx", nil
+	}
 	return s, p, m
 }
 func configureFormulaTest(t *testing.T, s *Server, textURL, imageURL string) {
@@ -95,33 +105,11 @@ func configureFormulaTest(t *testing.T, s *Server, textURL, imageURL string) {
 		t.Fatal(err)
 	}
 }
-func waitFormulaSignal(t *testing.T, ch <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for concurrent provider")
-	}
-}
 
 // The image queue and the text queue run side by side: a slow conversion never
 // holds a caption back, and the caption never waits for it.
 func TestConversionDoesNotBlockCaptionTranslation(t *testing.T) {
 	s, p, m := formulaFixture(t)
-	release := make(chan struct{})
-	var releaseOnce sync.Once
-	unblock := func() { releaseOnce.Do(func() { close(release) }) }
-	formulaStarted := make(chan struct{})
-	images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(formulaStarted)
-		w.Header().Set("Content-Type", "text/event-stream")
-		sendTranslationDelta(w, "$$\nx_t=yx\n$$")
-		w.(http.Flusher).Flush()
-		<-release
-		finishTranslationStream(w)
-	}))
-	defer images.Close()
-	defer unblock()
 	text := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		input := readTranslationInput(t, r)
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -131,7 +119,7 @@ func TestConversionDoesNotBlockCaptionTranslation(t *testing.T) {
 		finishTranslationStream(w)
 	}))
 	defer text.Close()
-	configureFormulaTest(t, s, text.URL, images.URL)
+	configureTranslationTest(t, s, text.URL)
 	if err := s.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
@@ -152,29 +140,15 @@ func TestConversionDoesNotBlockCaptionTranslation(t *testing.T) {
 		t.Fatalf("conversion ran inside the text stage: %+v", items[0])
 	}
 	// The image queue converts it on its own.
-	go drainConversions(t, s, 1)
-	waitFormulaSignal(t, formulaStarted)
-	unblock()
-	waitFor(t, func() bool {
-		items, _ := s.translations("doc", m)
-		return items[0].FormulaMarkdown == "$$\nx_t=yx\n$$\n"
-	})
+	drainConversions(t, s)
+	items, _ = s.translations("doc", m)
+	if items[0].FormulaMarkdown != "$$\nx_t=yx\n$$\n" {
+		t.Fatal(items)
+	}
 	for _, relative := range []string{"formulas", "transcripts/p1-b1.md"} {
 		if _, err := os.Stat(filepath.Join(s.analysisDir("doc"), relative)); !os.IsNotExist(err) {
 			t.Fatalf("obsolete formula artifact: %s", relative)
 		}
-	}
-}
-
-// waitFor polls until cond holds, for work that finishes on its own goroutine.
-func waitFor(t *testing.T, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out")
-		}
-		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -197,10 +171,6 @@ func TestProviderRejectionWaitsAndResumesAfterConnection(t *testing.T) {
 				ok()
 				finishTranslationStream(w)
 			}
-			images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				reply(w, r, func() { sendTranslationDelta(w, "$$\nx=1\n$$") })
-			}))
-			defer images.Close()
 			text := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				reply(w, r, func() {
 					for _, para := range readTranslationInput(t, r).Batch.Paragraphs {
@@ -209,7 +179,7 @@ func TestProviderRejectionWaitsAndResumesAfterConnection(t *testing.T) {
 				})
 			}))
 			defer text.Close()
-			configureFormulaTest(t, s, text.URL, images.URL)
+			configureTranslationTest(t, s, text.URL)
 			if err := s.learnPDF(context.Background(), &p); err != nil {
 				t.Fatal(err)
 			}
@@ -241,16 +211,13 @@ func TestProviderRejectionWaitsAndResumesAfterConnection(t *testing.T) {
 func TestFormulaFailurePreservesCaptionAndCanRetry(t *testing.T) {
 	s, p, m := formulaFixture(t)
 	var valid atomic.Bool
-	images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		response := "只有解释，没有公式"
+	s.recognize = func(ctx context.Context, prompt string, crop []byte, ready func()) (string, error) {
+		ready()
 		if valid.Load() {
-			response = "$$\nx=1\n$$"
+			return "x=1", nil
 		}
-		sendTranslationDelta(w, response)
-		finishTranslationStream(w)
-	}))
-	defer images.Close()
+		return "$$ $$", nil
+	}
 	text := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		input := readTranslationInput(t, r)
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -260,7 +227,7 @@ func TestFormulaFailurePreservesCaptionAndCanRetry(t *testing.T) {
 		finishTranslationStream(w)
 	}))
 	defer text.Close()
-	configureFormulaTest(t, s, text.URL, images.URL)
+	configureTranslationTest(t, s, text.URL)
 	if err := s.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
@@ -270,10 +237,10 @@ func TestFormulaFailurePreservesCaptionAndCanRetry(t *testing.T) {
 	if p.Status != "complete" || p.Phase != "ready" {
 		t.Fatalf("a failed conversion should not fail the document: %+v", p)
 	}
-	if err := s.queueConversions("doc", m.Blocks, false, 0); err != nil {
+	if err := s.queueConversions("doc", m.Blocks, false); err != nil {
 		t.Fatal(err)
 	}
-	drainConversions(t, s, 1)
+	drainConversions(t, s)
 	items, _ := s.translations("doc", m)
 	if items[1].Status != "complete" || items[1].Table == nil {
 		t.Fatalf("caption did not survive a failed conversion: %+v", items)
@@ -285,7 +252,7 @@ func TestFormulaFailurePreservesCaptionAndCanRetry(t *testing.T) {
 	if w := request(t, s, "POST", "/api/documents/doc/conversions", strings.NewReader(`{"blockId":"p1-b1"}`)); w.Code != 202 {
 		t.Fatalf("retry failed: %s", w.Body.String())
 	}
-	drainConversions(t, s, 1)
+	drainConversions(t, s)
 	items, _ = s.translations("doc", m)
 	if items[0].FormulaMarkdown != "$$\nx=1\n$$\n" {
 		t.Fatalf("%+v", items)
@@ -303,109 +270,111 @@ func TestAssetBodyExcludedFromTranslationFrontMatter(t *testing.T) {
 func TestFormulaCancellationResumesWithoutSavingPartialResult(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	m.Blocks = m.Blocks[:1]
-	started := make(chan struct{})
-	release := make(chan struct{})
-	images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		sendTranslationDelta(w, "$$x=1$$")
-		w.(http.Flusher).Flush()
-		close(started)
-		<-release
-		finishTranslationStream(w)
-	}))
-	defer images.Close()
-	defer close(release)
-	configureFormulaTest(t, s, images.URL, images.URL)
-	if err := s.requestConversion("doc", m.Blocks[0], 0); err != nil {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.recognize = func(ctx context.Context, prompt string, crop []byte, ready func()) (string, error) {
+		ready()
+		cancel()
+		return "x=1", nil
+	}
+	if err := s.queueConversions("doc", []PDFBlock{m.Blocks[0]}, false); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		drainConversionsCtx(t, ctx, s, 1)
-	}()
-	waitFormulaSignal(t, started)
-	cancel()
-	<-done
-	items, _ := s.translations("doc", m)
-	if items[0].Status != "pending" || items[0].FormulaMarkdown != "" {
-		t.Fatalf("partial formula saved: %+v", items[0])
+	doc, b, row, ok := s.claimConversion(ctx)
+	if !ok {
+		t.Fatal("not claimed")
+	}
+	s.convertImage(ctx, doc, b, row)
+	if item := conversionStatus(t, s, b); item.Status != "pending" || item.FormulaMarkdown != "" {
+		t.Fatal(item)
 	}
 }
 
-func TestFormulaConversionRunsConfiguredWorkersConcurrently(t *testing.T) {
-	s, _, m := formulaFixture(t)
-	formula := m.Blocks[0]
-	m.Blocks = nil
-	for _, id := range []string{"p1-b1", "p1-b3", "p1-b4"} {
-		formula.ID, formula.Image = id, "assets/"+id+".png"
-		m.Blocks = append(m.Blocks, formula)
-		if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), formula.Image), []byte("fixture"), 0600); err != nil {
+func TestPaddleVLFormulaNormalization(t *testing.T) {
+	for _, raw := range []string{"x=1", "\\(x=1\\)", "\\[x=1\\]", "$$\nx=1\n$$", "```latex\nx=1\n```"} {
+		if got, err := normalizeFormula(raw, ""); err != nil || got != "$$\nx=1\n$$\n" {
+			t.Fatal(raw, got, err)
+		}
+	}
+	if got, err := normalizeFormula("x=1 \\tag*{(5)}", ""); err != nil || got != "$$\nx=1\n\\tag*{(5)}\n$$\n" {
+		t.Fatal(got, err)
+	}
+	for _, raw := range []string{"", "$$x", "x$$", "```latex\nx"} {
+		if _, err := normalizeFormula(raw, ""); err == nil {
+			t.Fatal(raw)
+		}
+	}
+}
+
+func TestFormulaKeepsOneEquationNumber(t *testing.T) {
+	for _, tc := range []struct{ raw, source, want string }{
+		{`\[x=1 \tag{1}\]`, "x=1 (1)", "(1)"},
+		{`\(x=1 \tag*{(7.1)}\)`, "", "(7.1)"},
+		{`x=1 \tag{[3]}`, "", "[3]"},
+		{`x=1 \qquad(B5)`, "", "(B5)"},
+		{`\[x=1\] (7.1)`, "", "(7.1)"},
+		{`$$x=1 [3]$$`, "", "[3]"},
+		{`x=1`, "x = 1  ( B5 )", "(B5)"},
+		{`x=1`, "(7.1)", "(7.1)"},
+		{`x=1 \tag{1} (1)`, "x = 1  (1)", "(1)"},
+	} {
+		got, err := normalizeFormula(tc.raw, tc.source)
+		if err != nil || got != "$$\nx=1\n\\tag*{"+tc.want+"}\n$$\n" {
+			t.Errorf("%q -> %q %v", tc.raw, got, err)
+		}
+	}
+	for _, s := range []string{"f(1)", "x = (1)", "x^{3}", "f(x) + (2)"} {
+		got, err := normalizeFormula(s, s)
+		if err != nil || strings.Contains(got, `\tag`) {
+			t.Errorf("%q -> %q %v", s, got, err)
+		}
+	}
+}
+
+func TestFormulaReadsIsolatedScanNumberOnlyWhenMissing(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 500, 80))
+	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
+	for _, box := range []image.Rectangle{image.Rect(10, 20, 300, 55), image.Rect(460, 20, 490, 55)} {
+		draw.Draw(img, box, image.NewUniform(color.Black), image.Point{}, draw.Src)
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, img); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{"", "x=1 (7.1)"} {
+		s := NewServer(nil, "", "")
+		labels := 0
+		s.recognize = func(ctx context.Context, prompt string, crop []byte, ready func()) (string, error) {
+			ready()
+			if prompt == formulaTask {
+				return "x=1", nil
+			}
+			labels++
+			cfg, err := png.DecodeConfig(bytes.NewReader(crop))
+			if err != nil || prompt != "OCR:" || cfg.Width >= 150 {
+				t.Fatal(cfg, prompt, err)
+			}
+			return "(7.1)", nil
+		}
+		got, err := s.recognizeCrop(t.Context(), PDFBlock{Label: "display_formula", Text: source}, data.Bytes(), func() {})
+		s.Close()
+		if err != nil || got != "$$\nx=1\n\\tag*{(7.1)}\n$$\n" || (source == "" && labels != 1) || (source != "" && labels != 0) {
+			t.Fatal(got, labels, err)
+		}
+	}
+}
+
+func TestFormulaExportNumberOnce(t *testing.T) {
+	f := PDFBlock{ID: "p1-b1", Page: 1, Label: "display_formula", Bounds: pdfPageBounds{X: .3, Y: .4, Width: .4, Height: .1}}
+	n := PDFBlock{ID: "p1-b2", Page: 1, Label: "formula_number", Text: "(1)", Bounds: pdfPageBounds{X: .8, Y: .42, Width: .03, Height: .05}}
+	for _, text := range []string{"x=1", "x=1 (1)"} {
+		md, err := normalizeFormula(text, "")
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	data, _ := json.Marshal(m)
-	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	var active atomic.Int32
-	allStarted := make(chan struct{})
-	images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if active.Add(1) == 3 {
-			close(allStarted)
+		out, err := translationExportMarkdown("test", layoutManifest{Pages: 1, Blocks: []PDFBlock{f, n}}, []TranslationBlock{{BlockID: f.ID, Status: "complete", FormulaMarkdown: md}}, &exportSourceAssets{}, nil)
+		if err != nil || strings.Count(out, "(1)") != 1 {
+			t.Fatal(out, err)
 		}
-		select {
-		case <-allStarted:
-		case <-time.After(10 * time.Second):
-			t.Error("formula requests did not overlap")
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		sendTranslationDelta(w, "$$x=1$$")
-		finishTranslationStream(w)
-	}))
-	defer images.Close()
-	configureFormulaTest(t, s, images.URL, images.URL)
-	if err := s.queueConversions("doc", m.Blocks, true, 0); err != nil {
-		t.Fatal(err)
-	}
-	drainConversions(t, s, 3)
-	items, _ := s.translations("doc", m)
-	for _, item := range items {
-		if item.Conversion == "" || item.Status != "complete" || item.FormulaMarkdown != "$$x=1$$\n" {
-			t.Fatalf("%+v", items)
-		}
-	}
-}
-
-func TestFormulaWaitsForVisionWhileTextTranslates(t *testing.T) {
-	s, p, m := formulaFixture(t)
-	text := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		input := readTranslationInput(t, r)
-		w.Header().Set("Content-Type", "text/event-stream")
-		for _, para := range input.Batch.Paragraphs {
-			sendTranslationDelta(w, translationParagraphLine(para))
-		}
-		finishTranslationStream(w)
-	}))
-	defer text.Close()
-	// Text-only fallback: no route can read formula images.
-	configureTranslationTest(t, s, text.URL)
-	if err := s.learnPDF(context.Background(), &p); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.processTranslation(context.Background(), &p); err != nil {
-		t.Fatal(err)
-	}
-	items, _ := s.translations("doc", m)
-	// Queued with the run, held until a vision route wakes the document.
-	if items[0].Status != "pending" || items[1].Status != "complete" {
-		t.Fatalf("formula should wait for vision after text: %+v %+v", p, items)
-	}
-	if _, _, _, ok := s.claimConversion(t.Context()); ok {
-		t.Fatal("a conversion waiting for vision was claimed")
-	}
-	if p.Converting == nil || p.Converting.Status != "waiting" {
-		t.Fatalf("conversion stage did not wait for vision: %+v", p.Converting)
 	}
 }

@@ -138,6 +138,7 @@ import { NotesPanel } from "./NotesPanel";
 import { PaperNote } from "./PaperNote";
 import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { EPUBReadingView } from "./translation/EPUBReadingView";
+import { RecognitionProgress } from "./ProcessingStatus";
 import { PDFReadingView } from "./translation/PDFReadingView";
 import { clampReadingMode, type ReadingMode } from "./translation/reading-mode";
 import { useDocumentLanguage } from "./translation/useDocumentLanguage";
@@ -1695,6 +1696,9 @@ export function Workspace({
                 />
               );
             })()}
+            {active && doc.type === "pdf" && processing?.documentId === doc.id && (
+              <RecognitionProgress key={doc.id} job={processing} />
+            )}
             {!selection && annotationTarget && selectedAnnotation && (
               <AnnotationToolbar
                 annotation={selectedAnnotation}

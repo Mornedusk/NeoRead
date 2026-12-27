@@ -86,7 +86,7 @@ import {
 import { useReaderStore } from "../store";
 import { TrashView } from "../TrashView";
 import { BookCoverImage } from "../book-cover";
-import { CoverProcessing } from "../ProcessingStatus";
+import { CoverProcessing, conversionActive } from "../ProcessingStatus";
 import { useCardZoom } from "../useCardZoom";
 import { trashWithUndo } from "../library-actions";
 import { displayTitleTranslation } from "../library";
@@ -1417,6 +1417,20 @@ function PaperProcessing({ job }: { job?: Processing }) {
     retryLock.current = false;
     setRetrying(false);
   }, [job?.updatedAt]);
+  if (job && conversionActive(job)) {
+    const total = job.conversionsTotal ?? 0,
+      done = job.conversionsDone ?? 0;
+    return (
+      <span className="paper-title-processing tabular-nums" role="status">
+        本地识别 {done}/{total}
+        <Progress
+          aria-label="本地识别进度"
+          value={total ? (100 * done) / total : null}
+          className="processing-progress"
+        />
+      </span>
+    );
+  }
   if (job?.manualTranslation && !job.enabled && job.phase === "translating") {
     return (
       <Button
@@ -1896,6 +1910,7 @@ function PaperRow({
               {job && (
                 <div data-row-action>
                   {job.manualTranslation &&
+                  !conversionActive(job) &&
                   !job.enabled &&
                   job.phase !== "learning" ? (
                     <span className="cover-analyze">

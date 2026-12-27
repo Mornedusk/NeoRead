@@ -10,14 +10,17 @@ import (
 // The translation lane owns its counters and state. Serialize read/merge/write in
 // Store so lane progress and queue requests never overwrite each other.
 func mergeProcessing(current, update Processing) Processing {
+	if update.convertingUpdate {
+		current.Converting = update.Converting
+		current.ConversionsDone, current.ConversionsTotal = update.ConversionsDone, update.ConversionsTotal
+		return current
+	}
 	if update.enable {
 		current.Enabled = true
 	}
 	if update.lane != "" {
 		current.Translating = &ProcessingStage{Status: update.Status, Detail: update.Detail, Warning: update.Warning}
-		if update.WaitReason != "" || current.Converting == nil || current.Converting.Status != "waiting" {
-			current.WaitReason = update.WaitReason
-		}
+		current.WaitReason = update.WaitReason
 		current.TranslationsDone, current.TranslationsTotal = update.TranslationsDone, update.TranslationsTotal
 		if update.LayoutRevision != "" {
 			current.LayoutRevision = update.LayoutRevision
@@ -50,23 +53,13 @@ func mergeProcessing(current, update Processing) Processing {
 			}
 		}
 		if update.queueTranslation && (current.Translating == nil || current.Translating.Status != "running") {
-			current.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译正文与公式"}
+			current.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译正文"}
 		}
 		if current.Translating == nil {
 			current.Status, current.Detail, current.WaitReason = update.Status, update.Detail, update.WaitReason
 		}
 	}
-	if update.convertingUpdate {
-		current.Converting = update.Converting
-		current.ConversionsDone, current.ConversionsTotal = update.ConversionsDone, update.ConversionsTotal
-		// Judge against the current text stage: the update was read earlier.
-		if update.Converting != nil && update.Converting.Status == "waiting" {
-			current.WaitReason = update.WaitReason
-		} else if current.Translating == nil || current.Translating.Status != "waiting" {
-			current.WaitReason = ""
-		}
-	}
-	if current.Translating != nil || current.Converting != nil {
+	if current.Translating != nil {
 		aggregateProcessing(&current)
 	}
 	return current
@@ -86,6 +79,25 @@ func aggregateProcessing(p *Processing) {
 	if p.CompletedAt == "" {
 		p.CompletedAt = now()
 	}
+}
+
+func (s *Server) translateContent(ctx context.Context, p *Processing, input translationInput) error {
+	finish, err := s.startUsageStage(p.DocumentID, "translating")
+	if err != nil {
+		return err
+	}
+	defer finish()
+	wakes := s.processingWakes.Load()
+	p.Phase, p.Detail = "translating", "正在翻译正文"
+	if err = s.Store.saveProcessing(*p); err != nil {
+		return err
+	}
+	err = s.settleTranslations(ctx, p, input)
+	var blocked agentBlockedError
+	if errors.As(err, &blocked) {
+		err = s.waitForBlockedAgent(p, blocked, wakes)
+	}
+	return errors.Join(err, s.refreshTranslationCounts(p, input))
 }
 
 // Translation starts after the PDF manifest is published, or directly for EPUB,
@@ -207,7 +219,7 @@ func (s *Store) dropSettlingState() error {
 	for _, p := range pending {
 		if p.Translating == nil {
 			// Older rows queued translation behind consolidation.
-			p.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译正文与公式"}
+			p.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译正文"}
 			if p.Status == "complete" {
 				p.Translating.Status = "complete"
 			}

@@ -260,7 +260,9 @@ func chapterWindow(m *layoutManifest, items []TranslationBlock, from, to int) (s
 		to = min(to, m.Pages)
 		status := map[string]string{}
 		for _, t := range items {
-			status[t.BlockID] = t.Status
+			if t.Conversion == "" {
+				status[t.BlockID] = t.Status
+			}
 		}
 		for _, b := range m.Blocks {
 			if s := status[b.ID]; s == "idle" || s == "failed" || s == "pending" || s == "running" {

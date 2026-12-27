@@ -190,3 +190,34 @@ it("ignores a response from before hiding and does not start a second timer", as
   await tick(10_000);
   expect(fetchProcessing).toHaveBeenCalledTimes(3);
 });
+
+it("tracks local image progress independently of paused translation", async () => {
+  rows = [
+    {
+      ...completed,
+      status: "paused",
+      enabled: false,
+      converting: { status: "queued", detail: "" },
+      conversionsTotal: 2,
+    },
+  ];
+  await mount();
+  rows = [
+    {
+      ...rows[0],
+      converting: { status: "running", detail: "" },
+      conversionsDone: 1,
+    },
+  ];
+  await tick(1200);
+  expect(latest().jobs).toEqual(rows);
+  rows = [
+    {
+      ...rows[0],
+      converting: { status: "complete", detail: "" },
+      conversionsDone: 2,
+    },
+  ];
+  await tick(1200);
+  expect(latest().jobs).toEqual(rows);
+});

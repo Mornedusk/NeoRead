@@ -147,6 +147,9 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 				continue
 			}
 			for _, b := range pages[page] {
+				if b.Label == "formula_number" && exportedEquationNumber(b, pages[page], translations) {
+					continue
+				}
 				writeBlock(b)
 			}
 		}

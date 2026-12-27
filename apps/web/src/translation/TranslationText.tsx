@@ -284,18 +284,18 @@ function TranslationContent({
     !!block.image ||
     ["algorithm", "table", "chart", "image"].includes(block.label);
   const image = block.image ? (
-      <BlockImage
-        key={`${block.id}:${block.image}:${imageTheme ?? ""}`}
-        src={imageURL ?? blockImageURL(documentId, block.id, block.image)}
-        alt={block.caption || block.text || block.label}
-        render={
-          imageURL || !renderImage
-            ? undefined
-            : (width) => renderImage(block.id, width)
-        }
-      />
-    ) : null;
-  // PDF tables convert to Markdown during translation. A captioned table's
+    <BlockImage
+      key={`${block.id}:${block.image}:${imageTheme ?? ""}`}
+      src={imageURL ?? blockImageURL(documentId, block.id, block.image)}
+      alt={block.caption || block.text || block.label}
+      render={
+        imageURL || !renderImage
+          ? undefined
+          : (width) => renderImage(block.id, width)
+      }
+    />
+  ) : null;
+  // PDF tables convert to Markdown locally. A captioned table's
   // record status belongs to its caption, so the conversion has its own.
   // Showing the original image leaves the conversion and its status unseen.
   const conversion =
@@ -318,9 +318,7 @@ function TranslationContent({
     tableStatus === "failed"
       ? tableError || "表格识别失败"
       : tableStatus === "pending" || tableStatus === "running"
-        ? paused && tableStatus === "pending"
-          ? "翻译已暂停"
-          : "表格识别中…"
+        ? "表格识别中…"
         : "";
   const tableState =
     conversion && !conversion.markdown && showTranslation && tableNote ? (
@@ -343,7 +341,12 @@ function TranslationContent({
       ? splitFormulaTag(translation.formulaMarkdown)
       : undefined;
     return (
-      <FormulaRow number={tagged?.number ?? formulaNumber}>{image}</FormulaRow>
+      // A merged number is already visible in the original crop.
+      <FormulaRow
+        number={formulaNumber ? (tagged?.number ?? formulaNumber) : undefined}
+      >
+        {image}
+      </FormulaRow>
     );
   }
   if (
@@ -378,9 +381,7 @@ function TranslationContent({
             <span>
               {translation?.status === "failed"
                 ? translation.error || "公式识别失败"
-                : halted
-                  ? "图片识别已暂停"
-                  : "公式识别中…"}
+                : "公式识别中…"}
             </span>
           </div>
         )}

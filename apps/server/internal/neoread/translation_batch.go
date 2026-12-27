@@ -648,12 +648,6 @@ func (s *Server) translationAgentConfig(p *Processing, options *translationRunOp
 	return s.agentConfigOrWait(p, options, translationAgentReady, "text_capability", "请选择主 Agent 并完成文字能力测试，随后继续翻译")
 }
 
-// Formula images need a vision-capable primary or image-api, exactly as the
-// generation service routes them.
-func (s *Server) formulaAgentReady(c AIConfig) bool {
-	return s.generationService(c).ValidateInput(AIInput{Image: []byte{0}}, false) == nil
-}
-
 // The final check runs under configMu so a concurrent connection change still
 // wakes the saved waiting stage.
 func (s *Server) agentConfigOrWait(p *Processing, options *translationRunOptions, ready func(AIConfig) bool, reason, detail string) (AIConfig, bool, error) {

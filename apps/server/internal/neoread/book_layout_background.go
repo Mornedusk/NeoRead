@@ -249,6 +249,10 @@ func (s *Server) parseBookBatch(ctx context.Context, documentID string, batch *b
 			return progress, bookLayoutFailed("manifest", "page_missing", "protocol", errors.New("后台解析未返回请求的页面"))
 		}
 		known = &m
+		if err = s.queueConversions(d.ID, m.Blocks, false); err != nil {
+			return progress, bookLayoutFailed("publish", "conversion_queue_failed", "store", err)
+		}
+		s.refreshConversions(d.ID, m)
 		if err = s.publishParsedTranslations(d.ID, m, from, to); err != nil {
 			return progress, bookLayoutFailed("publish", "publish_failed", "store", err)
 		}
