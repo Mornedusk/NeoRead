@@ -3699,6 +3699,29 @@ textarea.citation-preview {
   gap: 8px;
   padding-inline: 10px;
 }
+#settings-task-models {
+  container-type: inline-size;
+}
+.task-model-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.15fr) 7rem;
+  align-items: center;
+  gap: 0.5rem;
+}
+.task-model-row [data-slot="select-trigger"] {
+  width: 100%;
+}
+@container (width < 30rem) {
+  .task-model-row {
+    grid-template-columns: auto minmax(0, 1fr) 6.5rem;
+  }
+  .task-model-row [data-slot="select-trigger"]:first-of-type {
+    grid-column: 2 / -1;
+  }
+  .task-model-row [data-slot="select-trigger"]:nth-of-type(2) {
+    grid-column: 2;
+  }
+}
 .settings-panel {
   min-height: 0;
   overflow-x: hidden;

@@ -57,12 +57,6 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "task 模型 model 翻译 视觉 检索",
   },
   {
-    id: "settings-web-search",
-    tab: "agent",
-    title: "联网搜索",
-    keywords: "web search 搜索 联网",
-  },
-  {
     id: "settings-command-line",
     tab: "agent",
     title: "命令行工具",

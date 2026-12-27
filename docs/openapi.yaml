@@ -2252,11 +2252,6 @@
                                           "required": ["text", "location"],
                                         },
                                     },
-                                  "webSearch":
-                                    {
-                                      "type": "boolean",
-                                      "description": "Omission uses saved search settings. Explicit true requires those settings to permit search; false opts out. Saved questions retain their permission on regeneration.",
-                                    },
                                 },
                               "required": ["provider", "prompt", "context"],
                             },
@@ -4859,11 +4854,6 @@
                                           "required": ["text", "location"],
                                         },
                                     },
-                                  "webSearch":
-                                    {
-                                      "type": "boolean",
-                                      "description": "Omission uses saved search settings. Explicit true requires those settings to permit search; false opts out. Saved questions retain their permission on regeneration.",
-                                    },
                                 },
                               "required": ["provider", "prompt", "context"],
                             },
@@ -5608,7 +5598,6 @@
                       "type": "string",
                       "description": "Stable side chat session identity; omitted only by legacy clients.",
                     },
-                  "webSearch": { "type": "boolean", "default": false },
                   "tools":
                     {
                       "type": "array",
@@ -6111,9 +6100,6 @@
                 "translationPrompt": {
                   "type": "string",
                   "maxLength": 6000
-                },
-                "webSearch": {
-                  "type": "boolean"
                 }
               },
               "required": [

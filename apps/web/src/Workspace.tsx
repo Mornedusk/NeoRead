@@ -1,6 +1,5 @@
 import { CustomPrompts } from "./chat/CustomPrompts";
 import { useAnnotationUpdates } from "./useAnnotationUpdates";
-import { webSearchEnabled } from "./chat/web-search";
 import { NavigationTree } from "./NavigationTree";
 import { label, useBindings, useShortcut } from "./shortcuts/shortcuts";
 import { registerTabCloseGuard } from "./document-tab-guards";
@@ -437,7 +436,6 @@ export function Workspace({
   const workMode = currentSession?.mode === "work";
   const [workContext, setWorkContext] = useState<HTMLDivElement | null>(null);
   const provider = aiConfig?.primary ?? "";
-  const webSearch = webSearchEnabled(provider, aiConfig?.webSearch);
   const sessionListSerial = useRef(0);
   const refreshSessions = useCallback(async () => {
     const serial = ++sessionListSerial.current;
@@ -998,7 +996,6 @@ export function Workspace({
       }
       await session.send({
         provider,
-        webSearch,
         prompt: question,
         skill: directImage ? undefined : skill,
         context,

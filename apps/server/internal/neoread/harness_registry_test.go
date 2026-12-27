@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 func TestHarnessRegistryAPI(t *testing.T) {
@@ -111,6 +113,7 @@ func TestHarnessParsers(t *testing.T) {
 		{"claude-login", parseClaude, []string{`{"type":"assistant","error":"authentication_failed","message":{"content":[{"type":"text","text":"Not logged in"}]}}`}, ErrorAuthentication},
 		{"claude-false-success", parseClaude, []string{`{"type":"result","subtype":"success","is_error":true}`}, ErrorUpstream},
 		{"dsh-login", parseDSH, []string{`{"type":"final","reason":{"kind":"error","error":{"code":"MISSING_CREDENTIAL"}},"text":""}`}, ErrorAuthentication},
+		{"dsh-account", parseDSH, []string{`{"type":"final","reason":{"kind":"error","error":{"code":"ACCOUNT_SIGN_IN_REQUIRED"}},"text":""}`}, ErrorAuthentication},
 		{"codex-failure", parseCodex, []string{`{"type":"turn.failed"}`}, ErrorUpstream},
 		{"agy-failure", parseAgy, []string{`{"event":"result","result":{"status":"ERROR"}}`}, ErrorUpstream},
 		{"malformed", parseCodex, []string{"{"}, ErrorProtocol},
@@ -243,5 +246,90 @@ func TestHarnessLiveImage(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHarnessDSHDesktopProfile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("DSH_HOME", home)
+	path := filepath.Join(home, "profiles", "desktop", "cordis.patch.yml")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	h := dshHarness{}
+	for _, empty := range []bool{false, true} {
+		if empty {
+			if err := os.WriteFile(path, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		models, err := h.Models(t.Context())
+		if err != nil || len(models) == 0 || models[0].ID != "deepseek-account/deepseek-flash" {
+			t.Fatalf("empty profile: %+v %v", models, err)
+		}
+	}
+	const desktop = `- id: agent-default-model
+  config: {provider: local-llm, model: org/Qwen4-FP8, reasoningEffort: low}
+- id: ui-chat
+  config: {unrelated: true}
+- id: llm-pi-ai
+  config:
+    providers:
+      local-llm:
+        baseUrl: http://localhost:9090
+        models:
+          - id: org/Qwen4-FP8
+            name: 本机模型
+            reasoningEfforts: {off: null, low: low, xhigh: high}
+          - id: second
+`
+	if err := os.WriteFile(path, []byte(desktop), 0600); err != nil {
+		t.Fatal(err)
+	}
+	models, err := h.Models(t.Context())
+	if err != nil || len(models) != 4 || models[0].ID != "local-llm/org/Qwen4-FP8" || models[0].Name != "本机模型" || strings.Join(models[0].SupportedEfforts, ",") != "off,low,xhigh" || models[3].ID != "local-llm/second" {
+		t.Fatalf("%+v %v", models, err)
+	}
+	p, err := readDSHProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		os, platform string
+		request      HarnessRequest
+		want         dshModel
+	}{
+		{"windows", "win32", HarnessRequest{}, dshModel{"local-llm", "org/Qwen4-FP8", "low"}},
+		{"darwin", "darwin", HarnessRequest{Model: models[0].ID, Effort: "off"}, dshModel{"local-llm", "org/Qwen4-FP8", "off"}},
+		{"linux", "linux", HarnessRequest{Model: "deepseek-account/deepseek-flash"}, dshModel{"deepseek-account", "deepseek-flash", ""}},
+	} {
+		data, err := p.overlay(tc.request, tc.os)
+		if err != nil || bytes.HasPrefix(data, []byte{0xef, 0xbb, 0xbf}) || !bytes.Contains(data, []byte("http://localhost:9090")) {
+			t.Fatalf("invalid overlay: %v", err)
+		}
+		var entries []struct {
+			ID       string
+			Disabled *bool
+			Config   yaml.Node
+		}
+		if err := yaml.Unmarshal(data, &entries); err != nil || len(entries) != 5 {
+			t.Fatalf("entries: %v", err)
+		}
+		for i, id := range []string{"authorization", "credentials", "deepseek-account"} {
+			if e := entries[i]; e.ID != id || e.Disabled == nil || *e.Disabled {
+				t.Fatalf("missing enabled %s", id)
+			}
+		}
+		var config map[string]string
+		var model dshModel
+		if entries[2].Config.Decode(&config) != nil || config["desktopPlatform"] != tc.platform || entries[3].ID != "llm-pi-ai" || entries[4].ID != "agent-default-model" || entries[4].Config.Decode(&model) != nil || model != tc.want {
+			t.Fatalf("incorrect overlay for %s: %+v", tc.os, model)
+		}
+	}
+	if _, err := p.overlay(HarnessRequest{Model: "missing-provider"}, "windows"); err == nil {
+		t.Fatal("unqualified model accepted")
+	}
+	if after, err := os.ReadFile(path); err != nil || string(after) != desktop {
+		t.Fatal("desktop configuration changed")
 	}
 }

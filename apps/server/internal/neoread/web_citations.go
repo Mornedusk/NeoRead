@@ -7,10 +7,7 @@ import (
 
 var nativeWebSourceID = regexp.MustCompile(`^turn[0-9]+(?:search|view|fetch)[0-9]+$`)
 
-func (c *chatInput) normalizeWebCitations(text string) string {
-	if c == nil || !c.WebSearch {
-		return text
-	}
+func normalizeWebCitations(text string) string {
 	return documentCitationPattern.ReplaceAllStringFunc(text, func(marker string) string {
 		if !strings.HasSuffix(marker, "") {
 			return marker
@@ -29,7 +26,7 @@ func (c *chatInput) normalizeWebCitations(text string) string {
 				return marker
 			}
 			// Native search identifiers in historical or generated text have no
-			// URL in the the assistant search results. Keep them out of the document ledger.
+			// URL in the assistant search results. Keep them out of the document ledger.
 			out = append(out, "〔网页引用未解析，见执行记录〕")
 		}
 		return strings.Join(out, "")
@@ -38,8 +35,7 @@ func (c *chatInput) normalizeWebCitations(text string) string {
 
 // Only a possible partial citation is buffered; ordinary text remains incremental.
 type webCitationStream struct {
-	pending   string
-	normalize func(string) string
+	pending string
 }
 
 func (s *webCitationStream) feed(text string) string {
@@ -63,13 +59,13 @@ func (s *webCitationStream) feed(text string) string {
 			break
 		}
 		end += len("")
-		out += s.normalize(s.pending[:end])
+		out += normalizeWebCitations(s.pending[:end])
 		s.pending = s.pending[end:]
 	}
 	return out
 }
 func (s *webCitationStream) finish() string {
-	out := s.normalize(s.pending)
+	out := normalizeWebCitations(s.pending)
 	s.pending = ""
 	return out
 }

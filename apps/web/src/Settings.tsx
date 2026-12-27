@@ -706,11 +706,12 @@ export function Settings({
                     variant="ghost"
                     size="icon-sm"
                     aria-label="重新检测 Agent"
-
                     disabled={loading}
                     onClick={() => setRevision((r) => r + 1)}
                   >
-                    <RefreshCw className={loading ? "animate-spin" : ""} />
+                    <RefreshCw
+                      className={loading ? "motion-safe:animate-spin" : ""}
+                    />
                   </Button>
                 </div>
                 <AgentDeck providers={providers} />
@@ -729,22 +730,6 @@ export function Settings({
                 </div>
               )}
             </section>
-            {config && (
-              <label
-                id="settings-web-search"
-                data-settings-block
-                className="flex items-center justify-between gap-3 text-sm"
-              >
-                允许助手联网搜索
-                <Switch
-                  checked={!!config.webSearch}
-                  disabled={aiModelSaving}
-                  onCheckedChange={(webSearch) =>
-                    void saveConfig((c) => ({ ...c, webSearch }))
-                  }
-                />
-              </label>
-            )}
             <div id="settings-command-line" data-settings-block>
               <CommandLineSettings open={open} />
             </div>

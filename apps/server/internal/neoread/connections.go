@@ -17,7 +17,6 @@ type AIConfig struct {
 	TranslationModels   map[string]string            `json:"translationModels,omitempty"`
 	TranslationEfforts  map[string]map[string]string `json:"translationEfforts,omitempty"`
 	TranslationPrompt   *string                      `json:"translationPrompt,omitempty"`
-	WebSearch           bool                         `json:"webSearch,omitempty"`
 }
 
 func (c AIConfig) translationProvider() string {

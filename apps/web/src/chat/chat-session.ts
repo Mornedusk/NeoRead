@@ -10,7 +10,6 @@ import type {
 } from "@neoread/core";
 import { refreshAIConfig } from "../store";
 export type ChatInput = {
-  webSearch?: boolean;
   skill?: string;
   /** Stable identity of the question across explicit regeneration attempts. */
   userMessageId?: string;
@@ -116,7 +115,6 @@ const transport: ChatTransport = {
         emit,
         input.readingLocation,
         input.userMessageId,
-        input.webSearch,
         input.skill,
       );
     } finally {
@@ -202,7 +200,6 @@ export class ChatSession {
               references: last.references ?? [],
               attachments: last.attachments ?? [],
               readingLocation: last.readingLocation,
-              webSearch: last.webSearch,
               skill: last.skill,
             },
             controller: new AbortController(),
@@ -232,7 +229,6 @@ export class ChatSession {
                 references: question.references ?? [],
                 attachments: question.attachments ?? [],
                 readingLocation: question.readingLocation,
-                webSearch: question.webSearch,
                 skill: question.skill,
               },
               this.active,

@@ -176,7 +176,7 @@ func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, docume
 	s.chatRuns[sessionID] = run
 	s.chatMu.Unlock()
 	s.logSkillAttachment(ctx, skill)
-	chat := &chatInput{WebSearch: user.WebSearch, server: s, SessionID: sessionID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
+	chat := &chatInput{server: s, SessionID: sessionID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
 	chat.runID = record.ID
 	go func() {
 		defer finish()

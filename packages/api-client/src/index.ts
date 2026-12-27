@@ -728,7 +728,6 @@ export const api = {
       skill?: string;
       context: string;
       userMessageId?: string;
-      webSearch?: boolean;
       references: SourceReference[];
       attachments: string[];
       readingLocation?: DocumentLocation;
@@ -856,7 +855,6 @@ export async function chat(
   onEvent?: (event: ChatStreamEvent) => void,
   readingLocation?: DocumentLocation,
   userMessageId?: string,
-  webSearch?: boolean,
   skill?: string,
 ) {
   const response = await diagnosticFetch(`/api/documents/${id}/chat`, {
@@ -873,7 +871,6 @@ export async function chat(
       readingLocation,
       attachments,
       userMessageId,
-      webSearch,
       skill,
     }),
     signal,

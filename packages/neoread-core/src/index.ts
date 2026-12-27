@@ -734,7 +734,6 @@ export type WorkTimelinePart =
 export interface Message {
   /** Local skill name explicitly selected for this user question. */
   skill?: string;
-  webSearch?: boolean;
   tools?: ToolActivity[];
   workTimeline?: WorkTimelinePart[];
   webSources?: WebSource[];
@@ -851,7 +850,6 @@ export interface AIConfig {
   translationModels?: Record<string, string>;
   translationEfforts?: Record<string, Record<string, string>>;
   translationPrompt?: string;
-  webSearch?: boolean;
 }
 export interface AgentModel {
   provider: string;

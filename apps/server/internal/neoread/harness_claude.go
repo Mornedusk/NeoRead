@@ -25,15 +25,9 @@ func (claudeHarness) Models(context.Context) ([]AgentModel, error) {
 func (h claudeHarness) Stream(ctx context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
 	args := r.flags("-p", "--output-format", "stream-json", "--verbose")
 	if r.permission() == workReadOnly {
-		tools := ""
+		tools := "WebSearch,WebFetch"
 		if r.WorkDirectory != "" {
-			tools = "Read,Glob,Grep"
-		}
-		if r.Input.Chat != nil && r.Input.Chat.WebSearch {
-			if tools != "" {
-				tools += ","
-			}
-			tools += "WebSearch,WebFetch"
+			tools += ",Read,Glob,Grep"
 		}
 		args = append(args, "--tools", tools)
 	}

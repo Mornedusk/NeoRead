@@ -500,10 +500,10 @@ it("releases the busy flag when checking an existing run fails before regenerati
   session.dispose();
 });
 
-it("keeps keyed tool steps when answer deltas arrive and persists the web permission for retry", async () => {
+it("keeps keyed tool steps when answer deltas arrive", async () => {
   const h = setup();
   await h.session.load();
-  const sending = h.session.send({ ...input, webSearch: true });
+  const sending = h.session.send(input);
   const tool = {
     id: "search",
     kind: "search" as const,
@@ -519,7 +519,6 @@ it("keeps keyed tool steps when answer deltas arrive and persists the web permis
   expect(h.session.getSnapshot().pending?.tools).toEqual([
     { ...tool, status: "completed" },
   ]);
-  expect(h.session.getSnapshot().pending?.input.webSearch).toBe(true);
   h.wait.resolve();
   await sending;
 });

@@ -1,3 +1,4 @@
+import { HarnessIcon } from "./HarnessIcon";
 import { useState, useEffect } from "react";
 import { api } from "@neoread/api";
 import type { AIConfig, AgentModel, ModelTask, Provider } from "@neoread/core";
@@ -27,7 +28,12 @@ export async function saveConfig(change: (latest: AIConfig) => AIConfig) {
     store.setAIModelSaving(false);
   }
 }
-type Option = { id: string; name: string; disabled?: boolean };
+type Option = {
+  id: string;
+  name: string;
+  disabled?: boolean;
+  harness?: string;
+};
 function Picker({
   label,
   value,
@@ -41,6 +47,7 @@ function Picker({
   disabled?: boolean;
   onChange: (id: string) => void;
 }) {
+  const selected = options.find((o) => o.id === value);
   return (
     <Select
       value={value}
@@ -54,11 +61,18 @@ function Picker({
         size="sm"
         className="min-w-0 max-w-full"
       >
-        <SelectValue className="truncate">
-          {options.find((o) => o.id === value)?.name || value || "请选择"}
+        <SelectValue className="min-w-0">
+          {selected?.harness && <HarnessIcon id={selected.harness} />}
+          <span className="truncate">
+            {selected?.name || value || "请选择"}
+          </span>
         </SelectValue>
       </SelectTrigger>
-      <SelectContent align="start" alignItemWithTrigger={false}>
+      <SelectContent
+        className="w-max min-w-(--anchor-width) max-w-[min(90vw,28rem)] [&_[data-slot=select-item]>span]:min-w-0 [&_[data-slot=select-item]>span]:shrink"
+        align="start"
+        alignItemWithTrigger={false}
+      >
         {options.map((o) => (
           <SelectItem
             key={o.id}
@@ -66,7 +80,10 @@ function Picker({
             label={o.name}
             disabled={o.disabled}
           >
-            {o.name}
+            {o.harness && <HarnessIcon id={o.harness} />}
+            <span className="truncate" title={o.id || o.name}>
+              {o.name}
+            </span>
           </SelectItem>
         ))}
       </SelectContent>
@@ -146,9 +163,7 @@ export function ModelSelector({
   return (
     <div
       className={
-        providers
-          ? "flex flex-wrap items-center gap-2"
-          : "flex min-w-0 items-center gap-1"
+        providers ? "task-model-row" : "flex min-w-0 items-center gap-1"
       }
     >
       {providers && (
@@ -159,8 +174,14 @@ export function ModelSelector({
             disabled={locked}
             value={translation ? (config.translationProvider ?? "") : provider}
             options={[
-              ...(translation ? [{ id: "", name: "跟随问答" }] : []),
-              ...providers.map((p) => ({ ...p, disabled: !p.available })),
+              ...(translation
+                ? [{ id: "", name: "跟随问答", harness: config.primary }]
+                : []),
+              ...providers.map((p) => ({
+                ...p,
+                harness: p.id,
+                disabled: !p.available,
+              })),
             ]}
             onChange={(id) =>
               void saveConfig((c) => ({
@@ -176,7 +197,11 @@ export function ModelSelector({
           label={label + "模型"}
           value={model}
           disabled={locked || !models.length}
-          options={choices}
+          options={
+            providers
+              ? choices
+              : choices.map((m) => ({ ...m, harness: provider }))
+          }
           onChange={(v) => update("model", v)}
         />
       )}
@@ -193,7 +218,7 @@ export function ModelSelector({
         />
       )}
       {error && (
-        <span role="alert" className="text-xs text-destructive">
+        <span role="alert" className="col-span-full text-xs text-destructive">
           {error}
         </span>
       )}

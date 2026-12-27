@@ -11,7 +11,6 @@ var chatMessageIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		WebSearch       *bool           `json:"webSearch"`
 		UserMessageID   string          `json:"userMessageId"`
 		Provider        string          `json:"provider"`
 		Prompt          string          `json:"prompt"`
@@ -68,9 +67,5 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			r.SetPathValue("legacy", "true")
 		}
 	}
-	var search []bool
-	if req.WebSearch != nil {
-		search = []bool{*req.WebSearch}
-	}
-	s.chatDocument(w, r, d, req.Provider, req.Prompt, *req.Context, req.References, req.Attachments, req.ReadingLocation, req.UserMessageID, skill, search...)
+	s.chatDocument(w, r, d, req.Provider, req.Prompt, *req.Context, req.References, req.Attachments, req.ReadingLocation, req.UserMessageID, skill)
 }

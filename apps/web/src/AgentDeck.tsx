@@ -1,3 +1,5 @@
+import { HarnessIcon } from "./HarnessIcon";
+import { LoaderCircle } from "lucide-react";
 import { useState } from "react";
 import { api } from "@neoread/api";
 import type { Provider } from "@neoread/core";
@@ -25,45 +27,63 @@ function HarnessRow({ provider: p }: { provider: Provider }) {
   }
   return (
     <li
-
       data-agent={p.id}
       data-status={p.available ? "ready" : "missing"}
-      className="flex items-center gap-3 py-3"
+      className="flex items-center gap-3 px-3 py-2.5"
     >
+      <div className="grid size-8 shrink-0 place-items-center rounded-lg border bg-background">
+        <HarnessIcon id={p.id} className="size-5" />
+      </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 text-sm font-medium">
-          {p.name}
-          <Badge variant={p.available ? "secondary" : "outline"}>
+          <span className="truncate" title={p.name}>
+            {p.name}
+          </span>
+          <Badge
+            className="h-4 rounded-full px-1.5 text-[10px] text-muted-foreground"
+            variant={p.available ? "secondary" : "outline"}
+          >
             {p.available ? "已安装" : "未安装"}
           </Badge>
         </div>
         <div
-          className="mt-1 truncate text-xs text-muted-foreground"
+          className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground"
           title={p.binary || p.detail}
         >
           {p.binary || p.detail}
         </div>
         {result && (
-          <div className="mt-1 break-words text-xs" role="status">
+          <div
+            className="mt-1 text-xs wrap-anywhere text-muted-foreground"
+            role="status"
+          >
             {result}
           </div>
         )}
       </div>
       <Button
+        className="w-16 shrink-0"
         size="sm"
         variant="outline"
         aria-label={"测试 " + p.name}
         disabled={!p.available || testing}
         onClick={test}
       >
-        {testing ? "测试中…" : "测试"}
+        {testing ? (
+          <LoaderCircle
+            aria-label="测试中"
+            className="motion-safe:animate-spin"
+          />
+        ) : (
+          "测试"
+        )}
       </Button>
     </li>
   );
 }
 export function AgentDeck({ providers }: { providers: Provider[] }) {
   return (
-    <ul className="divide-y">
+    <ul className="mt-2 divide-y rounded-xl border bg-muted/20 empty:hidden">
       {providers.map((p) => (
         <HarnessRow key={p.id + p.binary} provider={p} />
       ))}

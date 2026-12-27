@@ -2055,8 +2055,6 @@ export interface paths {
                             /** @enum {string} */
                             precision?: "page" | "block" | "paragraph";
                         }[];
-                        /** @description Omission uses saved search settings. Explicit true requires those settings to permit search; false opts out. Saved questions retain their permission on regeneration. */
-                        webSearch?: boolean;
                     };
                 };
             };
@@ -4406,8 +4404,6 @@ export interface paths {
                             /** @enum {string} */
                             precision?: "page" | "block" | "paragraph";
                         }[];
-                        /** @description Omission uses saved search settings. Explicit true requires those settings to permit search; false opts out. Saved questions retain their permission on regeneration. */
-                        webSearch?: boolean;
                     };
                 };
             };
@@ -4834,8 +4830,6 @@ export interface components {
             }[];
             /** @description Stable side chat session identity; omitted only by legacy clients. */
             sessionId?: string;
-            /** @default false */
-            webSearch: boolean;
             tools?: components["schemas"]["ToolActivity"][];
             workTimeline?: components["schemas"]["WorkTimelinePart"][];
             webSources?: components["schemas"]["WebSource"][];
@@ -5041,7 +5035,6 @@ export interface components {
                 };
             };
             translationPrompt?: string;
-            webSearch?: boolean;
         };
         TranslationSentence: {
             /** @description The model's sentence; it may repair PDF extraction errors. */

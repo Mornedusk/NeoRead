@@ -117,6 +117,13 @@ it("renders arbitrary registered harnesses and probes only the requested binary"
   await render();
   expect(host.textContent).toContain("/opt/bin/example");
   expect(
+    host.querySelector('[data-agent="another-cli"] .lucide-terminal'),
+  ).toBeTruthy();
+  expect(
+    host.querySelector('[aria-label="问答助手"] .lucide-terminal'),
+  ).toBeTruthy();
+  expect(host.textContent).not.toContain("允许助手联网搜索");
+  expect(
     host.querySelector<HTMLButtonElement>('[aria-label="测试 Missing"]')
       ?.disabled,
   ).toBe(true);

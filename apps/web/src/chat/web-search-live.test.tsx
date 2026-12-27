@@ -95,7 +95,6 @@ for (const provider of ["codex", "api"])
             context: user.context ?? "",
             references: user.references ?? [],
             attachments: user.attachments ?? [],
-            webSearch: true,
           });
           const state = session.getSnapshot();
           const answer = state.messages.find((m) => m.role === "assistant");
