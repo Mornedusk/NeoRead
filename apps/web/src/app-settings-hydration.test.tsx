@@ -13,9 +13,7 @@ vi.mock("@neoread/api", () => ({
   api: {
     ocr: () => readEmptyOCRStatus(),
     documents: vi.fn().mockRejectedValue(new Error("library unavailable")),
-    libraryPreferences: vi
-      .fn()
-      .mockResolvedValue({ mode: "books", primaryMode: "books" }),
+    libraryPreferences: vi.fn().mockResolvedValue({}),
     trash: vi.fn().mockResolvedValue([]),
     settings: vi.fn(),
     saveSettings: vi.fn().mockResolvedValue(undefined),
@@ -37,18 +35,6 @@ vi.mock("./papers/PaperLibrary", () => ({ PaperLibrary: () => null }));
 vi.mock("./LibrarySidebar", () => ({ LibrarySidebar: () => null }));
 vi.mock("./papers/ImportPaperDialog", () => ({
   ImportPaperDialog: () => null,
-}));
-vi.mock("./TrashView", () => ({ TrashView: () => null }));
-vi.mock("./TagBoards", () => ({ TagBoards: () => null }));
-vi.mock("./LibraryDocuments", () => ({ LibraryDocuments: () => null }));
-vi.mock("./DocumentManagement", () => ({
-  DocumentEditor: () => null,
-  LibraryFilterBar: () => null,
-  LibraryTagFilters: () => null,
-}));
-vi.mock("./LargePaperDialog", () => ({
-  LargePaperConfirmation: () => null,
-  LargePaperDialog: () => null,
 }));
 afterEach(() => {
   vi.useRealTimers();

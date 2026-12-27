@@ -4,7 +4,6 @@ import {
   type Document,
   type ReaderTheme,
   type AIConfig,
-  type LibraryMode,
   type LibraryPreferences,
   type NeoReadLinkTarget,
   type DocumentLocation,
@@ -276,18 +275,10 @@ export async function refreshAIConfig() {
   if (useReaderStore.getState().aiConfig === before)
     useReaderStore.getState().setAIConfig(config);
 }
-export const primaryLibraryMode = (
-  preferences: LibraryPreferences,
-): LibraryMode => (preferences.primaryMode === "books" ? "books" : "papers");
-export const libraryMode = (preferences: LibraryPreferences): LibraryMode =>
-  preferences.mode === "books" || preferences.mode === "papers"
-    ? preferences.mode
-    : primaryLibraryMode(preferences);
 export async function loadLibraryPreferences() {
   const preferences = await api.libraryPreferences();
   useReaderStore.getState().setLibraryPreferences({
     ...preferences,
-    mode: primaryLibraryMode(preferences),
   });
 }
 let preferenceWrite = Promise.resolve();
@@ -295,7 +286,7 @@ let pendingFolderMove: Promise<void> | undefined;
 /** Apply locally at once; writes are serialized so the last change wins. */
 export function updateLibraryPreferences(
   patch: Partial<LibraryPreferences>,
-  move?: { library: LibraryMode; from: string; to?: string },
+  move?: { from: string; to?: string },
 ) {
   const state = useReaderStore.getState();
   const next = { ...state.libraryPreferences, ...patch };
@@ -307,13 +298,7 @@ export function updateLibraryPreferences(
     .catch(() => {})
     .then(async () => {
       await dependency;
-      if (move)
-        await api.changeLibraryFolder(
-          move.library,
-          move.from,
-          move.to,
-          next[move.library],
-        );
+      if (move) await api.changeLibraryFolder(move.from, move.to, next.papers);
       else await api.saveLibraryPreferences(next);
     });
   if (move) {
@@ -337,8 +322,7 @@ let trashRevision = 0;
 /** The trash of the current library; older responses never overwrite newer ones. */
 export async function refreshTrash() {
   const revision = ++trashRevision;
-  const state = useReaderStore.getState();
-  const trash = await api.trash(libraryMode(state.libraryPreferences));
+  const trash = await api.trash();
   if (revision === trashRevision) useReaderStore.getState().setTrash(trash);
 }
 type ReaderLinkTarget = NeoReadLinkTarget & { location?: DocumentLocation };
@@ -349,7 +333,7 @@ export async function openLibraryDocument(
   target?: ReaderLinkTarget,
 ) {
   const revision = ++openRevision;
-  if (doc.library === "papers") {
+  if (!doc.byChapter) {
     const jobs = await api.processing();
     if (revision !== openRevision) return false;
     const job = jobs.find((job) => job.documentId === doc.id);
@@ -357,14 +341,12 @@ export async function openLibraryDocument(
       throw new Error("论文飞速解析中，请稍等");
   }
   const state = useReaderStore.getState();
-  if (target && libraryMode(state.libraryPreferences) !== doc.library)
-    void updateLibraryPreferences({ mode: doc.library }).catch(() => {});
   state.setLinkTarget(target ?? null);
   state.open(doc);
   return true;
 }
 
-/** Open the document a neoread:// link points to, in its own library. */
+/** Open the document a neoread:// link points to, from the library. */
 export async function openLinkTarget(target: ReaderLinkTarget) {
   let doc = useReaderStore.getState().documents.find((d) => d.id === target.id);
   if (!doc) {
@@ -390,7 +372,7 @@ export async function openWhenParsed(id: string, onWaiting: () => void) {
   }
   if (!doc) return false;
   let waiting = false;
-  while (doc.library === "papers") {
+  while (!doc.byChapter) {
     const job = (await api.processing()).find((job) => job.documentId === id);
     if (revision !== parsedRevision) return true;
     if (job && job.phase !== "learning") {
@@ -405,9 +387,6 @@ export async function openWhenParsed(id: string, onWaiting: () => void) {
     if (!waiting) {
       waiting = true;
       onWaiting();
-      const state = useReaderStore.getState();
-      if (libraryMode(state.libraryPreferences) !== "papers")
-        void updateLibraryPreferences({ mode: "papers" }).catch(() => {});
     }
     await new Promise((resolve) => setTimeout(resolve, 1200));
     if (revision !== parsedRevision) return true;
@@ -418,17 +397,11 @@ export async function openWhenParsed(id: string, onWaiting: () => void) {
 
 // Cache only safe reproducibility settings in the shell, available after sidecar failure.
 useReaderStore.subscribe((state, previous) => {
-  if (
-    state.theme === previous.theme &&
-    state.aiConfig === previous.aiConfig &&
-    state.libraryPreferences === previous.libraryPreferences
-  )
+  if (state.theme === previous.theme && state.aiConfig === previous.aiConfig)
     return;
   if (typeof window !== "undefined")
     window.neoreadDesktop?.diagnosticSettings?.({
       ...state.theme,
-      mode: state.libraryPreferences.mode,
-      primaryMode: state.libraryPreferences.primaryMode,
       provider: state.aiConfig?.primary,
       chatModel: state.aiConfig?.models[state.aiConfig.primary],
       translationModel:

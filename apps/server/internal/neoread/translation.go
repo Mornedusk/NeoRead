@@ -165,7 +165,7 @@ SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.bloc
 		_, raw, readErr := readLayoutFile(filepath.Join(s.analysisDir(documentID), "manifest.json"))
 		replaced = readErr == nil && len(raw["retranslationRun"]) > 0
 	}
-	idle := replaced || d.Library == "books"
+	idle := replaced || d.ByChapter
 	if layout, ok := m.(layoutManifest); ok {
 		return composeRows(layout.Blocks, saved, translated, replaced, idle), nil
 	}
@@ -348,7 +348,7 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 	}
 	s.processingControlMu.Lock()
 	defer s.processingControlMu.Unlock()
-	if req.BlockID == "" && d.Library == "books" {
+	if req.BlockID == "" && d.ByChapter {
 		fail(w, 400, "图书请按章节翻译")
 		return
 	}

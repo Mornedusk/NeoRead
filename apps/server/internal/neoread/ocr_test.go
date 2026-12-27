@@ -297,7 +297,7 @@ func TestOCRScanVisibleWhileLayoutRuns(t *testing.T) {
 	for _, library := range []string{"books", "papers"} {
 		t.Run(library, func(t *testing.T) {
 			s := ocrFixture(t)
-			if _, err := s.Store.DB.Exec("UPDATE documents SET library=? WHERE id='doc'", library); err != nil {
+			if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=? WHERE id='doc'", library == "books"); err != nil {
 				t.Fatal(err)
 			}
 			doc, err := s.Store.Document("doc")

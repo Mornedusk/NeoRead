@@ -8,7 +8,6 @@ import {
   diagnosticError,
   diagnosticRoute,
 } from "../../neoread-core/src/diagnostics";
-export { setDiagnosticReporter, reportDiagnostic } from "./diagnostics";
 import {
   consumeTranslationStream,
   type TranslationEvent,
@@ -18,7 +17,6 @@ import {
   consumeChatStream,
   type ChatStreamEvent,
 } from "./chat-stream";
-export { ChatStreamError, type ChatStreamEvent } from "./chat-stream";
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
 import type {
@@ -38,7 +36,6 @@ import type {
   PDFBlock,
   AIConfig,
   AgentModel,
-  LibraryMode,
   LibraryPreferences,
   GuidePreferences,
   PaperMetadata,
@@ -47,6 +44,8 @@ import type {
   JournalRankConfig,
   JournalRankResult,
 } from "@neoread/core";
+export { setDiagnosticReporter, reportDiagnostic } from "./diagnostics";
+export { ChatStreamError, type ChatStreamEvent } from "./chat-stream";
 let sessionToken = "";
 export type CustomPrompt = { id: string; description: string; prompt: string };
 export type SkillSummary = components["schemas"]["SkillSummary"];
@@ -528,16 +527,8 @@ export const api = {
     if (error) throw new Error(error.error);
     return data;
   },
-  /** Papers over 100 pages or 100 MB fail with code "large-paper" unless allowLarge. */
-  import: (
-    file: File,
-    library: LibraryMode = "books",
-    allowLarge = false,
-    folder = "",
-  ) => {
+  import: (file: File, folder = "") => {
     const form = new FormData();
-    form.append("library", library);
-    if (allowLarge) form.append("allowLarge", "1");
     if (folder.startsWith("smart:"))
       form.append("smartCategory", folder.slice(6));
     else if (folder)
@@ -552,8 +543,6 @@ export const api = {
   resolveDocument: (
     ref: string,
     options?: {
-      library: LibraryMode;
-      allowLarge: boolean;
       folder?: string;
       smartCategory?: string;
     },
@@ -594,10 +583,9 @@ export const api = {
     request<Document>(`/api/documents/${encodeURIComponent(id)}/restore`, {
       method: "POST",
     }),
-  trash: (library: LibraryMode) =>
-    request<Document[]>(`/api/trash?library=${library}`),
-  emptyTrash: (library: LibraryMode) =>
-    request<{ removed: number }>(`/api/trash?library=${library}`, {
+  trash: () => request<Document[]>(`/api/trash`),
+  emptyTrash: () =>
+    request<{ removed: number }>(`/api/trash`, {
       method: "DELETE",
     }),
   classify: (id: string) =>
@@ -616,7 +604,6 @@ export const api = {
       favorite?: boolean;
       progress?: DocumentLocation;
       percentage?: number;
-      library?: LibraryMode;
       metadata?: Partial<
         Pick<PaperMetadata, PaperMetadataField | "suggestedTitle">
       >;
@@ -814,29 +801,27 @@ export const api = {
   providers: () => request<Provider[]>("/api/providers"),
   /** Rename a category across a library, or remove it when `to` is omitted. */
   changeLibraryFolder: (
-    library: LibraryMode,
     from: string,
     to?: string,
     /** The library's sidebar preferences, saved in the same transaction. */
-    preferences?: LibraryPreferences[LibraryMode],
+    preferences?: LibraryPreferences["papers"],
   ) =>
-    request<{ changed: number }>(`/api/libraries/${library}/folders`, {
+    request<{ changed: number }>(`/api/library/folders`, {
       method: "POST",
       body: JSON.stringify({ from, to, preferences }),
     }),
   changeLibraryTag: (
-    library: LibraryMode,
     from: string,
     to?: string,
     expectedDocumentIds?: string[],
   ) =>
-    request<{ changed: number }>(`/api/libraries/${library}/tags`, {
+    request<{ changed: number }>(`/api/library/tags`, {
       method: "POST",
       body: JSON.stringify({ from, to, expectedDocumentIds }),
     }),
   backfillPaperTitles: () =>
     request<{ translated: number; failed: number }>(
-      "/api/libraries/papers/title-translations",
+      "/api/library/title-translations",
       { method: "POST" },
     ),
   libraryPreferences: () =>

@@ -57,7 +57,7 @@ func TestResolveImportsPaperWithMetadata(t *testing.T) {
 	}
 	var d Document
 	_ = json.Unmarshal(w.Body.Bytes(), &d)
-	if d.Library != "papers" || d.Title != "Attention Is All You Need" || d.Author != "Ashish Vaswani" || d.Metadata.ArXiv != "1706.03762" || d.Metadata.Lookup != "pending" || d.Metadata.Sources["title"] != "lookup" {
+	if d.ByChapter || d.Title != "Attention Is All You Need" || d.Author != "Ashish Vaswani" || d.Metadata.ArXiv != "1706.03762" || d.Metadata.Lookup != "pending" || d.Metadata.Sources["title"] != "lookup" {
 		t.Fatalf("resolved: %+v", d)
 	}
 	// Resolving again returns the same document without duplicating it.
@@ -81,7 +81,7 @@ func TestLookupReplacesExistingValuesAndKeepsMissingFields(t *testing.T) {
 	defer published.Close()
 	s.scholar.ArXivAPI = published.URL
 	s.scholar.SemanticScholar = published.URL + "/titles/"
-	w := uploadTo(t, s, "papers", "paper.pdf", testPDF(2))
+	w := upload(t, s, "paper.pdf", testPDF(2))
 	var d Document
 	_ = json.Unmarshal(w.Body.Bytes(), &d)
 	if d.Metadata.Lookup != "pending" {
@@ -99,7 +99,7 @@ func TestLookupReplacesExistingValuesAndKeepsMissingFields(t *testing.T) {
 func TestLookupDetectsIdentifierOnFirstPage(t *testing.T) {
 	s := testServer(t)
 	hits := scholarFixture(t, s)
-	w := uploadTo(t, s, "papers", "paper.pdf", testPDF(2))
+	w := upload(t, s, "paper.pdf", testPDF(2))
 	var d Document
 	_ = json.Unmarshal(w.Body.Bytes(), &d)
 	if _, err := s.lookupDocument(context.Background(), d.ID, false); err != errNoIdentifier || hits.Load() != 0 {
@@ -201,25 +201,6 @@ func TestAutoLookupPreference(t *testing.T) {
 	}
 }
 
-func TestResolveLargePaperConfirmation(t *testing.T) {
-	lowerLargePaperBytes(t)
-	for _, library := range []string{"papers", "books"} {
-		t.Run(library, func(t *testing.T) {
-			s := testServer(t)
-			scholarFixture(t, s, 160)
-			w := request(t, s, "POST", "/api/documents/resolve", strings.NewReader(`{"ref":"1706.03762"}`))
-			if w.Code != 409 || !strings.Contains(w.Body.String(), "large-paper") {
-				t.Fatalf("missing confirmation: %d %s", w.Code, w.Body.String())
-			}
-			w = request(t, s, "POST", "/api/documents/resolve", strings.NewReader(`{"ref":"1706.03762","allowLarge":true,"library":"`+library+`"}`))
-			var d Document
-			if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &d) != nil || d.Library != library {
-				t.Fatalf("confirmed destination: %d %s", w.Code, w.Body.String())
-			}
-		})
-	}
-}
-
 func TestCrossrefEmailPreferences(t *testing.T) {
 	s := testServer(t)
 	initial := s.scholarClient()
@@ -299,7 +280,7 @@ func TestManualLookupUsesCurrentTitle(t *testing.T) {
 	c.AllowPrivateHosts = true
 	c.SemanticScholar = upstream.URL + "/"
 	s.scholar = c
-	w := uploadTo(t, s, "papers", "random.pdf", testPDF(1))
+	w := upload(t, s, "random.pdf", testPDF(1))
 	var d Document
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)

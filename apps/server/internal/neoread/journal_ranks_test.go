@@ -157,7 +157,7 @@ func TestJournalRankEndpointCachesByVenueAndStopsWhenDisabled(t *testing.T) {
 	defer store.DB.Close()
 	s := NewServer(store, "test-secret", "")
 	for _, id := range []string{"a", "b"} {
-		if _, err := store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,metadata) VALUES(?,?,?,?,?,?,?,?,?)", id, "pdf", id, "", 1, now(), now(), "papers", `{"itemType":"journal","venue":"Nature"}`); err != nil {
+		if _, err := store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,by_chapter,metadata) VALUES(?,?,?,?,?,?,?,?,?)", id, "pdf", id, "", 1, now(), now(), false, `{"itemType":"journal","venue":"Nature"}`); err != nil {
 			t.Fatal(err)
 		}
 	}

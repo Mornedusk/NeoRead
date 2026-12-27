@@ -34,7 +34,7 @@ beforeEach(() => {
   useReaderStore.setState({
     documents: [doc],
     linkTarget: null,
-    libraryPreferences: { mode: "books" },
+    libraryPreferences: {},
   });
 });
 it.each(["queued", "running", "paused", "waiting", "failed"] as const)(
@@ -80,10 +80,9 @@ it("guards links without switching library or saving the blocked target", async 
   );
   expect(useReaderStore.getState().active).toBeNull();
   expect(useReaderStore.getState().linkTarget).toBeNull();
-  expect(useReaderStore.getState().libraryPreferences.mode).toBe("books");
 });
 it("keeps books available without a processing request", async () => {
-  const book = paper({ library: "books" });
+  const book = paper({ byChapter: true });
   expect(await openLibraryDocument(book)).toBe(true);
   expect(api.processing).not.toHaveBeenCalled();
 });
@@ -100,7 +99,7 @@ it("does not replace a newer navigation with a late response", async () => {
     }),
   );
   const pending = openLibraryDocument(doc);
-  const book = paper({ id: "book", library: "books" });
+  const book = paper({ id: "book", byChapter: true });
   await openLibraryDocument(book);
   resolve([job({ phase: "ready" })]);
   expect(await pending).toBe(false);
@@ -118,7 +117,6 @@ it("opens a paper from Open With once parsing finishes", async () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(onWaiting).toHaveBeenCalledOnce();
     expect(useReaderStore.getState().active).toBeNull();
-    expect(useReaderStore.getState().libraryPreferences.mode).toBe("papers");
     await vi.advanceTimersByTimeAsync(2400);
     expect(await opened).toBe(true);
     expect(onWaiting).toHaveBeenCalledOnce();
@@ -145,7 +143,7 @@ it("replaces an earlier Open With wait", async () => {
     vi.mocked(api.processing).mockResolvedValue([job()]);
     const first = openWhenParsed(doc.id, vi.fn());
     await vi.advanceTimersByTimeAsync(0);
-    const book = paper({ id: "book", library: "books" });
+    const book = paper({ id: "book", byChapter: true });
     useReaderStore.setState({ documents: [doc, book] });
     expect(await openWhenParsed(book.id, vi.fn())).toBe(true);
     vi.mocked(api.processing).mockResolvedValue([

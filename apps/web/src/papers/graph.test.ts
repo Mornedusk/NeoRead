@@ -10,7 +10,7 @@ describe("paper graph", () => {
   it("deduplicates bidirectional, duplicate and self links and excludes ids outside the active set", () => {
     const a = paper({
       id: "a",
-      related: ["a", "b", "b", "outside", "trash", "book"],
+      related: ["a", "b", "b", "outside", "trash"],
     });
     const b = paper({ id: "b", related: ["a"] });
     const before = JSON.stringify([a, b]);
@@ -18,7 +18,6 @@ describe("paper graph", () => {
       a,
       b,
       paper({ id: "trash", deletedAt: "2026-01-01" }),
-      paper({ id: "book", library: "books" }),
     ]);
     expect(graph.edges).toEqual([
       expect.objectContaining({

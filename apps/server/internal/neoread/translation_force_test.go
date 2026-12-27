@@ -56,7 +56,7 @@ func TestForcedTranslationRunsOnlyRequestedUnitAcrossRestart(t *testing.T) {
 				}
 			}
 			if kind == "pdf-book" {
-				if _, err := s.Store.DB.Exec("UPDATE documents SET library='books' WHERE id='doc'"); err != nil {
+				if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1 WHERE id='doc'"); err != nil {
 					t.Fatal(err)
 				}
 			}

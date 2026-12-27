@@ -27,7 +27,6 @@ export function relatedCandidates(
   return docs
     .filter(
       (d) =>
-        d.library === "papers" &&
         d.id !== doc.id &&
         !doc.related.includes(d.id) &&
         terms.every((term) => searchText(d).includes(term)),
@@ -118,11 +117,7 @@ export function RelatedPapers({ doc }: { doc: Document }) {
             size="sm"
             className="paper-related-item"
             title={d.title}
-            onClick={() =>
-              d.library === "papers"
-                ? select(d.id)
-                : toast.info("这篇文档在图书库中")
-            }
+            onClick={() => select(d.id)}
           >
             <FileText />
             <span className="truncate">{shortTitle(d)}</span>

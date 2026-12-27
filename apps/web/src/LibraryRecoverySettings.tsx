@@ -19,7 +19,7 @@ import { LibraryLocationSettings } from "./LibraryLocationSettings";
 /** The recovery settings work without mounting App or making library API requests. */
 export function LibraryRecoverySettings() {
   const [warning, setWarning] = useState(
-    "无法访问已设置的书库，请重新连接存储设备、导入已有书库，或新建书库。",
+    "无法访问已设置的文献库，请重新连接存储设备、导入已有文献库，或新建文献库。",
   );
   const [resetError, setResetError] = useState("");
   const resetLibrary = async () => {
@@ -57,17 +57,17 @@ export function LibraryRecoverySettings() {
         >
           <DialogHeader>
             <DialogTitle>设置</DialogTitle>
-            <DialogDescription>连接书库后即可继续阅读。</DialogDescription>
+            <DialogDescription>连接文献库后即可继续阅读。</DialogDescription>
           </DialogHeader>
           <Tabs value="papers">
             <TabsList>
-              <TabsTrigger value="papers">论文库</TabsTrigger>
+              <TabsTrigger value="papers">文献库</TabsTrigger>
             </TabsList>
             <TabsContent value="papers" className="settings-panel">
               <div role="alert" className="mb-6 rounded-md border p-3 text-sm">
                 <div className="mb-2 flex items-center gap-2">
                   <TriangleAlert className="size-4" />
-                  书库暂时无法访问
+                  文献库暂时无法访问
                 </div>
                 <p className="break-all text-xs leading-5 text-muted-foreground">
                   {warning}
@@ -84,12 +84,12 @@ export function LibraryRecoverySettings() {
                       variant="outline"
                       onClick={() => void resetLibrary()}
                     >
-                      新建书库
+                      新建文献库
                     </Button>
                   )}
                 </div>
                 <p className="mt-3 text-xs leading-5 text-muted-foreground">
-                  原书库已删除或无法恢复时，可新建书库继续使用；原书库找回后仍可导入。
+                  原文献库已删除或无法恢复时，可新建文献库继续使用；原文献库找回后仍可导入。
                 </p>
                 {resetError && (
                   <p role="alert" className="mt-2 text-xs text-destructive">

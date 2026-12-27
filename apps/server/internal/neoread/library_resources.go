@@ -106,12 +106,12 @@ func (s *Server) resolveLibraryPassage(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(in.BlockID) == "" || len(in.ContentHash) != 64 ||
 		in.Page < 1 {
-		fail(w, http.StatusBadRequest, "书库引用的位置无效")
+		fail(w, http.StatusBadRequest, "文献库引用的位置无效")
 		return
 	}
 	doc, err := s.Store.Document(r.PathValue("id"))
 	if err != nil || doc.DeletedAt != "" {
-		fail(w, http.StatusNotFound, "书库文档已不存在")
+		fail(w, http.StatusNotFound, "文献库文档已不存在")
 		return
 	}
 	if doc.Type == "pdf" && in.Page > 0 {

@@ -1,5 +1,4 @@
 import {
-  ArrowRightLeft,
   BookOpen,
   ExternalLink,
   FileDown,
@@ -85,7 +84,6 @@ const kits = {
 export interface PaperMenuActions {
   open: (doc: Document) => void;
   export: (doc: Document) => void;
-  move: (doc: Document) => void;
   trash: (docs: Document[]) => void;
   newCategory: (docs: Document[]) => void;
   newTag: (docs: Document[]) => void;
@@ -103,13 +101,9 @@ export function CategorySubmenu({
   onNew: () => void;
 }) {
   const K = kits[kind];
-  const library = docs[0]?.library ?? "papers";
   const all = useReaderStore((s) => s.documents);
-  const prefs = useReaderStore((s) => s.libraryPreferences[library]) || {};
-  const categories = paperCategories(
-    prefs,
-    all.filter((d) => d.library === library),
-  );
+  const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
+  const categories = paperCategories(prefs, all);
   return (
     <K.Sub>
       <K.SubTrigger>分类</K.SubTrigger>
@@ -196,7 +190,7 @@ export function PaperMenuItems({
   const K = kits[kind];
   const all = useReaderStore((s) => s.documents);
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
-  const tags = paperTags(all.filter((d) => d.library === "papers"));
+  const tags = paperTags(all);
   const one = docs.length === 1 ? docs[0] : undefined;
   const starred = docs.every((d) => d.favorite);
   const pinKey = one ? `doc:${one.id}` : "";
@@ -315,10 +309,6 @@ export function PaperMenuItems({
           <K.Item onClick={() => actions.export(one)}>
             <FileDown />
             导出…
-          </K.Item>
-          <K.Item onClick={() => actions.move(one)}>
-            <ArrowRightLeft />
-            移到图书库
           </K.Item>
         </>
       )}

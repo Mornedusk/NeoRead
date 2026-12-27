@@ -7,7 +7,6 @@ import {
   matchTagBoard,
   tagKey,
 } from "./library";
-import { relocateDocumentPins } from "./papers/model";
 const makeDoc = (patch: Partial<Document>): Document => ({
   id: "1",
   type: "pdf",
@@ -22,7 +21,7 @@ const makeDoc = (patch: Partial<Document>): Document => ({
   categorySource: "ai",
   classificationStatus: "done",
   classificationError: "",
-  library: "books",
+  byChapter: true,
   metadata: {},
   readingStatus: "unread",
   noteCount: 0,
@@ -77,28 +76,6 @@ it("searches titles and tags and sorts without mutating the library", () => {
   expect(
     libraryTags(documents).filter((tag) => tag.toLowerCase() === "web"),
   ).toEqual(["Web"]);
-});
-
-it("moves document pins into the library that holds the document", () => {
-  const docs = [
-    makeDoc({ id: "b", library: "books" }),
-    makeDoc({ id: "p", library: "papers" }),
-  ];
-  expect(
-    relocateDocumentPins(
-      {
-        papers: { pinned: ["doc:b", "view:reading", "doc:p", "doc:gone"] },
-        books: { pinned: ["view:done"], cardScale: 1.2 },
-      },
-      docs,
-    ),
-  ).toEqual({
-    papers: { pinned: ["view:reading", "doc:p", "doc:gone"] },
-    books: { pinned: ["doc:b", "view:done"], cardScale: 1.2 },
-  });
-  expect(
-    relocateDocumentPins({ papers: { pinned: ["doc:p"] } }, docs),
-  ).toBeNull();
 });
 
 it("matches saved tag combinations in all/any mode and updates when document tags change", () => {

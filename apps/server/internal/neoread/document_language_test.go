@@ -99,7 +99,7 @@ func TestPrimaryLanguageSkipsAutomaticTranslation(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			p := importedProcessing("doc", "papers", tc.settings)
+			p := importedProcessing("doc", false, tc.settings)
 			if p.AutoTranslateMaxPages == nil || *p.AutoTranslateMaxPages != 150 {
 				t.Fatalf("fixture did not authorize automatic translation: %+v", p.AutoTranslateMaxPages)
 			}
@@ -135,7 +135,7 @@ func TestPrimaryLanguageSkipsAutomaticTranslation(t *testing.T) {
 func TestPrimaryLanguageKeepsExplicitReparse(t *testing.T) {
 	s, _ := processingFixture(t)
 	reparseSettings(t, s, `{"autoTranslateMaxPages":150}`)
-	p := importedProcessing("doc", "papers", `{"autoTranslateMaxPages":150}`)
+	p := importedProcessing("doc", false, `{"autoTranslateMaxPages":150}`)
 	p.Retranslating = true
 	block := PDFBlock{ID: "p1-b1", Page: 1, Label: "text", Text: strings.Repeat("这是足够长的中文正文，用来说明文档的主要语言以及抽样判断结果。", 25)}
 	block.Bounds.Width, block.Bounds.Height = .5, .5

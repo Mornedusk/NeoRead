@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-// Additive migration preserves original files, reading positions and annotations.
+// Organization migration preserves original files, reading positions and annotations.
 func (s *Store) migrateOrganization() error {
 	rows, err := s.DB.Query("PRAGMA table_info(documents)")
 	if err != nil {
@@ -44,7 +45,7 @@ func (s *Store) migrateOrganization() error {
 		{"classification_status", "TEXT NOT NULL DEFAULT 'pending'"},
 		{"classification_error", "TEXT NOT NULL DEFAULT ''"},
 		{"tags", "TEXT NOT NULL DEFAULT '[]'"},
-		{"library", "TEXT NOT NULL DEFAULT 'books' CHECK(library IN ('books','papers'))"},
+		{"by_chapter", "INTEGER NOT NULL DEFAULT 0 CHECK(by_chapter IN (0,1))"},
 		{"deleted_at", "TEXT NOT NULL DEFAULT ''"},
 		{"metadata", "TEXT NOT NULL DEFAULT '{}'"},
 		{"reading_status", "TEXT NOT NULL DEFAULT 'unread' CHECK(reading_status IN ('unread','reading','done'))"},
@@ -56,9 +57,8 @@ func (s *Store) migrateOrganization() error {
 			}
 		}
 	}
-	// Existing papers open in the paper library; everything else stays with books.
-	if !columns["library"] {
-		if _, err = tx.Exec("UPDATE documents SET library='papers' WHERE type='pdf' AND category='paper' AND size<=?", 50<<20); err != nil {
+	if columns["library"] {
+		if err = migratePDFLibrary(tx); err != nil {
 			return err
 		}
 	}
@@ -230,4 +230,77 @@ func parseCategory(text string) (string, error) {
 		return "", errors.New("invalid classification")
 	}
 	return result.Category, nil
+}
+
+// The old library column also controlled chapter processing. Keep that decision
+// for existing jobs and combine both sidebar collections in the same transaction.
+func migratePDFLibrary(tx *sql.Tx) error {
+	if _, err := tx.Exec("UPDATE documents SET by_chapter=(library='books'); ALTER TABLE documents DROP COLUMN library"); err != nil {
+		return err
+	}
+	var raw string
+	err := tx.QueryRow("SELECT value FROM settings WHERE key='preferences:library'").Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var prefs map[string]json.RawMessage
+	if err = json.Unmarshal([]byte(raw), &prefs); err != nil {
+		return err
+	}
+	if prefs == nil {
+		return nil
+	}
+	var old, combined map[string]json.RawMessage
+	for key, dst := range map[string]*map[string]json.RawMessage{"books": &old, "papers": &combined} {
+		if data := prefs[key]; data != nil {
+			if err = json.Unmarshal(data, dst); err != nil {
+				return err
+			}
+		}
+	}
+	if combined == nil {
+		combined = map[string]json.RawMessage{}
+	}
+	for _, key := range []string{"categories", "pinned"} {
+		if old[key] == nil {
+			continue
+		}
+		var names []string
+		seen := map[string]bool{}
+		for _, data := range []json.RawMessage{combined[key], old[key]} {
+			if data == nil {
+				continue
+			}
+			var values []string
+			if err = json.Unmarshal(data, &values); err != nil {
+				return err
+			}
+			for _, name := range values {
+				if !seen[name] {
+					names = append(names, name)
+					seen[name] = true
+				}
+			}
+		}
+		combined[key], err = json.Marshal(names)
+		if err != nil {
+			return err
+		}
+	}
+	delete(prefs, "books")
+	delete(prefs, "mode")
+	delete(prefs, "primaryMode")
+	prefs["papers"], err = json.Marshal(combined)
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(prefs)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec("UPDATE settings SET value=? WHERE key='preferences:library'", string(encoded))
+	return err
 }

@@ -103,7 +103,7 @@ func TestReparseManualPolicyQueuesOfflineFormulaWithoutCloudCalls(t *testing.T) 
 		t.Run(tc.library+"/"+tc.settings, func(t *testing.T) {
 			s, _, m := completedTranslationFixture(t)
 			prepareReparseDocument(t, s)
-			if _, err := s.Store.DB.Exec("UPDATE documents SET library=? WHERE id='doc'", tc.library); err != nil {
+			if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=? WHERE id='doc'", tc.library == "books"); err != nil {
 				t.Fatal(err)
 			}
 			formula := m.Blocks[0]
@@ -136,7 +136,7 @@ func TestReparseManualPolicyQueuesOfflineFormulaWithoutCloudCalls(t *testing.T) 
 func TestReparseBookChapterDoesNotExpandToWholeBook(t *testing.T) {
 	s, _, m := completedTranslationFixture(t)
 	prepareReparseDocument(t, s)
-	if _, err := s.Store.DB.Exec("UPDATE documents SET library='books' WHERE id='doc'"); err != nil {
+	if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1 WHERE id='doc'"); err != nil {
 		t.Fatal(err)
 	}
 	m.Pages = 2
@@ -186,7 +186,7 @@ func TestExplicitPaperRetranslationIgnoresAutomaticLimit(t *testing.T) {
 func TestExplicitFullRetranslationRejectsBooks(t *testing.T) {
 
 	s, _, _ := completedTranslationFixture(t)
-	if _, err := s.Store.DB.Exec("UPDATE documents SET library='books' WHERE id='doc'"); err != nil {
+	if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1 WHERE id='doc'"); err != nil {
 		t.Fatal(err)
 	}
 	response := request(t, s, "POST", "/api/documents/doc/assistance", strings.NewReader(`{"action":"retranslate"}`))

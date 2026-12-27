@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-func listTrash(t *testing.T, s *Server, library string) []Document {
+func listTrash(t *testing.T, s *Server) []Document {
 	t.Helper()
-	w := request(t, s, "GET", "/api/trash?library="+library, nil)
+	w := request(t, s, "GET", "/api/trash", nil)
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
@@ -34,12 +34,9 @@ func TestTrashKeepsDataUntilPurged(t *testing.T) {
 	if len(docs) != 0 {
 		t.Fatalf("trashed document still listed: %+v", docs)
 	}
-	trash := listTrash(t, s, "books")
+	trash := listTrash(t, s)
 	if len(trash) != 1 || trash[0].ID != d.ID || trash[0].DeletedAt == "" {
 		t.Fatalf("trash: %+v", trash)
-	}
-	if len(listTrash(t, s, "papers")) != 0 {
-		t.Fatal("trash is not separated by library")
 	}
 	if _, _, err := s.beginDocumentTask(context.Background(), d.ID); err == nil {
 		t.Fatal("trashed document can start work")
@@ -109,10 +106,10 @@ func TestReimportRestoresFromTrash(t *testing.T) {
 		t.Fatal("reimport left the document in the trash")
 	}
 }
-func TestEmptyTrashPurgesOnlyThatLibrary(t *testing.T) {
+func TestEmptyTrashPurgesAllDocuments(t *testing.T) {
 	s := testServer(t)
 	book := organizationDoc(t, s)
-	w := uploadTo(t, s, "papers", "paper.pdf", testPDF(2))
+	w := upload(t, s, "paper.pdf", testPDF(2))
 	var paper Document
 	_ = json.Unmarshal(w.Body.Bytes(), &paper)
 	for _, id := range []string{book.ID, paper.ID} {
@@ -120,11 +117,8 @@ func TestEmptyTrashPurgesOnlyThatLibrary(t *testing.T) {
 			t.Fatal(w.Body.String())
 		}
 	}
-	if w := request(t, s, "DELETE", "/api/trash?library=other", nil); w.Code != 400 {
-		t.Fatalf("unknown library: %d", w.Code)
-	}
-	w = request(t, s, "DELETE", "/api/trash?library=papers", nil)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"removed":1`) {
+	w = request(t, s, "DELETE", "/api/trash", nil)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"removed":2`) {
 		t.Fatal(w.Body.String())
 	}
 	if _, err := s.Store.Document(paper.ID); err == nil {
@@ -133,13 +127,10 @@ func TestEmptyTrashPurgesOnlyThatLibrary(t *testing.T) {
 	if _, err := os.Stat(s.Store.File(paper)); !os.IsNotExist(err) {
 		t.Fatal("paper file kept")
 	}
-	if got, err := s.Store.Document(book.ID); err != nil || got.DeletedAt == "" {
-		t.Fatalf("other library touched: %+v %v", got, err)
+	if _, err := s.Store.Document(book.ID); err == nil {
+		t.Fatal("second document not purged")
 	}
-	if w = request(t, s, "DELETE", "/api/documents/"+book.ID, nil); w.Code != 204 {
-		t.Fatal(w.Code)
-	}
-	if len(listTrash(t, s, "books")) != 0 {
+	if len(listTrash(t, s)) != 0 {
 		t.Fatal("purged document still in trash")
 	}
 }

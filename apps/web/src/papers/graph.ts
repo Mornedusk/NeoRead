@@ -46,9 +46,7 @@ export function buildPaperGraph(
   filters: PaperGraphFilters = allGraphRelations,
 ): PaperGraphData {
   const active = new Map(
-    documents
-      .filter((doc) => doc.library === "papers" && !doc.deletedAt)
-      .map((doc) => [doc.id, doc]),
+    documents.filter((doc) => !doc.deletedAt).map((doc) => [doc.id, doc]),
   );
   const papers = [...active.values()].sort((a, b) => a.id.localeCompare(b.id));
   const nodes: PaperGraphNode[] = papers.map((document) => ({

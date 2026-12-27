@@ -24,14 +24,14 @@ const trashed = (id: string, title: string) =>
     title,
     author: "Ada",
     type: "pdf",
-    library: "papers",
+    byChapter: false,
     deletedAt: "2026-10-08T10:00:00Z",
   }) as Document;
 let root: Root, host: HTMLDivElement;
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks();
-  useReaderStore.setState({ libraryPreferences: { mode: "papers" } });
+  useReaderStore.setState({ libraryPreferences: {} });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -68,7 +68,7 @@ it("empties the current library's trash in one request", async () => {
   await act(async () => button("清空回收站")[0].click());
   const dialog = document.querySelector('[role="alertdialog"]')!;
   await act(async () => button("彻底删除", dialog)[0].click());
-  expect(api.emptyTrash).toHaveBeenCalledExactlyOnceWith("papers");
+  expect(api.emptyTrash).toHaveBeenCalledExactlyOnceWith();
   expect(discardPaperNotes).toHaveBeenCalledExactlyOnceWith(["a", "b"]);
 });
 

@@ -8,8 +8,8 @@ import (
 )
 
 // Moving to the trash keeps every file and record; only purge removes data.
-func (s *Store) TrashedDocuments(library string) ([]Document, error) {
-	rows, err := s.DB.Query(`SELECT `+documentColumns+` FROM documents WHERE type='pdf' AND deleted_at!='' AND library=? ORDER BY deleted_at DESC`, library)
+func (s *Store) TrashedDocuments() ([]Document, error) {
+	rows, err := s.DB.Query(`SELECT ` + documentColumns + ` FROM documents WHERE type='pdf' AND deleted_at!='' ORDER BY deleted_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -134,12 +134,7 @@ func (s *Server) restore(id string) (Document, error) {
 }
 
 func (s *Server) trashList(w http.ResponseWriter, r *http.Request) {
-	library := r.URL.Query().Get("library")
-	if !validLibrary(library) {
-		fail(w, 400, "未知书库")
-		return
-	}
-	docs, err := s.Store.TrashedDocuments(library)
+	docs, err := s.Store.TrashedDocuments()
 	if err != nil {
 		fail(w, 500, "无法读取回收站")
 		return
@@ -148,15 +143,10 @@ func (s *Server) trashList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) emptyTrash(w http.ResponseWriter, r *http.Request) {
-	library := r.URL.Query().Get("library")
-	if !validLibrary(library) {
-		fail(w, 400, "未知书库")
-		return
-	}
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
 	defer s.Store.drainAttachmentCleanup()
-	docs, err := s.Store.TrashedDocuments(library)
+	docs, err := s.Store.TrashedDocuments()
 	if err != nil {
 		fail(w, 500, "无法读取回收站")
 		return

@@ -52,7 +52,7 @@ func (s *Server) readDocumentText(d Document, translations bool) (documentText, 
 	if err != nil {
 		var fileError *fs.PathError
 		if errors.As(err, &fileError) {
-			return out, libraryFailure("read_source", "pdf_layout_read_failed", "无法读取 PDF 版面索引，请检查书库文件。")
+			return out, libraryFailure("read_source", "pdf_layout_read_failed", "无法读取 PDF 版面索引，请检查文献库文件。")
 		}
 		return out, libraryFailure("read_source", "pdf_layout_invalid", "PDF 版面索引无效，请重新解析文档。")
 	}
@@ -299,11 +299,6 @@ func (s *Server) librarySearch(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	library := query.Get("library")
-	if library != "" && !validLibrary(library) {
-		fail(w, 400, "未知书库")
-		return
-	}
 	var docs []Document
 	if id := query.Get("document"); id != "" {
 		d, err := s.Store.Document(id)
@@ -315,14 +310,10 @@ func (s *Server) librarySearch(w http.ResponseWriter, r *http.Request) {
 	} else {
 		all, err := s.Store.Documents()
 		if err != nil {
-			fail(w, 500, "无法读取书库")
+			fail(w, 500, "无法读取文献库")
 			return
 		}
-		for _, d := range all {
-			if library == "" || d.Library == library {
-				docs = append(docs, d)
-			}
-		}
+		docs = all
 	}
 	hits, err := s.searchLibrary(r.Context(), docs, terms, 0, limit, nil)
 	if err != nil {

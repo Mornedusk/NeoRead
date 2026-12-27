@@ -41,7 +41,7 @@ const tool: ToolActivity = {
   id: "call",
   kind: "tool",
   tool: "library_search",
-  title: "搜索书库正文",
+  title: "搜索文献库正文",
   status: "completed",
   startedAt: "2026-12-04T00:00:00Z",
   work: { engine: "go" },
@@ -85,7 +85,7 @@ it("opens a verified passage from either the Work card or the model reply", asyn
     expect(button).toBeDefined();
     await act(async () => button!.click());
     const citation = host.querySelector<HTMLButtonElement>(
-      'button[aria-label="打开书库资源 R1"]',
+      'button[aria-label="打开文献库资源 R1"]',
     );
     expect(citation).not.toBeNull();
     await act(async () => citation!.click());
@@ -96,7 +96,7 @@ it("opens a verified passage from either the Work card or the model reply", asyn
       location,
     });
     expect(
-      host.querySelector('button[aria-label="打开书库资源 R999"]'),
+      host.querySelector('button[aria-label="打开文献库资源 R999"]'),
     ).toBeNull();
     await act(async () =>
       Array.from(host.querySelectorAll("button"))
@@ -172,7 +172,7 @@ it("lets a later answer open a resource returned in an earlier turn", async () =
       await act(async () =>
         host
           .querySelector<HTMLButtonElement>(
-            `button[aria-label="打开书库资源 ${id}"]`,
+            `button[aria-label="打开文献库资源 ${id}"]`,
           )!
           .click(),
       );

@@ -116,7 +116,7 @@ function MarkdownLink({
                 multiple
                   ? `查看 ${sourceIds.length} 处${sourceIds.some((id) => id.startsWith("R")) ? "" : "原文"}引用`
                   : /^R[1-9][0-9]*$/.test(sourceIds[0])
-                    ? `打开书库资源 ${sourceIds[0]}`
+                    ? `打开文献库资源 ${sourceIds[0]}`
                     : `跳转到原文段落 ${sourceIds[0]}`
               }
               onClick={() =>
@@ -148,7 +148,7 @@ function MarkdownLink({
                     className="chat-source-preview-card"
                     aria-label={
                       sourceId.startsWith("R")
-                        ? `打开书库资源 ${sourceId}`
+                        ? `打开文献库资源 ${sourceId}`
                         : `跳转到原文段落 ${sourceId}`
                     }
                     onClick={() => {

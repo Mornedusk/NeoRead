@@ -222,7 +222,7 @@ beforeEach(async ({ task }) => {
   );
   libraryDirectory = vi.fn(async () => {
     if (task.name.startsWith("recovery:"))
-      throw new Error("无法访问书库（ENOENT）");
+      throw new Error("无法访问文献库（ENOENT）");
     return "/old/library";
   });
   vi.doMock("./library-location", () => ({
@@ -363,8 +363,8 @@ it("reopens the old library after shutdown or copy fails", async () => {
   expect(showMessageBox).toHaveBeenCalledWith(
     window,
     expect.objectContaining({
-      message: "书库迁移失败",
-      detail: expect.stringContaining("原书库已保留"),
+      message: "文献库迁移失败",
+      detail: expect.stringContaining("原文献库已保留"),
     }),
   );
   expect(saveLocation).not.toHaveBeenCalled();
@@ -389,7 +389,7 @@ it.each(["/destination?question", "/parent?question/destination"])(
     });
     // A missing path guard must fail the test without waiting for a flush.
     showMessageBox.mockResolvedValueOnce({ response: 1 });
-    await expect(move()).rejects.toThrow("书库路径不能包含 ?");
+    await expect(move()).rejects.toThrow("文献库路径不能包含 ?");
     expect(showMessageBox).not.toHaveBeenCalled();
     expect(window.webContents.send).not.toHaveBeenCalledWith("neoread:flush");
     expect(stop).not.toHaveBeenCalled();
@@ -449,8 +449,8 @@ it("validates an imported library before shutdown and saves only after flush", a
   expect(app.relaunch).toHaveBeenCalledOnce();
 });
 it("keeps the original configuration when import validation fails", async () => {
-  validate.mockRejectedValueOnce(new Error("不是有效的书库"));
-  await expect(importLibrary()).rejects.toThrow("不是有效的书库");
+  validate.mockRejectedValueOnce(new Error("不是有效的文献库"));
+  await expect(importLibrary()).rejects.toThrow("不是有效的文献库");
   expect(saveLocation).not.toHaveBeenCalled();
   expect(stop).not.toHaveBeenCalled();
   expect(app.relaunch).not.toHaveBeenCalled();
@@ -458,7 +458,7 @@ it("keeps the original configuration when import validation fails", async () => 
 it("keeps the original configuration when imported library changes before switching", async () => {
   validate
     .mockResolvedValueOnce(undefined)
-    .mockRejectedValueOnce(new Error("书库已被其他实例打开"));
+    .mockRejectedValueOnce(new Error("文献库已被其他实例打开"));
   const result = importLibrary();
   await vi.waitFor(() =>
     expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush"),
@@ -503,7 +503,6 @@ it("can select a replacement when the active library directory has disappeared",
   expect(validate).toHaveBeenCalledWith("/destination", expect.any(String));
   expect(saveLocation).not.toHaveBeenCalled();
 });
-
 
 it("exits after saving the main window even with an auxiliary window open", async () => {
   auxiliaryWindowOpen = true;
@@ -679,7 +678,6 @@ it("shows the themed window while proxy and PATH discovery are still pending", a
       ),
     ).toBe(true),
   );
-
 });
 it("does not show the main window until its theme request completes", async () => {
   vi.resetModules();
@@ -742,7 +740,10 @@ it("installs loading feedback before showing the real window and reveals it afte
   const { createStartupWindow } = await import("./startup-window");
   const feedback = vi.mocked(createStartupWindow).mock.results[0].value;
   expect(main.setBounds).toHaveBeenCalledWith({
-    x: 50, y: 60, width: 1440, height: 940,
+    x: 50,
+    y: 60,
+    width: 1440,
+    height: 940,
   });
   expect(prepareExit).toHaveBeenCalledWith(feedback.nativeWindow, main);
   expect(prepareExit.mock.invocationCallOrder[0]).toBeLessThan(

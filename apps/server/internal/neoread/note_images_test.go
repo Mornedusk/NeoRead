@@ -302,7 +302,7 @@ func TestNoteImageJoinRestoreAndCandidateOnlyEmptyTrash(t *testing.T) {
 	if err := os.WriteFile(unrelated, []byte("outside purge candidates"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	assertNoteImageStatus(t, s, "DELETE", "/api/trash?library=papers", nil, 200)
+	assertNoteImageStatus(t, s, "DELETE", "/api/trash", nil, 200)
 	requireTestNoteImage(t, s, linked, data, "image/png")
 	assertNoteImageStatus(t, s, "GET", noteImageURL(draft), nil, 404)
 	w = request(t, s, "GET", "/api/documents/"+docs[0]+"/note", nil)

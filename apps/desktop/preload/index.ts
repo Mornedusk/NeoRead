@@ -76,13 +76,7 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
     ipcRenderer.invoke("neoread:document-tab-active", active),
   chooseChatWorkDirectory: (): Promise<string | null> =>
     ipcRenderer.invoke("neoread:choose-chat-work-directory"),
-  importFiles: (library: "books" | "papers", folder = "") =>
-    ipcRenderer.invoke("neoread:import", library, folder),
-  importLargePapers: (
-    ids: string[],
-    library: "books" | "papers",
-    folder = "",
-  ) => ipcRenderer.invoke("neoread:import-large", ids, library, folder),
+  importFiles: (folder = "") => ipcRenderer.invoke("neoread:import", folder),
   showDocumentFile: (id: string, type: "pdf") =>
     ipcRenderer.invoke("neoread:document-file", id, type, "show"),
   openDocumentFile: (id: string, type: "pdf") =>

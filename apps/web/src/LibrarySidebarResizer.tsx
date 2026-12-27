@@ -38,7 +38,7 @@ export function LibrarySidebarResizer() {
       ref={handle}
       variant="ghost"
       role="separator"
-      aria-label="调整书库侧栏宽度"
+      aria-label="调整文献库侧栏宽度"
       aria-orientation="vertical"
       aria-valuemin={limits.min}
       aria-valuemax={limits.max}

@@ -113,7 +113,7 @@ func (s *Server) requestReparseAndTranslation(w http.ResponseWriter, r *http.Req
 		fail(w, 400, "文档不支持重新解析并翻译")
 		return
 	}
-	if requireProvider && (d.Type != "pdf" || d.Library != "papers") {
+	if requireProvider && (d.Type != "pdf" || d.ByChapter) {
 		fail(w, 400, "图书请按章节翻译")
 		return
 	}

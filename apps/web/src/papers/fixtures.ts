@@ -15,7 +15,6 @@ export const paper = (patch: Partial<Document> = {}): Document => ({
   categorySource: "manual",
   classificationStatus: "done",
   classificationError: "",
-  library: "papers",
   metadata: {},
   readingStatus: "unread",
   noteCount: 0,

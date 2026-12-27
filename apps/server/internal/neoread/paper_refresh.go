@@ -23,7 +23,7 @@ type paperRefreshState struct {
 }
 
 func paperRefreshEligible(d Document) bool {
-	return d.Library == "papers" && d.Type == "pdf" && d.DeletedAt == ""
+	return d.Type == "pdf" && d.DeletedAt == ""
 }
 
 func (s *Server) paperRefreshStatus(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +45,7 @@ func (s *Server) startPaperRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 	docs, err := s.Store.Documents()
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "无法读取论文库")
+		fail(w, http.StatusInternalServerError, "无法读取文献库")
 		return
 	}
 	ids := make([]string, 0)

@@ -24,7 +24,7 @@ export const settingsTabLabels: Record<SettingsTab, string> = {
   display: "显示",
   reading: "阅读",
   diagnostics: "诊断",
-  papers: "论文库",
+  papers: "文献库",
 };
 
 export function sectionTarget(section: SettingsSection): SettingsTarget {
@@ -79,12 +79,6 @@ export const settingsDestinations: SettingsDestination[] = [
     tab: "agent",
     title: "常用提示词",
     keywords: "prompt 自定义",
-  },
-  {
-    id: "settings-primary-mode",
-    tab: "display",
-    title: "主要模式",
-    keywords: "主库 论文库 图书库 默认 library",
   },
   {
     id: "settings-appearance",
@@ -191,8 +185,8 @@ export const settingsDestinations: SettingsDestination[] = [
   {
     id: "settings-library-location",
     tab: "papers",
-    title: "书库位置",
-    keywords: "书库 library 目录 文件夹 迁移 硬盘",
+    title: "文献库位置",
+    keywords: "文献库 library 目录 文件夹 迁移 硬盘",
   },
   {
     id: "settings-import",

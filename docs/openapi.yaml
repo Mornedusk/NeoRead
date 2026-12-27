@@ -1129,7 +1129,7 @@
                 {
                   "200":
                     {
-                      "description": "The identical file already exists, in either library",
+                      "description": "The identical file already exists, in the library",
                       "content":
                         {
                           "application/json":
@@ -1178,20 +1178,10 @@
                                 {
                                   "file":
                                     { "type": "string", "format": "binary" },
-                                  "library":
-                                    {
-                                      "enum": ["books", "papers"],
-                                      "description": "Target library. Papers accept PDFs; over 100 MB or 100 pages requires confirmation. Defaults to books.",
-                                    },
-                                  "allowLarge":
-                                    {
-                                      "enum": ["1"],
-                                      "description": "Confirms a paper over 100 pages or 100 MB. Without it such a paper fails with 409, code large-paper and its page count.",
-                                    },
                                   "folder":
                                     {
                                       "type": "string",
-                                      "description": "Optional target category in either library. Applied only to a newly imported document; an existing document keeps its folders.",
+                                      "description": "Optional target category in the library. Applied only to a newly imported document; an existing document keeps its folders.",
                                     },
                                   "smartCategory":
                                     {
@@ -1297,7 +1287,6 @@
                                     },
                                   "author":
                                     { "type": "string", "maxLength": 200 },
-                                  "library": { "enum": ["books", "papers"] },
                                   "metadata":
                                     {
                                       "type": "object",
@@ -1951,12 +1940,6 @@
                     "name": "q",
                     "required": true,
                     "schema": { "type": "string" },
-                  },
-                  {
-                    "in": "query",
-                    "name": "library",
-                    "required": false,
-                    "schema": { "type": "string", "enum": ["books", "papers"] },
                   },
                   {
                     "in": "query",
@@ -4012,15 +3995,6 @@
         {
           "get":
             {
-              "parameters":
-                [
-                  {
-                    "in": "query",
-                    "name": "library",
-                    "required": true,
-                    "schema": { "enum": ["books", "papers"] },
-                  },
-                ],
               "responses":
                 {
                   "200":
@@ -4056,15 +4030,6 @@
           "delete":
             {
               "summary": "Permanently delete every trashed document in a library",
-              "parameters":
-                [
-                  {
-                    "in": "query",
-                    "name": "library",
-                    "required": true,
-                    "schema": { "enum": ["books", "papers"] },
-                  },
-                ],
               "responses":
                 {
                   "200":
@@ -4099,20 +4064,11 @@
                 },
             },
         },
-      "/api/libraries/{library}/folders":
+      "/api/library/folders":
         {
           "post":
             {
               "summary": "Rename a folder (with to) or remove it (without to) on every document of a library, including the trash, in one transaction. Subfolders (from/child) follow; 400 when a renamed folder would exceed 40 characters",
-              "parameters":
-                [
-                  {
-                    "in": "path",
-                    "name": "library",
-                    "required": true,
-                    "schema": { "enum": ["books", "papers"] },
-                  },
-                ],
               "requestBody":
                 {
                   "required": true,
@@ -4173,20 +4129,11 @@
                 },
             },
         },
-      "/api/libraries/{library}/tags":
+      "/api/library/tags":
         {
           "post":
             {
               "summary": "Rename a tag (with to) or remove it (without to) on every document of a library, including the trash, in one transaction",
-              "parameters":
-                [
-                  {
-                    "in": "path",
-                    "name": "library",
-                    "required": true,
-                    "schema": { "enum": ["books", "papers"] },
-                  },
-                ],
               "requestBody":
                 {
                   "required": true,
@@ -4252,7 +4199,7 @@
                 },
             },
         },
-      "/api/libraries/papers/title-translations":
+      "/api/library/title-translations":
         {
           "post":
             {
@@ -4324,14 +4271,6 @@
                               "properties":
                                 {
                                   "ref": { "type": "string" },
-                                  "library":
-                                    {
-                                      "type": "string",
-                                      "enum": ["papers", "books"],
-                                      "default": "papers",
-                                    },
-                                  "allowLarge":
-                                    { "type": "boolean", "default": false },
                                   "folder":
                                     {
                                       "type": "string",
@@ -5501,7 +5440,7 @@
                   "percentage": { "type": "number" },
                   "progress":
                     { "$ref": "#/components/schemas/DocumentLocation" },
-                  "library": { "enum": ["books", "papers"] },
+                  "byChapter": { "type": "boolean" },
                   "deletedAt":
                     {
                       "type": "string",
@@ -5545,7 +5484,6 @@
                   "lastOpenedAt",
                   "favorite",
                   "percentage",
-                  "library",
                   "metadata",
                   "readingStatus",
                   "noteCount",

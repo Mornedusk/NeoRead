@@ -129,7 +129,7 @@ function examples(mode: Mode, outputLines: number): ToolActivity[] {
         }),
       },
       {
-        title: "搜索书库正文",
+        title: "搜索文献库正文",
         target: "encoder",
         resources: [
           {
@@ -181,7 +181,7 @@ export default function WorkTracePreview() {
     ...tools.flatMap<WorkTimelinePart>((tool, index) => [
       { kind: "tool", toolId: tool.id },
       ...(index === 2
-        ? [{ kind: "reasoning" as const, text: "**比对原文与书库资料**" }]
+        ? [{ kind: "reasoning" as const, text: "**比对原文与文献库资料**" }]
         : []),
     ]),
   ];
@@ -243,7 +243,7 @@ export default function WorkTracePreview() {
             }
             timeline={work ? timeline : undefined}
             thinking={{
-              text: "先检查阅读笔记，再对照文档原文和书库资料。",
+              text: "先检查阅读笔记，再对照文档原文和文献库资料。",
               active: false,
             }}
           />

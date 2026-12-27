@@ -3,7 +3,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { api } from "@neoread/api";
-import { DetailSheet } from "../DetailSheet";
 import { ShortcutPanel } from "./ShortcutPanel";
 import {
   bindingError,
@@ -240,14 +239,6 @@ it("supports bare function keys, exact modifiers, persistence and conflicts", ()
         mac,
       ),
     ).toBe(true);
-    expect(
-      matches(
-        new KeyboardEvent("keydown", { key: "F2" }),
-        "secondaryLibrary",
-        defaults(),
-        mac,
-      ),
-    ).toBe(true);
     for (const modifier of ["ctrlKey", "metaKey", "altKey", "shiftKey"]) {
       expect(
         matches(
@@ -263,7 +254,7 @@ it("supports bare function keys, exact modifiers, persistence and conflicts", ()
   const saved = { ...defaults(), primaryLibrary: { key: "f2", shift: true } };
   expect(normalizeBindings(saved)).toEqual(saved);
   expect(
-    bindingError("secondaryLibrary", defaults().primaryLibrary, defaults()),
+    bindingError("settings", defaults().primaryLibrary, defaults()),
   ).toContain("冲突");
 });
 
@@ -286,48 +277,6 @@ it("forwards library function keys from frames and blocks them in dialogs", asyn
   expect(fire().defaultPrevented).toBe(false);
   dialog.remove();
   expect(run).toHaveBeenCalledTimes(1);
-});
-
-it("switches either library from its non-modal detail sheet, but not from a modal", async () => {
-  const switchLibrary = vi.fn();
-  function Harness({ label, modal }: { label: string; modal?: boolean }) {
-    useShortcut("primaryLibrary", () => switchLibrary("primary"));
-    useShortcut("secondaryLibrary", () => switchLibrary("secondary"));
-    return (
-      <>
-        <DetailSheet
-          open
-          label={label}
-          container={host}
-          onClose={() => {}}
-          saveWidth={() => {}}
-        >
-          <input aria-label="标题" />
-        </DetailSheet>
-        {modal && <div role="dialog" />}
-      </>
-    );
-  }
-  for (const [label, key, library] of [
-    ["图书详情", "F1", "primary"],
-    ["论文详情", "F2", "secondary"],
-  ]) {
-    await act(async () => root.render(<Harness label={label} />));
-    const input = host.querySelector<HTMLInputElement>(
-      `[aria-label="${label}"] input`,
-    )!;
-    input.focus();
-    const fire = () =>
-      input.dispatchEvent(
-        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
-      );
-    expect(fire()).toBe(false);
-    expect(switchLibrary).toHaveBeenLastCalledWith(library);
-    switchLibrary.mockClear();
-    await act(async () => root.render(<Harness label={label} modal />));
-    expect(fire()).toBe(true);
-    expect(switchLibrary).not.toHaveBeenCalled();
-  }
 });
 
 it("opens settings with Cmd or Ctrl plus comma, including from the reader frame", async () => {
@@ -353,8 +302,9 @@ it("opens settings with Cmd or Ctrl plus comma, including from the reader frame"
     expect(frameKey.defaultPrevented).toBe(true);
   }
   expect(openSettings).toHaveBeenCalledTimes(4);
-  expect(normalizeBindings({ settings: { key: ",", shift: true } }).settings)
-    .toEqual({ key: ",", shift: true });
+  expect(
+    normalizeBindings({ settings: { key: ",", shift: true } }).settings,
+  ).toEqual({ key: ",", shift: true });
 });
 
 it("matches the return shortcut by the physical left bracket key", () => {

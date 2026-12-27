@@ -30,7 +30,7 @@ func migrationSource(t *testing.T) string {
 	if err := s.DB.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for name, content := range map[string]string{"papers/paper.pdf": "pdf bytes", "books/book.pdf": "pdf bytes", "cache/analysis.md": "analysis", "attachments/supplement": "attachment bytes", "server.json": "stale token", "ai-work/transient": "temporary"} {
+	for name, content := range map[string]string{"papers/paper.pdf": "pdf bytes", "papers/book.pdf": "pdf bytes", "cache/analysis.md": "analysis", "attachments/supplement": "attachment bytes", "server.json": "stale token", "ai-work/transient": "temporary"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -39,7 +39,7 @@ func migrationSource(t *testing.T) string {
 }
 func TestCopyLibraryPreservesSourceAndDatabase(t *testing.T) {
 	source := migrationSource(t)
-	target := filepath.Join(t.TempDir(), "新书库 # &")
+	target := filepath.Join(t.TempDir(), "新文献库 # &")
 	if err := CopyLibrary(source, target); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestCopyLibraryRejectsQuestionMarkPathsBeforeCopying(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err := CopyLibrary(source, target); err == nil || !strings.Contains(err.Error(), "书库路径不能包含 ?") {
+			if err := CopyLibrary(source, target); err == nil || !strings.Contains(err.Error(), "文献库路径不能包含 ?") {
 				t.Fatalf("expected path validation error, got %v", err)
 			}
 			if _, err := os.Stat(target); !os.IsNotExist(err) {

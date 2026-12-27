@@ -12,7 +12,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -173,7 +172,6 @@ export interface PaperLibraryProps {
   loading: boolean;
   openDocument: (doc: Document) => void;
   openDocuments?: (docs: Document[]) => void;
-  moveToBooks: (doc: Document) => void;
   navOpen: boolean;
   onToggleNav: () => void;
   onSettings?: () => void;
@@ -189,7 +187,6 @@ export function PaperLibrary({
   loading,
   openDocument,
   openDocuments,
-  moveToBooks,
   navOpen,
   onToggleNav,
   onSettings,
@@ -328,14 +325,7 @@ export function PaperLibrary({
       e.preventDefault();
       const id = toast.loading("正在查找并下载论文…");
       void importReference(text)
-        .then((doc) =>
-          toast.success(
-            doc.library === "papers"
-              ? `已导入《${doc.title}》`
-              : "这篇论文已在图书库中，可在那里移动",
-            { id },
-          ),
-        )
+        .then((doc) => toast.success(`已导入《${doc.title}》`, { id }))
         .catch((error) => toast.error((error as Error).message, { id }));
     };
     window.addEventListener("paste", paste);
@@ -553,7 +543,6 @@ export function PaperLibrary({
         attachmentPicker.current?.click();
       } else useAttachments.setState({ adding: { doc, kind } });
     },
-    move: moveToBooks,
     trash: (docs) => {
       const state = usePaperUI.getState();
       const selectedBatch =
@@ -969,7 +958,7 @@ export function PaperLibrary({
               ) : table ? (
                 <div className="paper-list paper-table" ref={listRef}>
                   <Table {...columnControls.target()} style={{ width: "100%" }}>
-                    <caption className="sr-only">论文库</caption>
+                    <caption className="sr-only">文献库</caption>
                     <TableHeader>
                       <TableRow>
                         {picking && <TableHead className="w-8" />}
@@ -1374,7 +1363,6 @@ export function PaperLibrary({
           onClose={() => ui.setNaming(null)}
           onSave={([name]) =>
             createCategory(
-              "papers",
               name,
               documents.filter((d) => naming.includes(d.id)),
               ui.namingParent,

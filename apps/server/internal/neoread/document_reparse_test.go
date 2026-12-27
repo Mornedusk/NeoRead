@@ -32,7 +32,7 @@ func TestReparsePDFPublishesNewLayoutAndKeepsTranslations(t *testing.T) {
 			s, _, old := completedTranslationFixture(t)
 			prepareReparseDocument(t, s)
 			if library == "books" {
-				if _, err := s.Store.DB.Exec("UPDATE documents SET library='books' WHERE id='doc'"); err != nil {
+				if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1 WHERE id='doc'"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -107,7 +107,7 @@ func finishQueuedReparse(t *testing.T, s *Server, documentID string) {
 		t.Fatal(err)
 	}
 	expected := "pending"
-	if d.Library == "books" {
+	if d.ByChapter {
 		expected = "idle"
 	}
 	for _, item := range items {

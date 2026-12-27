@@ -47,11 +47,10 @@ func upload(t *testing.T, s *Server, name string, data []byte) *httptest.Respons
 	return w
 }
 
-func uploadToFolder(t *testing.T, s *Server, name string, data []byte, library, folder string, smartID ...string) *httptest.ResponseRecorder {
+func uploadToFolder(t *testing.T, s *Server, name string, data []byte, folder string, smartID ...string) *httptest.ResponseRecorder {
 	t.Helper()
 	var body bytes.Buffer
 	m := multipart.NewWriter(&body)
-	_ = m.WriteField("library", library)
 	_ = m.WriteField("folder", folder)
 	if len(smartID) > 0 {
 		_ = m.WriteField("smartCategory", smartID[0])
@@ -70,7 +69,7 @@ func uploadToFolder(t *testing.T, s *Server, name string, data []byte, library, 
 func TestImportPaperIntoFolderKeepsExistingAssignment(t *testing.T) {
 	s := testServer(t)
 	data := sample(t, "reading-notes.pdf")
-	first := uploadToFolder(t, s, "reading-notes.pdf", data, "papers", "Security/Web")
+	first := uploadToFolder(t, s, "reading-notes.pdf", data, "Security/Web")
 	if first.Code != 201 {
 		t.Fatalf("import: %d %s", first.Code, first.Body.String())
 	}
@@ -82,7 +81,7 @@ func TestImportPaperIntoFolderKeepsExistingAssignment(t *testing.T) {
 	if err != nil || len(saved.Folders) != 1 || saved.Folders[0] != "Security/Web" {
 		t.Fatalf("folder not persisted: %+v %v", saved.Folders, err)
 	}
-	duplicate := uploadToFolder(t, s, "reading-notes.pdf", data, "papers", "Other")
+	duplicate := uploadToFolder(t, s, "reading-notes.pdf", data, "Other")
 	if duplicate.Code != 200 {
 		t.Fatalf("duplicate: %d %s", duplicate.Code, duplicate.Body.String())
 	}
@@ -91,15 +90,15 @@ func TestImportPaperIntoFolderKeepsExistingAssignment(t *testing.T) {
 		t.Fatalf("duplicate changed folders: %+v %v", saved.Folders, err)
 	}
 	for _, folder := range []string{"Security/", " Security", strings.Repeat("x", 41)} {
-		invalid := uploadToFolder(t, s, "reading-notes.pdf", data, "papers", folder)
+		invalid := uploadToFolder(t, s, "reading-notes.pdf", data, folder)
 		if invalid.Code != 400 {
 			t.Fatalf("invalid folder %q: %d %s", folder, invalid.Code, invalid.Body.String())
 		}
 	}
-	book := uploadToFolder(t, s, "book.pdf", testPDF(7), "books", "Fiction/Novels")
+	book := uploadToFolder(t, s, "book.pdf", testPDF(7), "Fiction/Novels")
 	var imported Document
 	_ = json.Unmarshal(book.Body.Bytes(), &imported)
-	if book.Code != 201 || imported.Library != "books" || strings.Join(imported.Folders, ",") != "Fiction/Novels" {
+	if book.Code != 201 || strings.Join(imported.Folders, ",") != "Fiction/Novels" {
 		t.Fatalf("book folder: %d %s", book.Code, book.Body.String())
 	}
 }
@@ -115,7 +114,7 @@ func TestImportSmartCategoryTags(t *testing.T) {
 				t.Fatal(w.Body.String())
 			}
 			if source == "file" {
-				w = uploadToFolder(t, s, "paper.pdf", testPDF(2), "papers", "", "web")
+				w = uploadToFolder(t, s, "paper.pdf", testPDF(2), "", "web")
 			} else {
 				w = request(t, s, "POST", "/api/documents/resolve", strings.NewReader(`{"ref":"1706.03762","smartCategory":"web"}`))
 			}
@@ -138,7 +137,7 @@ func TestInvalidSmartCategoryDoesNotImport(t *testing.T) {
 	s := testServer(t)
 	request(t, s, "PUT", "/api/preferences/library", strings.NewReader(`{"papers":{"smartCategories":[{"id":"empty","tags":[]}]}}`))
 	for _, smartID := range []string{"missing", "empty"} {
-		w := uploadToFolder(t, s, "paper.pdf", testPDF(2), "papers", "", smartID)
+		w := uploadToFolder(t, s, "paper.pdf", testPDF(2), "", smartID)
 		if w.Code != 400 {
 			t.Fatalf("invalid smart category: %d %s", w.Code, w.Body.String())
 		}
@@ -214,7 +213,7 @@ func TestLibraryRoundTrip(t *testing.T) {
 }
 func TestUnsupportedFormatsStayInStorageButAreNotOpened(t *testing.T) {
 	s := testServer(t)
-	if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library) VALUES('old','epub','Old','',1,?,?,'books')`, now(), now()); err != nil {
+	if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,by_chapter) VALUES('old','epub','Old','',1,?,?,1)`, now(), now()); err != nil {
 		t.Fatal(err)
 	}
 	if docs, err := s.Store.Documents(); err != nil || len(docs) != 0 {

@@ -1,9 +1,6 @@
-import { confirmLargePaper } from "../LargePaperDialog";
-import { api, RequestError } from "@neoread/api";
+import { api } from "@neoread/api";
 import type {
   Document,
-  LibraryMode,
-  LibraryPreferences,
   PaperLibraryPreferences,
   ReadingStatus,
 } from "@neoread/core";
@@ -29,32 +26,19 @@ import {
   withinCategory,
   type PaperView,
 } from "./model";
-import { libraryUI, usePaperUI } from "./state";
+import { usePaperUI } from "./state";
 
 type Patch = Parameters<typeof api.update>[1];
-type SectionPreferences<L extends LibraryMode> = NonNullable<
-  LibraryPreferences[L]
->;
-
-const libraryDocs = (library: LibraryMode) =>
-  useReaderStore.getState().documents.filter((d) => d.library === library);
-const sectionPrefs = <L extends LibraryMode>(library: L) =>
-  (useReaderStore.getState().libraryPreferences[library] ||
-    {}) as SectionPreferences<L>;
-
-/** Change one library's preferences, e.g. its sidebar organization. */
-export function saveSectionPreferences<L extends LibraryMode>(
-  library: L,
-  change: (prefs: SectionPreferences<L>) => SectionPreferences<L>,
-) {
-  return updateLibraryPreferences({
-    [library]: change(sectionPrefs(library)),
-  }).catch((e) => toast.error((e as Error).message));
-}
-
-export const savePaperPreferences = (
+const libraryDocs = () => useReaderStore.getState().documents;
+const sectionPrefs = (): PaperLibraryPreferences =>
+  useReaderStore.getState().libraryPreferences.papers || {};
+export function savePaperPreferences(
   change: (prefs: PaperLibraryPreferences) => PaperLibraryPreferences,
-) => saveSectionPreferences("papers", change);
+) {
+  return updateLibraryPreferences({ papers: change(sectionPrefs()) }).catch(
+    (e) => toast.error((e as Error).message),
+  );
+}
 
 /**
  * Apply patches optimistically, save them one by one, then reload. Failed
@@ -109,7 +93,9 @@ export function removeFromCategory(docs: Document[], name: string) {
       .filter((doc) => inFolder(doc, name))
       .map((doc) => [
         doc,
-        { folders: doc.folders.filter((folder) => !sameCategory(folder, name)) },
+        {
+          folders: doc.folders.filter((folder) => !sameCategory(folder, name)),
+        },
       ]),
   );
 }
@@ -169,7 +155,6 @@ export function removeLibraryTag(name: string, expectedDocumentIds: string[]) {
   return queueTagWrite(async () => {
     try {
       const result = await api.changeLibraryTag(
-        "papers",
         name,
         undefined,
         expectedDocumentIds,
@@ -190,7 +175,7 @@ export function removeLibraryTag(name: string, expectedDocumentIds: string[]) {
         refreshTrash(),
       ]);
       if (refreshed.some((result) => result.status === "rejected"))
-        toast.error("无法刷新论文库");
+        toast.error("无法刷新文献库");
     }
   });
 }
@@ -220,7 +205,6 @@ const invalidName = "分类名（含上级分类）须为 1–40 个字符";
 
 /** Create a category, optionally placing documents in it. Returns false on bad names. */
 export async function createCategory(
-  library: LibraryMode,
   name: string,
   docs: Document[] = [],
   parent = "",
@@ -230,22 +214,21 @@ export async function createCategory(
     toast.error(invalidName);
     return false;
   }
-  const existing = paperCategories(
-    sectionPrefs(library),
-    libraryDocs(library),
-  ).find((item) => item.toLowerCase() === name.toLowerCase());
+  const existing = paperCategories(sectionPrefs(), libraryDocs()).find(
+    (item) => item.toLowerCase() === name.toLowerCase(),
+  );
   if (!existing)
-    await saveSectionPreferences(library, (prefs) => ({
+    await savePaperPreferences((prefs) => ({
       ...prefs,
-      categories: [...paperCategories(prefs, libraryDocs(library)), name],
+      categories: [...paperCategories(prefs, libraryDocs()), name],
     }));
   if (docs.length) await addToCategory(docs, existing || name);
   return true;
 }
 
 /** Where the current view goes once `from` is renamed (`to`) or deleted. */
-function followCategory(library: LibraryMode, from: string, to?: string) {
-  const ui = libraryUI(library).getState();
+function followCategory(from: string, to?: string) {
+  const ui = usePaperUI.getState();
   if (!ui.view.startsWith("folder:")) return;
   const current = ui.view.slice(7);
   if (!withinCategory(current, from)) return;
@@ -257,19 +240,15 @@ function followCategory(library: LibraryMode, from: string, to?: string) {
 }
 
 /** Rename a category; its subcategories move with it. */
-export async function renameCategory(
-  library: LibraryMode,
-  from: string,
-  to: string,
-) {
+export async function renameCategory(from: string, to: string) {
   to = cleanCategory(to);
   if (to === from) return true;
   if (!validCategory(to)) {
     toast.error(invalidName);
     return false;
   }
-  const prefs = sectionPrefs(library);
-  const categories = paperCategories(prefs, libraryDocs(library));
+  const prefs = sectionPrefs();
+  const categories = paperCategories(prefs, libraryDocs());
   if (
     categories.some(
       (item) => item !== from && item.toLowerCase() === to.toLowerCase(),
@@ -281,26 +260,25 @@ export async function renameCategory(
   // Same queued, atomic path as dragging: a rename may follow a pending move.
   try {
     await updateLibraryPreferences(
-      { [library]: renameCategoryPreferences(prefs, categories, from, to) },
-      { library, from, to },
+      { papers: renameCategoryPreferences(prefs, categories, from, to) },
+      { from, to },
     );
   } catch (e) {
     toast.error((e as Error).message);
     return false;
   }
-  followCategory(library, from, to);
+  followCategory(from, to);
   await refreshLibrary().catch(() => {});
   return true;
 }
 
 export async function dropCategory(
-  library: LibraryMode,
   from: string,
   target: string,
   placement: CategoryPlacement,
 ) {
-  const current = sectionPrefs(library);
-  const categories = paperCategories(current, libraryDocs(library));
+  const current = sectionPrefs();
+  const categories = paperCategories(current, libraryDocs());
   try {
     const move = categoryDrop(categories, from, target, placement);
     const prefs =
@@ -313,11 +291,11 @@ export async function dropCategory(
         (name) => name.toLowerCase() !== target.toLowerCase(),
       );
     await updateLibraryPreferences(
-      { [library]: prefs },
-      from === move.path ? undefined : { library, from, to: move.path },
+      { papers: prefs },
+      from === move.path ? undefined : { from, to: move.path },
     );
     if (from !== move.path) {
-      followCategory(library, from, move.path);
+      followCategory(from, move.path);
       await refreshLibrary();
     }
   } catch (error) {
@@ -326,19 +304,19 @@ export async function dropCategory(
 }
 
 /** Delete a category and its subcategories; their documents stay. */
-export async function deleteCategory(library: LibraryMode, name: string) {
-  const prefs = sectionPrefs(library);
-  const categories = paperCategories(prefs, libraryDocs(library));
+export async function deleteCategory(name: string) {
+  const prefs = sectionPrefs();
+  const categories = paperCategories(prefs, libraryDocs());
   try {
     await updateLibraryPreferences(
-      { [library]: removeCategoryPreferences(prefs, categories, name) },
-      { library, from: name },
+      { papers: removeCategoryPreferences(prefs, categories, name) },
+      { from: name },
     );
   } catch (e) {
     toast.error((e as Error).message);
     return;
   }
-  followCategory(library, name);
+  followCategory(name);
   await refreshLibrary().catch(() => {});
 }
 
@@ -378,45 +356,24 @@ export async function importReference(ref: string, target = "") {
       ? target.slice(7)
       : target;
   const category = smartCategory ? { smartCategory } : folder ? { folder } : {};
-  let doc;
-  try {
-    doc = target
-      ? await api.resolveDocument(ref.trim(), {
-          library: "papers",
-          allowLarge: false,
-          ...category,
-        })
-      : await api.resolveDocument(ref.trim());
-  } catch (error) {
-    if (!(error instanceof RequestError) || error.code !== "large-paper")
-      throw error;
-    const library = await confirmLargePaper();
-    if (!library) throw new Error("已取消导入");
-    doc = await api.resolveDocument(ref.trim(), {
-      library,
-      allowLarge: true,
-      ...(library === "papers" ? category : {}),
-    });
-  }
+  const doc = await api.resolveDocument(ref.trim(), category);
   await refreshLibrary().catch(() => {});
   const ui = usePaperUI.getState();
-  if (doc.library === "papers") {
-    const smart = useReaderStore
-      .getState()
-      .libraryPreferences.papers?.smartCategories?.find(
-        (item) => item.id === smartCategory,
-      );
-    ui.setView(
-      smart && inSmartCategory(doc, smart)
-        ? `smart:${smart.id}`
-        : folder && doc.folders.includes(folder)
-          ? `folder:${folder}`
-          : "all",
+  const smart = useReaderStore
+    .getState()
+    .libraryPreferences.papers?.smartCategories?.find(
+      (item) => item.id === smartCategory,
     );
-    ui.setQuery("");
-    ui.setTagFilter({ ...ui.tagFilter, tags: [] });
-    ui.select(doc.id);
-  }
+  ui.setView(
+    smart && inSmartCategory(doc, smart)
+      ? `smart:${smart.id}`
+      : folder && doc.folders.includes(folder)
+        ? `folder:${folder}`
+        : "all",
+  );
+  ui.setQuery("");
+  ui.setTagFilter({ ...ui.tagFilter, tags: [] });
+  ui.select(doc.id);
   return doc;
 }
 

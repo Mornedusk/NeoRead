@@ -28,7 +28,7 @@ func (s *Server) savePaperTitleTranslation(ctx context.Context, id, title, trans
 	}
 	defer tx.Rollback()
 	var current, raw string
-	err = tx.QueryRowContext(ctx, "SELECT title,metadata FROM documents WHERE id=? AND library='papers' AND deleted_at=''", id).Scan(&current, &raw)
+	err = tx.QueryRowContext(ctx, "SELECT title,metadata FROM documents WHERE id=? AND type='pdf' AND deleted_at=''", id).Scan(&current, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -65,7 +65,7 @@ func (s *Server) backfillPaperTitles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := s.Store.DB.QueryContext(ctx, `SELECT id,title FROM documents
- WHERE library='papers' AND deleted_at='' AND trim(title)<>'' AND trim(COALESCE(json_extract(metadata,'$.translatedTitle'),''))=''`)
+ WHERE type='pdf' AND deleted_at='' AND trim(title)<>'' AND trim(COALESCE(json_extract(metadata,'$.translatedTitle'),''))=''`)
 	if err != nil {
 		fail(w, 500, "无法读取缺少译名的论文")
 		return

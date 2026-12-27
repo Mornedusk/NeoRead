@@ -36,7 +36,7 @@ it("uses the old location only when no configuration exists", async () => {
   );
   expect(await libraryDirectory(directory)).toBe(moved);
   await rm(moved, { recursive: true });
-  await expect(libraryDirectory(directory)).rejects.toThrow("书库");
+  await expect(libraryDirectory(directory)).rejects.toThrow("文献库");
 });
 it.each(["not json", "{}", '{"directory":"relative"}'])(
   "rejects invalid saved locations rather than creating a blank library",

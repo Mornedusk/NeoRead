@@ -82,8 +82,6 @@ it("uses the current paper category for file and reference imports", async () =>
     ),
   );
   expect(api.resolveDocument).toHaveBeenCalledWith("1706.03762", {
-    library: "papers",
-    allowLarge: false,
     folder: "Security/Web",
   });
   expect(usePaperUI.getState().view).toBe("folder:Security/Web");
@@ -140,8 +138,6 @@ it("defaults to the current smart category and passes its ID to both import path
     ),
   );
   expect(api.resolveDocument).toHaveBeenCalledWith("1706.03762", {
-    library: "papers",
-    allowLarge: false,
     smartCategory: "web",
   });
   expect(usePaperUI.getState().view).toBe("smart:web");
@@ -178,7 +174,7 @@ it("imports by reference and shows the new paper", async () => {
       new SubmitEvent("submit", { bubbles: true, cancelable: true }),
     ),
   );
-  expect(api.resolveDocument).toHaveBeenCalledExactlyOnceWith("1706.03762");
+  expect(api.resolveDocument).toHaveBeenCalledExactlyOnceWith("1706.03762", {});
   expect(toast.success).toHaveBeenCalledWith("已导入《Attention》");
   expect(usePaperUI.getState()).toMatchObject({
     view: "all",
@@ -204,36 +200,3 @@ it("keeps the dialog open and reports a failed lookup", async () => {
   expect(toast.error).toHaveBeenCalledWith("找到了《X》，但没有公开的 PDF");
   expect(close).not.toHaveBeenCalled();
 });
-
-it.each(["papers", "books"] as const)(
-  "asks before importing a large reference into %s",
-  async (library) => {
-    const { RequestError } = await import("@neoread/api");
-    const { LargePaperConfirmation } = await import("../LargePaperDialog");
-    const { importReference } = await import("./actions");
-    await act(async () => root.render(<LargePaperConfirmation />));
-    vi.mocked(api.resolveDocument)
-      .mockRejectedValueOnce(new RequestError("too large", "large-paper", 120))
-      .mockResolvedValueOnce(paper({ library }));
-    let result: ReturnType<typeof importReference>;
-    await act(async () => {
-      result = importReference("1706.03762", "smart:web");
-      await Promise.resolve();
-    });
-    expect(document.body.textContent).toContain("这份 PDF 页数较多");
-    expect(api.resolveDocument).toHaveBeenCalledTimes(1);
-    const label = library === "papers" ? "仍导入论文库" : "导入图书库";
-    const choice = Array.from(document.querySelectorAll("button")).find(
-      (button) => button.textContent === label,
-    )!;
-    await act(async () => {
-      choice.click();
-      await result;
-    });
-    expect(api.resolveDocument).toHaveBeenLastCalledWith("1706.03762", {
-      library,
-      allowLarge: true,
-      ...(library === "papers" ? { smartCategory: "web" } : {}),
-    });
-  },
-);

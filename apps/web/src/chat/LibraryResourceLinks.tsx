@@ -35,7 +35,7 @@ async function navigateResource(resource: LibraryResourceRef) {
       location,
     });
     if (navigation !== resourceNavigation) return;
-    if (!opened) throw new Error("书库文档已不存在或打开已取消");
+    if (!opened) throw new Error("文献库文档已不存在或打开已取消");
     if (stale) toast.info("原文位置已失效，已打开文档");
   } catch (error) {
     if (navigation === resourceNavigation)

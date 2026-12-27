@@ -63,7 +63,7 @@ func desktopLibraryDir(userData string) (string, error) {
 		Directory string `json:"directory"`
 	}
 	if err := json.Unmarshal(data, &location); err != nil || !filepath.IsAbs(location.Directory) {
-		return "", errors.New("保存的书库位置无效，请检查 library-location.json")
+		return "", errors.New("保存的文献库位置无效，请检查 library-location.json")
 	}
 	return location.Directory, nil
 }
@@ -156,7 +156,7 @@ func (c *client) get(path string, query url.Values, out any) error {
 }
 
 // upload sends one file the way the desktop import does.
-func (c *client) upload(path, library string, allowLarge bool, out any) (int, error) {
+func (c *client) upload(path string, out any) (int, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return 0, err
@@ -164,10 +164,6 @@ func (c *client) upload(path, library string, allowLarge bool, out any) (int, er
 	defer file.Close()
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
-	_ = form.WriteField("library", library)
-	if allowLarge {
-		_ = form.WriteField("allowLarge", "1")
-	}
 	part, err := form.CreateFormFile("file", filepath.Base(path))
 	if err != nil {
 		return 0, err

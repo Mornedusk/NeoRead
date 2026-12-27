@@ -27,7 +27,6 @@ import {
 import { assertSafeLibraryPath } from "./library-path-safety";
 import { startLibraryRecoveryServer } from "./library-recovery-server";
 import { randomBytes } from "node:crypto";
-import { homedir } from "node:os";
 import { createStartupWindow } from "./startup-window";
 import { prepareStartupExit } from "./startup-exit";
 import { annotationUndoShortcut } from "../../../packages/neoread-core/src/undo-shortcut";
@@ -296,24 +295,13 @@ function windowBackground(appearance: unknown, palettes: unknown) {
   );
   return contrast === "high" ? "#171717" : "#211e21";
 }
-// Long papers wait for the reader's choice. The renderer refers to them by
-// one-time IDs, never by path.
-const largePapers = new Map<string, string>();
-async function importPaths(
-  paths: string[],
-  library: "books" | "papers" = "books",
-  allowLarge = false,
-  folder = "",
-) {
-  const large: Array<{ id: string; name: string; pages: number }> = [];
+async function importPaths(paths: string[], folder = "") {
   const documents: string[] = [];
   for (const path of paths) {
     if (!documentFile.test(path)) continue;
     const data = await readFile(path);
     const name = path.split(/[\\/]/).pop()!;
     const form = new FormData();
-    form.append("library", library);
-    if (allowLarge) form.append("allowLarge", "1");
     if (folder.startsWith("smart:"))
       form.append("smartCategory", folder.slice(6));
     else if (folder)
@@ -329,14 +317,11 @@ async function importPaths(
     });
     if (!response.ok) {
       const failure = await response.json();
-      if (failure.code !== "large-paper") throw new Error(failure.error);
-      const id = randomBytes(16).toString("hex");
-      largePapers.set(id, path);
-      large.push({ id, name, pages: failure.pages });
+      throw new Error(failure.error);
     } else documents.push((await response.json()).id);
   }
   window?.webContents.send("neoread:library-changed");
-  return { large, documents };
+  return documents;
 }
 // neoread:// links reach one window. The renderer claims queued links once its
 // listener exists; later links are sent directly.
@@ -381,10 +366,8 @@ app.on("second-instance", (_event, argv, workingDirectory) => {
   const link = linkArgument(process.argv);
   if (link) openLink(link);
 }
-// Open With imports PDFs into papers, pending confirmation for large files.
 type OpenedFiles = {
   documents: string[];
-  large: Array<{ id: string; name: string; pages: number }>;
 };
 const pendingFiles: string[] = [];
 const pendingOpened: OpenedFiles[] = [];
@@ -401,12 +384,11 @@ async function flushFiles() {
   filesScheduled = undefined;
   const paths = pendingFiles.splice(0);
   if (!paths.length) return;
-  const opened: OpenedFiles = { documents: [], large: [] };
+  const opened: OpenedFiles = { documents: [] };
   try {
     for (const path of paths) {
-      const { documents, large } = await importPaths([path], "papers");
+      const documents = await importPaths([path]);
       opened.documents.push(...documents);
-      opened.large.push(...large);
     }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -420,7 +402,7 @@ async function flushFiles() {
     });
     dialog.showErrorBox("导入失败", (error as Error).message);
   }
-  if (!opened.documents.length && !opened.large.length) return;
+  if (!opened.documents.length) return;
   if (openedClaimed && window && !window.isDestroyed()) {
     window.webContents.send("neoread:open-files", opened);
     showMainWindow();
@@ -756,8 +738,8 @@ app
             } catch (error) {
               await dialog.showMessageBox(window!, {
                 type: "error",
-                message: move.existing ? "打开书库失败" : "书库迁移失败",
-                detail: `${(error as Error).message}\n原书库已保留，将重新打开原来的位置。`,
+                message: move.existing ? "打开文献库失败" : "文献库迁移失败",
+                detail: `${(error as Error).message}\n原文献库已保留，将重新打开原来的位置。`,
                 buttons: ["重新打开 NeoRead"],
               });
               move.resolve(false);
@@ -923,8 +905,7 @@ app
       choosingLibrary = true;
       try {
         const selected = await dialog.showOpenDialog(window!, {
-          title:
-            "选择已有的 NeoRead 书库文件夹",
+          title: "选择已有的 NeoRead 文献库文件夹",
           properties: ["openDirectory"],
         });
         if (selected.canceled || !selected.filePaths[0]) return false;
@@ -937,8 +918,8 @@ app
         await validateLibraryDirectory(destination, serverBinary());
         const confirmed = await dialog.showMessageBox(window!, {
           type: "question",
-          message: "导入已有书库并重启 NeoRead？",
-          detail: `书库位置：${destination}\n将直接切换到这个书库，原来的书库会保留，不会合并数据。`,
+          message: "导入已有文献库并重启 NeoRead？",
+          detail: `文献库位置：${destination}\n将直接切换到这个文献库，原来的文献库会保留，不会合并数据。`,
           buttons: ["打开并重启", "取消"],
           defaultId: 0,
           cancelId: 1,
@@ -967,9 +948,9 @@ app
         const confirmed = await dialog.showMessageBox(window!, {
           type: "question",
           message: existing
-            ? "改用默认位置的书库并重启？"
-            : "新建空书库并重启？",
-          detail: `${existing ? "将打开默认位置已有的书库" : "将在默认位置新建空书库"}：${destination}\n原书库位置不再自动连接。原书库恢复后（例如重新连接存储设备），可通过“导入书库”重新打开。`,
+            ? "改用默认位置的文献库并重启？"
+            : "新建空文献库并重启？",
+          detail: `${existing ? "将打开默认位置已有的文献库" : "将在默认位置新建空文献库"}：${destination}\n原文献库位置不再自动连接。原文献库恢复后（例如重新连接存储设备），可通过“导入文献库”重新打开。`,
           buttons: [existing ? "打开并重启" : "新建并重启", "取消"],
           defaultId: 1,
           cancelId: 1,
@@ -995,7 +976,7 @@ app
       choosingLibrary = true;
       try {
         const selected = await dialog.showOpenDialog(window!, {
-          title: "选择书库保存位置（将在其中新建 NeoRead Library）",
+          title: "选择文献库保存位置（将在其中新建 NeoRead Library）",
           properties: ["openDirectory", "createDirectory"],
         });
         if (selected.canceled || !selected.filePaths[0]) return false;
@@ -1006,7 +987,7 @@ app
         await assertSafeLibraryPath(destination, installationDirectory());
         // The server's SQLite DSN treats ? as the start of query parameters.
         if (destination.includes("?"))
-          throw new Error("书库路径不能包含 ?，请选择其他位置。");
+          throw new Error("文献库路径不能包含 ?，请选择其他位置。");
         try {
           await lstat(destination);
           throw new Error(
@@ -1017,8 +998,8 @@ app
         }
         const confirmed = await dialog.showMessageBox(window!, {
           type: "question",
-          message: "迁移书库并重启 NeoRead？",
-          detail: `新位置：${destination}\nPDF、笔记、批注和阅读记录将一起复制。原书库保留。`,
+          message: "迁移文献库并重启 NeoRead？",
+          detail: `新位置：${destination}\nPDF、笔记、批注和阅读记录将一起复制。原文献库保留。`,
           buttons: ["迁移并重启", "取消"],
           defaultId: 0,
           cancelId: 1,
@@ -1151,51 +1132,19 @@ app
       });
       return selected.canceled ? null : selected.filePaths[0] || null;
     });
-    ipcMain.handle(
-      "neoread:import",
-      async (event, library: unknown, folder: unknown) => {
-        if (
-          event.sender !== window?.webContents ||
-          event.senderFrame !== window.webContents.mainFrame
-        )
-          throw new Error("Invalid sender");
-        if (library !== "books" && library !== "papers")
-          throw new Error("Invalid library");
-        if (typeof folder !== "string" || (library !== "papers" && folder))
-          throw new Error("Invalid folder");
-        const selected = await dialog.showOpenDialog(window, {
-          properties: ["openFile", "multiSelections"],
-          filters: [{ name: "PDF", extensions: ["pdf"] }],
-        });
-        return selected.canceled
-          ? []
-          : (await importPaths(selected.filePaths, library, false, folder))
-              .large;
-      },
-    );
-    ipcMain.handle(
-      "neoread:import-large",
-      async (event, ids: unknown, library: unknown, folder: unknown) => {
-        if (
-          event.sender !== window?.webContents ||
-          event.senderFrame !== window.webContents.mainFrame
-        )
-          throw new Error("Invalid sender");
-        if (
-          !Array.isArray(ids) ||
-          (library !== "books" && library !== "papers") ||
-          typeof folder !== "string" ||
-          (library !== "papers" && folder)
-        )
-          throw new Error("Invalid import");
-        const paths = ids.flatMap((id) => {
-          const path = typeof id === "string" ? largePapers.get(id) : undefined;
-          if (path) largePapers.delete(id);
-          return path ? [path] : [];
-        });
-        return (await importPaths(paths, library, true, folder)).documents;
-      },
-    );
+    ipcMain.handle("neoread:import", async (event, folder: unknown) => {
+      if (
+        event.sender !== window?.webContents ||
+        event.senderFrame !== window.webContents.mainFrame
+      )
+        throw new Error("Invalid sender");
+      if (typeof folder !== "string") throw new Error("Invalid folder");
+      const selected = await dialog.showOpenDialog(window, {
+        properties: ["openFile", "multiSelections"],
+        filters: [{ name: "PDF", extensions: ["pdf"] }],
+      });
+      if (!selected.canceled) await importPaths(selected.filePaths, folder);
+    });
     mainWindowOpening = reopenMainWindow();
     await mainWindowOpening;
     mainWindowOpening = undefined;

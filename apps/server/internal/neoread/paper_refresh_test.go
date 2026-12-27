@@ -12,18 +12,18 @@ import (
 )
 
 func TestPaperRefreshEligibility(t *testing.T) {
-	base := Document{Library: "papers", Type: "pdf"}
+	base := Document{Type: "pdf"}
 	for _, tc := range []struct {
 		name string
 		doc  Document
 		want bool
 	}{
 		{"eligible", base, true},
-		{"venue present", Document{Library: "papers", Type: "pdf", Metadata: PaperMetadata{Venue: "Journal"}}, true},
-		{"manual title", Document{Library: "papers", Type: "pdf", Metadata: PaperMetadata{Sources: map[string]string{"title": "manual"}}}, true},
-		{"trashed", Document{Library: "papers", Type: "pdf", DeletedAt: "now"}, false},
-		{"book", Document{Library: "books", Type: "pdf"}, false},
-		{"unsupported", Document{Library: "papers", Type: "unsupported"}, false},
+		{"venue present", Document{Type: "pdf", Metadata: PaperMetadata{Venue: "Journal"}}, true},
+		{"manual title", Document{Type: "pdf", Metadata: PaperMetadata{Sources: map[string]string{"title": "manual"}}}, true},
+		{"trashed", Document{Type: "pdf", DeletedAt: "now"}, false},
+		{"book", Document{ByChapter: true, Type: "pdf"}, true},
+		{"unsupported", Document{Type: "unsupported"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := paperRefreshEligible(tc.doc); got != tc.want {
@@ -35,7 +35,7 @@ func TestPaperRefreshEligibility(t *testing.T) {
 
 func TestPaperRefreshRechecksAndStopsDuplicates(t *testing.T) {
 	s := testServer(t)
-	w := uploadTo(t, s, "papers", "random.pdf", testPDF(1))
+	w := upload(t, s, "random.pdf", testPDF(1))
 	var d Document
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
@@ -52,7 +52,7 @@ func TestPaperRefreshRechecksAndStopsDuplicates(t *testing.T) {
 	if w.Code != http.StatusConflict {
 		t.Fatalf("duplicate status %d", w.Code)
 	}
-	w = request(t, s, "PATCH", "/api/documents/"+d.ID, strings.NewReader(`{"library":"books"}`))
+	w = request(t, s, "POST", "/api/documents/"+d.ID+"/trash", nil)
 	if w.Code != http.StatusOK {
 		t.Fatal(w.Body.String())
 	}
@@ -62,14 +62,14 @@ func TestPaperRefreshRechecksAndStopsDuplicates(t *testing.T) {
 		t.Fatalf("progress %+v err %v", p, err)
 	}
 	got, err := s.Store.Document(d.ID)
-	if err != nil || got.Library != "books" {
+	if err != nil || got.DeletedAt == "" {
 		t.Fatalf("document %+v err %v", got, err)
 	}
 }
 
 func TestPaperRefreshInterruption(t *testing.T) {
 	s := testServer(t)
-	uploadTo(t, s, "papers", "random.pdf", testPDF(1))
+	upload(t, s, "random.pdf", testPDF(1))
 	request(t, s, "POST", "/api/diagnostics/paper-refresh", nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -94,7 +94,7 @@ func TestPaperRefreshManualTitleUsesItForLookup(t *testing.T) {
 	client.AllowPrivateHosts = true
 	client.SemanticScholar = upstream.URL + "/"
 	s.scholar = client
-	w := uploadTo(t, s, "papers", "random.pdf", testPDF(1))
+	w := upload(t, s, "random.pdf", testPDF(1))
 	var d Document
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestPaperRefreshUsesTitleSuggestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	paperMetadataFixture(t, quickPaperMetadata{Pages: []string{"Paper title and text"}})
-	w := uploadTo(t, s, "papers", "random.pdf", testPDF(1))
+	w := upload(t, s, "random.pdf", testPDF(1))
 	var d Document
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)

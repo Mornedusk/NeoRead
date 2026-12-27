@@ -80,7 +80,6 @@ function Harness({ navOpen = true }: { navOpen?: boolean } = {}) {
     <>
       {navOpen && (
         <LibrarySidebar
-          library="papers"
           documents={documents}
           jobs={jobs}
           trashCount={0}
@@ -95,7 +94,6 @@ function Harness({ navOpen = true }: { navOpen?: boolean } = {}) {
         loading={false}
         openDocument={open}
         openDocuments={openMany}
-        moveToBooks={() => {}}
         navOpen={navOpen}
         onToggleNav={() => {}}
       />
@@ -131,7 +129,7 @@ beforeEach(async () => {
   useReaderStore.setState({
     documents: docs,
     trash: [],
-    libraryPreferences: { mode: "papers", papers: { sort: "title" } },
+    libraryPreferences: { papers: { sort: "title" } },
   });
   usePaperUI.setState({
     view: "all",
@@ -166,7 +164,7 @@ it.each(["unmount", "capture loss"])(
       );
     });
     const handle = host.querySelector<HTMLButtonElement>(
-      '[aria-label="调整书库侧栏宽度"]',
+      '[aria-label="调整文献库侧栏宽度"]',
     )!;
     (handle.previousElementSibling as HTMLElement).getBoundingClientRect = () =>
       new DOMRect(0, 0, 210, 600);
@@ -236,7 +234,9 @@ it("keeps a selected tag removable after its last paper loses the tag", async ()
   await act(async () => button("按标签筛选").click());
   const popover = document.querySelector('[data-slot="popover-content"]')!;
   const tagOption = (name: string) =>
-    popover.querySelector<HTMLButtonElement>(`[aria-label="筛选标签 ${name}"]`)!;
+    popover.querySelector<HTMLButtonElement>(
+      `[aria-label="筛选标签 ${name}"]`,
+    )!;
   const allTags = [...popover.querySelectorAll("button")].find(
     (control) => control.textContent === "显示全部标签",
   )!;
@@ -292,7 +292,7 @@ it("finishes a pending batch tag save before removing another tag from the libra
     expect(api.update).toHaveBeenCalledTimes(2);
     await act(async () => button("按标签筛选").click());
     const remove = document.querySelector<HTMLButtonElement>(
-      '[aria-label="从论文库移除标签 #Draft"]',
+      '[aria-label="从文献库移除标签 #Draft"]',
     )!;
     await act(async () => remove.click());
     const confirm = [
@@ -312,7 +312,6 @@ it("finishes a pending batch tag save before removing another tag from the libra
   }
   expect(removalStartedEarly).toBe(false);
   expect(api.changeLibraryTag).toHaveBeenCalledExactlyOnceWith(
-    "papers",
     "Draft",
     undefined,
     ["a", "b"],
@@ -337,7 +336,6 @@ it("confirms library-wide paper tag removal across views, with the count and ref
       documents: papers.slice(1),
       trash: [papers[0]],
       libraryPreferences: {
-        mode: "papers",
         papers: {
           layout: "table",
           columns: ["tags"],
@@ -372,7 +370,7 @@ it("confirms library-wide paper tag removal across views, with the count and ref
     expect(manage).toBeDefined();
     await act(async () => manage!.click());
     const remove = popover.querySelector<HTMLButtonElement>(
-      '[aria-label="从论文库移除标签 #Draft"]',
+      '[aria-label="从文献库移除标签 #Draft"]',
     )!;
     expect(remove).toBeDefined();
     await act(async () => remove.click());
@@ -449,7 +447,6 @@ it("confirms library-wide paper tag removal across views, with the count and ref
   vi.mocked(api.changeLibraryTag).mockResolvedValueOnce({ changed: 11 });
   await act(async () => inDialog("确认移除").click());
   expect(api.changeLibraryTag).toHaveBeenLastCalledWith(
-    "papers",
     "Draft",
     undefined,
     Array.from({ length: 11 }, (_, i) => String(i + 1)),
@@ -497,7 +494,6 @@ it.each([
       useReaderStore.setState({
         documents: [{ ...docs[0], metadata: { venue } }],
         libraryPreferences: {
-          mode: "papers",
           papers: { layout: "table", columns: ["venue"] },
         },
       }),
@@ -530,7 +526,6 @@ it("shares manual edits, clearing and new-venue inference between table and deta
     useReaderStore.setState({
       documents: [{ ...docs[0], metadata: { venue } }],
       libraryPreferences: {
-        mode: "papers",
         papers: { layout: "table", columns: ["venue"] },
       },
     }),
@@ -755,7 +750,6 @@ it("renames a category everywhere through the library endpoint", async () => {
     ),
   );
   expect(api.changeLibraryFolder).toHaveBeenCalledExactlyOnceWith(
-    "papers",
     "ML",
     "Machine learning",
     expect.anything(),
@@ -794,7 +788,6 @@ it("shows subcategories under their parent and renames only the leaf", async () 
     ),
   );
   expect(api.changeLibraryFolder).toHaveBeenCalledExactlyOnceWith(
-    "papers",
     "ML/Vision",
     "ML/CV",
     expect.objectContaining({ categories: ["ML", "ML/CV"] }),
@@ -825,7 +818,7 @@ it("merges duplicates into the version with the reading work", async () => {
       ],
     }),
   );
-  await act(async () => navButton("重复的论文").click());
+  await act(async () => navButton("重复的文献").click());
   expect(host.querySelectorAll("[data-paper-id]")).toHaveLength(2);
   const merge = [...host.querySelectorAll("button")].find(
     (b) => b.textContent === "合并…",
@@ -848,7 +841,6 @@ it("toggles a colored category with its number key", async () => {
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: {
           sort: "title",
           colorCategories: [
@@ -1000,7 +992,6 @@ it("tags a paper and collects it in a smart tag category", async () => {
     useReaderStore.setState({
       documents: [docs[0], { ...docs[1], tags: ["GNN"] }],
       libraryPreferences: {
-        mode: "papers",
         papers: {
           sort: "title",
           smartCategories: [{ id: "s", name: "图网络", tags: ["gnn"] }],
@@ -1035,7 +1026,6 @@ it.each(["card", "table"] as const)(
     await act(async () => {
       useReaderStore.setState({
         libraryPreferences: {
-          mode: "papers",
           papers: { layout, columns: ["year"] },
         },
       });
@@ -1091,7 +1081,7 @@ it.each(["card", "table"] as const)(
     ]);
     await act(async () => {
       useReaderStore.setState({
-        libraryPreferences: { mode: "papers", papers: { layout } },
+        libraryPreferences: { papers: { layout } },
       });
       root.render(<Harness />);
     });
@@ -1129,7 +1119,7 @@ it("shows the reading status and file size under a paper cover", async () => {
           size: 1024 * 1024,
         }),
       ],
-      libraryPreferences: { mode: "papers", papers: { layout: "card" } },
+      libraryPreferences: { papers: { layout: "card" } },
     });
     root.render(<Harness />);
   });
@@ -1205,7 +1195,6 @@ it("resizes table columns at their shared boundary", async () => {
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: {
           sort: "title",
           layout: "table",
@@ -1261,7 +1250,7 @@ it.each(["card", "table"] as const)(
     ]);
     await act(async () => {
       useReaderStore.setState({
-        libraryPreferences: { mode: "papers", papers: { layout } },
+        libraryPreferences: { papers: { layout } },
       });
       root.render(<Harness />);
     });
@@ -1325,7 +1314,6 @@ it("shows optional metadata columns and sorts publication dates without inventin
         paper({ id: "empty", title: "Missing date", lastOpenedAt: "" }),
       ],
       libraryPreferences: {
-        mode: "papers",
         papers: {
           layout: "table",
           sort: "published",
@@ -1416,7 +1404,7 @@ it.each(["card", "table"] as const)(
     jobs = new Map([["a", job]]);
     await act(async () => {
       useReaderStore.setState({
-        libraryPreferences: { mode: "papers", papers: { layout } },
+        libraryPreferences: { papers: { layout } },
       });
       root.render(<Harness />);
     });
@@ -1451,7 +1439,6 @@ it.each(["card", "table"] as const)(
           { ...docs[1], tags: ["RAG"] },
         ],
         libraryPreferences: {
-          mode: "papers",
           papers: { layout, columns: ["tags"] },
         },
       });
@@ -1498,7 +1485,7 @@ it("selects tags in the popover, switches AND/OR and keeps zero-result selection
         { ...docs[1], tags: ["rag"] },
         paper({ id: "c", title: "Agent Survey", tags: ["Agent"] }),
       ],
-      libraryPreferences: { mode: "papers", papers: { layout: "table" } },
+      libraryPreferences: { papers: { layout: "table" } },
     }),
   );
   expect(
@@ -1546,7 +1533,7 @@ it("closes the tag popover with its trigger without clearing selected tags", asy
   await act(async () => {
     useReaderStore.setState({
       documents: [{ ...docs[0], tags: ["RAG"] }, docs[1]],
-      libraryPreferences: { mode: "papers", papers: { layout: "table" } },
+      libraryPreferences: { papers: { layout: "table" } },
     });
     root.render(<Harness navOpen={false} />);
   });
@@ -1587,7 +1574,6 @@ it("does not run paper-list shortcuts from the tag column popover", async () => 
     useReaderStore.setState({
       documents: [{ ...docs[0], tags: ["RAG"] }, docs[1]],
       libraryPreferences: {
-        mode: "papers",
         papers: { layout: "table", columns: ["tags"] },
       },
     }),
@@ -1621,7 +1607,6 @@ it("filters matching row tags across categories and keeps the current search", a
         paper({ id: "c", title: "Attention without tags" }),
       ],
       libraryPreferences: {
-        mode: "papers",
         papers: { layout: "table", columns: ["tags"] },
       },
     }),
@@ -1662,7 +1647,6 @@ it("adds row tags with AND without opening papers or invoking list shortcuts", a
         { ...docs[1], tags: ["RAG"] },
       ],
       libraryPreferences: {
-        mode: "papers",
         papers: { layout: "table", columns: ["tags"] },
       },
     });
@@ -1725,7 +1709,6 @@ it.each(["card", "table"] as const)(
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
     await act(async () => {
       useReaderStore.getState().setLibraryPreferences({
-        mode: "papers",
         papers: { layout: view },
       });
       usePaperUI.setState({ picking: true, picked: new Set(["a", "b"]) });
@@ -1775,7 +1758,6 @@ it("reorders headers, including the title, and keeps the order after reload", as
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: {
           layout: "table",
           columns: ["authors", "year", "tags"],
@@ -1824,7 +1806,6 @@ it("cancels column dragging without saving and supports keyboard moves without s
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: { layout: "table", columns: ["authors", "year"] },
       },
     }),
@@ -1855,7 +1836,6 @@ it("preserves column positions when hiding before the first reorder", async () =
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: { layout: "table", columns: ["authors", "year", "tags"] },
       },
     }),
@@ -1880,7 +1860,6 @@ it("does not save when a live drag returns to its original slot", async () => {
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: { layout: "table", columns: ["authors", "year"] },
       },
     }),
@@ -1906,7 +1885,6 @@ it("removes live drag styles on unmount without saving", async () => {
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: { layout: "table", columns: ["authors", "year"] },
       },
     }),
@@ -1934,7 +1912,6 @@ it.each([
     await act(async () =>
       useReaderStore.setState({
         libraryPreferences: {
-          mode: "papers",
           papers: {
             layout: "table",
             columns: ["authors", "year"],
@@ -1991,7 +1968,6 @@ it("hides and restores the title without losing order or width", async () => {
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: {
           layout: "table",
           columns: ["authors", "year"],
@@ -2035,7 +2011,7 @@ it("shows the paper translation in the title column and on cards, not in other c
         { ...docs[0], metadata: { ...docs[0].metadata, translatedTitle } },
         docs[1],
       ],
-      libraryPreferences: { mode: "papers", showBilingualTitles: true },
+      libraryPreferences: { showBilingualTitles: true },
     }),
   );
   const cell = host.querySelector(
@@ -2047,9 +2023,9 @@ it("shows the paper translation in the title column and on cards, not in other c
   await act(async () =>
     savePaperPreferences((prefs) => showColumn(prefs, "title", false)),
   );
-  expect(host.querySelector('tr[data-paper-id="a"]')?.textContent).not.toContain(
-    translatedTitle,
-  );
+  expect(
+    host.querySelector('tr[data-paper-id="a"]')?.textContent,
+  ).not.toContain(translatedTitle);
 
   await act(async () =>
     savePaperPreferences((prefs) => ({ ...prefs, layout: "card" })),
@@ -2063,7 +2039,6 @@ it("stops the final metadata boundary when there is no spare space", async () =>
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: { layout: "table", columns: ["authors", "year"] },
       },
     }),
@@ -2105,7 +2080,6 @@ it("expands child attachments in the table without adding paper selections", asy
     useReaderStore.setState({
       documents: [{ ...docs[0], attachmentCount: 1 }, docs[1]],
       libraryPreferences: {
-        mode: "papers",
         papers: { sort: "title", layout: "card" },
       },
     }),
@@ -2117,7 +2091,6 @@ it("expands child attachments in the table without adding paper selections", asy
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: { sort: "title", layout: "table" },
       },
     }),
@@ -2144,7 +2117,6 @@ it("expands child attachments in the table without adding paper selections", asy
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: { sort: "title", layout: "table" },
       },
     }),
@@ -2157,7 +2129,6 @@ it("expands child attachments in the table without adding paper selections", asy
     await act(async () =>
       useReaderStore.setState({
         libraryPreferences: {
-          mode: "papers",
           papers: { sort: "title", layout: "table", ...configuration },
         },
       }),
@@ -2178,7 +2149,6 @@ it("expands and collapses attachment children with the keyboard", async () => {
     useReaderStore.setState({
       documents: [{ ...docs[0], attachmentCount: 1 }, docs[1]],
       libraryPreferences: {
-        mode: "papers",
         papers: { sort: "title", layout: "table" },
       },
     }),
@@ -2239,7 +2209,6 @@ it("opens attachment rename and removal from the child context menu", async () =
     useReaderStore.setState({
       documents: [{ ...docs[0], attachmentCount: 1 }, docs[1]],
       libraryPreferences: {
-        mode: "papers",
         papers: { sort: "title", layout: "table" },
       },
     }),
@@ -2295,7 +2264,6 @@ it.each(["table"] as const)(
         useReaderStore.setState({
           documents: [{ ...docs[0], attachmentCount: 1 }, docs[1]],
           libraryPreferences: {
-            mode: "papers",
             papers: { layout, sort: "title" },
           },
         }),
@@ -2352,7 +2320,6 @@ it("keeps the default title flexible until a final-column shrink saves its width
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: { layout: "table", columns: ["year"] },
       },
     }),
@@ -2389,7 +2356,6 @@ it("keeps resizing after hiding the last column and persists the expanded width"
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: {
           layout: "table",
           columns: ["authors", "year"],
@@ -2447,7 +2413,6 @@ it("compresses visible columns in order when dragging the second boundary", asyn
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: {
           layout: "table",
           columns: ["authors", "year", "status", "venue"],
@@ -2508,7 +2473,6 @@ it.each(["ArrowRight", "ArrowLeft"])(
     await act(async () =>
       useReaderStore.setState({
         libraryPreferences: {
-          mode: "papers",
           papers: {
             layout: "table",
             columns: ["authors", "year", "status", "venue"],
@@ -2545,7 +2509,6 @@ it("compresses columns to the left in nearest-first order and stops at their min
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: {
           layout: "table",
           columns: ["authors", "year", "status", "venue"],
@@ -2603,7 +2566,6 @@ it.each(["right", "left"])(
     await act(async () =>
       useReaderStore.setState({
         libraryPreferences: {
-          mode: "papers",
           papers: {
             layout: "table",
             columns: ["authors", "year", "status", "venue"],
@@ -2646,7 +2608,6 @@ it("accounts for consumed and released spare space across repeated drag reversal
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: {
           layout: "table",
           columns: ["authors"],
@@ -2695,7 +2656,6 @@ it("uses measured header minimums for pointer and keyboard resizing", async () =
     await act(async () =>
       useReaderStore.setState({
         libraryPreferences: {
-          mode: "papers",
           papers: {
             layout: "table",
             columns: ["authors", "year"],
@@ -2736,7 +2696,6 @@ it("fits saved narrow widths to the complete header without overwriting preferen
     await act(async () =>
       useReaderStore.setState({
         libraryPreferences: {
-          mode: "papers",
           papers: {
             layout: "table",
             columns: ["authors"],
@@ -2782,7 +2741,6 @@ it("shows papers as cover cards and author lines that follow the setting", async
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: { sort: "title", layout: "card" },
       },
     }),
@@ -2796,7 +2754,6 @@ it("shows papers as cover cards and author lines that follow the setting", async
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: { sort: "title", layout: "table", columns: ["year"] },
       },
     }),
@@ -2808,7 +2765,6 @@ it("shows papers as cover cards and author lines that follow the setting", async
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: { sort: "title", layout: "table" },
       },
     }),
@@ -2819,7 +2775,6 @@ it("shows papers as cover cards and author lines that follow the setting", async
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: {
           sort: "title",
           layout: "table",
@@ -2836,7 +2791,6 @@ it("resizes paper cards with Cmd and the wheel or plus and minus keys", async ()
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: { sort: "title", layout: "card" },
       },
     }),
@@ -2871,7 +2825,6 @@ it("resizes paper cards with Cmd and the wheel or plus and minus keys", async ()
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
-        mode: "papers",
         papers: { sort: "title", layout: "table" },
       },
     }),
@@ -3017,23 +2970,37 @@ it("opens the shared export dialog for the context-clicked paper", async () => {
 it("switches to the third graph view, leaves batch mode, and keeps paper selection separate from opening", async () => {
   await import("./PaperGraph");
   await act(async () => usePaperUI.getState().startPicking(["a"]));
-  const graphTab = host.querySelector<HTMLButtonElement>('[role="tab"][aria-label="图谱"]')!;
+  const graphTab = host.querySelector<HTMLButtonElement>(
+    '[role="tab"][aria-label="图谱"]',
+  )!;
   await act(async () => graphTab.click());
   expect(api.saveLibraryPreferences).toHaveBeenLastCalledWith(
-    expect.objectContaining({ papers: expect.objectContaining({ layout: "graph" }) }),
+    expect.objectContaining({
+      papers: expect.objectContaining({ layout: "graph" }),
+    }),
   );
   expect(usePaperUI.getState().picking).toBe(false);
   expect(host.querySelector('[aria-label="排序"]')).toBeNull();
-  const node = host.querySelector<HTMLButtonElement>('.paper-graph-node[aria-label="论文：Attention Is All You Need"]')!;
+  const node = host.querySelector<HTMLButtonElement>(
+    '.paper-graph-node[aria-label="论文：Attention Is All You Need"]',
+  )!;
   expect(node).not.toBeNull();
   await act(async () => node.click());
   expect(usePaperUI.getState().selectedId).toBe("a");
   expect(open).not.toHaveBeenCalled();
-  await act(async () => node.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  await act(async () =>
+    node.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
+  );
   expect(open).toHaveBeenCalledExactlyOnceWith(docs[0]);
-  await act(async () => host.querySelector<HTMLButtonElement>('[role="tab"][aria-label="表格"]')!.click());
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[role="tab"][aria-label="表格"]')!
+      .click(),
+  );
   expect(host.querySelector("table")).not.toBeNull();
-  expect(useReaderStore.getState().libraryPreferences.papers?.layout).toBe("table");
+  expect(useReaderStore.getState().libraryPreferences.papers?.layout).toBe(
+    "table",
+  );
 });
 
 it("updates paper node and inspector titles when bilingual display changes in graph view", async () => {
@@ -3046,7 +3013,7 @@ it("updates paper node and inspector titles when bilingual display changes in gr
         { ...docs[0], metadata: { ...docs[0].metadata, translatedTitle } },
         docs[1],
       ],
-      libraryPreferences: { mode: "papers", papers: { layout: "graph" } },
+      libraryPreferences: { papers: { layout: "graph" } },
     }),
   );
   const node = host.querySelector<HTMLButtonElement>(
@@ -3065,9 +3032,9 @@ it("updates paper node and inspector titles when bilingual display changes in gr
   expect(node.textContent).toContain(translatedTitle);
   expect(inspector.textContent).toContain(translatedTitle);
   await act(async () => node.click());
-  expect(inspector.querySelector(".paper-graph-current")?.textContent).toContain(
-    translatedTitle,
-  );
+  expect(
+    inspector.querySelector(".paper-graph-current")?.textContent,
+  ).toContain(translatedTitle);
 
   await act(async () =>
     useReaderStore.setState(({ libraryPreferences }) => ({
@@ -3131,7 +3098,6 @@ it("uses row edges to reorder categories and the middle to reparent a whole subt
   expect(api.changeLibraryFolder).not.toHaveBeenCalled();
   await drag("ML", "AI", 20);
   expect(api.changeLibraryFolder).toHaveBeenCalledExactlyOnceWith(
-    "papers",
     "ML",
     "AI/ML",
     expect.objectContaining({
@@ -3151,7 +3117,7 @@ it("does not persist a later preference snapshot containing a rejected folder mo
   await act(async () => {
     const moving = updateLibraryPreferences(
       { papers: { categories: ["AI/ML"] } },
-      { library: "papers", from: "ML", to: "AI/ML" },
+      { from: "ML", to: "AI/ML" },
     );
     const later = updateLibraryPreferences({
       papers: {
@@ -3181,9 +3147,9 @@ it("queues a category rename behind a pending folder move", async () => {
   await act(async () => {
     moving = updateLibraryPreferences(
       { papers: { categories: ["AI", "AI/ML"] } },
-      { library: "papers", from: "ML", to: "AI/ML" },
+      { from: "ML", to: "AI/ML" },
     );
-    renaming = renameCategory("papers", "AI/ML", "AI/Renamed");
+    renaming = renameCategory("AI/ML", "AI/Renamed");
   });
   expect(api.changeLibraryFolder).toHaveBeenCalledOnce();
   await act(async () => {
@@ -3192,7 +3158,6 @@ it("queues a category rename behind a pending folder move", async () => {
     expect(await renaming).toBe(true);
   });
   expect(api.changeLibraryFolder).toHaveBeenLastCalledWith(
-    "papers",
     "AI/ML",
     "AI/Renamed",
     expect.objectContaining({
@@ -3207,10 +3172,9 @@ it("deletes a category and its tree in one folder request", async () => {
     useReaderStore.getState().setLibraryPreferences({
       papers: { categories: ["ML", "ML/Vision", "AI"] },
     });
-    await deleteCategory("papers", "ML");
+    await deleteCategory("ML");
   });
   expect(api.changeLibraryFolder).toHaveBeenCalledExactlyOnceWith(
-    "papers",
     "ML",
     undefined,
     expect.objectContaining({ categories: ["AI"] }),

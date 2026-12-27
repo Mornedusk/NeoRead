@@ -12,8 +12,7 @@ export const shortcutActions = [
     key: "[",
   },
   { id: "libraryLeft", name: "主界面－左侧栏", scope: "library", key: "l" },
-  { id: "primaryLibrary", name: "首选书库", scope: "all", key: "f1" },
-  { id: "secondaryLibrary", name: "另一个书库", scope: "all", key: "f2" },
+  { id: "primaryLibrary", name: "返回文献库", scope: "all", key: "f1" },
   { id: "search", name: "搜索", scope: "all", key: "f" },
   { id: "settings", name: "打开设置", scope: "all", key: "," },
 ] as const;
@@ -181,7 +180,6 @@ export function forwardReaderShortcut(event: KeyboardEvent) {
       "returnLocation",
       "search",
       "primaryLibrary",
-      "secondaryLibrary",
       "settings",
     ].some((id) => matches(event, id as ShortcutId))
   )

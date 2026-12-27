@@ -99,10 +99,6 @@ func (s *Server) mergeDocuments(w http.ResponseWriter, r *http.Request) {
 			fail(w, 404, "要合并的文档不存在")
 			return
 		}
-		if d.Library != master.Library {
-			fail(w, 400, "只能合并同一个库中的文档")
-			return
-		}
 		others = append(others, d)
 	}
 

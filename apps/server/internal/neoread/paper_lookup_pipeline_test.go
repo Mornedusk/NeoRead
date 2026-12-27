@@ -51,7 +51,7 @@ func TestPaperImportsCompleteMetadataWithoutFullParsing(t *testing.T) {
 				defer pdf.Close()
 				w = request(t, s, "POST", "/api/documents/resolve", strings.NewReader(`{"ref":`+jsonText(pdf.URL+"/paper.pdf")+`}`))
 			} else {
-				w = uploadTo(t, s, "papers", "random.pdf", testPDF(2))
+				w = upload(t, s, "random.pdf", testPDF(2))
 			}
 			var d Document
 			if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &d) != nil {

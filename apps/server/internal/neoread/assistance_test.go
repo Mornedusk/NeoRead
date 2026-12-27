@@ -14,7 +14,7 @@ import (
 
 func paperDoc(t *testing.T, s *Server, data []byte) Document {
 	t.Helper()
-	w := uploadTo(t, s, "papers", "paper.pdf", data)
+	w := upload(t, s, "paper.pdf", data)
 	if w.Code != 201 {
 		t.Fatal(w.Body.String())
 	}

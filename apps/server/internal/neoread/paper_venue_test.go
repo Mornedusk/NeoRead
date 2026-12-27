@@ -11,7 +11,7 @@ import (
 func venueTestDocument(t *testing.T, s *Server, metadata PaperMetadata) Document {
 	t.Helper()
 	id := id()
-	_, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,metadata) VALUES(?,?,?,?,?,?,?,?,?)", id, "pdf", "A Reliable Paper Title", "", 1, now(), now(), "papers", jsonText(metadata))
+	_, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,by_chapter,metadata) VALUES(?,?,?,?,?,?,?,?,?)", id, "pdf", "A Reliable Paper Title", "", 1, now(), now(), false, jsonText(metadata))
 	if err != nil {
 		t.Fatal(err)
 	}

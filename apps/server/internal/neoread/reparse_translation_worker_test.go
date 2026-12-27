@@ -65,7 +65,7 @@ func TestReparseWorkerHonorsPDFTranslationScope(t *testing.T) {
 				s, p, old := completedTranslationFixture(t)
 				prepareReparseDocument(t, s)
 				reparseSettings(t, s, `{"autoTranslateMaxPages":150}`)
-				if _, err := s.Store.DB.Exec("UPDATE documents SET library=? WHERE id='doc'", library); err != nil {
+				if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=? WHERE id='doc'", library == "books"); err != nil {
 					t.Fatal(err)
 				}
 				fresh := old

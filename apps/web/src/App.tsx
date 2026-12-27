@@ -8,23 +8,14 @@ import {
   BookOpen,
   Search,
   Settings2,
-  ArrowUpRight,
-  FileText,
   Loader2,
-  PanelLeft,
   Command,
-  X,
   CirclePlus,
   Info,
 } from "lucide-react";
 import { version } from "../../desktop/package.json";
-import { api, RequestError } from "@neoread/api";
-import {
-  LargePaperConfirmation,
-  LargePaperDialog,
-  type LargePaper,
-} from "./LargePaperDialog";
-import type { Document, LibraryMode } from "@neoread/core";
+import { api } from "@neoread/api";
+import type { Document } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import {
@@ -41,34 +32,18 @@ import { NoteImagePreviewHost } from "./NoteImage";
 import {
   useReaderStore,
   refreshLibrary,
-  libraryMode,
-  primaryLibraryMode,
   loadLibraryPreferences,
-  updateLibraryPreferences,
   refreshTrash,
   openLinkTarget,
   openWhenParsed,
   openLibraryDocument,
   documentTabsShown,
 } from "./store";
-import { TrashView } from "./TrashView";
-import { useCardZoom } from "./useCardZoom";
 import { PaperLibrary } from "./papers/PaperLibrary";
 import { LibrarySidebar } from "./LibrarySidebar";
 import { LibrarySidebarResizer } from "./LibrarySidebarResizer";
-import { LibraryBatchButton } from "./LibraryBatchButton";
-import { useBookUI, usePaperUI } from "./papers/state";
-import { CategoryDialog } from "./papers/CategoryDialog";
-import { createCategory } from "./papers/actions";
-import {
-  categoryLeaf,
-  matchesView,
-  relocateDocumentPins,
-  viewLabel,
-  type BuiltinView,
-} from "./papers/model";
+import { usePaperUI } from "./papers/state";
 import { ImportPaperDialog } from "./papers/ImportPaperDialog";
-import { LibraryModeSwitcher, libraryModes } from "./LibraryModeSwitcher";
 import { Settings } from "./Settings";
 import { PrimaryLanguageDialog } from "./PrimaryLanguageDialog";
 import {
@@ -84,44 +59,25 @@ import { observeReparsedLayouts } from "./reparse-document";
 import { OCRHost } from "./OCRHost";
 import { refreshOCR, useOCRStore } from "./ocr";
 import { applyDocumentTheme, useResolvedTheme } from "./appearance";
-import { LibraryFilterBar, LibraryTagFilters } from "./DocumentManagement";
-import { TagBoards } from "./TagBoards";
-import { LibraryDocuments } from "./LibraryDocuments";
-import { BookDetail, saveBookDetailWidth } from "./BookDetail";
-import { DetailSheet } from "./DetailSheet";
-import type { BookMenuActions } from "./BookMenu";
-import { ProcessingUsageDialog } from "./ProcessingUsage";
-import { trashWithUndo } from "./library-actions";
-import { filterDocuments, initialFilters, tagKey } from "./library";
+import { filterDocuments, initialFilters } from "./library";
 import { SearchInput } from "./SearchInput";
 import { openExternalLink } from "./reading-links";
 // Scan detection may finish without changing processing rows, so every poll
 // re-reads OCR notices; refreshOCR coalesces the requests.
 const pollOCR = () => void refreshOCR();
-const currentMode = () =>
-  libraryMode(useReaderStore.getState().libraryPreferences);
-/** Whether a press landed on library space rather than a book or control. */
-const onEmptyLibrary = (target: EventTarget) =>
-  !(target as Element).closest(
-    '.book-card, .detail-sheet, button, a, input, textarea, select, label, [role="button"], [role="separator"], [role="menu"], [role="dialog"]',
-  );
 export function App() {
   const {
-    documents: allDocuments,
+    documents,
     active,
     tabIds,
     closedTabGroups,
     theme,
     setTheme,
     open,
-    libraryPreferences,
     trash,
   } = useReaderStore();
-  const mode = libraryMode(libraryPreferences);
-  const papers = mode === "papers";
-  const documents = allDocuments.filter((d) => d.library === mode);
   const resolvedTheme = useResolvedTheme(theme);
-  const { jobs, error: processingError } = useProcessing(pollOCR);
+  const { jobs } = useProcessing(pollOCR);
   useEffect(() => observeReparsedLayouts(jobs), [jobs]);
   const jobsById = useMemo(
     () => new Map(jobs.map((job) => [job.documentId, job])),
@@ -139,45 +95,8 @@ export function App() {
     if (ocrSettingsRequest) openSettings(sectionTarget("ocr"));
   }, [ocrSettingsRequest]);
   const [about, setAbout] = useState(false);
-  const {
-    view: bookView,
-    setView: setBookView,
-    selectedId: detailId,
-    select: setDetailId,
-    naming: bookNaming,
-    namingParent: bookNamingParent,
-    setNaming: setBookNaming,
-  } = useBookUI();
-  const [filters, setFilters] = useState(initialFilters);
-  const [libraryView, setLibraryView] = useState<"grid" | "list">("grid");
-  const [editingLibrary, setEditingLibrary] = useState(false);
-  const bookPrefs = libraryPreferences.books;
-  const [libraryBody, setLibraryBody] = useState<HTMLDivElement | null>(null);
-  const [bookPane, setBookPane] = useState<HTMLDivElement | null>(null);
-  const bookScale = bookPrefs?.cardScale || 1;
-  useCardZoom(
-    bookPane,
-    !active && !papers && libraryView === "grid" && bookView !== "trash",
-    bookScale,
-    (cardScale) =>
-      void updateLibraryPreferences({
-        books: {
-          ...useReaderStore.getState().libraryPreferences.books,
-          cardScale,
-        },
-      }).catch((e) => toast.error(e.message)),
-  );
-  // Batch selection belongs to one view.
-  useEffect(() => setEditingLibrary(false), [bookView]);
-  const pressedEmpty = useRef(false);
-  const [usageDocument, setUsageDocument] = useState<Document | null>(null);
-  const [query, setQuery] = useState("");
   const [commandQuery, setCommandQuery] = useState("");
   const [busy, setBusy] = useState(false);
-  const [largePapers, setLargePapers] = useState<LargePaper[]>([]);
-  const [largePaperFolder, setLargePaperFolder] = useState("");
-  // Long PDFs from Open With open once the reader chooses their library.
-  const openLargeAfterImport = useRef(false);
   const [loading, setLoading] = useState(true);
   const [settingsHydrated, setSettingsHydrated] = useState(false);
   const [error, setError] = useState("");
@@ -210,13 +129,7 @@ export function App() {
   useEffect(() => {
     if (loading) return;
     void refreshTrash().catch((e) => toast.error(e.message));
-  }, [mode, loading]);
-  // Pins follow their documents into the library that holds them.
-  useEffect(() => {
-    if (loading || error) return;
-    const next = relocateDocumentPins(libraryPreferences, allDocuments);
-    if (next) void updateLibraryPreferences(next).catch(() => {});
-  }, [loading, error, libraryPreferences, allDocuments]);
+  }, [loading]);
   useSaveReaderSettings(theme, settingsHydrated);
   const {
     mode: themeMode,
@@ -262,62 +175,19 @@ export function App() {
     return () => window.removeEventListener("keydown", key);
   }, []);
   const currentFolder = () => {
-    const view = (
-      currentMode() === "papers" ? usePaperUI : useBookUI
-    ).getState().view;
+    const view = usePaperUI.getState().view;
     return view.startsWith("folder:") || view.startsWith("smart:") ? view : "";
   };
   const chooseFiles = (folder = currentFolder()) => {
     if (window.neoreadDesktop) {
       setBusy(true);
       void window.neoreadDesktop
-        .importFiles(currentMode(), folder)
-        .then((large) => {
-          setLargePapers(large);
-          setLargePaperFolder(folder);
-        })
+        .importFiles(folder)
         .catch((e) => toast.error(e.message))
         .finally(() => setBusy(false));
     } else {
       fileFolderRef.current = folder;
       fileRef.current?.click();
-    }
-  };
-  // Long papers are confirmed together: keep them as papers or switch to books.
-  const importLargePapers = async (library: LibraryMode) => {
-    const papers = largePapers;
-    setBusy(true);
-    try {
-      if (library === "books") switchMode("books");
-      const desktop = papers.flatMap((p) => (p.id ? [p.id] : []));
-      const imported = desktop.length
-        ? await window.neoreadDesktop?.importLargePapers(
-            desktop,
-            library,
-            library === "papers" ? largePaperFolder : "",
-          )
-        : [];
-      if (openLargeAfterImport.current && imported?.[0])
-        void openOpened(imported[0]);
-      for (const paper of papers)
-        if (paper.file)
-          await api.import(
-            paper.file,
-            library,
-            true,
-            library === "papers" ? largePaperFolder : "",
-          );
-      await refreshLibrary();
-      toast.success(
-        `已导入 ${papers.length} 个文件到${libraryModes[library].label}`,
-      );
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      openLargeAfterImport.current = false;
-      setLargePapers([]);
-      setLargePaperFolder("");
-      setBusy(false);
     }
   };
   const openOpened = (id: string) =>
@@ -328,13 +198,7 @@ export function App() {
       .catch((e) => toast.error((e as Error).message));
   useEffect(() => {
     if (loading) return;
-    return window.neoreadDesktop?.onOpenFiles?.(({ documents, large }) => {
-      if (large.length) {
-        // Long PDFs need the same confirmation as files imported in the app.
-        openLargeAfterImport.current = !documents.length;
-        setLargePapers(large);
-        setLargePaperFolder("");
-      }
+    return window.neoreadDesktop?.onOpenFiles?.(({ documents }) => {
       if (documents[0]) void openOpened(documents[0]);
     });
   }, [loading]);
@@ -356,38 +220,15 @@ export function App() {
     [],
   );
   const importFiles = async (files: File[], folder = currentFolder()) => {
-    const target = currentMode();
     const accepted = files.filter((file) => /\.pdf$/i.test(file.name));
     if (accepted.length < files.length)
       toast.info("仅支持 PDF，已跳过其他文件");
     if (!accepted.length) return;
     setBusy(true);
     try {
-      const elsewhere: Document[] = [];
-      const large: LargePaper[] = [];
-      for (const file of accepted) {
-        try {
-          const document = await api.import(
-            file,
-            target,
-            false,
-            target === "papers" ? folder : "",
-          );
-          if (document.library !== target) elsewhere.push(document);
-        } catch (e) {
-          if (!(e instanceof RequestError) || e.code !== "large-paper") throw e;
-          large.push({ name: file.name, pages: e.pages ?? 0, file });
-        }
-      }
+      for (const file of accepted) await api.import(file, folder);
       await refreshLibrary();
-      setLargePapers(large);
-      setLargePaperFolder(folder);
-      if (elsewhere.length)
-        toast.info(
-          `这 ${elsewhere.length} 个文件已在${libraryModes[elsewhere[0].library].label}里了`,
-        );
-      const imported = accepted.length - elsewhere.length - large.length;
-      if (imported > 0) toast.success(`已导入 ${imported} 个文件`);
+      toast.success("已导入 " + accepted.length + " 个文件");
       setError("");
     } catch (e) {
       toast.error((e as Error).message);
@@ -395,56 +236,10 @@ export function App() {
       setBusy(false);
     }
   };
-  const sample = async () => {
-    setBusy(true);
-    try {
-      const name = "reading-notes.pdf";
-      const response = await fetch(`/samples/${name}`);
-      if (!response.ok) throw new Error("示例文件不可用");
-      await api.import(new File([await response.blob()], name));
-      await refreshLibrary();
-      toast.success("已添加示例");
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const switchMode = (next: LibraryMode) => {
-    if (next === mode) return;
-    setBookView("all");
-    setFilters(initialFilters);
-    setQuery("");
-    setEditingLibrary(false);
-    void updateLibraryPreferences({ mode: next }).catch((e) =>
-      toast.error(e.message),
-    );
-  };
-  const openLibrary = (next: LibraryMode) => {
-    open(null);
-    switchMode(next);
-  };
-  const primaryMode = primaryLibraryMode(libraryPreferences);
-  useShortcut("primaryLibrary", () => openLibrary(primaryMode), !loading);
-  useShortcut(
-    "secondaryLibrary",
-    () => openLibrary(primaryMode === "papers" ? "books" : "papers"),
-    !loading,
-  );
-  const moveDocument = async (doc: Document, library: LibraryMode) => {
-    try {
-      await api.update(doc.id, { library });
-      await refreshLibrary();
-      toast.success(`已移到${libraryModes[library].label}`);
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-  };
   const openDocument = (doc: Document) => {
     void openLibraryDocument(doc)
       .then(async (opened) => {
         if (!opened) return;
-        setEditingLibrary(false);
         await api.update(doc.id, {});
       })
       .catch((e) => toast.error(e.message));
@@ -455,24 +250,13 @@ export function App() {
       .then(refreshLibrary)
       .catch((e) => toast.error(e.message));
   };
+  useShortcut("primaryLibrary", showLibrary, !loading);
   const tabsShown = documentTabsShown({ tabIds, closedTabGroups });
   const openDocuments = (docs: Document[]) => {
     if (!docs.length) return;
     useReaderStore.getState().openMany(docs);
-    setEditingLibrary(false);
     void api.update(docs[0].id, {}).catch((e) => toast.error(e.message));
   };
-  const bookContext = { subcategories: bookPrefs?.subcategoryItems !== false };
-  const filtered =
-    bookView === "tags" || bookView === "trash"
-      ? []
-      : filterDocuments(
-          documents.filter((d) =>
-            matchesView(d, bookView, jobsById, bookContext),
-          ),
-          bookView === "all" ? "" : query,
-          filters,
-        );
   const searchResults = filterDocuments(
     documents,
     commandQuery,
@@ -482,55 +266,6 @@ export function App() {
     () => searchSettingsDestinations(commandQuery),
     [commandQuery],
   );
-  const bookTitle =
-    bookView === "tags"
-      ? "标签看板"
-      : bookView === "trash"
-        ? "回收站"
-        : bookView.startsWith("folder:")
-          ? categoryLeaf(bookView.slice(7))
-          : viewLabel("books", bookView as BuiltinView);
-  const awaitingClassification = documents.some(
-    (d) =>
-      d.classificationStatus === "pending" ||
-      d.classificationStatus === "running",
-  );
-  useEffect(() => {
-    if (!awaitingClassification) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
-        await refreshLibrary();
-      } catch {
-        /* Keep the last available library during a transient disconnect. */
-      }
-      if (!stopped) timer = setTimeout(poll, 2500);
-    };
-    timer = setTimeout(poll, 2500);
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [awaitingClassification]);
-  const favorite = async (doc: Document) => {
-    try {
-      await api.update(doc.id, { favorite: !doc.favorite });
-      await refreshLibrary();
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-  };
-  // A book that left the library (trash, move) cannot stay in the panel.
-  const detail =
-    bookView === "trash" || editingLibrary
-      ? undefined
-      : documents.find((d) => d.id === detailId);
-  const bookActions: Omit<BookMenuActions, "export"> = {
-    usage: setUsageDocument,
-    move: (doc, library) => void moveDocument(doc, library),
-    trash: (doc) => void trashWithUndo([doc.id]),
-  };
   return (
     <TooltipProvider>
       <div
@@ -592,7 +327,7 @@ export function App() {
             >
               <div className="window-drag-handle" aria-hidden="true" />
               <div className="library-sidebar-header">
-                <LibraryModeSwitcher mode={mode} onChange={switchMode} />
+                <h1 className="text-sm font-medium">文献库</h1>
                 <Button
                   size="icon"
                   variant="ghost"
@@ -604,22 +339,16 @@ export function App() {
                 </Button>
               </div>
               <LibrarySidebar
-                key={mode}
-                library={mode}
                 documents={documents}
                 jobs={jobsById}
                 trashCount={trash.length}
                 openDocument={openDocument}
-                onNewCategory={() =>
-                  (papers ? usePaperUI : useBookUI).getState().setNaming([])
-                }
+                onNewCategory={() => usePaperUI.getState().setNaming([])}
               />
               <div className="sidebar-bottom">
                 <Button
                   className="mb-2 h-10 w-full gap-2 rounded-full"
-                  onClick={
-                    papers ? () => setImportingPaper(true) : () => chooseFiles()
-                  }
+                  onClick={() => setImportingPaper(true)}
                   disabled={busy}
                 >
                   {busy ? (
@@ -627,9 +356,7 @@ export function App() {
                   ) : (
                     <CirclePlus className="size-4" />
                   )}
-                  <span>
-                    {busy ? "导入中…" : papers ? "导入论文" : "导入文档"}
-                  </span>
+                  <span>{busy ? "导入中…" : "导入文献"}</span>
                 </Button>
                 <Button
                   variant="ghost"
@@ -655,262 +382,19 @@ export function App() {
               </div>
             </aside>
             {nav && <LibrarySidebarResizer />}
-            {papers ? (
-              <PaperLibrary
-                openDocuments={openDocuments}
-                documents={documents}
-                trash={trash}
-                jobs={jobsById}
-                loading={loading}
-                openDocument={openDocument}
-                moveToBooks={(doc) => void moveDocument(doc, "books")}
-                navOpen={nav}
-                onToggleNav={() => setNav(!nav)}
-                onSettings={() => setSettings(true)}
-              />
-            ) : (
-              <main
-                className="library-main book-library"
-                onPointerDown={(e) => {
-                  pressedEmpty.current =
-                    e.button === 0 && onEmptyLibrary(e.target);
-                }}
-                onClick={(e) => {
-                  // Clicking empty library space closes the detail panel. It
-                  // waits for the click so a field being edited saves on blur
-                  // first, and ignores drags that began inside the panel.
-                  if (
-                    detailId &&
-                    pressedEmpty.current &&
-                    onEmptyLibrary(e.target)
-                  )
-                    setDetailId(null);
-                  pressedEmpty.current = false;
-                }}
-              >
-                <header className="library-topbar">
-                  <div className="flex items-center gap-3">
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label="切换侧栏"
-                      aria-expanded={nav}
-                      onClick={() => setNav(!nav)}
-                    >
-                      <PanelLeft />
-                    </Button>
-                    <h1 className="library-title">{bookTitle}</h1>
-                  </div>
-                  {bookView === "tags" ? (
-                    <div className="search-field">
-                      <Search className="size-4" />
-                      <SearchInput
-                        aria-label="搜索书库"
-                        placeholder="搜索标题、作者、标签…"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        onClear={() => setQuery("")}
-                      />
-                    </div>
-                  ) : bookView === "trash" ? null : (
-                    <div className="library-topbar-actions">
-                      <LibraryFilterBar
-                        documents={documents}
-                        filters={filters}
-                        onChange={setFilters}
-                        view={libraryView}
-                        onViewChange={setLibraryView}
-                        count={filtered.length}
-                      />
-                    </div>
-                  )}
-                </header>
-                <div className="book-library-body" ref={setLibraryBody}>
-                  <div
-                    className="book-list-pane"
-                    ref={setBookPane}
-                    style={{ "--card-scale": bookScale } as React.CSSProperties}
-                  >
-                    <div className="library-content">
-                      {bookView !== "all" &&
-                        bookView !== "tags" &&
-                        bookView !== "trash" && (
-                          <div className="library-controls">
-                            <div className="search-field">
-                              <Search className="size-4" />
-                              <SearchInput
-                                aria-label="搜索书库"
-                                placeholder="搜索标题、作者、标签…"
-                                value={query}
-                                onChange={(e) => setQuery(e.target.value)}
-                                onClear={() => setQuery("")}
-                              />
-                            </div>
-                          </div>
-                        )}
-                      {bookView !== "tags" && bookView !== "trash" && (
-                        <LibraryTagFilters
-                          documents={documents}
-                          filters={filters}
-                          onChange={setFilters}
-                        />
-                      )}
-                      {processingError && (
-                        <p className="processing-warning" role="status">
-                          处理进度暂时不可用：{processingError}
-                        </p>
-                      )}
-                      {error ? (
-                        <div className="empty-state">
-                          <h2>书库加载失败</h2>
-                          <p>{error}</p>
-                          <Button
-                            variant="outline"
-                            onClick={() => location.reload()}
-                          >
-                            重新加载
-                          </Button>
-                        </div>
-                      ) : loading ? (
-                        <div className="empty-state">
-                          <Loader2 className="animate-spin text-muted-foreground" />
-                          <p>正在打开书库…</p>
-                        </div>
-                      ) : bookView === "trash" ? (
-                        <TrashView documents={trash} />
-                      ) : bookView === "tags" ? (
-                        <TagBoards
-                          documents={documents}
-                          query={query}
-                          jobs={jobs}
-                          processingError={processingError}
-                          openDocument={openDocument}
-                          favorite={favorite}
-                          onSettings={() => setSettings(true)}
-                          onUsage={setUsageDocument}
-                          detailId={detail?.id}
-                          onDetail={setDetailId}
-                        />
-                      ) : filtered.length ? (
-                        <LibraryDocuments
-                          openDocuments={openDocuments}
-                          key={JSON.stringify([bookView, query, filters])}
-                          documents={filtered}
-                          libraryView={libraryView}
-                          editing={editingLibrary}
-                          onEditingChange={setEditingLibrary}
-                          jobs={jobs}
-                          processingError={processingError}
-                          openDocument={openDocument}
-                          favorite={favorite}
-                          onMove={moveDocument}
-                          onSettings={() => setSettings(true)}
-                          onUsage={setUsageDocument}
-                          activeId={detail?.id}
-                          onActivate={setDetailId}
-                        />
-                      ) : (
-                        <div className="empty-state">
-                          <div className="empty-books">
-                            <span>
-                              <FileText />
-                            </span>
-                            <span>
-                              <BookOpen />
-                            </span>
-                          </div>
-                          <h2>
-                            {documents.length
-                              ? "没有符合筛选条件的文档"
-                              : "暂无文档"}
-                          </h2>
-                          {!!documents.length && (
-                            <Button
-                              variant="outline"
-                              onClick={() => {
-                                setFilters(initialFilters);
-                                setQuery("");
-                                setBookView("all");
-                              }}
-                            >
-                              显示全部图书
-                            </Button>
-                          )}
-                          {!documents.length && !papers && (
-                            <Button
-                              variant="link"
-                              onClick={() => void sample()}
-                              disabled={busy}
-                            >
-                              看看示例文档 <ArrowUpRight className="size-3" />
-                            </Button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  {bookView !== "tags" && bookView !== "trash" && (
-                    <LibraryBatchButton
-                      active={editingLibrary}
-                      disabled={!filtered.length && !editingLibrary}
-                      onToggle={() => setEditingLibrary(!editingLibrary)}
-                    />
-                  )}
-                  <DetailSheet
-                    open={!!detail}
-                    onClose={() => setDetailId(null)}
-                    container={libraryBody}
-                    label="图书详情"
-                    width={bookPrefs?.detailWidth}
-                    saveWidth={saveBookDetailWidth}
-                  >
-                    {detail && (
-                      <BookDetail
-                        key={detail.id}
-                        doc={detail}
-                        actions={bookActions}
-                        onSelectTag={(tag) => {
-                          setBookView("all");
-                          setFilters({
-                            ...initialFilters,
-                            tags: [tagKey(tag)],
-                          });
-                        }}
-                        pages={
-                          jobsById.get(detail.id)?.bookLayout?.pagesTotal ||
-                          jobsById.get(detail.id)?.pagesTotal
-                        }
-                        open={openDocument}
-                        favorite={(doc) => void favorite(doc)}
-                      />
-                    )}
-                  </DetailSheet>
-                </div>
-                {bookNaming && (
-                  <CategoryDialog
-                    count={bookNaming.length}
-                    itemLabel="本图书"
-                    parent={bookNamingParent}
-                    onClose={() => setBookNaming(null)}
-                    onSave={([name]) =>
-                      createCategory(
-                        "books",
-                        name,
-                        documents.filter((d) => bookNaming.includes(d.id)),
-                        bookNamingParent,
-                      )
-                    }
-                  />
-                )}
-              </main>
-            )}
+            <PaperLibrary
+              openDocuments={openDocuments}
+              documents={documents}
+              trash={trash}
+              jobs={jobsById}
+              loading={loading}
+              openDocument={openDocument}
+              navOpen={nav}
+              onToggleNav={() => setNav(!nav)}
+              onSettings={() => setSettings(true)}
+            />
           </div>
         </Activity>
-        <ProcessingUsageDialog
-          document={usageDocument}
-          job={jobs.find((job) => job.documentId === usageDocument?.id)}
-          onClose={() => setUsageDocument(null)}
-        />
         <Settings
           open={settings}
           target={settingsTarget}
@@ -929,7 +413,7 @@ export function App() {
           <DialogContent className="sm:max-w-sm">
             <DialogHeader>
               <DialogTitle>关于 NeoRead</DialogTitle>
-              <DialogDescription>本地优先的论文与电子书阅读器</DialogDescription>
+              <DialogDescription>PDF 阅读器</DialogDescription>
             </DialogHeader>
             <dl className="space-y-2 text-sm">
               <div className="flex items-center justify-between">
@@ -965,7 +449,7 @@ export function App() {
                 </kbd>
               </DialogTitle>
               <DialogDescription>
-                搜索书库与设置，或打开常用操作。
+                搜索文献库与设置，或打开常用操作。
               </DialogDescription>
             </DialogHeader>
             <SearchInput
@@ -1036,16 +520,6 @@ export function App() {
             </div>
           </DialogContent>
         </Dialog>
-        <LargePaperConfirmation />
-        <LargePaperDialog
-          papers={largePapers}
-          busy={busy}
-          onChoose={(library) => void importLargePapers(library)}
-          onCancel={() => {
-            openLargeAfterImport.current = false;
-            setLargePapers([]);
-          }}
-        />
         <PrimaryLanguageDialog
           open={settingsHydrated && !theme.primaryLanguage}
           onChoose={choosePrimaryLanguage}

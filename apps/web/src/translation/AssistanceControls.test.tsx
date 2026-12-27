@@ -52,7 +52,7 @@ async function render(page: number, processing: Processing = paused) {
             id: "book",
             type: "pdf",
             title: "Paper",
-            library: "papers",
+            byChapter: false,
           } as Document
         }
         processing={processing}

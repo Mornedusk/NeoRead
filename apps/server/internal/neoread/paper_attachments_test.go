@@ -17,7 +17,7 @@ import (
 
 func attachmentPaper(t *testing.T, s *Server, pages int) Document {
 	t.Helper()
-	w := uploadTo(t, s, "papers", "paper.pdf", testPDF(pages))
+	w := upload(t, s, "paper.pdf", testPDF(pages))
 	if w.Code != 201 {
 		t.Fatalf("paper: %d %s", w.Code, w.Body.String())
 	}
@@ -194,11 +194,11 @@ func TestPaperAttachmentsFollowTrashMergeAndPurge(t *testing.T) {
 	if w := request(t, s, "GET", "/api/documents/"+master.ID+"/attachments/"+keep.ID+"/file", nil); w.Code != 200 || !bytes.Equal(w.Body.Bytes(), data) {
 		t.Fatal("purge removed shared bytes")
 	}
-	if w := request(t, s, "PATCH", "/api/documents/"+master.ID, strings.NewReader(`{"library":"books"}`)); w.Code != 200 {
+	if w := request(t, s, "PATCH", "/api/documents/"+master.ID, strings.NewReader(`{"folders":["math/forms"]}`)); w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
 	if len(attachmentList(t, s, master.ID)) != 1 {
-		t.Fatal("library move lost attachments")
+		t.Fatal("folder move lost attachments")
 	}
 	if w := request(t, s, "DELETE", "/api/documents/"+master.ID+"/attachments/"+keep.ID, nil); w.Code != 204 {
 		t.Fatal(w.Body.String())

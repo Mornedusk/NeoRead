@@ -85,7 +85,7 @@ function PaperTagFilter({
           size="xs"
           variant={allTags ? "secondary" : "ghost"}
           aria-pressed={allTags}
-          title="显示论文库的所有标签，包括回收站"
+          title="显示文献库的所有标签，包括回收站"
           onClick={() => setAllTags(!allTags)}
         >
           显示全部标签
@@ -138,8 +138,8 @@ function PaperTagFilter({
                   size="icon-xs"
                   variant="ghost"
                   className="paper-tag-remove"
-                  aria-label={`从论文库移除标签 #${tag}`}
-                  title={`从论文库移除标签 #${tag}`}
+                  aria-label={`从文献库移除标签 #${tag}`}
+                  title={`从文献库移除标签 #${tag}`}
                   onClick={() => onRemove(tag)}
                 >
                   <X aria-hidden="true" className="relative size-2" />

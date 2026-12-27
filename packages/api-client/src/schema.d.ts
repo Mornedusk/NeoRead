@@ -1189,17 +1189,7 @@ export interface paths {
                     "multipart/form-data": {
                         /** Format: binary */
                         file: string;
-                        /**
-                         * @description Target library. Papers accept PDFs; over 100 MB or 100 pages requires confirmation. Defaults to books.
-                         * @enum {unknown}
-                         */
-                        library?: "books" | "papers";
-                        /**
-                         * @description Confirms a paper over 100 pages or 100 MB. Without it such a paper fails with 409, code large-paper and its page count.
-                         * @enum {unknown}
-                         */
-                        allowLarge?: "1";
-                        /** @description Optional target category in either library. Applied only to a newly imported document; an existing document keeps its folders. */
+                        /** @description Optional target category in the library. Applied only to a newly imported document; an existing document keeps its folders. */
                         folder?: string;
                         /** @description Saved smart category ID, mutually exclusive with folder. Its required tags are applied atomically to a newly imported paper. Existing documents keep their tags. */
                         smartCategory?: string;
@@ -1207,7 +1197,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description The identical file already exists, in either library */
+                /** @description The identical file already exists, in the library */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -1307,8 +1297,6 @@ export interface paths {
                         percentage?: number;
                         title?: string;
                         author?: string;
-                        /** @enum {unknown} */
-                        library?: "books" | "papers";
                         /** @description Fields to replace; each becomes a manual value. Empty strings clear a field. */
                         metadata?: {
                             /** @enum {unknown} */
@@ -1789,7 +1777,6 @@ export interface paths {
             parameters: {
                 query: {
                     q: string;
-                    library?: "books" | "papers";
                     document?: string;
                     limit?: number;
                 };
@@ -3727,9 +3714,7 @@ export interface paths {
         };
         get: {
             parameters: {
-                query: {
-                    library: "books" | "papers";
-                };
+                query?: never;
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -3761,9 +3746,7 @@ export interface paths {
         /** Permanently delete every trashed document in a library */
         delete: {
             parameters: {
-                query: {
-                    library: "books" | "papers";
-                };
+                query?: never;
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -3797,7 +3780,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/libraries/{library}/folders": {
+    "/api/library/folders": {
         parameters: {
             query?: never;
             header?: never;
@@ -3811,9 +3794,7 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: never;
-                path: {
-                    library: "books" | "papers";
-                };
+                path?: never;
                 cookie?: never;
             };
             requestBody: {
@@ -3857,7 +3838,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/libraries/{library}/tags": {
+    "/api/library/tags": {
         parameters: {
             query?: never;
             header?: never;
@@ -3871,9 +3852,7 @@ export interface paths {
             parameters: {
                 query?: never;
                 header?: never;
-                path: {
-                    library: "books" | "papers";
-                };
+                path?: never;
                 cookie?: never;
             };
             requestBody: {
@@ -3915,7 +3894,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/libraries/papers/title-translations": {
+    "/api/library/title-translations": {
         parameters: {
             query?: never;
             header?: never;
@@ -3993,13 +3972,6 @@ export interface paths {
                 content: {
                     "application/json": {
                         ref: string;
-                        /**
-                         * @default papers
-                         * @enum {string}
-                         */
-                        library?: "papers" | "books";
-                        /** @default false */
-                        allowLarge?: boolean;
                         /** @description Optional target paper category. Applied only to a newly imported paper; an existing document keeps its folders. */
                         folder?: string;
                         /** @description Saved smart category ID, mutually exclusive with folder. Its required tags are applied atomically to a newly imported paper. Existing documents keep their tags. */
@@ -4890,8 +4862,7 @@ export interface components {
             favorite: boolean;
             percentage: number;
             progress?: components["schemas"]["DocumentLocation"];
-            /** @enum {unknown} */
-            library: "books" | "papers";
+            byChapter?: boolean;
             /** @description Set while the document is in the trash */
             deletedAt?: string;
             metadata: components["schemas"]["PaperMetadata"];

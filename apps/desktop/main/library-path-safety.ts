@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import path from "node:path";
 
 const libraryPathSafetyMessage =
-  "书库不能放在软件安装目录里，以免升级或卸载时被误删。请换一个独立文件夹，例如 E:\\NeoReadLibrary。";
+  "文献库不能放在软件安装目录里，以免升级或卸载时被误删。请换一个独立文件夹，例如 E:\\NeoReadLibrary。";
 
 export function pathsOverlap(
   library: string,

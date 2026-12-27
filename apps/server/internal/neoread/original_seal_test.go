@@ -29,7 +29,7 @@ func TestSealOriginalsSealsFilesButNotLinkTargets(t *testing.T) {
 	add := func(name string) Document {
 		sum := sha256.Sum256([]byte(name))
 		d := Document{ID: hex.EncodeToString(sum[:16]), Type: "pdf"}
-		_, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library) VALUES(?,'pdf','t','',1,'2026','','papers')`, d.ID)
+		_, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,by_chapter) VALUES(?,'pdf','t','',1,'2026','',0)`, d.ID)
 		check(err)
 		return d
 	}

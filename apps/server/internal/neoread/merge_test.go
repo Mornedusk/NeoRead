@@ -11,7 +11,7 @@ func uploadPapers(t *testing.T, s *Server, n int) []string {
 	t.Helper()
 	ids := []string{}
 	for i := range n {
-		w := uploadTo(t, s, "papers", fmt.Sprintf("p%d.pdf", i), testPDF(i+1))
+		w := upload(t, s, fmt.Sprintf("p%d.pdf", i), testPDF(i+1))
 		var d Document
 		_ = json.Unmarshal(w.Body.Bytes(), &d)
 		ids = append(ids, d.ID)
@@ -54,7 +54,7 @@ func TestMergeFoldsDuplicatesIntoTheChosenVersion(t *testing.T) {
 	// The duplicate keeps its own annotations in the trash.
 	var count int
 	s.Store.DB.QueryRow("SELECT count(*) FROM annotations WHERE document_id=?", ids[1]).Scan(&count)
-	trash := listTrash(t, s, "papers")
+	trash := listTrash(t, s)
 	if count != 1 || len(trash) != 1 || trash[0].ID != ids[1] {
 		t.Fatalf("duplicate data: annotations=%d trash=%+v", count, trash)
 	}
@@ -156,14 +156,10 @@ func TestMergePreservesMatchingVenueShort(t *testing.T) {
 func TestMergeRejectsInvalidRequests(t *testing.T) {
 	s := testServer(t)
 	ids := uploadPapers(t, s, 2)
-	book := uploadTo(t, s, "books", "b.pdf", testPDF(9))
-	var b Document
-	_ = json.Unmarshal(book.Body.Bytes(), &b)
 	cases := map[string]string{
 		`{"from":[]}`:                                  "empty",
 		`{"from":["` + ids[0] + `"]}`:                  "self",
 		`{"from":["` + ids[1] + `","` + ids[1] + `"]}`: "repeat",
-		`{"from":["` + b.ID + `"]}`:                    "other library",
 	}
 	for body, name := range cases {
 		if w := request(t, s, "POST", "/api/documents/"+ids[0]+"/merge", strings.NewReader(body)); w.Code != 400 {

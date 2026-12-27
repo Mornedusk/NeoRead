@@ -455,7 +455,7 @@ func (s *Server) documentJournalRank(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	doc, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || doc.Library != "papers" || doc.DeletedAt != "" {
+	if err != nil || doc.Type != "pdf" || doc.DeletedAt != "" {
 		fail(w, 404, "论文不存在")
 		return
 	}

@@ -75,8 +75,6 @@ export type TranslationLocation = TranslationRecoveryAnchor & {
 };
 export type DocumentLocation = PDFLocation;
 export type DocumentCategory = "book" | "article" | "paper";
-/** Books and papers are separate libraries; large PDFs require confirmation. */
-export type LibraryMode = "books" | "papers";
 export type PaperItemType =
   | "journal"
   | "conference"
@@ -222,12 +220,6 @@ export interface PaperLibraryPreferences extends LibrarySidebarPreferences {
   citationStyle?: "gb7714" | "apa" | "bibtex" | "ris" | "csl-json";
   citationOrder?: "author" | "year" | "custom";
 }
-export interface BookLibraryPreferences extends LibrarySidebarPreferences {
-  /** Width of the book detail panel in CSS pixels. */
-  detailWidth?: number;
-  /** Size of book cards relative to the default. */
-  cardScale?: number;
-}
 export interface SmartCategory {
   id: string;
   name: string;
@@ -237,13 +229,8 @@ export interface SmartCategory {
 export interface LibraryPreferences {
   /** Optional contact email sent only to Crossref for its polite pool. */
   crossrefEmail?: string;
-  /** Library opened at startup; defaults to papers. */
-  primaryMode?: LibraryMode;
-  mode?: LibraryMode;
-  /** Show saved title translations in both libraries (default off). */
   showBilingualTitles?: boolean;
   papers?: PaperLibraryPreferences;
-  books?: BookLibraryPreferences;
 }
 /** First-run guide and release notes, stored with the library. */
 export interface GuidePreferences {
@@ -268,7 +255,8 @@ export interface Document {
   tags: string[];
   /** Paper-library categories; "a/b" is nested in "a". */
   folders: string[];
-  library: LibraryMode;
+  /** Large documents are parsed and translated by chapter. */
+  byChapter?: boolean;
   /** Set while the document is in the trash. */
   deletedAt?: string;
   metadata: PaperMetadata;

@@ -4,6 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Document, Processing } from "@neoread/core";
+import { BookCoverImage } from "./book-cover";
+import { AssistanceControls } from "./translation/AssistanceControls";
+import { observeReparsedLayouts, reparseDocument } from "./reparse-document";
 
 const mocks = vi.hoisted(() => ({
   reparse: vi.fn(),
@@ -40,12 +43,6 @@ vi.mock("pdfjs-dist", () => ({
   AnnotationMode: { DISABLE: 0 },
   getDocument: mocks.getDocument,
 }));
-import { BookCoverImage } from "./book-cover";
-import { AssistanceControls } from "./translation/AssistanceControls";
-import {
-  observeReparsedLayouts,
-  reparseDocument,
-} from "./reparse-document";
 
 const acceptedAt = "2026-11-14T00:00:00Z";
 function job(documentId: string, patch: Partial<Processing> = {}): Processing {
@@ -114,7 +111,7 @@ it("reports an accepted book reparse without promising translation and keeps the
   const doc = {
     id: "pdf-started",
     type: "pdf",
-    library: "books",
+    byChapter: true,
     title: "Book",
   } as Document;
   renderablePDF();
@@ -139,7 +136,7 @@ it("refreshes the cover after a restart accepted through the reader", async () =
   const doc = {
     id: "reader-restart",
     type: "pdf",
-    library: "papers",
+    byChapter: false,
     title: "Paper",
   } as Document;
   const ready = job(doc.id, { phase: "ready", status: "complete" });
@@ -177,7 +174,7 @@ it("renders and saves a fresh PDF first page after publication", async () => {
   const doc = {
     id: "pdf-refresh",
     type: "pdf",
-    library: "papers",
+    byChapter: false,
     title: "PDF",
   } as Document;
   const { getPage, destroy } = renderablePDF();

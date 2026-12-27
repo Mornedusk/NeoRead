@@ -41,7 +41,7 @@ it("shows the active location and keeps editing blocked while moving", async () 
   expect(host.textContent).toContain("/current/library");
   await act(async () => host.querySelector("button")!.click());
   expect(api.moveLibrary).toHaveBeenCalledOnce();
-  expect(document.body.textContent).toContain("正在更改书库位置");
+  expect(document.body.textContent).toContain("正在更改文献库位置");
   expect(host.querySelector("button")!.disabled).toBe(true);
   await act(async () => finish(false));
   expect(host.querySelector("button")!.disabled).toBe(false);
@@ -64,7 +64,7 @@ it("shows errors and allows retry without changing the displayed location", asyn
 it("lets recovery import a library while migration stays disabled, and reports invalid selections", async () => {
   const importLibrary = vi
     .fn()
-    .mockRejectedValue(new Error("所选目录不是有效的 NeoRead 书库"));
+    .mockRejectedValue(new Error("所选目录不是有效的 NeoRead 文献库"));
   vi.stubGlobal("neoreadDesktop", {
     platform: "darwin",
     libraryLocation: async () => "",
@@ -77,13 +77,13 @@ it("lets recovery import a library while migration stays disabled, and reports i
     buttons.find((b) => b.textContent?.includes("更改位置"))!.disabled,
   ).toBe(true);
   const importButton = buttons.find((b) =>
-    b.textContent?.includes("导入书库"),
+    b.textContent?.includes("导入文献库"),
   )!;
   expect(importButton.disabled).toBe(false);
   await act(async () => importButton.click());
   expect(importLibrary).toHaveBeenCalledOnce();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(
-    "不是有效的 NeoRead 书库",
+    "不是有效的 NeoRead 文献库",
   );
   expect(importButton.disabled).toBe(false);
 });

@@ -60,7 +60,7 @@ func (s *Server) interruptBookLayout(id string) {
 // from the paper library and books imported before background parsing.
 func (s *Store) queueBookLayout() error {
 	_, err := s.DB.Exec(`INSERT OR IGNORE INTO book_layout_jobs(document_id,status)
- SELECT id,'queued' FROM documents WHERE type='pdf' AND library='books' AND deleted_at=''`)
+ SELECT id,'queued' FROM documents WHERE type='pdf' AND by_chapter=1 AND deleted_at=''`)
 	return err
 }
 
@@ -110,7 +110,7 @@ func (s *Server) bookLayoutWorker(ctx context.Context) {
 		// A requested chapter owns the layout lane until its pages are parsed.
 		err := s.Store.DB.QueryRowContext(ctx, `SELECT j.document_id FROM book_layout_jobs j
  JOIN documents d ON d.id=j.document_id LEFT JOIN document_processing p ON p.document_id=d.id
- WHERE j.status IN ('queued','running') AND d.type='pdf' AND d.library='books' AND d.deleted_at=''
+ WHERE j.status IN ('queued','running') AND d.type='pdf' AND d.by_chapter=1 AND d.deleted_at=''
  AND COALESCE(json_extract(p.body,'$.retranslating'),0)=0 AND NOT
  (COALESCE(p.phase,'')='learning' AND p.status IN ('queued','running'))
  ORDER BY j.priority DESC, j.rowid LIMIT 1`).Scan(&documentID)

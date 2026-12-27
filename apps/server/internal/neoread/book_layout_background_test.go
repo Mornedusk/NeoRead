@@ -50,7 +50,7 @@ func fakeOutline(t *testing.T, outline string) {
 
 func uploadBook(t *testing.T, s *Server) Document {
 	t.Helper()
-	w := uploadTo(t, s, "books", "book.pdf", testPDF(80))
+	w := uploadChapterFixture(t, s, "book.pdf", testPDF(80))
 	var d Document
 	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &d) != nil {
 		t.Fatal(w.Body.String())
@@ -209,7 +209,7 @@ func TestBookOutlineOutcomeIsDiagnosed(t *testing.T) {
 		t.Fatalf("failed outline produced chapters %v", starts)
 	}
 	fakeOutline(t, `[]`)
-	other := uploadTo(t, s, "books", "other.pdf", testPDF(12))
+	other := uploadChapterFixture(t, s, "other.pdf", testPDF(12))
 	var second Document
 	if other.Code != 201 || json.Unmarshal(other.Body.Bytes(), &second) != nil {
 		t.Fatal(other.Body.String())

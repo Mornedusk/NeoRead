@@ -171,18 +171,18 @@ func (s *Store) recoverPausedPaperParsing() error {
  '$.detail','等待解析 PDF','$.autoTranslateMaxPages',0,'$.updatedAt',?)
  WHERE phase='learning' AND status='paused' AND json_extract(body,'$.enabled')=0
  AND COALESCE(json_extract(body,'$.retranslating'),0)=0
- AND document_id IN (SELECT id FROM documents WHERE type='pdf' AND library='papers')`, now())
+ AND document_id IN (SELECT id FROM documents WHERE type='pdf' AND by_chapter=0)`, now())
 	return err
 }
 
 // Imports and explicit reparses capture this preference; settings never wake a job.
 // PDF books wait for an explicit chapter request before layout or translation.
-func importedProcessing(id, library, value string) Processing {
+func importedProcessing(id string, byChapter bool, value string) Processing {
 	p := initialProcessing(id)
 	var settings struct {
 		AutoTranslateMaxPages *int `json:"autoTranslateMaxPages"`
 	}
-	if library == "books" {
+	if byChapter {
 		// Book chapters are parsed and translated when the reader asks.
 		p.Enabled = true
 		p.Translating = &ProcessingStage{Status: "complete", Detail: "可按章节翻译"}
@@ -200,7 +200,7 @@ func importedProcessing(id, library, value string) Processing {
 }
 
 func initialDocumentProcessing(d Document, settings string) Processing {
-	return importedProcessing(d.ID, d.Library, settings)
+	return importedProcessing(d.ID, d.ByChapter, settings)
 }
 func (s *Store) enqueueDocument(d Document) error {
 	var value string
@@ -297,7 +297,7 @@ func (s *Server) documentBlocks(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "文档不存在")
 		return
 	}
-	if d.Library == "books" {
+	if d.ByChapter {
 		_ = s.Store.prioritizeBookLayout(d.ID)
 	}
 	manifest, e := s.readLayout(d.ID)
@@ -572,13 +572,13 @@ func (s *Server) learnPDF(ctx context.Context, p *Processing) error {
 	if e = s.Store.queueDocumentCorpus(d.ID); e != nil {
 		return e
 	}
-	if d.Library == "books" {
+	if d.ByChapter {
 		if e = s.learnBookChapter(ctx, d, p); e != nil {
 			return e
 		}
 	}
 	m, e := s.readLayout(d.ID)
-	if e != nil && d.Library != "books" {
+	if e != nil && !d.ByChapter {
 		work := filepath.Join(s.Store.Root, "cache", d.ID, "analysis-work")
 		if e = s.runLayout(ctx, d, work, 0, 0, p); e != nil {
 			return e
@@ -592,7 +592,7 @@ func (s *Server) learnPDF(ctx context.Context, p *Processing) error {
 		}
 		m, e = s.readLayout(d.ID)
 	}
-	if e != nil && d.Library == "books" {
+	if e != nil && d.ByChapter {
 		// No chapter has been parsed yet; nothing waits for translation.
 		p.Translating = &ProcessingStage{Status: "complete", Detail: "可按章节翻译"}
 		aggregateProcessing(p)
@@ -628,7 +628,7 @@ func (s *Server) learnPDF(ctx context.Context, p *Processing) error {
 	}
 	// A paper in the reader's first language needs no automatic translation;
 	// only an explicit request translates it, and a requested reparse is explicit.
-	inFirstLanguage := !p.Retranslating && d.Library != "books" &&
+	inFirstLanguage := !p.Retranslating && !d.ByChapter &&
 		s.sameLanguagePDF(d.Metadata.Language, m)
 	if limit := p.AutoTranslateMaxPages; inFirstLanguage || (limit != nil && (*limit == 0 || m.Pages > *limit)) {
 		detail := "解析完成，等待手动翻译"

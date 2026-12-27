@@ -31,7 +31,6 @@ import { choosePrimaryLanguage } from "./neoread-settings";
 import { api } from "@neoread/api";
 import {
   validBrandColor,
-  type LibraryMode,
   type JournalRankConfig,
   type Provider,
   type ReaderTheme,
@@ -53,13 +52,8 @@ import {
 } from "@neoread/ui/components/tabs";
 import { HighlightColorsEditor } from "./HighlightColorsEditor";
 import { ProxySettings } from "./ProxySettings";
-import {
-  libraryMode,
-  primaryLibraryMode,
-  updateLibraryPreferences,
-  useReaderStore,
-} from "./store";
-import { LibraryIcon, libraryModes } from "./LibraryModeSwitcher";
+import { updateLibraryPreferences, useReaderStore } from "./store";
+import { Library } from "lucide-react";
 import { Checkbox } from "@neoread/ui/components/checkbox";
 import { toast } from "sonner";
 import { savePaperPreferences } from "./papers/actions";
@@ -227,7 +221,6 @@ export function Settings({
     libraryPreferences,
     documents,
   } = useReaderStore();
-  const currentLibrary = libraryMode(libraryPreferences);
   const paperPreferences =
     useReaderStore((s) => s.libraryPreferences.papers) || {};
   return (
@@ -236,7 +229,7 @@ export function Settings({
         <DialogHeader>
           <DialogTitle>设置</DialogTitle>
           <DialogDescription className="sr-only">
-            Agent 连接、显示、阅读、诊断与{libraryModes[currentLibrary].label}
+            Agent 连接、显示、阅读、诊断与文献库
           </DialogDescription>
         </DialogHeader>
         <Tabs value={tab} onValueChange={setTab} className="settings-tabs">
@@ -258,8 +251,8 @@ export function Settings({
               诊断
             </TabsTrigger>
             <TabsTrigger value="papers">
-              <LibraryIcon library={currentLibrary} />
-              {libraryModes[currentLibrary].label}
+              <Library />
+              文献库
             </TabsTrigger>
           </TabsList>
           <TabsContent
@@ -293,39 +286,6 @@ export function Settings({
             </section>
           </TabsContent>
           <TabsContent value="display" className="settings-panel" keepMounted>
-            <section id="settings-primary-mode" data-settings-block>
-              <div className="flex items-center justify-between gap-3">
-                <h3
-                  id="primary-library-label"
-                  className="shrink-0 text-sm font-medium"
-                >
-                  主要模式
-                </h3>
-                <Tabs
-                  className="min-w-0"
-                  value={primaryLibraryMode(libraryPreferences)}
-                  onValueChange={(value) => {
-                    if (value !== "papers" && value !== "books") return;
-                    void updateLibraryPreferences({ primaryMode: value }).catch(
-                      (error) => toast.error((error as Error).message),
-                    );
-                  }}
-                >
-                  <TabsList
-                    aria-labelledby="primary-library-label"
-                    className="w-full"
-                  >
-                    {(Object.keys(libraryModes) as LibraryMode[]).map(
-                      (mode) => (
-                        <TabsTrigger key={mode} value={mode}>
-                          {libraryModes[mode].label}
-                        </TabsTrigger>
-                      ),
-                    )}
-                  </TabsList>
-                </Tabs>
-              </div>
-            </section>
             <section id="settings-appearance" data-settings-block>
               <AppearancePicker
                 theme={theme}
@@ -592,166 +552,151 @@ export function Settings({
                 <LibraryLocationSettings open={open} />
               </div>
             )}
-            {currentLibrary === "papers" && (
-              <>
-                <section id="settings-import" data-settings-block>
-                  <h3 className="mb-3 text-sm font-medium">导入设置</h3>
-                  <label className="flex items-center justify-between gap-4 text-sm">
-                    <span>
-                      导入 PDF 后自动补全论文信息
-                      <span className="block text-xs text-muted-foreground">
-                        根据 DOI 或 arXiv 编号在线补全标题、作者等信息
-                      </span>
-                    </span>
-                    <Switch
-                      aria-label="导入 PDF 后自动补全论文信息"
-                      checked={paperPreferences.autoLookup !== false}
-                      onCheckedChange={(checked) =>
-                        void updateLibraryPreferences({
-                          papers: {
-                            ...paperPreferences,
-                            autoLookup: !!checked,
-                          },
-                        }).catch((e) => toast.error(e.message))
+            <section id="settings-import" data-settings-block>
+              <h3 className="mb-3 text-sm font-medium">导入设置</h3>
+              <label className="flex items-center justify-between gap-4 text-sm">
+                <span>
+                  导入 PDF 后自动补全论文信息
+                  <span className="block text-xs text-muted-foreground">
+                    根据 DOI 或 arXiv 编号在线补全标题、作者等信息
+                  </span>
+                </span>
+                <Switch
+                  aria-label="导入 PDF 后自动补全论文信息"
+                  checked={paperPreferences.autoLookup !== false}
+                  onCheckedChange={(checked) =>
+                    void updateLibraryPreferences({
+                      papers: {
+                        ...paperPreferences,
+                        autoLookup: !!checked,
+                      },
+                    }).catch((e) => toast.error(e.message))
+                  }
+                />
+              </label>
+              <AutoTranslationSettings theme={theme} setTheme={setTheme} />
+            </section>
+            <section id="settings-journal-rank" data-settings-block>
+              <h3 className="mb-3 text-sm font-medium">期刊指标</h3>
+              <div className="flex items-center justify-between gap-4 text-sm">
+                <span>
+                  在文献库显示 easyScholar 期刊指标
+                  <span className="block text-xs text-muted-foreground">
+                    填写 easyScholar 密钥后，可自动查询期刊分区和影响因子。
+                    <a
+                      href="https://www.easyscholar.cc/console/user/open"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline underline-offset-4 hover:text-foreground"
+                      onClick={(event) => {
+                        event.preventDefault();
+                        openExternalLink(event.currentTarget.href);
+                      }}
+                    >
+                      前往 easyScholar 获取密钥
+                    </a>
+                  </span>
+                </span>
+                <Switch
+                  aria-label="在文献库显示 easyScholar 期刊指标"
+                  checked={journalRank?.enabled ?? true}
+                  disabled={!journalRank || journalSaving}
+                  onCheckedChange={(checked) =>
+                    void saveJournalRank({ enabled: !!checked })
+                  }
+                />
+              </div>
+              {journalRank?.enabled && (
+                <>
+                  <div className="mt-4 flex items-center gap-2">
+                    <Input
+                      type="password"
+                      autoComplete="off"
+                      aria-label="easyScholar 密钥"
+                      placeholder={
+                        journalRank.hasKey
+                          ? "已保存密钥；输入新密钥可替换"
+                          : "输入 easyScholar 密钥"
                       }
+                      value={journalKey}
+                      onChange={(event) => setJournalKey(event.target.value)}
                     />
-                  </label>
-                  <AutoTranslationSettings theme={theme} setTheme={setTheme} />
-                </section>
-                <section id="settings-journal-rank" data-settings-block>
-                  <h3 className="mb-3 text-sm font-medium">期刊指标</h3>
-                  <div className="flex items-center justify-between gap-4 text-sm">
-                    <span>
-                      在论文库显示 easyScholar 期刊指标
-                      <span className="block text-xs text-muted-foreground">
-                        填写 easyScholar 密钥后，可自动查询期刊分区和影响因子。
-                        <a
-                          href="https://www.easyscholar.cc/console/user/open"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="underline underline-offset-4 hover:text-foreground"
-                          onClick={(event) => {
-                            event.preventDefault();
-                            openExternalLink(event.currentTarget.href);
-                          }}
-                        >
-                          前往 easyScholar 获取密钥
-                        </a>
-                      </span>
-                    </span>
-                    <Switch
-                      aria-label="在论文库显示 easyScholar 期刊指标"
-                      checked={journalRank?.enabled ?? true}
-                      disabled={!journalRank || journalSaving}
-                      onCheckedChange={(checked) =>
-                        void saveJournalRank({ enabled: !!checked })
+                    <Button
+                      variant="outline"
+                      disabled={!journalKey.trim() || journalSaving}
+                      onClick={() =>
+                        void saveJournalRank({}, journalKey.trim())
                       }
-                    />
+                    >
+                      保存
+                    </Button>
                   </div>
-                  {journalRank?.enabled && (
-                    <>
-                      <div className="mt-4 flex items-center gap-2">
-                        <Input
-                          type="password"
-                          autoComplete="off"
-                          aria-label="easyScholar 密钥"
-                          placeholder={
-                            journalRank.hasKey
-                              ? "已保存密钥；输入新密钥可替换"
-                              : "输入 easyScholar 密钥"
-                          }
-                          value={journalKey}
-                          onChange={(event) =>
-                            setJournalKey(event.target.value)
+                  <div className="mt-4 flex items-center gap-2 text-xs">
+                    <span id="journal-rank-filter-label">指标筛选</span>
+                    <Tabs
+                      value={journalRank.filterMode}
+                      className="ml-auto w-1/2 min-w-fit"
+                      onValueChange={(value) => {
+                        if (value !== "include" && value !== "exclude") return;
+                        void saveJournalRank({
+                          filterMode: value,
+                          selected:
+                            value === "include"
+                              ? journalRank.available.map((field) => field.key)
+                              : [],
+                        });
+                      }}
+                    >
+                      <TabsList
+                        aria-labelledby="journal-rank-filter-label"
+                        className="w-full"
+                      >
+                        <TabsTrigger value="include" disabled={journalSaving}>
+                          只显示选中的指标
+                        </TabsTrigger>
+                        <TabsTrigger value="exclude" disabled={journalSaving}>
+                          隐藏选中的指标
+                        </TabsTrigger>
+                      </TabsList>
+                    </Tabs>
+                  </div>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {journalRank.filterMode === "include"
+                      ? "勾选要显示的指标。"
+                      : "勾选不想显示的指标。"}
+                    无数据或超出标题列宽度的标签会省略。
+                  </p>
+                  <div className="mt-2 grid grid-cols-4 gap-x-4 gap-y-2">
+                    {journalRank.available.map((field) => (
+                      <label
+                        key={field.key}
+                        className="flex min-w-0 items-center gap-2 text-xs"
+                      >
+                        <Checkbox
+                          checked={journalRank.selected.includes(field.key)}
+                          disabled={journalSaving}
+                          onCheckedChange={(checked) =>
+                            void saveJournalRank({
+                              selected: checked
+                                ? [...journalRank.selected, field.key]
+                                : journalRank.selected.filter(
+                                    (value) => value !== field.key,
+                                  ),
+                            })
                           }
                         />
-                        <Button
-                          variant="outline"
-                          disabled={!journalKey.trim() || journalSaving}
-                          onClick={() =>
-                            void saveJournalRank({}, journalKey.trim())
-                          }
-                        >
-                          保存
-                        </Button>
-                      </div>
-                      <div className="mt-4 flex items-center gap-2 text-xs">
-                        <span id="journal-rank-filter-label">指标筛选</span>
-                        <Tabs
-                          value={journalRank.filterMode}
-                          className="ml-auto w-1/2 min-w-fit"
-                          onValueChange={(value) => {
-                            if (value !== "include" && value !== "exclude")
-                              return;
-                            void saveJournalRank({
-                              filterMode: value,
-                              selected:
-                                value === "include"
-                                  ? journalRank.available.map(
-                                      (field) => field.key,
-                                    )
-                                  : [],
-                            });
-                          }}
-                        >
-                          <TabsList
-                            aria-labelledby="journal-rank-filter-label"
-                            className="w-full"
-                          >
-                            <TabsTrigger
-                              value="include"
-                              disabled={journalSaving}
-                            >
-                              只显示选中的指标
-                            </TabsTrigger>
-                            <TabsTrigger
-                              value="exclude"
-                              disabled={journalSaving}
-                            >
-                              隐藏选中的指标
-                            </TabsTrigger>
-                          </TabsList>
-                        </Tabs>
-                      </div>
-                      <p className="mt-2 text-xs text-muted-foreground">
-                        {journalRank.filterMode === "include"
-                          ? "勾选要显示的指标。"
-                          : "勾选不想显示的指标。"}
-                        无数据或超出标题列宽度的标签会省略。
-                      </p>
-                      <div className="mt-2 grid grid-cols-4 gap-x-4 gap-y-2">
-                        {journalRank.available.map((field) => (
-                          <label
-                            key={field.key}
-                            className="flex min-w-0 items-center gap-2 text-xs"
-                          >
-                            <Checkbox
-                              checked={journalRank.selected.includes(field.key)}
-                              disabled={journalSaving}
-                              onCheckedChange={(checked) =>
-                                void saveJournalRank({
-                                  selected: checked
-                                    ? [...journalRank.selected, field.key]
-                                    : journalRank.selected.filter(
-                                        (value) => value !== field.key,
-                                      ),
-                                })
-                              }
-                            />
-                            <span className="truncate" title={field.name}>
-                              {field.name}
-                            </span>
-                          </label>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </section>
-                <div id="settings-paper-service" data-settings-block>
-                  <PaperServiceSettings open={open} />
-                </div>
-              </>
-            )}
+                        <span className="truncate" title={field.name}>
+                          {field.name}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </>
+              )}
+            </section>
+            <div id="settings-paper-service" data-settings-block>
+              <PaperServiceSettings open={open} />
+            </div>
           </TabsContent>
           <TabsContent value="agent" className="settings-panel" keepMounted>
             <section data-detecting={loading}>
@@ -775,7 +720,6 @@ export function Settings({
                 <div
                   className="mt-4 flex flex-col gap-3"
                   id="settings-task-models"
-
                 >
                   <ModelSelector providers={providers} revision={revision} />
                   <ModelSelector

@@ -65,7 +65,7 @@ func TestConferenceRankEndpointNormalizesAliasesAndBypassesLegacyCache(t *testin
 		for aliasIndex, alias := range group.aliases {
 			id := fmt.Sprintf("conference-%d-%d", groupIndex, aliasIndex)
 			metadata, _ := json.Marshal(map[string]string{"itemType": "conference", "venue": alias})
-			if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,metadata) VALUES(?,?,?,?,?,?,?,?,?)", id, "pdf", id, "", 1, now(), now(), "papers", string(metadata)); err != nil {
+			if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,by_chapter,metadata) VALUES(?,?,?,?,?,?,?,?,?)", id, "pdf", id, "", 1, now(), now(), false, string(metadata)); err != nil {
 				t.Fatal(err)
 			}
 			w := request(t, s, "GET", "/api/documents/"+id+"/journal-rank", nil)
@@ -87,7 +87,7 @@ func TestConferenceRankEndpointNormalizesAliasesAndBypassesLegacyCache(t *testin
 	for i, venue := range []string{"Private Journal of Original Research", "ICLR 2022 Workshop", "Advances in Neural Information Processing Systems 36 Workshops"} {
 		id := fmt.Sprintf("unchanged-%d", i)
 		metadata, _ := json.Marshal(map[string]string{"itemType": "journal", "venue": venue})
-		if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,metadata) VALUES(?,?,?,?,?,?,?,?,?)", id, "pdf", id, "", 1, now(), now(), "papers", string(metadata)); err != nil {
+		if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,by_chapter,metadata) VALUES(?,?,?,?,?,?,?,?,?)", id, "pdf", id, "", 1, now(), now(), false, string(metadata)); err != nil {
 			t.Fatal(err)
 		}
 		for range 2 {
@@ -171,7 +171,7 @@ func TestConferenceRankEndpointSharesConcurrentAliases(t *testing.T) {
 	}
 	for i, alias := range []string{"NIPS", "NeurIPS", "Advances in Neural Information Processing Systems 36"} {
 		metadata, _ := json.Marshal(map[string]string{"itemType": "conference", "venue": alias})
-		if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,metadata) VALUES(?,?,?,?,?,?,?,?,?)", fmt.Sprintf("shared-%d", i), "pdf", "Shared conference", "", 1, now(), now(), "papers", string(metadata)); err != nil {
+		if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,by_chapter,metadata) VALUES(?,?,?,?,?,?,?,?,?)", fmt.Sprintf("shared-%d", i), "pdf", "Shared conference", "", 1, now(), now(), false, string(metadata)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -214,7 +214,7 @@ func TestConferenceRankFailureDiagnosticsDoNotExposeVenue(t *testing.T) {
 	if w := request(t, s, "PUT", "/api/journal-ranks/config", strings.NewReader(`{"enabled":true,"selected":["sci"],"key":"failure-private-key"}`)); w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,metadata) VALUES(?,?,?,?,?,?,?,?,?)", "failed-conference", "pdf", "Failed conference", "", 1, now(), now(), "papers", `{"itemType":"conference","venue":"Neural Information Processing Systems"}`); err != nil {
+	if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,by_chapter,metadata) VALUES(?,?,?,?,?,?,?,?,?)", "failed-conference", "pdf", "Failed conference", "", 1, now(), now(), false, `{"itemType":"conference","venue":"Neural Information Processing Systems"}`); err != nil {
 		t.Fatal(err)
 	}
 	w := request(t, s, "GET", "/api/documents/failed-conference/journal-rank", nil)

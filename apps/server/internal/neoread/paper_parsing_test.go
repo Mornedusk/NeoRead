@@ -31,7 +31,7 @@ func TestPaperParsingRetryPreservesManualTranslation(t *testing.T) {
 	for _, action := range []string{"start", "resume"} {
 		t.Run(action, func(t *testing.T) {
 			s, _ := processingFixture(t)
-			p := importedProcessing("doc", "papers", `{"autoTranslateMaxPages":0}`)
+			p := importedProcessing("doc", false, `{"autoTranslateMaxPages":0}`)
 			p.Status = "failed"
 			if err := s.Store.saveProcessing(p); err != nil {
 				t.Fatal(err)
@@ -88,7 +88,7 @@ func TestStartupRecoversPausedPaperParsingOnly(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, p := processingFixture(t)
-			if _, err := s.Store.DB.Exec("UPDATE documents SET library=? WHERE id='doc'", tc.library); err != nil {
+			if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=? WHERE id='doc'", tc.library == "books"); err != nil {
 				t.Fatal(err)
 			}
 			p.Enabled, p.Status, p.Phase, p.Retranslating = false, "paused", tc.phase, tc.retranslating

@@ -991,7 +991,8 @@ export function PDFReadingView({
           // Keep the usual fit-width path when there was no source snapshot.
           events.zoom?.("width");
           await engine.setTheme({ ...state.current.theme, zoom: "width" });
-          if (cancelled || operation !== explicitFocus.current.operation) return;
+          if (cancelled || operation !== explicitFocus.current.operation)
+            return;
         }
       }
       if (anchor && !blocks.some((block) => block.id === anchor.blockId))
@@ -1035,7 +1036,9 @@ export function PDFReadingView({
         frame = requestAnimationFrame(() => {
           if (cancelled) return;
           if (restoringSource) sourceReturnOperation.current = undefined;
-          if ((sourceOperation ?? operation) === explicitFocus.current.operation)
+          if (
+            (sourceOperation ?? operation) === explicitFocus.current.operation
+          )
             apply();
           else if (restoringSource && sourceView.current) {
             engine.discardSourceZoom?.();
@@ -1284,7 +1287,7 @@ export function PDFReadingView({
       </TooltipContent>
     </Tooltip>
   );
-  const book = doc.library === "books";
+  const book = doc.byChapter;
   const pageCount =
     engine?.getPageCount?.() || Math.max(1, ...blocks.map((b) => b.page));
   const bookChapter = useMemo(
@@ -1351,11 +1354,7 @@ export function PDFReadingView({
       >
         <TabsList>
           <TabsTrigger value="source">原文</TabsTrigger>
-          {!nativeLanguage && (
-            <TabsTrigger value="parallel">
-              对照
-            </TabsTrigger>
-          )}
+          {!nativeLanguage && <TabsTrigger value="parallel">对照</TabsTrigger>}
           <TabsTrigger value="reflow">重排</TabsTrigger>
           {!nativeLanguage && (
             <TabsTrigger value="translation">译文</TabsTrigger>
@@ -1642,7 +1641,7 @@ export function PDFReadingView({
               {!sourceOnly && error && <p role="alert">{error}</p>}
               {!visibleBlocks.length && (
                 <p role="status">
-                  {doc.library === "books" && !reflow
+                  {doc.byChapter && !reflow
                     ? "还没有译文，点上方按钮开始翻译。"
                     : "正在识别正文，完成后会显示在这里。"}
                 </p>

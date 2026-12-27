@@ -40,16 +40,7 @@ interface Window {
       },
     ) => Promise<void>;
     chooseChatWorkDirectory?: () => Promise<string | null>;
-    /** Resolves with long papers that need the reader's confirmation. */
-    importFiles: (
-      library: "books" | "papers",
-      folder?: string,
-    ) => Promise<Array<{ id: string; name: string; pages: number }>>;
-    importLargePapers: (
-      ids: string[],
-      library: "books" | "papers",
-      folder?: string,
-    ) => Promise<string[]>;
+    importFiles: (folder?: string) => Promise<void>;
     showDocumentFile: (id: string, type: "pdf") => Promise<void>;
     openDocumentFile: (id: string, type: "pdf") => Promise<void>;
     openExternal: (url: string) => Promise<void>;
@@ -58,10 +49,7 @@ interface Window {
     ) => () => void;
     /** Documents chosen with the system Open With menu, already imported. */
     onOpenFiles?: (
-      callback: (opened: {
-        documents: string[];
-        large: Array<{ id: string; name: string; pages: number }>;
-      }) => void,
+      callback: (opened: { documents: string[] }) => void,
     ) => () => void;
     onBeforeClose: (
       callback: () => Promise<void | { noteSaveDiscarded: boolean }>,

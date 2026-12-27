@@ -8,7 +8,7 @@ import (
 	"github.com/gofrs/flock"
 )
 
-var errLibraryBusy = errors.New("书库已在另一个 NeoRead 实例中打开，请先关闭该实例")
+var errLibraryBusy = errors.New("文献库已在另一个 NeoRead 实例中打开，请先关闭该实例")
 
 // Keep the OS lock for the server lifetime. Kernel release also covers crashes.
 func LockLibrary(root string) (func(), error) {

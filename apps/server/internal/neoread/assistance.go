@@ -51,7 +51,7 @@ func (s *Server) setAssistance(w http.ResponseWriter, r *http.Request) {
 	}
 	// Initial paper parsing is mandatory. Translation controls must neither
 	// cancel its worker nor discard the import-time translation preference.
-	if d.Type == "pdf" && d.Library == "papers" && p.Phase == "learning" && !p.Retranslating {
+	if d.Type == "pdf" && !d.ByChapter && p.Phase == "learning" && !p.Retranslating {
 		defer s.processingMu.Unlock()
 		if req.Action == "pause" {
 			fail(w, 409, "论文解析不能暂停；解析完成后可暂停翻译")
@@ -127,7 +127,7 @@ func (s *Server) setAssistance(w http.ResponseWriter, r *http.Request) {
 		// A paper with a published layout goes straight to translation; the serial parse
 		// lane may be busy with a large import for many minutes.
 		direct := p.Retranslating
-		if !direct && d.Library == "papers" {
+		if !direct && !d.ByChapter {
 			_, layoutErr := s.readLayout(d.ID)
 			direct = layoutErr == nil
 		}

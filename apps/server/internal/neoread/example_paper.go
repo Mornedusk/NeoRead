@@ -103,7 +103,7 @@ func (s *Store) installExamplePaper() error {
 		return err
 	}
 	if count != 0 {
-		return errors.New("示例初始化已中断，书库已有文档，未覆盖现有数据")
+		return errors.New("示例初始化已中断，文献库已有文档，未覆盖现有数据")
 	}
 	var paper bundledPaper
 	data, err := examplePaper.ReadFile("example-paper/paper.json")
@@ -174,7 +174,7 @@ func (s *Store) installExamplePaper() error {
 		return err
 	}
 	timestamp := now()
-	_, err = tx.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,category,category_source,classification_status,library,metadata,folders,tags) VALUES(?,'pdf',?,?,?,?,?,'paper','manual','done','papers',?,'[]','[]')`, paper.ID, paper.Title, paper.Author, len(pdf), timestamp, timestamp, string(metadata))
+	_, err = tx.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,category,category_source,classification_status,by_chapter,metadata,folders,tags) VALUES(?,'pdf',?,?,?,?,?,'paper','manual','done',0,?,'[]','[]')`, paper.ID, paper.Title, paper.Author, len(pdf), timestamp, timestamp, string(metadata))
 	if err != nil {
 		return err
 	}

@@ -1,43 +1,78 @@
 package neoread
 
 import (
-	"bytes"
 	"encoding/json"
-	"mime/multipart"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
-func TestLongPaperAsksBeforeImport(t *testing.T) {
-	lowerLargePaperBytes(t)
+func TestLongPDFImportsDirectly(t *testing.T) {
 	s := testServer(t)
-	w := uploadTo(t, s, "papers", "long.pdf", testPDF(largePaperPages+10))
-	var body struct {
-		Code  string `json:"code"`
-		Pages int    `json:"pages"`
+	for _, pages := range []int{chapterPageThreshold, chapterPageThreshold + 1} {
+		w := upload(t, s, "math.pdf", testPDF(pages))
+		var d Document
+		if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &d) != nil || d.ByChapter != (pages > chapterPageThreshold) {
+			t.Fatal(w.Code, w.Body)
+		}
 	}
-	if w.Code != 409 || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Code != "large-paper" || body.Pages != largePaperPages+10 {
-		t.Fatalf("long paper imported without asking: %d %s", w.Code, w.Body.String())
+}
+
+func TestUnifiedLibraryMigration(t *testing.T) {
+	root := t.TempDir()
+	store, err := OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if docs, _ := s.Store.Documents(); len(docs) != 0 {
-		t.Fatal("unconfirmed long paper was saved")
+	_, err = store.DB.Exec(`ALTER TABLE documents DROP COLUMN by_chapter;
+ ALTER TABLE documents ADD COLUMN library TEXT NOT NULL DEFAULT 'books' CHECK(library IN ('books','papers'));
+ INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,folders,tags,percentage) VALUES
+ ('a','pdf','A','',10,'t','t','books','["math/forms"]','["ml"]',0.5),
+ ('b','pdf','B','',10,'t','t','papers','[]','[]',0);
+ INSERT INTO settings VALUES('preferences:library','{"mode":"books","books":{"pinned":["doc:a"],"categories":["math"]},"papers":{"pinned":["doc:b"],"categories":["math","physics"]}}');`)
+	if err != nil {
+		t.Fatal(err)
 	}
-	var buf bytes.Buffer
-	m := multipart.NewWriter(&buf)
-	_ = m.WriteField("library", "papers")
-	_ = m.WriteField("allowLarge", "1")
-	f, _ := m.CreateFormFile("file", "long.pdf")
-	f.Write(testPDF(largePaperPages + 10))
-	m.Close()
-	r := httptest.NewRequest("POST", "http://127.0.0.1:17840/api/documents", &buf)
-	r.Header.Set("Authorization", "Bearer test-secret")
-	r.Header.Set("Content-Type", m.FormDataContentType())
-	confirmed := httptest.NewRecorder()
-	s.Handler().ServeHTTP(confirmed, r)
-	if confirmed.Code != 201 {
-		t.Fatalf("confirmed long paper: %d %s", confirmed.Code, confirmed.Body.String())
+	store.DB.Close()
+	for range 2 {
+		store, err = OpenStore(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs, err := store.Documents()
+		if err != nil || len(docs) != 2 {
+			t.Fatal(docs, err)
+		}
+		a, err := store.Document("a")
+		if err != nil || !a.ByChapter || a.Percentage != 0.5 || strings.Join(a.Folders, ",") != "math/forms" || strings.Join(a.Tags, ",") != "ml" {
+			t.Fatal(a, err)
+		}
+		var prefs string
+		if err = store.DB.QueryRow("SELECT value FROM settings WHERE key='preferences:library'").Scan(&prefs); err != nil || prefs != `{"papers":{"categories":["math","physics"],"pinned":["doc:b","doc:a"]}}` {
+			t.Fatal(prefs, err)
+		}
+		store.DB.Close()
 	}
-	if w := uploadTo(t, s, "papers", "short.pdf", testPDF(largePaperPages)); w.Code != 201 {
-		t.Fatalf("a %d-page paper asked: %s", largePaperPages, w.Body.String())
+}
+
+// Keep test manifests small while exercising incremental chapter processing.
+func uploadChapterFixture(t *testing.T, s *Server, name string, data []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	w := upload(t, s, name, data)
+	var d Document
+	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &d) != nil {
+		t.Fatal(w.Code, w.Body)
 	}
+	if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1 WHERE id=?", d.ID); err != nil {
+		t.Fatal(err)
+	}
+	d.ByChapter = true
+	if err := s.Store.saveProcessing(initialDocumentProcessing(d, "")); err != nil {
+		t.Fatal(err)
+	}
+	w.Body.Reset()
+	if err := json.NewEncoder(w.Body).Encode(d); err != nil {
+		t.Fatal(err)
+	}
+	return w
 }

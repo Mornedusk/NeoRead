@@ -27,7 +27,7 @@ func CopyLibrary(source, destination string) (err error) {
 	}
 	// OpenStore treats ? as the start of SQLite DSN parameters on restart.
 	if strings.Contains(destinationRoot, "?") {
-		return fmt.Errorf("书库路径不能包含 ?，请选择其他位置。")
+		return fmt.Errorf("文献库路径不能包含 ?，请选择其他位置。")
 	}
 	source, err = filepath.EvalSymlinks(source)
 	if err != nil {
@@ -47,7 +47,7 @@ func CopyLibrary(source, destination string) (err error) {
 	}
 	destination = filepath.Join(parent, filepath.Base(destination))
 	if containsPath(source, destination) || containsPath(destination, source) {
-		return fmt.Errorf("新书库不能与当前书库重叠")
+		return fmt.Errorf("新文献库不能与当前文献库重叠")
 	}
 	database := filepath.Join(source, "neoread.sqlite")
 	info, err := os.Lstat(database)
@@ -55,7 +55,7 @@ func CopyLibrary(source, destination string) (err error) {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("书库数据库不是普通文件")
+		return fmt.Errorf("文献库数据库不是普通文件")
 	}
 	unlock, err := LockLibrary(source)
 	if err != nil {
@@ -64,7 +64,7 @@ func CopyLibrary(source, destination string) (err error) {
 	defer unlock()
 	// Never merge with or overwrite a directory the user already owns.
 	if err = os.Mkdir(destination, 0700); err != nil {
-		return fmt.Errorf("无法创建新书库，请选择不含 NeoRead Library 的文件夹：%w", err)
+		return fmt.Errorf("无法创建新文献库，请选择不含 NeoRead Library 的文件夹：%w", err)
 	}
 	createdDir, err := os.Open(destination)
 	if err != nil {
@@ -89,7 +89,7 @@ func CopyLibrary(source, destination string) (err error) {
 		createdDir.Close()
 		if err != nil {
 			if cleanupErr := removeCreatedLibrary(destination, created); cleanupErr != nil {
-				err = errors.Join(err, fmt.Errorf("无法清理未启用的新书库：%w", cleanupErr))
+				err = errors.Join(err, fmt.Errorf("无法清理未启用的新文献库：%w", cleanupErr))
 			}
 		}
 	}()
@@ -116,7 +116,7 @@ func CopyLibrary(source, destination string) (err error) {
 			return err
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("书库包含链接或特殊文件，无法安全迁移：%s", relative)
+			return fmt.Errorf("文献库包含链接或特殊文件，无法安全迁移：%s", relative)
 		}
 		return copyLibraryFile(path, target)
 	})
@@ -184,17 +184,17 @@ func checkLibraryDatabase(source, destination string) error {
 	defer db.Close()
 	var result string
 	if err = db.QueryRow("PRAGMA quick_check").Scan(&result); err != nil {
-		return fmt.Errorf("新书库数据库校验失败：%w", err)
+		return fmt.Errorf("新文献库数据库校验失败：%w", err)
 	}
 	if result != "ok" {
-		return fmt.Errorf("新书库数据库校验失败")
+		return fmt.Errorf("新文献库数据库校验失败")
 	}
 	var tables int
 	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='documents'").Scan(&tables); err != nil {
-		return fmt.Errorf("新目录不是有效的 NeoRead 书库：%w", err)
+		return fmt.Errorf("新目录不是有效的 NeoRead 文献库：%w", err)
 	}
 	if tables != 1 {
-		return fmt.Errorf("新目录不是有效的 NeoRead 书库")
+		return fmt.Errorf("新目录不是有效的 NeoRead 文献库")
 	}
 	return relocateCorpusFingerprints(db, source, destination)
 }
@@ -262,7 +262,7 @@ func ValidateLibrary(directory string) error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("书库数据库不是普通文件")
+		return fmt.Errorf("文献库数据库不是普通文件")
 	}
 	unlock, err := LockLibrary(directory)
 	if err != nil {
@@ -277,27 +277,27 @@ func ValidateLibrary(directory string) error {
 	defer db.Close()
 	var result string
 	if err = db.QueryRow("PRAGMA quick_check").Scan(&result); err != nil {
-		return fmt.Errorf("书库数据库校验失败：%w", err)
+		return fmt.Errorf("文献库数据库校验失败：%w", err)
 	}
 	if result != "ok" {
-		return fmt.Errorf("书库数据库校验失败")
+		return fmt.Errorf("文献库数据库校验失败")
 	}
 	rows, err := db.Query("PRAGMA foreign_key_check")
 	if err != nil {
-		return fmt.Errorf("书库外键检查失败：%w", err)
+		return fmt.Errorf("文献库外键检查失败：%w", err)
 	}
 	hasInvalidReference := rows.Next()
 	rowErr := rows.Err()
 	rows.Close()
 	if rowErr != nil {
-		return fmt.Errorf("书库外键检查失败：%w", rowErr)
+		return fmt.Errorf("文献库外键检查失败：%w", rowErr)
 	}
 	if hasInvalidReference {
-		return fmt.Errorf("书库存在无效的数据关联（外键检查失败），未切换书库")
+		return fmt.Errorf("文献库存在无效的数据关联（外键检查失败），未切换文献库")
 	}
 	var tables int
 	if err = db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='documents'").Scan(&tables); err != nil || tables != 1 {
-		return fmt.Errorf("所选目录不是有效的 NeoRead 书库")
+		return fmt.Errorf("所选目录不是有效的 NeoRead 文献库")
 	}
 	return nil
 }

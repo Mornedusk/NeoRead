@@ -17,7 +17,6 @@ import {
   DialogTitle,
 } from "@neoread/ui/components/dialog";
 import { toast } from "sonner";
-import { libraryModes } from "../LibraryModeSwitcher";
 import { importReference } from "./actions";
 import { paperCategories } from "./model";
 import { usePaperUI } from "./state";
@@ -38,7 +37,7 @@ export function ImportPaperDialog({
   const { documents, libraryPreferences } = useReaderStore();
   const categories = paperCategories(
     libraryPreferences.papers || {},
-    documents.filter((doc) => doc.library === "papers"),
+    documents,
   );
   const smartCategories = libraryPreferences.papers?.smartCategories || [];
   const smart = smartCategories.find((item) => `smart:${item.id}` === folder);
@@ -61,11 +60,7 @@ export function ImportPaperDialog({
     setBusy(true);
     try {
       const doc = await importReference(ref, folder);
-      if (doc.library === "papers") toast.success(`已导入《${doc.title}》`);
-      else
-        toast.info(
-          `这篇论文已在${libraryModes[doc.library].label}中，可在那里移动`,
-        );
+      toast.success(`已导入《${doc.title}》`);
       setRef("");
       onOpenChange(false);
     } catch (e) {

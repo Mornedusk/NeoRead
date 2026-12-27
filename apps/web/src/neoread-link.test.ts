@@ -16,7 +16,7 @@ beforeEach(() => {
     documents: [],
     active: null,
     linkTarget: null,
-    libraryPreferences: { mode: "books" },
+    libraryPreferences: {},
   });
 });
 it("opens a linked paper in the paper library", async () => {
@@ -27,7 +27,6 @@ it("opens a linked paper in the paper library", async () => {
   const state = useReaderStore.getState();
   expect(state.active).toEqual(doc);
   expect(state.linkTarget).toEqual(target);
-  expect(state.libraryPreferences.mode).toBe("papers");
 });
 it("reports documents that are not in the library", async () => {
   vi.mocked(api.documents).mockResolvedValue([]);

@@ -29,7 +29,7 @@ func TestPaperTranslationThreshold(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%s/%d", tc.settings, tc.pages), func(t *testing.T) {
 			s, _ := processingFixture(t)
-			p := importedProcessing("doc", "papers", tc.settings)
+			p := importedProcessing("doc", false, tc.settings)
 			if !p.Enabled || p.Status != "queued" {
 				t.Fatalf("local parsing not queued: %+v", p)
 			}
@@ -102,79 +102,37 @@ func TestTranslationThresholdSettingsValidation(t *testing.T) {
 }
 
 // The padded files have no readable page count, so size alone decides.
-func TestPaperSizeConfirmationBoundary(t *testing.T) {
-	for _, tc := range []struct {
-		size      int64
-		confirmed bool
-		library   string
-		status    int
-	}{
-		{largePaperBytes, false, "papers", 201},
-		{largePaperBytes + 1, false, "papers", 409},
-		{largePaperBytes + 1, true, "papers", 201},
-		{largePaperBytes + 1, false, "books", 201},
-	} {
-		t.Run(fmt.Sprintf("%d/%t/%s", tc.size, tc.confirmed, tc.library), func(t *testing.T) {
+func TestSharedImportFileSizeLimit(t *testing.T) {
+	if maxImportBytes != 512<<20 {
+		t.Fatal("imports must use a 512 MB limit")
+	}
+	for _, extra := range []int64{0, 1} {
+		t.Run(fmt.Sprintf("extra=%d", extra), func(t *testing.T) {
 			s := testServer(t)
-			f, err := os.CreateTemp(s.Store.Root, "size-*.pdf")
+			file, err := os.CreateTemp(s.Store.Root, "limit-*.pdf")
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer os.Remove(f.Name())
-			if _, err = f.Write(testPDF(1)); err != nil {
+			defer os.Remove(file.Name())
+			if _, err = file.Write(testPDF(1)); err != nil {
 				t.Fatal(err)
 			}
-			if err = f.Truncate(tc.size); err != nil {
+			if err = file.Truncate(maxImportBytes + extra); err != nil {
 				t.Fatal(err)
 			}
-			f.Close()
-			_, status, err := s.importFile(context.Background(), f.Name(), "large.pdf", tc.library, tc.confirmed)
-			if status != tc.status {
-				t.Fatalf("status=%d err=%v", status, err)
+			file.Close()
+			_, status, err := s.importFile(context.Background(), file.Name(), "large.pdf")
+			if extra == 0 && status != 201 {
+				t.Fatalf("exact limit rejected: %d %v", status, err)
 			}
-			if status == 409 {
-				docs, _ := s.Store.Documents()
-				if len(docs) != 0 {
-					t.Fatal("unconfirmed file persisted")
+			if extra > 0 {
+				if status != 400 || err == nil || !strings.Contains(err.Error(), "512 MB") {
+					t.Fatalf("oversized file not rejected: %d %v", status, err)
+				}
+				if docs, _ := s.Store.Documents(); len(docs) != 0 {
+					t.Fatal("oversized import persisted")
 				}
 			}
 		})
-	}
-}
-
-func TestSharedImportFileSizeLimit(t *testing.T) {
-	if maxImportBytes != 512<<20 {
-		t.Fatal("both libraries must use a 512 MB limit")
-	}
-	for _, library := range []string{"papers", "books"} {
-		for _, extra := range []int64{0, 1} {
-			t.Run(fmt.Sprintf("%s/extra=%d", library, extra), func(t *testing.T) {
-				s := testServer(t)
-				file, err := os.CreateTemp(s.Store.Root, "limit-*.pdf")
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer os.Remove(file.Name())
-				if _, err = file.Write(testPDF(1)); err != nil {
-					t.Fatal(err)
-				}
-				if err = file.Truncate(maxImportBytes + extra); err != nil {
-					t.Fatal(err)
-				}
-				file.Close()
-				_, status, err := s.importFile(context.Background(), file.Name(), "large.pdf", library, true)
-				if extra == 0 && status != 201 {
-					t.Fatalf("exact limit rejected: %d %v", status, err)
-				}
-				if extra > 0 {
-					if status != 400 || err == nil || !strings.Contains(err.Error(), "512 MB") {
-						t.Fatalf("oversized file not rejected: %d %v", status, err)
-					}
-					if docs, _ := s.Store.Documents(); len(docs) != 0 {
-						t.Fatal("oversized import persisted")
-					}
-				}
-			})
-		}
 	}
 }

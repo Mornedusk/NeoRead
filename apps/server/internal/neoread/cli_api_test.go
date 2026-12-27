@@ -14,7 +14,7 @@ import (
 func textFixture(t *testing.T) *Server {
 	t.Helper()
 	s := testServer(t)
-	if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library) VALUES('doc','pdf','Concurrency Control','',1,?,?,'papers')", now(), now()); err != nil {
+	if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,by_chapter) VALUES('doc','pdf','Concurrency Control','',1,?,?,0)", now(), now()); err != nil {
 		t.Fatal(err)
 	}
 	block := func(id string, page int, label, text string) PDFBlock {
@@ -94,7 +94,7 @@ func TestDocumentTextReadsParsedPagesInOrder(t *testing.T) {
 
 func TestDocumentTextReportsUnparsedPDF(t *testing.T) {
 	s := testServer(t)
-	if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library) VALUES('raw','pdf','Raw','',1,?,?,'papers')", now(), now()); err != nil {
+	if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,by_chapter) VALUES('raw','pdf','Raw','',1,?,?,0)", now(), now()); err != nil {
 		t.Fatal(err)
 	}
 	w := request(t, s, "GET", "/api/documents/raw/text", nil)
@@ -131,13 +131,10 @@ func TestLibrarySearchMatchesSourceAndTranslation(t *testing.T) {
 	if hits = search("q=oze+missing"); len(hits) != 0 {
 		t.Fatalf("a missing term still matched: %+v", hits)
 	}
-	if hits = search("q=transactions&library=books"); len(hits) != 0 {
-		t.Fatalf("library filter ignored: %+v", hits)
-	}
 	if hits = search("q=e&document=doc&limit=2"); len(hits) != 2 {
 		t.Fatalf("limit ignored: %+v", hits)
 	}
-	for _, bad := range []string{"q=", "q=a&limit=0", "q=a&limit=201", "q=a&library=films"} {
+	for _, bad := range []string{"q=", "q=a&limit=0", "q=a&limit=201"} {
 		if w := request(t, s, "GET", "/api/search?"+bad, nil); w.Code != 400 {
 			t.Fatalf("%s: %d", bad, w.Code)
 		}

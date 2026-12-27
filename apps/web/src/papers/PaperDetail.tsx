@@ -128,11 +128,7 @@ export function Field({
 }) {
   const storedValue = String(doc.metadata[name] ?? "");
   const venue = name === "venueShort" ? conferenceVenue(doc.metadata) : null;
-  const value = venue
-    ? venue.fullName
-      ? venue.label
-      : ""
-    : storedValue;
+  const value = venue ? (venue.fullName ? venue.label : "") : storedValue;
   const commit = (next: string) => {
     if (next.trim() !== value) void saveField(doc, name, next.trim());
   };
@@ -176,7 +172,7 @@ export function PaperDetail({
   const translated = showBilingualTitles
     ? displayTitleTranslation(doc)
     : undefined;
-  const papers = all.filter((d) => d.library === "papers");
+  const papers = all;
   const categories = paperCategories(prefs, papers);
   const [abstractOpen, setAbstractOpen] = useState(false);
   const [editingAbstract, setEditingAbstract] = useState(false);
@@ -420,7 +416,9 @@ export function PaperDetail({
             <Button
               size={!editingAbstract && !m.abstract ? "icon-xs" : "xs"}
               variant="ghost"
-              aria-label={!editingAbstract && !m.abstract ? "添加摘要" : undefined}
+              aria-label={
+                !editingAbstract && !m.abstract ? "添加摘要" : undefined
+              }
               title={!editingAbstract && !m.abstract ? "添加摘要" : undefined}
               onClick={() => setEditingAbstract(!editingAbstract)}
             >
@@ -653,7 +651,7 @@ export function TagChips({
         <Chip
           key={tag}
           label={`#${tag}`}
-          title={`查看带 #${tag} 的${doc.library === "books" ? "图书" : "论文"}`}
+          title={`查看带 #${tag} 的文献`}
           removeLabel={`删除标签 ${tag}`}
           onClick={() => (onSelect ? onSelect(tag) : setView(`tag:${tag}`))}
           onRemove={() => void removeTag([doc], tag)}

@@ -27,7 +27,7 @@ export async function libraryDirectory(userData: string): Promise<string> {
     directory = JSON.parse(text)?.directory;
   } catch {}
   if (typeof directory !== "string" || !isAbsolute(directory))
-    throw new Error("保存的书库位置无效，请检查 library-location.json。");
+    throw new Error("保存的文献库位置无效，请检查 library-location.json。");
   try {
     await access(directory, constants.R_OK | constants.W_OK);
     const database = join(directory, "neoread.sqlite");
@@ -35,7 +35,9 @@ export async function libraryDirectory(userData: string): Promise<string> {
     if (!(await stat(database)).isFile()) throw new Error();
   } catch (cause) {
     const code = (cause as NodeJS.ErrnoException).code || "INVALID_DATABASE";
-    throw new Error(`无法访问已设置的书库（${code}）：${directory}`, { cause });
+    throw new Error(`无法访问已设置的文献库（${code}）：${directory}`, {
+      cause,
+    });
   }
   return directory;
 }
@@ -59,7 +61,7 @@ export function stopLibraryServer(child: ChildProcess): Promise<void> {
       finish(code === 0 ? undefined : new Error("本地服务未正常停止"));
     const failed = (error: Error) => finish(error);
     const timer = setTimeout(
-      () => finish(new Error("本地服务停止超时，未迁移书库")),
+      () => finish(new Error("本地服务停止超时，未迁移文献库")),
       30_000,
     );
     child.once("close", closed);
@@ -131,7 +133,7 @@ export async function validateLibraryDirectory(
   binary: string,
 ) {
   if (!isAbsolute(directory) || directory.includes("?"))
-    throw new Error("请选择有效的绝对路径，书库路径不能包含 ?。");
+    throw new Error("请选择有效的绝对路径，文献库路径不能包含 ?。");
   await access(directory, constants.R_OK | constants.W_OK);
   await access(
     join(directory, "neoread.sqlite"),

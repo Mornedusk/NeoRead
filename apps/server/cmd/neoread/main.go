@@ -15,7 +15,7 @@ import (
 
 var neoreadVersion = "dev"
 
-const usage = `neoread：在终端里读取和导入 NeoRead 书库中的文档（需要 NeoRead 正在运行）。
+const usage = `neoread：在终端里读取和导入 NeoRead 文献库中的文档（需要 NeoRead 正在运行）。
 
 用法：
   neoread <命令> [参数] [选项]
@@ -31,7 +31,7 @@ const usage = `neoread：在终端里读取和导入 NeoRead 书库中的文档�
   import <文件…>                 导入 PDF
 
 <文档> 可以是 ID、ID 前缀（如 list 显示的 8 位），或标题中的一段文字。
-所有命令都支持 --json 输出，以及 --data <目录> 指定书库目录（也可设置 NEOREAD_DATA）。
+所有命令都支持 --json 输出，以及 --data <目录> 指定文献库目录（也可设置 NEOREAD_DATA）。
 运行 neoread <命令> --help 查看该命令的选项。
 `
 
@@ -56,21 +56,21 @@ type command struct {
 
 // options holds every command's flags; each command registers the ones it uses.
 type options struct {
-	json, allowLarge                          bool
-	data, library, tag, folder, status, query string
-	docType, kind, pages, side, doc           string
-	limit                                     int
+	json                             bool
+	data, tag, folder, status, query string
+	docType, kind, pages, side, doc  string
+	limit                            int
 }
 
 var commands = map[string]command{
 	"status":      {summary: "status", run: runStatus},
-	"list":        {summary: "list [--library papers|books] [--type pdf] [--tag 标签] [--folder 分类] [--status unread|reading|read] [--query 文字] [--limit N]", run: runList, flags: listFlags},
+	"list":        {summary: "list [--type pdf] [--tag 标签] [--folder 分类] [--status unread|reading|read] [--query 文字] [--limit N]", run: runList, flags: listFlags},
 	"show":        {summary: "show <文档>", run: runShow},
-	"search":      {summary: "search <关键词…> [--doc 文档] [--library papers|books] [--limit N]", run: runSearch, flags: searchFlags},
+	"search":      {summary: "search <关键词…> [--doc 文档] [--limit N]", run: runSearch, flags: searchFlags},
 	"read":        {summary: "read <文档> [--pages 3-5] [--side source|translation|both]", run: runRead, flags: readFlags},
 	"annotations": {summary: "annotations <文档> [--kind highlight|underline|note|question|bookmark]", run: runAnnotations, flags: annotationFlags},
 	"note":        {summary: "note <文档>", run: runNote},
-	"import":      {summary: "import <文件…> [--library papers|books] [--allow-large]", run: runImport, flags: importFlags},
+	"import":      {summary: "import <文件…>", run: runImport},
 }
 
 func run(args []string, out io.Writer) error {
@@ -90,7 +90,7 @@ func run(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.BoolVar(&f.json, "json", false, "以 JSON 输出")
-	fs.StringVar(&f.data, "data", "", "书库目录")
+	fs.StringVar(&f.data, "data", "", "文献库目录")
 	if cmd.flags != nil {
 		cmd.flags(fs, f)
 	}

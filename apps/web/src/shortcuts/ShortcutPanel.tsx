@@ -41,9 +41,6 @@ export function ShortcutPanel() {
       <p className="text-sm text-muted-foreground">
         点击快捷键后按下新的按键即可修改，按 Esc 取消。
       </p>
-      <p className="text-sm text-muted-foreground">
-        F1 默认打开设置中的首选书库，F2 打开另一个书库。
-      </p>
       <div className="flex items-center gap-2">
         <SearchInput
           wrapperClassName="flex-1"

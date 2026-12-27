@@ -75,7 +75,6 @@ beforeEach(() => {
     writeClipboardImage: vi.fn(),
     setAppearance: vi.fn(),
     importFiles: vi.fn(),
-    importLargePapers: vi.fn(),
     showDocumentFile: vi.fn(),
     openDocumentFile: vi.fn(),
     openExternal: vi.fn(),

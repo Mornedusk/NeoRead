@@ -14,8 +14,7 @@ import (
 )
 
 type libraryImportRequest struct {
-	Paths   []string `json:"paths"`
-	Library string   `json:"library,omitempty"`
+	Paths []string `json:"paths"`
 }
 
 type libraryImportItem struct {
@@ -39,8 +38,8 @@ func (s *Server) importChatPaper(ctx context.Context, raw json.RawMessage, repor
 	if strictToolArguments(raw, &args) != nil || strings.TrimSpace(args.Ref) == "" {
 		return nil, invalidLibraryArgs("invalid_paper_reference", "请提供论文链接、DOI、arXiv 编号或完整标题。")
 	}
-	report.target = libraryScope("papers")
-	doc, status, err := s.resolveAndImportPaper(ctx, args.Ref, "papers", true, "", "")
+	report.target = "文献库"
+	doc, status, err := s.resolveAndImportPaper(ctx, args.Ref, "", "")
 	if err != nil {
 		var failure documentImportFailure
 		if errors.As(err, &failure) {
@@ -64,8 +63,8 @@ func (s *Server) importChatPaper(ctx context.Context, raw json.RawMessage, repor
 
 func (s *Server) importChatFiles(ctx context.Context, raw json.RawMessage, report *libraryToolReport) (libraryImportResult, error) {
 	var in libraryImportRequest
-	if strictToolArguments(raw, &in) != nil || len(in.Paths) == 0 || (in.Library != "" && !validLibrary(in.Library)) {
-		return libraryImportResult{}, invalidLibraryArgs("invalid_import_arguments", "请提供要导入的文件路径和有效的目标书库。")
+	if strictToolArguments(raw, &in) != nil || len(in.Paths) == 0 {
+		return libraryImportResult{}, invalidLibraryArgs("invalid_import_arguments", "请提供要导入的文件路径。")
 	}
 	paths := make([]string, 0, len(in.Paths))
 	seen := make(map[string]bool, len(in.Paths))
@@ -80,23 +79,16 @@ func (s *Server) importChatFiles(ctx context.Context, raw json.RawMessage, repor
 		}
 	}
 	report.add("fileCount", len(paths))
-	if in.Library != "" {
-		report.add("library", in.Library)
-	}
 	result := libraryImportResult{Items: make([]libraryImportItem, 0, len(paths))}
 	for index, path := range paths {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		library := in.Library
-		if library == "" {
-			library = "papers"
-		}
 		fileType := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
 		started := time.Now()
 		s.diagnosticEvent(slog.LevelInfo, "chat.library_import.file.start", report.logFields(
-			"fileIndex", index+1, "fileType", fileType, "library", library)...)
-		item := s.importChatFile(ctx, path, library)
+			"fileIndex", index+1, "fileType", fileType)...)
+		item := s.importChatFile(ctx, path)
 		result.Items = append(result.Items, item)
 		level := slog.LevelInfo
 		if item.Status == "failed" {
@@ -104,13 +96,13 @@ func (s *Server) importChatFiles(ctx context.Context, raw json.RawMessage, repor
 			level = slog.LevelError
 		}
 		s.diagnosticEvent(level, "chat.library_import.file.finish", report.logFields(
-			"fileIndex", index+1, "fileType", fileType, "library", library, "status", item.Status,
+			"fileIndex", index+1, "fileType", fileType, "status", item.Status,
 			"phase", item.phase, "reasonCode", item.ErrorCode, "durationMs", time.Since(started).Milliseconds())...)
 	}
 	return result, nil
 }
 
-func (s *Server) importChatFile(ctx context.Context, path, library string) (item libraryImportItem) {
+func (s *Server) importChatFile(ctx context.Context, path string) (item libraryImportItem) {
 	item = libraryImportItem{File: filepath.Base(path), Status: "failed"}
 	fail := func(phase, reason, message string) libraryImportItem {
 		if ctx.Err() != nil {
@@ -142,7 +134,7 @@ func (s *Server) importChatFile(ctx context.Context, path, library string) (item
 	defer stop()
 	temp, err := os.CreateTemp(s.Store.Root, "import-*")
 	if err != nil {
-		return fail("stage_file", "staging_create_failed", "无法创建暂存文件，请检查书库磁盘空间和写入权限。")
+		return fail("stage_file", "staging_create_failed", "无法创建暂存文件，请检查文献库磁盘空间和写入权限。")
 	}
 	defer os.Remove(temp.Name())
 	size, err := io.Copy(temp, io.LimitReader(file, maxImportBytes+1))
@@ -155,15 +147,15 @@ func (s *Server) importChatFile(ctx context.Context, path, library string) (item
 		if errors.As(err, &fileError) && fileError.Path == path {
 			return fail("stage_file", "source_read_failed", "读取原文件时中断，请检查源文件。")
 		}
-		return fail("stage_file", "staging_copy_failed", "无法完整暂存文件，请检查书库磁盘空间和写入权限。")
+		return fail("stage_file", "staging_copy_failed", "无法完整暂存文件，请检查文献库磁盘空间和写入权限。")
 	}
 	if closeErr != nil {
-		return fail("stage_file", "staging_close_failed", "暂存文件无法完成写入，请检查书库磁盘。")
+		return fail("stage_file", "staging_close_failed", "暂存文件无法完成写入，请检查文献库磁盘。")
 	}
 	if size > maxImportBytes {
 		return fail("validate", "file_too_large", "文件超过 512 MB。")
 	}
-	doc, status, err := s.importFile(ctx, temp.Name(), item.File, library, true)
+	doc, status, err := s.importFile(ctx, temp.Name(), item.File)
 	if err != nil {
 		var failure documentImportFailure
 		if errors.As(err, &failure) {
@@ -181,13 +173,8 @@ func (s *Server) importChatFile(ctx context.Context, path, library string) (item
 }
 
 func importFailureMessage(failure documentImportFailure) string {
-	switch failure.reason {
-	default:
-		// The two dynamic messages in the shared importer come from category
-		// validation. Only server-authored messages are safe.
-		if failure.reason == "invalid_category" {
-			return "导入分类无效，请检查书库选择。"
-		}
-		return failure.message
+	if failure.reason == "invalid_category" {
+		return "导入分类无效，请检查分类设置。"
 	}
+	return failure.message
 }

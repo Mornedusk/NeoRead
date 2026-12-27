@@ -97,7 +97,7 @@ const RELEASE_DELAY = 10_000;
 
 /** Authenticated object URL for a managed `assets/…` image, shared by refcount. */
 export function acquireNoteImage(path: string) {
-  if (!isNoteImagePath(path)) throw new Error("不是书库图片");
+  if (!isNoteImagePath(path)) throw new Error("不是文献库图片");
   let entry = images.get(path);
   if (!entry) {
     const controller = new AbortController();

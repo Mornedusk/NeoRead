@@ -36,7 +36,6 @@ type document struct {
 	Type              string   `json:"type"`
 	Title             string   `json:"title"`
 	Author            string   `json:"author"`
-	Library           string   `json:"library"`
 	Tags              []string `json:"tags"`
 	Folders           []string `json:"folders"`
 	ReadingStatus     string   `json:"readingStatus"`
@@ -135,12 +134,11 @@ func runStatus(c *client, f *options, args []string, out io.Writer) error {
 	if f.json {
 		return writeJSON(out, map[string]any{"running": true, "url": c.base, "version": c.version, "library": c.library, "documents": len(docs)})
 	}
-	fmt.Fprintf(out, "NeoRead %s 正在运行（%s）\n书库：%s\n文档：%d 份\n", c.version, c.base, c.library, len(docs))
+	fmt.Fprintf(out, "NeoRead %s 正在运行（%s）\n文献库：%s\n文档：%d 份\n", c.version, c.base, c.library, len(docs))
 	return nil
 }
 
 func listFlags(fs *flag.FlagSet, f *options) {
-	fs.StringVar(&f.library, "library", "", "只列出论文库（papers）或图书库（books）")
 	fs.StringVar(&f.docType, "type", "", "只列出 pdf")
 	fs.StringVar(&f.tag, "tag", "", "只列出带这个标签的文档")
 	fs.StringVar(&f.folder, "folder", "", "只列出这个分类（含子分类）中的文档")
@@ -152,9 +150,6 @@ func runList(c *client, f *options, args []string, out io.Writer) error {
 	if len(args) > 0 {
 		return usageError("list 不接受参数；用 --query 按文字筛选")
 	}
-	if f.library != "" && f.library != "papers" && f.library != "books" {
-		return usageError("--library 只能是 papers 或 books")
-	}
 	docs, err := c.documents()
 	if err != nil {
 		return err
@@ -162,7 +157,7 @@ func runList(c *client, f *options, args []string, out io.Writer) error {
 	query := strings.ToLower(f.query)
 	selected := []document{}
 	for _, d := range docs {
-		if (f.library != "" && d.Library != f.library) || (f.docType != "" && d.Type != f.docType) || (f.status != "" && d.ReadingStatus != f.status) {
+		if (f.docType != "" && d.Type != f.docType) || (f.status != "" && d.ReadingStatus != f.status) {
 			continue
 		}
 		if f.tag != "" && !containsFold(d.Tags, f.tag) {
@@ -235,7 +230,7 @@ func runShow(c *client, f *options, args []string, out io.Writer) error {
 	rows := [][2]string{
 		{"ID", d.ID},
 		{"译名", d.Metadata.TranslatedTitle},
-		{"类型", strings.ToUpper(d.Type) + "，" + map[string]string{"papers": "论文库", "books": "图书库"}[d.Library]},
+		{"类型", strings.ToUpper(d.Type)},
 		{"作者", d.authors()},
 		{"日期", d.Metadata.Date},
 		{"出处", d.Metadata.Venue},
@@ -272,7 +267,6 @@ type searchHit struct {
 
 func searchFlags(fs *flag.FlagSet, f *options) {
 	fs.StringVar(&f.doc, "doc", "", "只在这份文档中搜索")
-	fs.StringVar(&f.library, "library", "", "只搜索论文库（papers）或图书库（books）")
 	fs.IntVar(&f.limit, "limit", 20, "最多返回几条（1–200）")
 }
 func runSearch(c *client, f *options, args []string, out io.Writer) error {
@@ -281,9 +275,6 @@ func runSearch(c *client, f *options, args []string, out io.Writer) error {
 		return usageError("用法：neoread search <关键词…>")
 	}
 	query := url.Values{"q": {q}, "limit": {strconv.Itoa(f.limit)}}
-	if f.library != "" {
-		query.Set("library", f.library)
-	}
 	if f.doc != "" {
 		d, err := c.resolve(f.doc)
 		if err != nil {
@@ -558,11 +549,6 @@ func runNote(c *client, f *options, args []string, out io.Writer) error {
 	return nil
 }
 
-func importFlags(fs *flag.FlagSet, f *options) {
-	fs.StringVar(&f.library, "library", "papers", "导入论文库（papers）或图书库（books）")
-	fs.BoolVar(&f.allowLarge, "allow-large", false, "超过 100 页且大于 100 MB 的 PDF 仍导入论文库")
-}
-
 type importResult struct {
 	File     string    `json:"file"`
 	Status   string    `json:"status"`
@@ -573,9 +559,6 @@ type importResult struct {
 func runImport(c *client, f *options, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return usageError("用法：neoread import <文件…>")
-	}
-	if f.library != "papers" && f.library != "books" {
-		return usageError("--library 只能是 papers 或 books")
 	}
 	results := []importResult{}
 	failed := 0
@@ -592,11 +575,8 @@ func runImport(c *client, f *options, args []string, out io.Writer) error {
 			result.Status, result.Error = "failed", "只支持 PDF"
 		default:
 			var d document
-			status, err := c.upload(path, f.library, f.allowLarge, &d)
-			var api apiError
+			status, err := c.upload(path, &d)
 			switch {
-			case errors.As(err, &api) && api.Body["code"] == "large-paper":
-				result.Status, result.Error = "failed", fmt.Sprintf("%v（%v 页）。加 --allow-large 仍导入论文库，或用 --library books 导入图书库", api, api.Body["pages"])
 			case err != nil:
 				var exit exitError
 				if errors.As(err, &exit) {
@@ -618,7 +598,7 @@ func runImport(c *client, f *options, args []string, out io.Writer) error {
 			case "imported":
 				fmt.Fprintf(out, "已导入  %s  %s\n", result.Document.short(), result.Document.Title)
 			case "existing":
-				fmt.Fprintf(out, "已存在  %s  %s（%s）\n", result.Document.short(), result.Document.Title, map[string]string{"papers": "论文库", "books": "图书库"}[result.Document.Library])
+				fmt.Fprintf(out, "已存在  %s  %s\n", result.Document.short(), result.Document.Title)
 			default:
 				fmt.Fprintf(out, "失败    %s：%s\n", path, result.Error)
 			}

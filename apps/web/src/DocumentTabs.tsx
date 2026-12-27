@@ -1,12 +1,6 @@
 import { reducedMotion } from "./motion";
 import { useEffect, useRef, useState } from "react";
-import {
-  Plus,
-  RotateCcw,
-  X,
-  Check,
-  ChevronDown,
-} from "lucide-react";
+import { Plus, RotateCcw, X, Check, ChevronDown } from "lucide-react";
 import { documentTabCommand, type Document } from "@neoread/core";
 import type { Processing, ReaderTheme } from "@neoread/core";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
@@ -35,17 +29,12 @@ import {
   ContextMenuSeparator,
 } from "@neoread/ui/components/context-menu";
 import { toast } from "sonner";
-import {
-  useReaderStore,
-  refreshLibrary,
-  documentTabsShown,
-  libraryMode,
-} from "./store";
+import { useReaderStore, refreshLibrary, documentTabsShown } from "./store";
 import { flushProgress } from "./progress";
 import { tabCloseWarning } from "./document-tab-guards";
 import { Workspace } from "./Workspace";
 import { useTabReorder } from "./useTabReorder";
-import { LibraryIcon, libraryModes } from "./LibraryModeSwitcher";
+import { Library, FileText } from "lucide-react";
 import "./document-tabs.css";
 
 const closeDuration = 150;
@@ -69,8 +58,6 @@ export function DocumentTabs({
     closedTabGroups,
     libraryPreferences,
   } = useReaderStore();
-  const mode = libraryMode(libraryPreferences);
-  const library = libraryModes[mode];
   const [confirming, setConfirming] = useState<string[] | null>(null);
   const [closing, setClosing] = useState(false);
   const [leaving, setLeaving] = useState<string[]>([]);
@@ -224,9 +211,7 @@ export function DocumentTabs({
     update();
     element.addEventListener("scroll", update, { passive: true });
     const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(update);
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
     observer?.observe(element);
     for (const child of element.children) observer?.observe(child);
     return () => {
@@ -279,10 +264,10 @@ export function DocumentTabs({
             value="library"
             aria-controls="reader-library-panel"
             className="document-library-tab"
-            aria-label={`返回${library.short}`}
-            title={`返回${library.short}`}
+            aria-label={`返回文献库`}
+            title={`返回文献库`}
           >
-            <LibraryIcon library={mode} className="size-3.5" />
+            <Library className="size-3.5" />
           </TabsTrigger>
           {/* The active reader portals its contents toggle here. */}
           <div id="document-tabbar-nav" className="document-tabbar-nav" />
@@ -323,7 +308,7 @@ export function DocumentTabs({
                     className="document-tab-trigger"
                     title={doc.title}
                   >
-                    <LibraryIcon library={doc.library} />
+                    <FileText />
                     <span>{doc.title}</span>
                   </TabsTrigger>
                   <Button
@@ -419,11 +404,10 @@ export function DocumentTabs({
                       title={doc.title}
                       aria-current={active?.id === doc.id ? "page" : undefined}
                     >
-                      <LibraryIcon
-                        library={doc.library}
-                        className="size-3.5 text-muted-foreground"
-                      />
-                      <span className="min-w-0 flex-1 truncate">{doc.title}</span>
+                      <FileText className="size-3.5 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate">
+                        {doc.title}
+                      </span>
                       {active?.id === doc.id && <Check className="size-3.5" />}
                     </DropdownMenuItem>
                   ))}
@@ -449,10 +433,7 @@ export function DocumentTabs({
           </div>
         </TabsList>
         {/* The active reader portals its controls here. */}
-        <div
-          id="document-tabbar-actions"
-          className="document-tabbar-actions"
-        />
+        <div id="document-tabbar-actions" className="document-tabbar-actions" />
       </Tabs>
       <AlertDialog
         open={!!confirming}

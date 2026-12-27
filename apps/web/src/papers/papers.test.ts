@@ -359,7 +359,7 @@ it("offers unlinked papers matching every term as related candidates", () => {
     doc,
     paper({ id: "b", title: "Graph attention" }),
     paper({ id: "c", title: "Attention maps", metadata: { date: "2020" } }),
-    paper({ id: "d", title: "Attention maps", library: "books" }),
+    paper({ id: "d", title: "Attention maps", byChapter: true }),
   ];
   expect(
     relatedCandidates(doc, docs, "attention 2020").map((d) => d.id),

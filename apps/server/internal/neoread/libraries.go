@@ -14,27 +14,10 @@ import (
 	"rsc.io/pdf"
 )
 
-// Classification confirmation is independent of the transport safety bound.
-const (
-	maxImportBytes = 512 << 20 // Transport/download safety bound, not a paper classification limit.
-	// Papers both longer and larger than this ask whether to import as a
-	// book, translated by chapter.
-	largePaperPages = 100
-)
+const maxImportBytes = 512 << 20
 
-// A variable so tests can use small files.
-var largePaperBytes int64 = 100 << 20
-
-// largePaper reports whether a PDF needs confirmation before entering the
-// papers library. Without a readable page count, size alone decides.
-func largePaper(pages int, size int64) bool {
-	if pages <= 0 {
-		return size > largePaperBytes
-	}
-	return pages > largePaperPages && size > largePaperBytes
-}
-
-func validLibrary(library string) bool { return library == "books" || library == "papers" }
+// Long PDFs use incremental layout and on-demand chapter translation.
+const chapterPageThreshold = 100
 
 func validImportFolder(folder string) bool {
 	if utf8.RuneCountInString(folder) > 40 || strings.ContainsFunc(folder, unicode.IsControl) {
@@ -50,9 +33,8 @@ func validImportFolder(folder string) bool {
 
 // Resolve smart category rules on the server so imports use the saved tags.
 // The returned tags are inserted in the same transaction as a new document.
-func (s *Server) importCategoryTags(library, folder, smartID string) ([]string, error) {
-	if smartID != "" && library != "papers" ||
-		folder != "" && (!validImportFolder(folder) || smartID != "") {
+func (s *Server) importCategoryTags(folder, smartID string) ([]string, error) {
+	if folder != "" && (!validImportFolder(folder) || smartID != "") {
 		return nil, errors.New("目标分类无效")
 	}
 	if smartID == "" {
@@ -112,15 +94,6 @@ func pdfPageCount(path string) (pages int, err error) {
 		return 0, errors.New("PDF has no pages")
 	}
 	return pages, nil
-}
-
-// paperLimit restricts the paper library to PDFs; size/page thresholds ask for confirmation.
-func paperLimit(kind string, size int64, path string) string {
-	if kind != "pdf" {
-		return "论文库只支持 PDF"
-	}
-
-	return ""
 }
 
 // "guide" records the finished onboarding and the last release notes shown.
@@ -240,9 +213,9 @@ func tagSuffix(tag, name string) (string, bool) {
 	return "", false
 }
 
-func (s *Store) changeLabels(library, column, from, to string, preferences json.RawMessage, expectedDocumentIDs []string) (int, error) {
+func (s *Store) changeLabels(column, from, to string, preferences json.RawMessage, expectedDocumentIDs []string) (int, error) {
 	nested := column == "folders"
-	removePaperTag := library == "papers" && !nested && to == ""
+	removePaperTag := !nested && to == ""
 	// Match the same key normalizeTags de-duplicates by.
 	tagKey := strings.ToLower(from)
 	tx, err := s.DB.Begin()
@@ -250,7 +223,7 @@ func (s *Store) changeLabels(library, column, from, to string, preferences json.
 		return 0, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query("SELECT id,"+column+" FROM documents WHERE library=?", library)
+	rows, err := tx.Query("SELECT id," + column + " FROM documents WHERE type='pdf'")
 	if err != nil {
 		return 0, err
 	}
@@ -327,7 +300,7 @@ func (s *Store) changeLabels(library, column, from, to string, preferences json.
 	if preferences != nil {
 		// Store the moved tree (including empty folders) together with document memberships.
 		var value string
-		err = tx.QueryRow(`SELECT json_set(COALESCE((SELECT value FROM settings WHERE key='preferences:library'),'{}'),'$.'||?,json(?))`, library, string(preferences)).Scan(&value)
+		err = tx.QueryRow(`SELECT json_set(COALESCE((SELECT value FROM settings WHERE key='preferences:library'),'{}'),'$.papers',json(?))`, string(preferences)).Scan(&value)
 		if err != nil {
 			return 0, err
 		}
@@ -347,11 +320,6 @@ func (s *Server) changeLibraryLabels(column string) http.HandlerFunc {
 }
 
 func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, column string) {
-	library := r.PathValue("library")
-	if !validLibrary(library) {
-		fail(w, 404, "未知书库")
-		return
-	}
 	var v struct {
 		From                string          `json:"from"`
 		To                  *string         `json:"to"`
@@ -376,7 +344,7 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, "请指定名称")
 		return
 	}
-	if v.ExpectedDocumentIDs != nil && (library != "papers" || column != "tags" || to != "") {
+	if v.ExpectedDocumentIDs != nil && (column != "tags" || to != "") {
 		fail(w, 400, "无效的论文名单")
 		return
 	}
@@ -387,7 +355,7 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, "无效的分类移动")
 		return
 	}
-	count, err := s.Store.changeLabels(library, column, from, to, v.Preferences, v.ExpectedDocumentIDs)
+	count, err := s.Store.changeLabels(column, from, to, v.Preferences, v.ExpectedDocumentIDs)
 	if errors.Is(err, errFolderCollision) {
 		fail(w, 409, err.Error())
 		return

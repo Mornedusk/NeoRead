@@ -27,7 +27,7 @@ func awaitChapterSignal(t *testing.T, signal <-chan struct{}) {
 func chapterPreemptionFixture(t *testing.T) (*Server, layoutManifest, func() int, []string) {
 	t.Helper()
 	s, _, m := translationFixture(t)
-	if _, err := s.Store.DB.Exec("UPDATE documents SET library='books' WHERE id='doc'"); err != nil {
+	if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1 WHERE id='doc'"); err != nil {
 		t.Fatal(err)
 	}
 	m.Pages = 3

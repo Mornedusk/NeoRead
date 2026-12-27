@@ -13,7 +13,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@neoread/ui/components/alert-dialog";
-import { refreshTrash, useReaderStore, libraryMode } from "./store";
+import { refreshTrash } from "./store";
 import { discardPaperNotes } from "./paper-note-state";
 import { restoreLibraryDocuments } from "./library-actions";
 
@@ -41,7 +41,6 @@ export function TrashView({
   useEffect(() => {
     target.current?.focus();
   }, [focusedId]);
-  const mode = useReaderStore((s) => libraryMode(s.libraryPreferences));
   const [purging, setPurging] = useState<Document[] | null>(null);
   const [busy, setBusy] = useState(false);
   const purge = async () => {
@@ -49,7 +48,7 @@ export function TrashView({
     setBusy(true);
     try {
       if (purging.length === documents.length && purging.length > 1) {
-        await api.emptyTrash(mode);
+        await api.emptyTrash();
         discardPaperNotes(purging.map((d) => d.id));
       } else {
         for (const d of purging) {

@@ -46,7 +46,7 @@ func countTranslationStatus(out *translationChapterStatus, items []TranslationBl
 
 func (s *Server) translationChapterState(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || d.Type != "pdf" || d.Library != "books" {
+	if err != nil || d.Type != "pdf" || !d.ByChapter {
 		fail(w, 404, "图书不存在")
 		return
 	}

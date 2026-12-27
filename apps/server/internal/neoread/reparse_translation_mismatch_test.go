@@ -34,7 +34,7 @@ func TestReparseMismatchDistinguishesQueuedPDFAndUntouchedBooks(t *testing.T) {
 	for _, library := range []string{"papers", "books"} {
 		t.Run(library, func(t *testing.T) {
 			s, _, m := completedTranslationFixture(t)
-			if _, err := s.Store.DB.Exec("UPDATE documents SET library=? WHERE id='doc'", library); err != nil {
+			if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=? WHERE id='doc'", library == "books"); err != nil {
 				t.Fatal(err)
 			}
 			m.Blocks[0].Text = "Changed first paragraph."
@@ -75,7 +75,7 @@ func TestReparseMismatchDistinguishesQueuedPDFAndUntouchedBooks(t *testing.T) {
 			if _, err = s.Store.DB.Exec("DELETE FROM translations WHERE document_id='doc' AND block_id=? AND source_hash=?", blockID, current.SourceHash); err != nil {
 				t.Fatal(err)
 			}
-			result, err := s.queueTranslationRange(Document{ID: "doc", Type: "pdf", Library: library}, m, 1, m.Pages)
+			result, err := s.queueTranslationRange(Document{ID: "doc", Type: "pdf", ByChapter: library == "books"}, m, 1, m.Pages)
 			if err != nil || result.Queued != 1 {
 				t.Fatal("chapter retry did not materialize mismatch", result, err)
 			}
@@ -88,7 +88,7 @@ func TestReparsePDFHistoryIsPerUnit(t *testing.T) {
 	for _, history := range []string{"complete", "idle", "previous"} {
 		t.Run(history, func(t *testing.T) {
 			s, _, m := translationFixture(t)
-			if _, err := s.Store.DB.Exec("UPDATE documents SET library='books' WHERE id='doc'"); err != nil {
+			if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1 WHERE id='doc'"); err != nil {
 				t.Fatal(err)
 			}
 			old := newTranslation(m.Blocks[0])

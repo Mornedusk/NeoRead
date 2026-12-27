@@ -14,9 +14,9 @@ import (
 )
 
 var testDocuments = []document{
-	{ID: "aaaa1111000000000000000000000001", Type: "pdf", Title: "Oze: Concurrency Control", Library: "papers", Tags: []string{"db"}, Folders: []string{"systems/storage"}, ReadingStatus: "reading", Metadata: metadata{Date: "2025-03", Venue: "VLDB", Creators: []creator{{Given: "Ada", Family: "Lovelace"}}}},
-	{ID: "aaaa2222000000000000000000000002", Type: "pdf", Title: "Concurrency Notes", Library: "papers", ReadingStatus: "unread"},
-	{ID: "bbbb3333000000000000000000000003", Type: "pdf", Title: "阅读的结构", Library: "books", ReadingStatus: "read"},
+	{ID: "aaaa1111000000000000000000000001", Type: "pdf", Title: "Oze: Concurrency Control", Tags: []string{"db"}, Folders: []string{"systems/storage"}, ReadingStatus: "reading", Metadata: metadata{Date: "2025-03", Venue: "VLDB", Creators: []creator{{Given: "Ada", Family: "Lovelace"}}}},
+	{ID: "aaaa2222000000000000000000000002", Type: "pdf", Title: "Concurrency Notes", ReadingStatus: "unread"},
+	{ID: "bbbb3333000000000000000000000003", Type: "pdf", Title: "阅读的结构", ReadingStatus: "read"},
 }
 
 // fakeReader serves the API the command line uses and records requests.
@@ -39,13 +39,13 @@ func fakeReader(t *testing.T) (dir string, requests *[]*http.Request) {
 			n, _ := file.Read(data)
 			switch {
 			case strings.HasPrefix(string(data[:n]), "long"):
-				w.WriteHeader(409)
-				reply(map[string]any{"error": "这份 PDF 有 80 页，篇幅较大", "code": "large-paper", "pages": 80})
+				w.WriteHeader(400)
+				reply(map[string]any{"error": "文件损坏"})
 			case header.Filename == "known.pdf":
 				reply(testDocuments[1])
 			default:
 				w.WriteHeader(201)
-				reply(document{ID: "cccc4444000000000000000000000004", Type: "pdf", Title: r.FormValue("library") + ":" + header.Filename, Library: r.FormValue("library")})
+				reply(document{ID: "cccc4444000000000000000000000004", Type: "pdf", Title: header.Filename})
 			}
 		case strings.HasSuffix(r.URL.Path, "/text"):
 			reply(documentText{DocumentID: testDocuments[0].ID, Type: "pdf", Units: 3, Parsed: true, Blocks: []textBlock{
@@ -149,8 +149,6 @@ func TestListFilters(t *testing.T) {
 		args []string
 	}{
 		{"aaaa1111 aaaa2222 bbbb3333", []string{"list"}},
-		{"aaaa1111 aaaa2222", []string{"list", "--library", "papers"}},
-		{"bbbb3333", []string{"list", "--type", "pdf", "--library", "books"}},
 		{"aaaa1111", []string{"list", "--tag", "DB", "--status", "reading"}},
 		{"aaaa1111", []string{"list", "--folder", "systems"}},
 		{"aaaa2222", []string{"list", "--query", "notes"}},
@@ -171,12 +169,9 @@ func TestListFilters(t *testing.T) {
 			t.Fatalf("%v: %v\n%s", c.args, got, out)
 		}
 	}
-	out, _ := runCLI(t, "list", "--library", "papers")
-	if !strings.Contains(out, "Oze: Concurrency Control（Ada Lovelace，2025，VLDB）  #db") || !strings.Contains(out, "共 2 份") {
+	out, _ := runCLI(t, "list")
+	if !strings.Contains(out, "Oze: Concurrency Control（Ada Lovelace，2025，VLDB）  #db") || !strings.Contains(out, "共 3 份") {
 		t.Fatalf("%s", out)
-	}
-	if _, err := runCLI(t, "list", "--library", "films"); exitCode(err) != 2 {
-		t.Fatal("unknown library accepted")
 	}
 }
 
@@ -212,12 +207,12 @@ func TestReadFormatsPagesAndTranslations(t *testing.T) {
 
 func TestSearchAndAnnotations(t *testing.T) {
 	_, requests := fakeReader(t)
-	out, err := runCLI(t, "search", "oze", "wins", "--doc", "aaaa1111", "--library", "papers", "--limit", "1")
+	out, err := runCLI(t, "search", "oze", "wins", "--doc", "aaaa1111", "--limit", "1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	q := (*requests)[len(*requests)-1].URL.Query()
-	if q.Get("q") != "oze wins" || q.Get("document") != testDocuments[0].ID || q.Get("limit") != "1" || q.Get("library") != "papers" {
+	if q.Get("q") != "oze wins" || q.Get("document") != testDocuments[0].ID || q.Get("limit") != "1" {
 		t.Fatalf("query: %v", q)
 	}
 	if !strings.Contains(out, "aaaa1111  Oze  第 2 页  [译文]\n    …胜出…") || !strings.Contains(out, "已达上限") {
@@ -247,7 +242,7 @@ func TestImportReportsEachFile(t *testing.T) {
 	if exitCode(err) != 1 || !strings.Contains(err.Error(), "3 个文件导入失败") {
 		t.Fatalf("%v", err)
 	}
-	for _, want := range []string{"已导入  cccc4444  papers:fresh.pdf", "已存在  aaaa2222  Concurrency Notes（论文库）", "80 页", "--allow-large", "notes.txt：只支持 PDF", "gone.pdf：无法读取文件"} {
+	for _, want := range []string{"已导入  cccc4444  fresh.pdf", "已存在  aaaa2222  Concurrency Notes", "文件损坏", "notes.txt：只支持 PDF", "gone.pdf：无法读取文件"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in\n%s", want, out)
 		}
@@ -262,9 +257,9 @@ func TestImportReportsEachFile(t *testing.T) {
 	if uploads != 3 {
 		t.Fatalf("%d uploads", uploads)
 	}
-	out, err = runCLI(t, "import", "--library", "books", "--allow-large", fresh, "--json")
+	out, err = runCLI(t, "import", fresh, "--json")
 	var results []importResult
-	if err != nil || json.Unmarshal([]byte(out), &results) != nil || results[0].Status != "imported" || results[0].Document.Title != "books:fresh.pdf" {
+	if err != nil || json.Unmarshal([]byte(out), &results) != nil || results[0].Status != "imported" || results[0].Document.Title != "fresh.pdf" {
 		t.Fatalf("%v %s", err, out)
 	}
 }

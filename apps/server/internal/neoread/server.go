@@ -133,7 +133,7 @@ func (s *Server) Handler() http.Handler {
 		v, e := s.Store.Documents()
 		if e != nil {
 			s.diagnosticEvent(slog.LevelError, "database.read_failed", "requestId", requestID(r.Context()), "cause", e.Error())
-			fail(w, 500, "无法读取书库")
+			fail(w, 500, "无法读取文献库")
 			return
 		}
 		respond(w, 200, v)
@@ -160,7 +160,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/note-images", s.uploadNoteImage)
 	mux.HandleFunc("GET /api/note-images/{name}", s.downloadNoteImage)
 	mux.HandleFunc("POST /api/documents/{id}/metadata/lookup", s.lookupMetadata)
-	mux.HandleFunc("POST /api/libraries/papers/title-translations", s.backfillPaperTitles)
+	mux.HandleFunc("POST /api/library/title-translations", s.backfillPaperTitles)
 	mux.HandleFunc("GET /api/processing", s.processingList)
 	mux.HandleFunc("POST /api/translate-selection", s.translateSelection)
 	mux.HandleFunc("POST /api/documents/{id}/processing", s.retryProcessing)
@@ -229,8 +229,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/ai/models", s.agentModels)
 	mux.HandleFunc("PUT /api/ai/config", s.putAIConfig)
 	mux.HandleFunc("POST /api/ai/test/{provider}", s.testConnection)
-	mux.HandleFunc("POST /api/libraries/{library}/tags", s.changeLibraryLabels("tags"))
-	mux.HandleFunc("POST /api/libraries/{library}/folders", s.changeLibraryLabels("folders"))
+	mux.HandleFunc("POST /api/library/tags", s.changeLibraryLabels("tags"))
+	mux.HandleFunc("POST /api/library/folders", s.changeLibraryLabels("folders"))
 	mux.HandleFunc("GET /api/preferences/{key}", s.preferences)
 	mux.HandleFunc("PUT /api/preferences/{key}", s.savePreferences)
 	mux.HandleFunc("GET /api/ocr", s.getOCR)
@@ -385,14 +385,6 @@ func (s *Server) importDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer r.MultipartForm.RemoveAll()
-	library := r.FormValue("library")
-	if library == "" {
-		library = "books"
-	}
-	if !validLibrary(library) {
-		fail(w, 400, "未知书库")
-		return
-	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		fail(w, 400, "请选择 PDF")
@@ -419,12 +411,7 @@ func (s *Server) importDocument(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "保存失败")
 		return
 	}
-	d, status, err := s.importFileToCategory(r.Context(), temp.Name(), header.Filename, library, r.FormValue("allowLarge") == "1", r.FormValue("folder"), r.FormValue("smartCategory"))
-	var large importError
-	if errors.As(err, &large) && large.code != "" {
-		respond(w, status, map[string]any{"error": large.message, "code": large.code, "pages": large.pages})
-		return
-	}
+	d, status, err := s.importFileToCategory(r.Context(), temp.Name(), header.Filename, r.FormValue("folder"), r.FormValue("smartCategory"))
 	if err != nil {
 		fail(w, status, err.Error())
 		return
@@ -432,38 +419,21 @@ func (s *Server) importDocument(w http.ResponseWriter, r *http.Request) {
 	respond(w, status, d)
 }
 
-type importError struct {
-	status  int
-	message string
-	// code and pages describe a long paper the reader may import as a book.
-	code  string
-	pages int
+type documentImportFailure struct{ message, phase, reason string }
+
+func (e documentImportFailure) Error() string { return e.message }
+
+// importFile moves a completed temporary file into the library.
+func (s *Server) importFile(ctx context.Context, temp, filename string) (Document, int, error) {
+	return s.importFileToCategory(ctx, temp, filename, "", "")
 }
 
-func (e importError) Error() string { return e.message }
-
-// Keep the HTTP import error contract while exposing a safe failure boundary to
-// callers that do not go through the HTTP handler.
-type documentImportFailure struct {
-	importError
-	phase, reason string
-}
-
-func (e documentImportFailure) Unwrap() error { return e.importError }
-
-// importFile moves a completed temporary file into the library. An identical
-// file returns the existing document, whichever library holds it.
-// A long paper is imported only after the reader confirms (allowLarge).
-func (s *Server) importFile(ctx context.Context, temp, filename, library string, allowLarge bool) (Document, int, error) {
-	return s.importFileToCategory(ctx, temp, filename, library, allowLarge, "", "")
-}
-
-func (s *Server) importFileToCategory(ctx context.Context, temp, filename, library string, allowLarge bool, folder, smartCategory string) (Document, int, error) {
+func (s *Server) importFileToCategory(ctx context.Context, temp, filename string, folder, smartCategory string) (Document, int, error) {
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
 	kind := strings.TrimPrefix(strings.ToLower(filepath.Ext(filename)), ".")
 	failure := func(status int, phase, reason, message string) (Document, int, error) {
-		return Document{}, status, documentImportFailure{importError{status: status, message: message}, phase, reason}
+		return Document{}, status, documentImportFailure{message, phase, reason}
 	}
 	if kind != "pdf" {
 		return failure(400, "validate", "unsupported_document_type", "仅支持 PDF")
@@ -471,7 +441,7 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	if err := ctx.Err(); err != nil {
 		return Document{}, http.StatusRequestTimeout, err
 	}
-	tags, categoryErr := s.importCategoryTags(library, folder, smartCategory)
+	tags, categoryErr := s.importCategoryTags(folder, smartCategory)
 	if categoryErr != nil {
 		return failure(400, "validate", "invalid_category", categoryErr.Error())
 	}
@@ -510,38 +480,15 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 		}
 		return d, 200, nil
 	} else if !errors.Is(e, sql.ErrNoRows) {
-		return failure(500, "lookup", "existing_document_lookup_failed", "无法核对书库中的已有文档")
+		return failure(500, "lookup", "existing_document_lookup_failed", "无法核对文献库中的已有文档")
 	}
-	if library == "papers" {
-		if reason := paperLimit(kind, size, temp); reason != "" {
-			return failure(400, "validate", "unsupported_library_type", reason)
-		}
-		pages, _ := pdfPageCount(temp)
-		if largePaper(pages, size) && !allowLarge {
-			return Document{}, 409, documentImportFailure{
-				importError{409, "检测到 PDF 过大，请确认是否是论文？如果是图书类，请导入图书库。", "large-paper", pages},
-				"validate", "large_paper_confirmation_required",
-			}
-		}
-	}
-	d := Document{ID: docID, Type: kind, Title: strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename)), Size: size, CreatedAt: now(), LastOpenedAt: "", Library: library}
-	d.Category, d.CategorySource, d.ClassificationStatus, d.Tags, d.Folders = "article", "default", "pending", tags, []string{}
-	if library == "books" {
-		// Classification reads parsed text, which books gain chapter by chapter.
-		d.ClassificationStatus = "idle"
-	}
+	pages, _ := pdfPageCount(temp)
+	d := Document{ID: docID, Type: kind, Title: strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename)), Size: size, CreatedAt: now(), LastOpenedAt: "", ByChapter: pages > chapterPageThreshold}
+	d.Category, d.CategorySource, d.ClassificationStatus, d.Tags, d.Folders = "paper", "manual", "done", tags, []string{}
 	if folder != "" {
 		d.Folders = []string{folder}
 	}
-	if library == "papers" {
-		// The library choice is the user's classification; no AI guess is needed.
-		d.Category, d.CategorySource, d.ClassificationStatus = "paper", "manual", "done"
-	}
-	metadata := "{}"
-	if library == "papers" {
-		// Papers imported from files look up their metadata once parsed.
-		metadata = `{"lookup":"pending"}`
-	}
+	metadata := `{"lookup":"pending"}`
 	dest := s.Store.File(d)
 	if err = os.Rename(temp, dest); err != nil {
 		return failure(500, "save_original", "original_rename_failed", "无法保存原文件")
@@ -549,13 +496,13 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	tx, err := s.Store.DB.Begin()
 	if err != nil {
 		_ = os.Remove(dest)
-		return failure(500, "persist", "transaction_begin_failed", "无法写入书库")
+		return failure(500, "persist", "transaction_begin_failed", "无法写入文献库")
 	}
 	defer tx.Rollback()
 	folders, _ := json.Marshal(d.Folders)
 	tagJSON, _ := json.Marshal(d.Tags)
 	persistReason := "document_insert_failed"
-	_, err = tx.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,category,category_source,classification_status,library,metadata,folders,tags) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", d.ID, d.Type, d.Title, d.Author, d.Size, d.CreatedAt, d.LastOpenedAt, d.Category, d.CategorySource, d.ClassificationStatus, d.Library, metadata, string(folders), string(tagJSON))
+	_, err = tx.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,category,category_source,classification_status,by_chapter,metadata,folders,tags) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", d.ID, d.Type, d.Title, d.Author, d.Size, d.CreatedAt, d.LastOpenedAt, d.Category, d.CategorySource, d.ClassificationStatus, d.ByChapter, metadata, string(folders), string(tagJSON))
 	if err == nil {
 		persistReason = "processing_job_write_failed"
 		var settings string
@@ -574,7 +521,7 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	}
 	if err != nil {
 		_ = os.Remove(dest)
-		return failure(500, "persist", persistReason, "书库保存失败")
+		return failure(500, "persist", persistReason, "文献库保存失败")
 	}
 	s.sealOriginal(dest)
 	if saved, e := s.Store.Document(d.ID); e == nil {
@@ -608,14 +555,13 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		Favorite        *bool                      `json:"favorite"`
 		Progress        json.RawMessage            `json:"progress"`
 		Percentage      *float64                   `json:"percentage"`
-		Library         *string                    `json:"library"`
 		Metadata        map[string]json.RawMessage `json:"metadata"`
 		Status          *string                    `json:"readingStatus"`
 	}
 	if !decode(w, r, &v) {
 		return
 	}
-	var title, author, category, tags, folders, library, metadata, status any
+	var title, author, category, tags, folders, metadata, status any
 	if v.Title != nil {
 		title, err = metadataText(v.Title, 300, false)
 		if err != nil {
@@ -687,29 +633,6 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		b, _ := json.Marshal(normalized)
 		folders = string(b)
 	}
-	if v.Library != nil {
-		if !validLibrary(*v.Library) {
-			fail(w, 400, "未知书库")
-			return
-		}
-		if *v.Library == "papers" && d.Library != "papers" {
-			if reason := paperLimit(d.Type, d.Size, s.Store.File(d)); reason != "" {
-				fail(w, 400, reason)
-				return
-			}
-			// Moving into the paper library is an explicit classification.
-			if category == nil {
-				category = "paper"
-			}
-			if metadata == nil && d.Metadata.Lookup == "" {
-				m := d.Metadata
-				m.Lookup = "pending"
-				b, _ := json.Marshal(m)
-				metadata = string(b)
-			}
-		}
-		library = *v.Library
-	}
 	if v.Progress != nil {
 		if !validLocation(v.Progress, d.Type) {
 			fail(w, 400, "无效阅读位置")
@@ -729,15 +652,15 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	var openedAt any
 	// Organization and favorites must not move a document into recent reading.
-	if v.Progress != nil || v.Percentage != nil || (v.Favorite == nil && v.Category == nil && v.Tags == nil && v.Folders == nil && v.Title == nil && v.Author == nil && v.Library == nil && v.Metadata == nil && v.Status == nil) {
+	if v.Progress != nil || v.Percentage != nil || (v.Favorite == nil && v.Category == nil && v.Tags == nil && v.Folders == nil && v.Title == nil && v.Author == nil && v.Metadata == nil && v.Status == nil) {
 		openedAt = now()
 	}
 	var progress any
 	if v.Progress != nil {
 		progress = string(v.Progress)
 	}
-	query := "UPDATE documents SET title=COALESCE(?,title),author=COALESCE(?,author),favorite=COALESCE(?,favorite),progress=COALESCE(?,progress),percentage=COALESCE(?,percentage),last_opened_at=COALESCE(?,last_opened_at),category=COALESCE(?,category),tags=COALESCE(?,tags),folders=COALESCE(?,folders),library=COALESCE(?,library),metadata=COALESCE(?,metadata),reading_status=COALESCE(?,reading_status),category_source=CASE WHEN ? IS NOT NULL THEN 'manual' ELSE category_source END,classification_status=CASE WHEN ? IS NOT NULL THEN 'done' ELSE classification_status END,classification_error=CASE WHEN ? IS NOT NULL THEN '' ELSE classification_error END WHERE id=?"
-	args := []any{title, author, v.Favorite, progress, v.Percentage, openedAt, category, tags, folders, library, metadata, status, category, category, category, d.ID}
+	query := "UPDATE documents SET title=COALESCE(?,title),author=COALESCE(?,author),favorite=COALESCE(?,favorite),progress=COALESCE(?,progress),percentage=COALESCE(?,percentage),last_opened_at=COALESCE(?,last_opened_at),category=COALESCE(?,category),tags=COALESCE(?,tags),folders=COALESCE(?,folders),metadata=COALESCE(?,metadata),reading_status=COALESCE(?,reading_status),category_source=CASE WHEN ? IS NOT NULL THEN 'manual' ELSE category_source END,classification_status=CASE WHEN ? IS NOT NULL THEN 'done' ELSE classification_status END,classification_error=CASE WHEN ? IS NOT NULL THEN '' ELSE classification_error END WHERE id=?"
+	args := []any{title, author, v.Favorite, progress, v.Percentage, openedAt, category, tags, folders, metadata, status, category, category, category, d.ID}
 	if v.ExpectedFolders != nil {
 		if v.Folders == nil {
 			fail(w, 400, "须同时指定分类")

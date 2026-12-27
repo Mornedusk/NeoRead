@@ -21,7 +21,7 @@ func bookFixture(t *testing.T) (*Server, Processing, layoutManifest) {
 	t.Helper()
 	s, p := processingFixture(t)
 	s.Token = "test-secret"
-	if _, err := s.Store.DB.Exec("UPDATE documents SET library='books' WHERE id='doc'"); err != nil {
+	if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1 WHERE id='doc'"); err != nil {
 		t.Fatal(err)
 	}
 	m := layoutManifest{Pages: 10}
@@ -72,7 +72,7 @@ func requestRange(t *testing.T, s *Server, from, to int) (int, translationRange)
 func TestBookImportWaitsForAChapterRequest(t *testing.T) {
 	s := testServer(t)
 	s.Token = "test-secret"
-	w := uploadTo(t, s, "books", "book.pdf", sample(t, "reading-notes.pdf"))
+	w := upload(t, s, "book.pdf", testPDF(101))
 	if w.Code != 201 {
 		t.Fatal(w.Body.String())
 	}
@@ -82,8 +82,8 @@ func TestBookImportWaitsForAChapterRequest(t *testing.T) {
 	if err != nil || !p.Enabled || p.Status != "complete" || p.Phase != "ready" {
 		t.Fatalf("book import started processing: %+v %v", p, err)
 	}
-	if d.ClassificationStatus != "idle" {
-		t.Fatal("book PDF queued classification before any text was parsed")
+	if !d.ByChapter {
+		t.Fatal("long PDF did not use chapter processing")
 	}
 }
 
@@ -158,7 +158,7 @@ func TestBookChapterParsesOnlyItsPagesThenTranslates(t *testing.T) {
 	s := testServer(t)
 	s.Token = "test-secret"
 	log := fakeLayout(t)
-	w := uploadTo(t, s, "books", "book.pdf", testPDF(80))
+	w := uploadChapterFixture(t, s, "book.pdf", testPDF(80))
 	var d Document
 	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &d) != nil {
 		t.Fatal(w.Body.String())
@@ -251,7 +251,7 @@ func TestBookChapterRetryReusesParsedBatches(t *testing.T) {
 	s.Token = "test-secret"
 	log := fakeLayout(t)
 	t.Setenv("FAKE_LAYOUT_FAIL_FROM", "31")
-	w := uploadTo(t, s, "books", "book.pdf", testPDF(80))
+	w := uploadChapterFixture(t, s, "book.pdf", testPDF(80))
 	var d Document
 	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &d) != nil {
 		t.Fatal(w.Body.String())

@@ -198,7 +198,7 @@ func (s *Server) requestTranslationRange(w http.ResponseWriter, r *http.Request)
 	pages := m.Pages
 	if err == nil {
 		known = &m
-	} else if d.Library != "books" {
+	} else if !d.ByChapter {
 		fail(w, 409, "正文仍在解析中")
 		return
 	} else if pages, err = pdfPageCount(s.Store.File(d)); err != nil {
@@ -217,7 +217,7 @@ func (s *Server) requestTranslationRange(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	if req.Retranslate {
-		if d.Library != "books" || known == nil || len(unparsedPages(known, req.FromPage, req.ToPage)) > 0 {
+		if !d.ByChapter || known == nil || len(unparsedPages(known, req.FromPage, req.ToPage)) > 0 {
 			fail(w, 409, "请先完成本章解析和翻译")
 			return
 		}
@@ -254,7 +254,7 @@ func (s *Server) requestTranslationRange(w http.ResponseWriter, r *http.Request)
 		fail(w, 500, "无法停止旧段落翻译")
 		return
 	}
-	if d.Library == "books" && len(unparsedPages(known, start, end)) > 0 {
+	if d.ByChapter && len(unparsedPages(known, start, end)) > 0 {
 		if s.activeProcessing[d.ID] != nil {
 			fail(w, 409, "正在处理其他章节，请稍后再试")
 			return

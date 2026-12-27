@@ -199,7 +199,7 @@ func TestLibraryToolsReturnClassifiedErrors(t *testing.T) {
 func TestLibrarySearchReportsUnreadableDocumentsAndKeepsMatches(t *testing.T) {
 	s := textFixture(t)
 	const badID = "bad"
-	if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library) VALUES(?,'pdf','PRIVATE_TITLE','',1,?,?,'papers')", badID, now(), now()); err != nil {
+	if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,by_chapter) VALUES(?,'pdf','PRIVATE_TITLE','',1,?,?,0)", badID, now(), now()); err != nil {
 		t.Fatal(err)
 	}
 	badDir := s.analysisDir(badID)
@@ -248,7 +248,7 @@ func TestCancelledDocumentImportReturnsValidHTTPStatus(t *testing.T) {
 	s := testServer(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, status, err := s.importFile(ctx, "", "unused.pdf", "papers", false); status != http.StatusRequestTimeout || err != context.Canceled {
+	if _, status, err := s.importFile(ctx, "", "unused.pdf"); status != http.StatusRequestTimeout || err != context.Canceled {
 		t.Fatalf("cancelled import returned status %d and error %v", status, err)
 	}
 }

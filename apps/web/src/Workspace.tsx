@@ -1041,7 +1041,10 @@ export function Workspace({
     }
   };
   // Requests from the translation pane quote the translation after its source.
-  const explainBlock = (source: ReaderSelection, translation?: ReaderSelection) =>
+  const explainBlock = (
+    source: ReaderSelection,
+    translation?: ReaderSelection,
+  ) =>
     void send(
       "解释一下这段内容。",
       translation ? [source, translation] : [source],
@@ -1360,7 +1363,7 @@ export function Workspace({
       ) : (
         <header className="neoread-toolbar">
           <div className="neoread-title-group">
-            <IconButton label="返回书库" onClick={back}>
+            <IconButton label="返回文献库" onClick={back}>
               <ArrowLeft />
             </IconButton>
             <IconButton
@@ -1640,12 +1643,7 @@ export function Workspace({
                 </IconButton>
                 <IconButton
                   label="问 AI"
-                  onClick={() =>
-                    void send(
-                      "解释一下这段内容。",
-                      [selection],
-                    )
-                  }
+                  onClick={() => void send("解释一下这段内容。", [selection])}
                 >
                   <Sparkles />
                 </IconButton>
@@ -1682,11 +1680,7 @@ export function Workspace({
           minSize="250px"
           maxSize="45%"
         >
-          <aside
-            className="assistant-sidebar"
-            data-open={right}
-            inert={!right}
-          >
+          <aside className="assistant-sidebar" data-open={right} inert={!right}>
             <Tabs
               value={rightTab}
               onValueChange={(value) => setRightTab(String(value))}

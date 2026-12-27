@@ -121,7 +121,7 @@ func (s *Server) applyFound(id string, found PaperMetadata, title, source, looku
 		if err != nil {
 			return d, err
 		}
-		if source == "venue-agent" && (d.DeletedAt != "" || d.Library != "papers" || ctx.Err() != nil) {
+		if source == "venue-agent" && (d.DeletedAt != "" || ctx.Err() != nil) {
 			return d, ctx.Err()
 		}
 		before, _ := json.Marshal(d.Metadata)
@@ -410,31 +410,17 @@ func (s *Server) lookupMetadata(w http.ResponseWriter, r *http.Request) {
 func (s *Server) resolveDocument(w http.ResponseWriter, r *http.Request) {
 	var v struct {
 		Ref           string `json:"ref"`
-		Library       string `json:"library"`
-		AllowLarge    bool   `json:"allowLarge"`
 		Folder        string `json:"folder"`
 		SmartCategory string `json:"smartCategory"`
 	}
 	if !decode(w, r, &v) {
 		return
 	}
-	if v.Library == "" {
-		v.Library = "papers"
-	}
-	if !validLibrary(v.Library) {
-		fail(w, 400, "未知书库")
-		return
-	}
-	if _, err := s.importCategoryTags(v.Library, v.Folder, v.SmartCategory); err != nil {
+	if _, err := s.importCategoryTags(v.Folder, v.SmartCategory); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
-	d, status, err := s.resolveAndImportPaper(r.Context(), v.Ref, v.Library, v.AllowLarge, v.Folder, v.SmartCategory)
-	var imp importError
-	if errors.As(err, &imp) && imp.code != "" {
-		respond(w, status, map[string]any{"error": imp.message, "code": imp.code, "pages": imp.pages})
-		return
-	}
+	d, status, err := s.resolveAndImportPaper(r.Context(), v.Ref, v.Folder, v.SmartCategory)
 	if err != nil {
 		fail(w, status, err.Error())
 		return
@@ -442,7 +428,7 @@ func (s *Server) resolveDocument(w http.ResponseWriter, r *http.Request) {
 	respond(w, status, d)
 }
 
-func (s *Server) resolveAndImportPaper(ctx context.Context, ref, library string, allowLarge bool, folder, smartCategory string) (Document, int, error) {
+func (s *Server) resolveAndImportPaper(ctx context.Context, ref, folder, smartCategory string) (Document, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	result, err := s.scholarClient().Resolve(ctx, ref)
@@ -457,11 +443,11 @@ func (s *Server) resolveAndImportPaper(ctx context.Context, ref, library string,
 		case errors.As(err, &inputError):
 			status, reason = http.StatusBadRequest, "paper_unavailable"
 		}
-		return Document{}, status, documentImportFailure{importError{status: status, message: lookupMessage(err)}, "resolve_paper", reason}
+		return Document{}, status, documentImportFailure{lookupMessage(err), "resolve_paper", reason}
 	}
 	temp, err := os.CreateTemp(s.Store.Root, "import-*")
 	if err != nil {
-		return Document{}, 500, documentImportFailure{importError{status: 500, message: "无法保存文件"}, "stage_file", "staging_create_failed"}
+		return Document{}, 500, documentImportFailure{"无法保存文件", "stage_file", "staging_create_failed"}
 	}
 	defer os.Remove(temp.Name())
 	_, err = temp.Write(result.PDF)
@@ -469,20 +455,18 @@ func (s *Server) resolveAndImportPaper(ctx context.Context, ref, library string,
 		err = closeErr
 	}
 	if err != nil {
-		return Document{}, 500, documentImportFailure{importError{status: 500, message: "无法保存文件"}, "stage_file", "staging_write_failed"}
+		return Document{}, 500, documentImportFailure{"无法保存文件", "stage_file", "staging_write_failed"}
 	}
-	d, status, err := s.importFileToCategory(ctx, temp.Name(), result.Filename, library, allowLarge, folder, smartCategory)
+	d, status, err := s.importFileToCategory(ctx, temp.Name(), result.Filename, folder, smartCategory)
 	if err != nil {
 		return d, status, err
 	}
-	if d.Library == "papers" {
-		state := "done"
-		if s.autoLookupEnabled() {
-			state = "pending"
-		}
-		if updated, e := s.applyFound(d.ID, fromScholar(result.Metadata), result.Metadata.Title, "lookup", state); e == nil {
-			d = updated
-		}
+	state := "done"
+	if s.autoLookupEnabled() {
+		state = "pending"
+	}
+	if updated, e := s.applyFound(d.ID, fromScholar(result.Metadata), result.Metadata.Title, "lookup", state); e == nil {
+		d = updated
 	}
 	return d, status, nil
 }
@@ -518,7 +502,7 @@ func (s *Server) metadataWorker(ctx context.Context) {
 		}
 		var id string
 		err := s.Store.DB.QueryRow(`SELECT d.id FROM documents d
-   WHERE d.library='papers' AND d.deleted_at='' AND json_extract(d.metadata,'$.lookup')='pending'
+   WHERE d.type='pdf' AND d.deleted_at='' AND json_extract(d.metadata,'$.lookup')='pending'
    ORDER BY d.created_at LIMIT 1`).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) || err != nil {
 			continue

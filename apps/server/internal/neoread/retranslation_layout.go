@@ -120,7 +120,7 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 	}
 	phase = "materializing"
 	items := m.translationItems()
-	chapterOnly := options.Automatic && d.Library == "books"
+	chapterOnly := options.Automatic && d.ByChapter
 	manual := false
 	p.PagesDone, p.PagesTotal = m.Pages, m.Pages
 	if limit := p.AutoTranslateMaxPages; options.Automatic && !chapterOnly && limit != nil {
@@ -158,7 +158,7 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.stat
 			return err
 		}
 	}
-	if d.Library == "books" {
+	if d.ByChapter {
 		if _, err = tx.Exec(`INSERT INTO book_layout_jobs(document_id,status,pages_done,pages_total) VALUES(?,'complete',?,?) ON CONFLICT(document_id) DO UPDATE SET status='complete',pages_done=excluded.pages_done,pages_total=excluded.pages_total`, d.ID, m.Pages, m.Pages); err != nil {
 			return err
 		}
