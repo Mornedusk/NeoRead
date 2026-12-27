@@ -2,6 +2,11 @@
 
 Local-first EPUB/PDF reader. Use Chinese for user-facing communication. Keep changes and limitations specific. User specifications take precedence over repository instructions.
 
+## Engineering Principles
+- **追根因、找统一抽象，拒绝按现象打补丁**：遇到 Bug、协议差异或边界问题时，先查清底层协议、不变量与根本原因，用统一、干净的抽象一次性消解整类问题；禁止为每个特例堆砌 `if/else` 分支、平行解析器或叠加多层症状级补丁。
+- **不留无意义的兼容包袱**：在个人长期二开项目中，除非用户明确要求，否则不要为了“兼容上游合并”或“兼容历史旧版本”而保留冗余分支、双套实现、兼容垫片或死代码，优先追求精简、高效、优雅。
+- **子代理派发与验收标准**：派发子代理时明确上述原则；子代理遇到异常时必须先定位并总结根因、提出统一修复方案，而非绕过或局部打补丁；主代理验收 diff 时如发现打补丁式写法或残留兼容包袱，必须打回重写，直到抽象清晰、无冗余实现为止。
+
 Before starting work, check for `AGENTS.local.md` at the checkout root. In a linked worktree, also check the main checkout if the file is absent. Read and follow the local file when present. Its rules take precedence over this file.
 
 ## Architecture
