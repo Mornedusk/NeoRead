@@ -45,13 +45,18 @@ func (h agyHarness) Stream(ctx context.Context, r Request, emit func(Event) erro
 }
 func parseAgy(s *cliStream, line []byte) error {
 	var event struct {
-		Event string
-		Step  struct {
+		Event   string
+		Error   errorDetail
+		Message errorDetail
+		Detail  string
+		Step    struct {
 			Type  string `json:"step_type"`
 			Delta string `json:"text_delta"`
 		} `json:"step_update"`
 		Result struct {
 			Status, Response string
+			Error            errorDetail
+			Message, Detail  string
 			Usage            struct {
 				Input     int64  `json:"input_tokens"`
 				Output    int64  `json:"output_tokens"`
@@ -68,9 +73,11 @@ func parseAgy(s *cliStream, line []byte) error {
 		if event.Step.Type == "agent_response" {
 			return s.send(Event{Text: event.Step.Delta})
 		}
-	case "result":
-		if event.Result.Status != "SUCCESS" {
-			return fault.New(fault.ErrorUpstream, "Antigravity 未成功完成请求")
+	case "result", "error":
+		r := event.Result
+		if event.Event == "error" || r.Status != "SUCCESS" {
+			return cliError(fault.ErrorUpstream, r.Error.Message, r.Error.Detail, r.Message, r.Detail,
+				event.Error.Message, event.Error.Detail, event.Message.Message, event.Detail, r.Response, r.Error.Code, event.Error.Code)
 		}
 		u := event.Result.Usage
 		if u.Input+u.Output > 0 {

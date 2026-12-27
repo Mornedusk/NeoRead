@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"os"
@@ -195,10 +196,11 @@ func (h dshHarness) Stream(ctx context.Context, r Request, emit func(Event) erro
 }
 func parseDSH(s *cliStream, line []byte) error {
 	var e struct {
-		Type, Text string
-		Reason     struct {
+		Type, Text, Message, Code string
+		Error                     errorDetail
+		Reason                    struct {
 			Kind  string
-			Error struct{ Code string }
+			Error errorDetail
 		}
 	}
 	if err := decodeEvent(line, &e); err != nil {
@@ -209,15 +211,18 @@ func parseDSH(s *cliStream, line []byte) error {
 		return s.send(Event{Reasoning: e.Text})
 	case "text":
 		return s.send(Event{Text: e.Text})
-	case "final":
-		switch e.Reason.Error.Code {
-		case "ACCOUNT_SIGN_IN_REQUIRED":
-			return fault.New(fault.ErrorAuthentication, "请先登录 DeepSeek Harness 桌面端")
-		case "MISSING_CREDENTIAL":
-			return fault.New(fault.ErrorAuthentication, "请先在 DeepSeek Harness 中配置凭据")
+	case "final", "error":
+		code := cmp.Or(e.Reason.Error.Code, e.Error.Code, e.Code)
+		kind := fault.ErrorUpstream
+		if code == "ACCOUNT_SIGN_IN_REQUIRED" || code == "MISSING_CREDENTIAL" {
+			kind = fault.ErrorAuthentication
 		}
-		if e.Reason.Kind != "completed" || e.Text == "" {
-			return fault.New(fault.ErrorUpstream, "DeepSeek Harness 未完成请求")
+		if e.Type == "error" || e.Reason.Kind != "completed" || e.Text == "" || kind == fault.ErrorAuthentication {
+			message := cmp.Or(e.Reason.Error.Message, e.Error.Message, e.Message, e.Reason.Error.Detail, e.Error.Detail)
+			if code != "" && message != "" {
+				message = code + ": " + message
+			}
+			return cliError(kind, message, code)
 		}
 		return s.finish(e.Text)
 	}

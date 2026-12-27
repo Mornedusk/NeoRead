@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -13,13 +14,100 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"neoread.local/server/internal/fault"
+	"unicode"
 
 	"neoread.local/server/internal/diagnostics"
-
+	"neoread.local/server/internal/fault"
 	"neoread.local/server/internal/proctree"
 )
+
+const stderrLimit = 8 << 10
+
+type stderrTail []byte
+
+func (b *stderrTail) Write(p []byte) (int, error) {
+	n := len(p)
+	if n >= stderrLimit {
+		*b = append((*b)[:0], p[n-stderrLimit:]...)
+	} else {
+		if excess := len(*b) + n - stderrLimit; excess > 0 {
+			copy(*b, (*b)[excess:])
+			*b = (*b)[:stderrLimit-n]
+		}
+		*b = append(*b, p...)
+	}
+	return n, nil
+}
+
+var ansiEscape = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+
+func cleanCLIText(raw string) string {
+	raw = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\r':
+			return '\n'
+		case r == '\t':
+			return ' '
+		case r != '\n' && unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, ansiEscape.ReplaceAllString(raw, ""))
+	const limit = 400
+	out := make([]rune, 0, limit)
+	for line := range strings.SplitSeq(raw, "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		if len(out) > 0 {
+			out = append(out, '\n')
+		}
+		for _, r := range line {
+			if len(out) >= limit {
+				return string(out[:limit-1]) + "…"
+			}
+			out = append(out, r)
+		}
+	}
+	return string(out)
+}
+
+func formatCLIError(harnessName, raw string, exitCode int) string {
+	if detail := cleanCLIText(raw); detail != "" {
+		return harnessName + ": " + detail
+	}
+	return fmt.Sprintf("%s 异常退出（exit %d）", harnessName, exitCode)
+}
+
+// A CLI failure may have no detail until stderr has drained. Keep it distinct
+// from a local error returned by the stream consumer.
+type cliFailure struct{ error }
+
+func (e cliFailure) Unwrap() error { return e.error }
+
+func cliError(kind fault.Kind, fields ...string) error {
+	for _, field := range fields {
+		if detail := cleanCLIText(field); detail != "" {
+			return cliFailure{fault.New(kind, detail)}
+		}
+	}
+	return cliFailure{fault.New(kind, "")}
+}
+
+// CLI error fields may be a literal string or a structured error.
+type errorDetail struct{ Code, Message, Detail string }
+
+func (d *errorDetail) UnmarshalJSON(raw []byte) error {
+	type object errorDetail
+	return decodeMessage(raw, &d.Message, (*object)(d))
+}
+
+func decodeMessage(raw []byte, message *string, object any) error {
+	if raw[0] == '"' {
+		return json.Unmarshal(raw, message)
+	}
+	return json.Unmarshal(raw, object)
+}
 
 // Only CLI options reach argv. Document text, questions and history use stdin.
 // Restrict values even on Unix: a Windows npm shim forwards arguments via cmd.
@@ -51,6 +139,8 @@ func runCLI(ctx context.Context, status Status, dir, input string, args []string
 		cmd.Env = append(cmd.Env, kv)
 	}
 	cmd.Stdin = strings.NewReader(input)
+	var stderr stderrTail
+	cmd.Stderr = &stderr
 	cmd.WaitDelay = 2 * time.Second
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -77,21 +167,39 @@ func runCLI(ctx context.Context, status Status, dir, input string, args []string
 	if err == nil && scanner.Err() != nil {
 		err = fault.New(fault.ErrorProtocol, "读取助手输出失败")
 	}
+	_, native := err.(cliFailure)
+	kind := fault.ErrorUpstream
 	if err != nil {
+		kind = fault.KindOf(err)
+	}
+	if native || kind == fault.ErrorProtocol {
+		// Allow the CLI to flush diagnostics and exit, even after a terminal
+		// event. Never deliver subsequent output to the consumer.
+		defer time.AfterFunc(cmd.WaitDelay, kill).Stop()
+		_, _ = io.Copy(io.Discard, stdout)
+	} else if err != nil {
 		kill()
 	}
 	exit := cmd.Wait()
-	slog.Info("harness.exit", "binary", filepath.Base(status.Binary), "exitCode", cmd.ProcessState.ExitCode(), "requestId", diagnostics.RequestID(ctx))
+	code := cmd.ProcessState.ExitCode()
+	binary := filepath.Base(status.Binary)
+	slog.Info("harness.exit", "binary", binary, "exitCode", code, "requestId", diagnostics.RequestID(ctx))
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err != nil {
+	if err == nil && exit == nil {
+		return nil
+	}
+	raw := string(stderr)
+	if native {
+		if err.Error() != "" {
+			raw = err.Error()
+		}
+	} else if err != nil && (kind != fault.ErrorProtocol || cleanCLIText(raw) == "") {
 		return err
 	}
-	if exit != nil {
-		return fault.New(fault.ErrorUpstream, fmt.Sprintf("%s 运行失败，请在终端检查登录状态和模型配置", filepath.Base(status.Binary)))
-	}
-	return nil
+	name := strings.TrimSuffix(binary, filepath.Ext(binary))
+	return fault.New(kind, formatCLIError(name, raw, code))
 }
 
 type cliStream struct {
