@@ -114,7 +114,7 @@
  */
 .translation-body {
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 120px;
+  contain-intrinsic-size: auto 120px;
 }
 /*
  * Containment stops edge margins from collapsing into the section margin.

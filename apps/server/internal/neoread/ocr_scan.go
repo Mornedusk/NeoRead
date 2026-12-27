@@ -1,10 +1,8 @@
 package neoread
 
 import (
-	"bufio"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -12,8 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"neoread.local/server/internal/runtimeenv"
 )
 
 type ocrProbes struct {
@@ -106,43 +102,23 @@ func (s *Server) runCachedScanProbe(ctx context.Context, d Document, node, worke
 	found := false
 	for {
 		lastStage := "bootstrap"
-		cmd := runtimeenv.CommandContext(child, node, worker, "--input", s.Store.File(d), "--scan-only", "--from-page", strconv.Itoa(from))
-		cmd.Env = append(os.Environ(), "ELECTRON_RUN_AS_NODE=1", "NODE_USE_ENV_PROXY=1", "ORT_DISABLE_TELEMETRY=1",
-			"NEOREAD_ORT_EP="+ortProvider, "NEOREAD_OCR_ENGINE=none", "NEOREAD_OCR_MODEL_DIR=")
-		cmd.WaitDelay = 3 * time.Second
-		cmd.Dir = s.Store.Root
-		out, err := cmd.StdoutPipe()
-		if err != nil || cmd.Start() != nil {
-			return
-		}
-		scanner := bufio.NewScanner(out)
-		for scanner.Scan() {
-			var event layoutDiagnostic
-			if json.Unmarshal(scanner.Bytes(), &event) != nil {
-				continue
-			}
+		args := []string{"--input", s.Store.File(d), "--scan-only", "--from-page", strconv.Itoa(from)}
+		config := layoutConfig{node, worker, ortProvider, "none", ""}
+		stderr := &layoutStderr{}
+		exitCode, signal, err := s.layoutJob(child, config, runID, d.ID, args, stderr, func(event layoutDiagnostic) error {
 			if event.Event == "diagnostic" && event.valid() {
 				lastStage = event.Stage
 			} else if event.validScan() {
 				found = true
 				s.recordScan(runID, d.ID, event)
 			}
-		}
-		if scanner.Err() != nil {
-			cancel()
-		}
-		waitErr := cmd.Wait()
-		if waitErr == nil && scanner.Err() == nil && ctx.Err() == nil {
+			return nil
+		})
+		if err == nil {
 			break
 		}
-		if ctx.Err() != nil || child.Err() != nil || ortProvider == "cpu" || !layoutONNXStage(lastStage) {
+		if ctx.Err() != nil || child.Err() != nil || ortProvider == "cpu" || !layoutNeedsCPU(lastStage, stderr) {
 			return
-		}
-		exitCode := -1
-		signal := ""
-		if cmd.ProcessState != nil {
-			exitCode = cmd.ProcessState.ExitCode()
-			signal = layoutSignal(cmd.ProcessState)
 		}
 		s.layoutCPUOnly.Store(true)
 		ortProvider = "cpu"

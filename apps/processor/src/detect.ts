@@ -4,17 +4,13 @@ import { decodeRegions, defaultPanelConfidence } from "./layout";
 import { model } from "./model";
 
 const size = 800;
-// The page is stretched to the square model input. The FP16 export reports
-// boxes in that input space and ignores scale_factor, so decode against it.
-export async function detectRegions(
-  session: ort.InferenceSession,
-  page: Canvas,
-  panelConfidence = defaultPanelConfidence,
-) {
+// Stretch RGB to 800² and request coordinates in that same space.
+export function layoutInput(page: Canvas) {
   const input = createCanvas(size, size),
     context = input.getContext("2d");
   context.drawImage(page, 0, 0, size, size);
   const rgba = context.getImageData(0, 0, size, size).data;
+  input.width = input.height = 1;
   const area = size * size;
   const rgb = new Float32Array(3 * area);
   for (let i = 0; i < area; i++) {
@@ -22,6 +18,14 @@ export async function detectRegions(
     rgb[i + area] = rgba[i * 4 + 1] / 255;
     rgb[i + 2 * area] = rgba[i * 4 + 2] / 255;
   }
+  return rgb;
+}
+
+export async function detectRegions(
+  session: ort.InferenceSession,
+  rgb: Float32Array,
+  panelConfidence = defaultPanelConfidence,
+) {
   const result = await session.run(
     {
       image: new ort.Tensor("float32", rgb, [1, 3, size, size]),
@@ -32,11 +36,17 @@ export async function detectRegions(
       ),
       scale_factor: new ort.Tensor("float32", new Float32Array([1, 1]), [1, 2]),
     },
-    [model.output],
+    Object.values(model.outputs),
   );
   try {
+    const { detections, queries, relative, successor } = model.outputs;
     return decodeRegions(
-      result[model.output].data as Float32Array,
+      {
+        detections: result[detections].data as Float32Array,
+        queries: result[queries].data as BigInt64Array,
+        relative: result[relative].data as Float32Array,
+        successor: result[successor].data as Float32Array,
+      },
       size,
       size,
       panelConfidence,

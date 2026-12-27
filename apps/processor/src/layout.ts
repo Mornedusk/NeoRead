@@ -1,3 +1,4 @@
+import { readingRanks } from "./d2ro";
 import { orderPageBlocks } from "./reading-order";
 export const labels = [
   "abstract",
@@ -65,39 +66,74 @@ const minimumConfidence = 0.5;
 // The reading settings adjust the panel threshold within 0.2–0.5.
 export const defaultPanelConfidence = 0.25;
 const isPanel = (label: string) => label === "chart" || label === "image";
-// Match PaddleX postprocessing: confidence filtering and per-class/cross-class NMS.
+// The official V4 graph applies sigmoid and TopK and emits rows of
+// [class, probability, x1, y1, ..., x4, y4] in the resized image.
 export function decodeRegions(
-  data: ArrayLike<number>,
+  {
+    detections,
+    queries,
+    relative,
+    successor,
+  }: {
+    detections: Float32Array;
+    queries: BigInt64Array;
+    relative: Float32Array;
+    successor: Float32Array;
+  },
   width: number,
   height: number,
   panelConfidence = defaultPanelConfidence,
 ): Region[] {
-  const boxes: Region[] = [];
-  for (let i = 0; i + 6 < data.length; i += 7) {
-    const [cls, confidence, x1, y1, x2, y2, order] = Array.from(
-      { length: 7 },
-      (_, n) => Number(data[i + n]),
-    );
+  const count = queries.length;
+  if (
+    detections.length !== count * 10 ||
+    relative.length !== count * count ||
+    successor.length !== count * count
+  )
+    throw new Error("版面模型输出尺寸无效");
+
+  const boxes: (Omit<Region, "order"> & { query: number })[] = [];
+  for (let row = 0; row < count; row++) {
+    const i = row * 10;
+    const label = labels[detections[i]],
+      confidence = detections[i + 1];
     if (
-      ![cls, confidence, x1, y1, x2, y2, order].every(Number.isFinite) ||
-      !labels[cls] ||
-      confidence < (isPanel(labels[cls]) ? panelConfidence : minimumConfidence)
+      !label ||
+      !Number.isFinite(confidence) ||
+      confidence > 1 ||
+      confidence < (isPanel(label) ? panelConfidence : minimumConfidence)
     )
       continue;
-    const x = Math.max(0, Math.min(1, x1 / width));
-    const y = Math.max(0, Math.min(1, y1 / height));
+    const xs = [2, 4, 6, 8].map((k) => detections[i + k] / width);
+    const ys = [3, 5, 7, 9].map((k) => detections[i + k] / height);
+    if (!xs.every(Number.isFinite) || !ys.every(Number.isFinite)) continue;
+    const x = Math.max(0, Math.min(...xs));
+    const y = Math.max(0, Math.min(...ys));
     const bounds = {
       x,
       y,
-      width: Math.max(0, Math.min(1, x2 / width) - x),
-      height: Math.max(0, Math.min(1, y2 / height) - y),
+      width: Math.min(1, Math.max(...xs)) - x,
+      height: Math.min(1, Math.max(...ys)) - y,
     };
     if (bounds.width <= 0 || bounds.height <= 0) continue;
-    if (labels[cls] === "image" && bounds.width * bounds.height > 0.9) continue;
-    boxes.push({ label: labels[cls], confidence, order, bounds });
+    if (label === "image" && bounds.width * bounds.height > 0.9) continue;
+    const query = Number(queries[row]);
+    if (query < 0 || query >= count) throw new Error("版面模型查询索引无效");
+    boxes.push({ label, confidence, bounds, query });
   }
+  // PaddleX ranks the confidence-filtered queries before NMS.
+  const ranks = readingRanks(
+    boxes.map((box) => box.query),
+    relative,
+    successor,
+    count,
+  );
+  const ranked = boxes.map(({ query, ...box }) => ({
+    ...box,
+    order: ranks.get(query)!,
+  }));
   const kept: Region[] = [];
-  for (const b of boxes.sort((a, b) => b.confidence - a.confidence)) {
+  for (const b of ranked.sort((a, b) => b.confidence - a.confidence)) {
     if (
       kept.some((a) => {
         const shared = intersection(a.bounds, b.bounds);

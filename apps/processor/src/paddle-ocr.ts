@@ -4,7 +4,7 @@ import { join } from "node:path";
 import * as ort from "onnxruntime-node";
 import type { TextSpan } from "./layout";
 import { decodePaddleBoxes, type Quad } from "./paddle-ocr-db";
-import { createInferenceSession } from "./onnx-providers";
+import { createInferenceSession, intraOpNumThreads } from "./onnx-providers";
 
 const recognitionHeight = 48;
 const recognitionDefaultWidth = 320;
@@ -16,7 +16,7 @@ const sessionOptions: Omit<
   ort.InferenceSession.SessionOptions,
   "executionProviders"
 > = {
-  intraOpNumThreads: 2,
+  intraOpNumThreads,
   interOpNumThreads: 1,
   logSeverityLevel: 3,
 };

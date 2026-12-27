@@ -27,6 +27,7 @@ import type { ReadingMode } from "./reading-mode";
 const fixture = vi.hoisted(() => ({
   events: undefined as ReaderEvents | undefined,
   mounts: 0,
+  renderMarkdown: vi.fn(),
   setReadingMode: undefined as ((mode: ReadingMode) => void) | undefined,
   ready: undefined as ReaderAdapter | undefined,
   translations: [] as TranslationBlock[],
@@ -72,6 +73,7 @@ vi.mock("../chat/MessageMarkdown", () => ({
     content: string;
     citationBlockId?: string;
   }) => {
+    fixture.renderMarkdown(content);
     const navigate = useContext(ReadingLinkNavigation);
     return (
       <p>
@@ -418,6 +420,13 @@ it("navigates to the matching bibliography block and restores the translated vie
   ]);
   await click("译文");
   const { pane } = translationGeometry();
+  // Any row can be measured during the midpoint search, including the
+  // paragraph between the current location and the bibliography.
+  const preceding = host.querySelector<HTMLElement>(
+    '[data-translation-block="p9-first"]',
+  )!;
+  preceding.getBoundingClientRect = () =>
+    new DOMRect(40, 900 - pane.scrollTop, 520, 200);
   const reference = host.querySelector<HTMLElement>(
     '[data-translation-block="p9-ref"]',
   )!;
@@ -2667,3 +2676,48 @@ it("keeps only the original and reflow for a first-language document", async () 
   expect(host.textContent).not.toContain("翻译");
   expect(host.textContent).not.toContain("对照");
 });
+
+it.each(["parallel", "reflow"] as const)(
+  "only renders the changed translated paragraph in %s",
+  async (mode) => {
+    await renderView(
+      defaultTheme,
+      [
+        {
+          id: "p2-b1",
+          page: 2,
+          label: "text",
+          text: "Sibling.",
+          bounds: { x: 0, y: 0, width: 1, height: 0.1 },
+        },
+      ],
+      [],
+      undefined,
+      undefined,
+      mode,
+    );
+    await act(async () =>
+      fixture.push!({
+        event: "translation",
+        data: {
+          blockId: "p2-b1",
+          sourceHash: "sibling",
+          status: "complete",
+          sentences: [{ source: "Sibling.", target: "相邻段落" }],
+        },
+      }),
+    );
+    expect(host.textContent).toContain("相邻段落");
+    fixture.renderMarkdown.mockClear();
+    await act(async () =>
+      fixture.push!({
+        event: "translation",
+        data: {
+          ...fixture.translations[0],
+          sentences: [{ source: "First sentence.", target: "更新段落" }],
+        },
+      }),
+    );
+    expect(fixture.renderMarkdown.mock.calls).toEqual([["更新段落"]]);
+  },
+);

@@ -6,6 +6,7 @@ import { BlockActions } from "../BlockActions";
 import { paragraphTools, preservedLabels } from "./paragraph-tools";
 import {
   lazy,
+  memo,
   Suspense,
   useEffect,
   useRef,
@@ -94,7 +95,7 @@ function BlockImage({
   );
 }
 
-export function TranslationText({
+export const TranslationText = memo(function TranslationText({
   inlineTools = true,
   ...props
 }: TranslationTextProps & {
@@ -136,7 +137,7 @@ export function TranslationText({
       <TranslationContent {...props} />
     </ErrorBoundary>
   );
-}
+});
 type TranslationTextProps = Parameters<typeof TranslationContent>[0];
 type DisplayBlock = Pick<
   PDFBlock,

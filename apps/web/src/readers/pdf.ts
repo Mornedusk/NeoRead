@@ -195,7 +195,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
       removePageBorders: true,
       // Cap each PDF canvas so large zoom levels cannot allocate dozens of
       // megapixel textures. PDF.js keeps detail rendering for the visible area.
-      maxCanvasPixels: 4 * 1024 * 1024,
+      maxCanvasPixels: 16 * 1024 * 1024,
       maxCanvasDim: 4096,
       imagesRightClickMinSize: -1,
     });
@@ -1090,8 +1090,14 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.container.removeEventListener("wheel", this.onWheel);
     this.container.removeEventListener("scroll", this.onScroll);
     this.clearSelection();
+    // PDF.js cancels renders and clears its page cache on detach. Release
+    // the backing stores of the still-mounted high-DPI canvases as well.
+    const canvases = this.container.querySelectorAll<HTMLCanvasElement>(
+      ".pdfViewer canvas",
+    );
     this.viewer.setDocument(null as unknown as pdfjs.PDFDocumentProxy);
-    await this.task?.destroy();
+    for (const canvas of canvases) canvas.width = canvas.height = 0;
     this.container.replaceChildren();
+    await this.task?.destroy();
   }
 }

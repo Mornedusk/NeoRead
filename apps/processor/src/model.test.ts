@@ -16,6 +16,25 @@ vi.mock("../model.json", async () => {
   };
 });
 
+it("ships attribution for the exact pinned V4 weights", async () => {
+  const { default: spec } = await vi.importActual<{
+    default: typeof import("../model.json");
+  }>("../model.json");
+  const notice = await readFile(
+    new URL("../model-license/NOTICE.md", import.meta.url),
+    "utf8",
+  );
+  expect(spec.name).toBe("PP-DocLayoutV4");
+  for (const value of [
+    spec.repository,
+    spec.revision,
+    spec.file,
+    spec.sha256,
+    spec.bytes.toLocaleString("en-US"),
+  ])
+    expect(notice).toContain(value);
+});
+
 const roots: string[] = [];
 async function temporary() {
   const root = await mkdtemp(join(tmpdir(), "neoread-model-"));
@@ -40,7 +59,7 @@ it("uses a verified local model without downloading or writing to the library", 
   expect(await readdir(root)).toEqual(["layout.onnx"]);
 });
 
-it.each(["truncated", "changed"])(
+it.each(["short", "changed", "current-extra"])(
   "rejects %s model contents without replacing the file or downloading",
   async (contents) => {
     const root = await temporary();

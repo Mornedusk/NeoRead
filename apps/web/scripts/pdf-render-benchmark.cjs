@@ -67,7 +67,7 @@ try {
   const viewer = new PDFViewer({
     container, viewer: document.getElementById("viewer"), eventBus, linkService,
     textLayerMode: 1, annotationMode: pdfjsLib.AnnotationMode.ENABLE,
-    removePageBorders: true, maxCanvasPixels: 4 * 1024 * 1024, maxCanvasDim: 4096,
+    removePageBorders: true, maxCanvasPixels: 16 * 1024 * 1024, maxCanvasDim: 4096,
     imagesRightClickMinSize: -1,
   });
   linkService.setViewer(viewer);

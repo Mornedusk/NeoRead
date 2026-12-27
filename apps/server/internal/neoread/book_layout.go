@@ -1,13 +1,11 @@
 package neoread
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"neoread.local/server/internal/runtimeenv"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,8 +66,19 @@ func (s *Server) layoutORTProvider() string {
 	return "auto"
 }
 
-func layoutONNXStage(stage string) bool {
-	return stage == "session_create" || stage == "page_inference" || stage == "page_ocr"
+// The native session remains allocated during page preparation and output.
+// An allocator failure there can also be relieved by a fresh CPU process.
+func layoutNeedsCPU(stage string, stderr *layoutStderr) bool {
+	if stage == "session_create" || stage == "page_inference" || stage == "page_ocr" {
+		return true
+	}
+	for _, code := range stderr.nativeCodes() {
+		switch code {
+		case "javascript_heap_oom", "allocation_failed", "native_bad_alloc":
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration) error {
@@ -130,7 +139,7 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 	defer cancel(nil)
 	idle := time.AfterFunc(idleTimeout, func() { cancel(errLayoutIdle) })
 	defer idle.Stop()
-	args := []string{worker, "--input", s.Store.File(d), "--output", work,
+	args := []string{"--input", s.Store.File(d), "--output", work,
 		"--panel-confidence", strconv.FormatFloat(panelConfidence, 'f', -1, 64)}
 	if from > 0 {
 		args = append(args, "--from-page", strconv.Itoa(from), "--to-page", strconv.Itoa(to))
@@ -142,35 +151,15 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 		}
 		args = append(args, "--skip-render", strings.Join(pages, ","))
 	}
-	cmd := runtimeenv.CommandContext(child, node, args...)
-	// Disable ONNX telemetry before loading native modules to avoid its exit-time teardown crash.
-	cmd.Env = append(os.Environ(), "ELECTRON_RUN_AS_NODE=1", "NODE_USE_ENV_PROXY=1", "ORT_DISABLE_TELEMETRY=1",
-		"NEOREAD_ORT_EP="+ortProvider, "NEOREAD_OCR_ENGINE="+engine, "NEOREAD_OCR_MODEL_DIR="+modelDir)
-	cmd.WaitDelay = 3 * time.Second
-	cmd.Dir = s.Store.Root
-	cmd.Stderr = stderr
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return 0, false, generationError(ErrorLocalParse, "无法启动本地 PDF 解析程序")
-	}
-	lastStage = "process_start"
-	if err = cmd.Start(); err != nil {
-		return 0, false, generationError(ErrorLocalParse, "无法启动本地 PDF 解析程序")
-	}
-	lastStage = "bootstrap"
-	s.diagnosticEvent(slog.LevelInfo, "pdf.parse.spawned", "runId", runID, "documentId", d.ID, "pid", cmd.Process.Pid)
-	scan := bufio.NewScanner(out)
-	scan.Buffer(make([]byte, 4096), 1<<20)
 	var saveErr error
-	for scan.Scan() {
-		var event layoutDiagnostic
-		if json.Unmarshal(scan.Bytes(), &event) != nil {
-			continue
-		}
+	lastStage = "bootstrap"
+	config := layoutConfig{node, worker, ortProvider, engine, modelDir}
+	var err error
+	exitCode, signal, err = s.layoutJob(child, config, runID, d.ID, args, stderr, func(event layoutDiagnostic) error {
 		switch event.Event {
 		case "diagnostic":
 			if !event.valid() {
-				continue
+				return nil
 			}
 			idle.Reset(idleTimeout)
 			lastStage, lastPage = event.Stage, event.Page
@@ -182,24 +171,24 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 				"stage", event.Stage, "status", event.Status, "page", event.Page,
 				"durationMs", event.DurationMs, "errorType", event.ErrorType,
 				"errorCode", event.ErrorCode, "errorFingerprint", event.ErrorFingerprint,
-				"onnxVersion", event.OnnxVersion, "nodeVersion", event.NodeVersion, "electronVersion", event.ElectronVersion,
+				"executionProvider", event.ExecutionProvider, "onnxVersion", event.OnnxVersion, "nodeVersion", event.NodeVersion, "electronVersion", event.ElectronVersion,
 				"rssBytes", event.RSSBytes, "heapUsedBytes", event.HeapUsedBytes,
 				"externalBytes", event.ExternalBytes, "freeMemoryBytes", event.FreeMemoryBytes,
 				"totalMemoryBytes", event.TotalMemoryBytes)
-			continue
+			return nil
 		case "scan":
 			if event.validScan() {
 				idle.Reset(idleTimeout)
 				s.recordScan(runID, d.ID, event)
 			}
-			continue
+			return nil
 		case "page":
 			if event.Page < 1 || event.Total < event.Page {
-				continue
+				return nil
 			}
 			idle.Reset(idleTimeout)
 			if p == nil {
-				continue
+				return nil
 			}
 			p.PagesDone, p.PagesTotal = event.Page, event.Total
 			p.Detail = fmt.Sprintf("已解析 %d / %d 页", event.Page, event.Total)
@@ -208,21 +197,11 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 				p.Detail = fmt.Sprintf("正在解析本章 · %d / %d 页", p.PagesDone, p.PagesTotal)
 			}
 		default:
-			continue
+			return nil
 		}
-		if saveErr = s.Store.saveProcessing(*p); saveErr != nil {
-			cancel(nil)
-			break
-		}
-	}
-	if scan.Err() != nil {
-		cancel(nil)
-	}
-	err = cmd.Wait()
-	if cmd.ProcessState != nil {
-		exitCode = cmd.ProcessState.ExitCode()
-		signal = layoutSignal(cmd.ProcessState)
-	}
+		saveErr = s.Store.saveProcessing(*p)
+		return saveErr
+	})
 	if errors.Is(context.Cause(child), errLayoutIdle) {
 		lastStage = "timeout"
 		return 0, false, errLayoutIdle
@@ -233,14 +212,14 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 	if saveErr != nil {
 		return 0, false, generationError(ErrorSave, "无法保存解析进度")
 	}
-	if err != nil || scan.Err() != nil {
-		if scan.Err() == nil && lastStage == "page_render" && layoutCrashed(signal, exitCode) {
-			crashed = lastPage
-		} else if ortProvider != "cpu" && layoutONNXStage(lastStage) {
+	if err != nil {
+		if ortProvider != "cpu" && layoutNeedsCPU(lastStage, stderr) {
 			s.layoutCPUOnly.Store(true)
 			fallbackCPU = true
 			s.diagnosticEvent(slog.LevelWarn, "pdf.parse.gpu_fallback", "runId", runID, "documentId", d.ID,
 				"stage", lastStage, "page", lastPage, "exitCode", exitCode, "exitCodeHex", layoutExitHex(exitCode), "signal", signal)
+		} else if lastStage == "page_render" && layoutCrashed(signal, exitCode) {
+			crashed = lastPage
 		}
 		return crashed, fallbackCPU, generationError(ErrorLocalParse, "PDF 解析未完成。请检查文件，或重新构建或安装 NeoRead 后重试")
 	}

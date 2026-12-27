@@ -138,6 +138,8 @@ export function PDFReadingView({
   // The PDF engine stays mounted, hidden, for outline, search and navigation.
   const reflow = theme.textReflow === true;
   const sourceOnly = reflow && readingMode === "source";
+  const rowNodes = useRef(new Map<string, HTMLElement>());
+  const targetNode = (id: string) => rowNodes.current.get(id);
   const blockSelector = reflow
     ? "[data-reflow-block]"
     : "[data-translation-block]";
@@ -283,11 +285,7 @@ export function PDFReadingView({
       const initialized = height !== undefined;
       height = frame.clientHeight;
       const id = reading.current?.blockId;
-      const node = id
-        ? Array.from(host.querySelectorAll<HTMLElement>(blockSelector)).find(
-            (node) => nodeBlockId(node) === id,
-          )
-        : undefined;
+      const node = id ? targetNode(id) : undefined;
       const before = node?.getBoundingClientRect().top;
       host.style.setProperty("--translation-inset", `${height / 2}px`);
       if (initialized && node && before !== undefined)
@@ -379,8 +377,12 @@ export function PDFReadingView({
   const blockImages =
     imageCache?.theme === imageTheme ? imageCache.cache : undefined;
   const imageKey = `${imageTheme}:${blockImages ? "ready" : "pending"}`;
-  const visibleBlocks = blocks.filter(
-    (b) => !isPDFPageDecoration(b) && !equationNumbers.pairedIds.has(b.id),
+  const visibleBlocks = useMemo(
+    () =>
+      blocks.filter(
+        (b) => !isPDFPageDecoration(b) && !equationNumbers.pairedIds.has(b.id),
+      ),
+    [blocks, equationNumbers],
   );
   const searchBlockIds = useMemo(
     () => [
@@ -425,10 +427,7 @@ export function PDFReadingView({
       toast.error((e as Error).message);
     }
   };
-  const targetNode = (id: string) =>
-    Array.from(
-      pane.current?.querySelectorAll<HTMLElement>(blockSelector) ?? [],
-    ).find((n) => nodeBlockId(n) === id);
+
   const followTranslation = (
     anchor: PDFReadingAnchor,
     sentenceIndex?: number,
@@ -1185,10 +1184,19 @@ export function PDFReadingView({
       return;
     const v = pane.current.getBoundingClientRect(),
       y = v.top + v.height * 0.5;
-    const nodes = Array.from(
-      pane.current.querySelectorAll<HTMLElement>(blockSelector),
-    );
-    const node = nodes.find((n) => n.getBoundingClientRect().bottom > y);
+    // Rows are vertically ordered. Only read the logarithmic number of
+    // section boxes needed to locate the first one below the midpoint.
+    let lo = 0,
+      hi = visibleBlocks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const row = targetNode(visibleBlocks[mid].id);
+      if (!row) return;
+      if (row.getBoundingClientRect().bottom > y) hi = mid;
+      else lo = mid + 1;
+    }
+    const node =
+      lo < visibleBlocks.length ? targetNode(visibleBlocks[lo].id) : undefined;
     if (!node) return;
     const r = node.getBoundingClientRect(),
       anchor = {
@@ -1358,6 +1366,10 @@ export function PDFReadingView({
   );
   // Rows are memoized; their handlers must keep one identity across renders.
   const rowEvents = useStableHandlers({
+    register: (id: string, node: HTMLElement | null) => {
+      if (node) rowNodes.current.set(id, node);
+      else rowNodes.current.delete(id);
+    },
     citation: (blockId: string, label: string) =>
       void visitCitation(blockId, label),
     retry: (blockId: string) => void translate(blockId),
@@ -1713,6 +1725,7 @@ export function PDFReadingView({
 }
 
 type PDFRowEvents = {
+  register: (id: string, node: HTMLElement | null) => void;
   citation: (blockId: string, label: string) => void;
   retry: (blockId: string) => void;
   convertTable: (blockId: string) => void;
@@ -1764,6 +1777,10 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   tableOriginal: boolean;
   events: PDFRowEvents;
 }) {
+  const register = useCallback(
+    (node: HTMLElement | null) => events.register(block.id, node),
+    [events, block.id],
+  );
   const retry = useCallback(() => events.retry(block.id), [events, block.id]);
   const convertTable = useCallback(
     () => events.convertTable(block.id),
@@ -1807,6 +1824,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   if (reflow)
     return (
       <section
+        ref={register}
         data-reflow-block={block.id}
         data-block-kind={block.image ? "image" : "text"}
         data-label={block.label}
@@ -1839,6 +1857,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
     );
   return (
     <section
+      ref={register}
       data-translation-block={block.id}
       data-block-kind={block.image ? "image" : "text"}
       data-label={block.label}

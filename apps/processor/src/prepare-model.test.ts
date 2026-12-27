@@ -35,7 +35,7 @@ it("downloads the pinned revision and publishes only a verified model", async ()
   expect(await readFile(path, "utf8")).toBe(contents);
   expect(await readdir(root)).toEqual([filename]);
   expect(fetch).toHaveBeenCalledWith(
-    `https://huggingface.co/${model.repository}/resolve/${model.revision}/${model.file}`,
+    "https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx/resolve/beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c/inference.onnx",
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   );
 });

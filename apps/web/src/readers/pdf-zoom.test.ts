@@ -6,6 +6,9 @@ const state = vi.hoisted(() => ({
   scale: 1,
   scaleValue: "page-width",
   update: vi.fn(),
+  options: vi.fn(),
+  detach: vi.fn(),
+  destroy: vi.fn(),
   pageNode: undefined as HTMLDivElement | undefined,
   resize: undefined as (() => void) | undefined,
 }));
@@ -20,7 +23,7 @@ vi.mock("pdfjs-dist", () => ({
         getTextContent: async () => ({ items: [] }),
       }),
     }),
-    destroy: vi.fn(),
+    destroy: state.destroy,
   }),
 }));
 vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
@@ -44,8 +47,11 @@ vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
         viewer: HTMLDivElement;
         eventBus: { listeners: Map<string, () => void> };
       },
-    ) {}
+    ) {
+      state.options(options);
+    }
     setDocument(doc: unknown) {
+      if (!doc) state.detach();
       if (doc) this.options.eventBus.listeners.get("pagesinit")?.();
     }
     get viewer() {
@@ -733,3 +739,25 @@ it.each([false, true])(
     }
   },
 );
+
+it("keeps high-DPI zoom bounded and releases page and detail canvases on close", async () => {
+  expect(state.options).toHaveBeenCalledWith(
+    expect.objectContaining({
+      maxCanvasPixels: 16 * 1024 * 1024,
+      maxCanvasDim: 4096,
+    }),
+  );
+  const canvases = [
+    document.createElement("canvas"),
+    document.createElement("canvas"),
+  ];
+  host.querySelector(".pdfViewer")!.append(...canvases);
+  wheel();
+  await adapter.destroy();
+  await adapter.destroy();
+  expect(state.detach).toHaveBeenCalledTimes(1);
+  expect(state.destroy).toHaveBeenCalledTimes(1);
+  expect(host.childElementCount).toBe(0);
+  for (const canvas of canvases)
+    expect([canvas.width, canvas.height]).toEqual([0, 0]);
+});

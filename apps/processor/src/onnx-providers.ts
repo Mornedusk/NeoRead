@@ -1,4 +1,10 @@
+import { cpus } from "node:os";
 import * as ort from "onnxruntime-node";
+
+export const intraOpNumThreads = Math.min(
+  4,
+  Math.max(2, Math.floor(cpus().length / 2)),
+);
 
 export interface BundledBackend {
   name: string;

@@ -46,6 +46,7 @@ it("built entry captures native loader failure before worker evaluation", async 
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
+    expect(events.map((e) => e.stage)).not.toContain("session_create");
     expect(events.at(-1)).toMatchObject({
       stage: "onnx_load",
       status: "failed",

@@ -67,6 +67,7 @@ type Server struct {
 	processingWakes     atomic.Uint64
 	bookLayout          bookLayoutState
 	layoutCPUOnly       atomic.Bool
+	layoutWorkers       layoutWorkers
 	ocrDownload         ocrDownload
 	ocrProbes           ocrProbes
 	processingControlMu sync.Mutex
@@ -930,6 +931,7 @@ func (s *Server) Close() {
 		}
 	}
 	s.documentMu.Unlock()
+	s.layoutWorkers.close()
 	s.piWorker.close()
 	s.workWorkers.close()
 	for _, task := range tasks {
