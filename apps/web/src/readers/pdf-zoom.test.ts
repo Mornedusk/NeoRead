@@ -194,7 +194,9 @@ it("lays out and reports a held zoom once, where it settles", () =>
     expect(preview()).toContain("scale(1.46)");
     expect(state.update).not.toHaveBeenCalled();
     expect(zoom).not.toHaveBeenCalled();
-    await settle();
+    await vi.advanceTimersByTimeAsync(59);
+    expect(state.update).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
     expect(state.update).toHaveBeenCalledTimes(1);
     expect(state.scale).toBe(1.46);
     expect(zoom).toHaveBeenCalledExactlyOnceWith(1.46);
@@ -532,7 +534,7 @@ it("keeps previewing when the scaled pages bring a scrollbar, and still follows 
     // The horizontal scrollbar takes its height from the view.
     height = 588;
     state.resize?.();
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(110);
     expect(preview()).toContain("scale(1.1)");
     expect(state.update).not.toHaveBeenCalled();
     await settle();
@@ -761,3 +763,15 @@ it("keeps high-DPI zoom bounded and releases page and detail canvases on close",
   for (const canvas of canvases)
     expect([canvas.width, canvas.height]).toEqual([0, 0]);
 });
+
+it("drops an unfinished gesture and releases the compositor layers on close", () =>
+  timed(async () => {
+    key("+");
+    const pages = host.querySelector<HTMLElement>(".pdfViewer")!;
+    expect(pages.style.willChange).toBe("transform");
+    await adapter.destroy();
+    await settle();
+    expect(pages.style.transform).toBe("");
+    expect(pages.style.willChange).toBe("");
+    expect(state.update).not.toHaveBeenCalled();
+  }));

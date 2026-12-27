@@ -9,8 +9,8 @@ import { pdfQuotePoint } from "./pdf-reference-location";
 import { PDFBlockOverlay, referenceBlock } from "./pdf-blocks";
 import { PDFReadingNavigation } from "./pdf-navigation";
 import { PDFViewport } from "./pdf-viewport";
-import { PDFZoomPreview } from "./pdf-zoom-preview";
-import { reducedMotion } from "../motion";
+import { PDFZoom } from "./pdf-zoom";
+import { WindowedPDFViewer } from "./pdf-render-window";
 import { PDFLocationHighlight } from "./pdf-location-highlight";
 import { PDFAnnotationLayer } from "./pdf-annotations";
 import { PDFLinkPreview } from "./pdf-link-preview";
@@ -19,7 +19,8 @@ import * as pdfjs from "pdfjs-dist";
 import {
   EventBus,
   PDFLinkService,
-  PDFViewer,
+  type PDFPageView,
+  type PDFViewer,
 } from "pdfjs-dist/web/pdf_viewer.mjs";
 import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import "pdfjs-dist/web/pdf_viewer.css";
@@ -45,12 +46,6 @@ import { pdfObjectColors } from "./pdf-dark-mode";
 import { defaultTheme, installPDFMathFontText } from "@neoread/core";
 import { pdfCanvasDocument } from "../pdf-canvas-options";
 pdfjs.GlobalWorkerOptions.workerSrc = workerURL;
-/** Milliseconds without zoom input before the pages take the previewed scale. */
-const zoomSettle = 200;
-/** Scale ratio of one wheel notch or one key press. */
-const zoomStep = 1.1;
-/** Milliseconds a whole zoom step eases over instead of cutting to its size. */
-const zoomGlide = 80;
 
 /**
  * Selection rects clipped to their text-layer span. PDF.js sizes each span to
@@ -93,7 +88,7 @@ function textLayerRects(range: Range, page: Element) {
 export class PDFReaderAdapter implements ReaderAdapter {
   private pdf?: pdfjs.PDFDocumentProxy;
   private task?: pdfjs.PDFDocumentLoadingTask;
-  private viewer: PDFViewer;
+  private viewer: WindowedPDFViewer;
   private bus = new EventBus();
   private links: PDFLinkService;
   private location: PDFLocation = { type: "pdf", page: 1 };
@@ -115,16 +110,9 @@ export class PDFReaderAdapter implements ReaderAdapter {
     position: ReturnType<PDFViewport["position"]>;
   };
   private appliedZoom?: ReaderTheme["zoom"];
-  private zoomPreview: PDFZoomPreview;
-  /** The scale a zoom gesture heads to, before PDF.js rounds it. */
-  private zoomTarget?: number;
-  /** The scale the pages took when the last gesture settled. */
-  private zoomCommitted?: number;
-  private zoomPoint = { x: 0, y: 0 };
-  private zoomSettling?: ReturnType<typeof setTimeout>;
+  private zoom: PDFZoom;
   /** Whether Control or Command is physically held; a pinch only claims so. */
   private modifierDown = false;
-  private zoomWheelAt = 0;
   private disposed = false;
   private renderErrorReported = false;
   private navigationRequest = 0;
@@ -184,7 +172,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
       eventBus: this.bus,
       externalLinkTarget: 2,
     });
-    this.viewer = new PDFViewer({
+    this.viewer = new WindowedPDFViewer({
       container: container as HTMLDivElement,
       viewer,
       eventBus: this.bus,
@@ -201,7 +189,27 @@ export class PDFReaderAdapter implements ReaderAdapter {
     });
     this.links.setViewer(this.viewer);
     this.viewport = new PDFViewport(container, this.viewer);
-    this.zoomPreview = new PDFZoomPreview(container, viewer);
+    this.zoom = new PDFZoom(
+      container,
+      viewer,
+      this.viewer,
+      () => {
+        this.navigation.stop();
+        this.clearSelection();
+        this.fitWidth = false;
+        // The reading position moves with every step and re-renders the app
+        // around the reader; it is reported where the gesture settles.
+        this.navigation.holdAnchor(true);
+      },
+      (apply) => {
+        if (apply) this.viewport.zoomed();
+        this.navigation.holdAnchor(false);
+        const applied = this.viewer.currentScale;
+        if (!apply || this.appliedZoom === applied) return;
+        this.appliedZoom = applied;
+        this.events.zoom?.(applied);
+      },
+    );
     this.ocrText = new PDFOCRText(container, (page) => {
       const dims = this.viewer.getPageView(page - 1)?.viewport?.rawDims as
         { pageWidth: number; pageHeight: number } | undefined;
@@ -245,7 +253,10 @@ export class PDFReaderAdapter implements ReaderAdapter {
         !!div.querySelector(":scope > .canvasWrapper > canvas"),
       );
     };
-    this.bus.on("pagerender", markPainted);
+    this.bus.on("pagerender", (event: { source: PDFPageView }) => {
+      markPainted(event);
+      if (event.source) this.viewer.checkRender(event.source);
+    });
     this.bus.on(
       "pagerendered",
       (event: {
@@ -301,14 +312,11 @@ export class PDFReaderAdapter implements ReaderAdapter {
         // Previewed pages overflow as the laid-out ones will, and a scrollbar
         // they bring changes the view's height alone. That is no panel
         // resize: the gesture stays a preview and takes the size as it settles.
-        if (
-          this.zoomPreview.active &&
-          this.viewport.width === container.clientWidth
-        )
+        if (this.zoom.active && this.viewport.width === container.clientWidth)
           return;
         // A manual zoom is saved as the document's own before the panel
         // rescales it.
-        this.settleZoom();
+        this.zoom.settle();
         this.resizingViewport = true;
         let result;
         try {
@@ -322,7 +330,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
         }
         if (!result) return;
         this.clearSelection();
-        this.zoomTarget = undefined;
+        this.zoom.reset();
         if (
           !this.fitWidth &&
           (result.scaleChanged || result.widthRatio !== 1)
@@ -409,7 +417,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
   }
   private async navigate(location: DocumentLocation, jump: boolean) {
     this.viewport.cancelAnimation();
-    this.settleZoom();
+    this.zoom.settle();
     if (location.type !== "pdf" || !this.pdf) return;
     this.locationHighlight.clear();
     const request = ++this.navigationRequest;
@@ -534,7 +542,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
   };
   private onPointerDown = (event: PointerEvent) => {
     this.viewport.cancelAnimation();
-    this.settleZoom();
+    this.zoom.settle();
     if (isSelectionToolbar(event.target)) return;
     this.locationHighlight.clear();
     this.events.annotation?.(null);
@@ -566,20 +574,13 @@ export class PDFReaderAdapter implements ReaderAdapter {
       this.clearSelection();
       this.fitWidth = true;
       this.appliedZoom = "width";
-      this.zoomTarget = undefined;
-      this.settleZoom(false);
+      this.zoom.reset();
       this.viewer.currentScaleValue = "page-width";
       this.viewport.reset();
       this.events.zoom?.("width");
       return;
     }
-    const view = this.container.getBoundingClientRect();
-    this.zoomTo(
-      this.zoomBase() * (command === "in" ? zoomStep : 1 / zoomStep),
-      view.left + view.width / 2,
-      view.top + view.height / 2,
-      true,
-    );
+    this.zoom.step(command);
   };
   private canZoom(target: EventTarget | null) {
     if (
@@ -602,93 +603,6 @@ export class PDFReaderAdapter implements ReaderAdapter {
       )
     );
   }
-  /** The scale the next zoom step starts from. */
-  private zoomBase() {
-    // A focus or a layout change can rescale the pages between gestures. Keep
-    // the fraction PDF.js rounded away only while they still have our scale.
-    if (
-      !this.zoomPreview.active &&
-      this.viewer.currentScale !== this.zoomCommitted
-    )
-      this.zoomTarget = undefined;
-    return this.zoomTarget ?? this.viewer.currentScale;
-  }
-  /**
-   * Shows the pages at `scale` around the client point (`x`, `y`) right away,
-   * as a transform of what is painted; `settleZoom` lays them out once the
-   * gesture rests. Whole steps glide to their size instead of cutting.
-   */
-  private zoomTo(scale: number, x: number, y: number, glide: boolean) {
-    const target = Math.min(5, Math.max(0.25, scale));
-    if (!Number.isFinite(target)) return;
-    let page: HTMLElement | undefined;
-    if (!this.zoomPreview.active) {
-      this.navigation.stop();
-      this.clearSelection();
-      this.fitWidth = false;
-      // The reading position moves with every step and re-renders the app
-      // around the reader; it is reported where the gesture settles.
-      this.navigation.holdAnchor(true);
-      page = this.pageAt(x, y);
-    }
-    this.zoomTarget = target;
-    this.zoomPoint = { x, y };
-    // PDF.js lays pages out at whole percents; preview the scale it will take.
-    this.zoomPreview.show(
-      Math.round(target * 100) / 100 / this.viewer.currentScale,
-      x,
-      y,
-      glide && !reducedMotion() ? zoomGlide : 0,
-      page,
-    );
-    clearTimeout(this.zoomSettling);
-    this.zoomSettling = setTimeout(this.settleZoom, zoomSettle);
-  }
-  private pageAt(x: number, y: number) {
-    const hit = document
-      .elementFromPoint?.(x, y)
-      ?.closest<HTMLElement>(".page");
-    return hit && this.container.contains(hit)
-      ? hit
-      : (this.viewer.getPageView(this.viewer.currentPageNumber - 1)?.div as
-          HTMLElement | undefined);
-  }
-  /**
-   * Ends a zoom gesture still being previewed: the pages take its scale, with
-   * the zoom point where the preview shows it, and the zoom is reported.
-   * Without `apply` the preview is dropped for a zoom chosen elsewhere.
-   */
-  private settleZoom = (apply = true) => {
-    if (this.zoomSettling === undefined) return;
-    clearTimeout(this.zoomSettling);
-    this.zoomSettling = undefined;
-    if (apply) {
-      const { x, y } = this.zoomPoint;
-      const ratio = this.zoomPreview.ratio;
-      // Measure where the glide ends, not where it is.
-      this.zoomPreview.show(ratio, x, y);
-      const page = this.pageAt(x, y);
-      const shown = page?.getBoundingClientRect();
-      this.zoomPreview.clear();
-      if (ratio !== 1) this.viewer.updateScale({ scaleFactor: ratio });
-      if (page && shown?.width && shown.height) {
-        // Page boxes round to whole pixels and the gaps between pages do not
-        // scale, so place the page from where the preview showed it.
-        const rect = page.getBoundingClientRect();
-        this.container.scrollLeft +=
-          rect.left + ((x - shown.left) / shown.width) * rect.width - x;
-        this.container.scrollTop +=
-          rect.top + ((y - shown.top) / shown.height) * rect.height - y;
-      }
-      this.zoomCommitted = this.viewer.currentScale;
-      this.viewport.zoomed();
-    } else this.zoomPreview.clear();
-    this.navigation.holdAnchor(false);
-    const applied = this.viewer.currentScale;
-    if (!apply || this.appliedZoom === applied) return;
-    this.appliedZoom = applied;
-    this.events.zoom?.(applied);
-  };
   private onWheel = (event: WheelEvent) => {
     this.viewport.cancelAnimation();
     // Chromium reports trackpad pinch as Ctrl+wheel; macOS Cmd+wheel uses metaKey.
@@ -698,47 +612,11 @@ export class PDFReaderAdapter implements ReaderAdapter {
       !this.canZoom(event.target)
     ) {
       // Scrolling needs the real extent of the zoomed pages.
-      this.settleZoom();
+      this.zoom.settle();
       return;
     }
     event.preventDefault();
-    if (!Number.isFinite(event.deltaY) || event.deltaY === 0) return;
-    const gap = event.timeStamp - this.zoomWheelAt;
-    this.zoomWheelAt = event.timeStamp;
-    const size = Math.abs(event.deltaY);
-    let steps: number;
-    let notch = false;
-    if (
-      event.ctrlKey &&
-      !event.metaKey &&
-      !this.modifierDown &&
-      event.deltaMode === 0
-    ) {
-      // A pinch follows the fingers: its deltas stay proportional, and one
-      // event changes the scale by at most 20%.
-      steps =
-        (Math.min(100, size) / 100) * (Math.log(1.2) / Math.log(zoomStep));
-    } else {
-      // A wheel turned with the key held moves in notches, each one step
-      // whatever delta the system's wheel acceleration gives it. Windows
-      // reports 100 per notch; macOS scales a notch by its speed, leaving a
-      // fraction that touch surfaces, which report whole pixels, do not. Their
-      // streams, and events too close together to be notches, stay
-      // proportional.
-      const whole = Number.isInteger(event.deltaY);
-      notch = event.deltaMode !== 0 || size >= 100 || (!whole && gap > 20);
-      steps = !notch
-        ? size / 100
-        : whole && event.deltaMode === 0
-          ? Math.round(size / 100)
-          : 1;
-    }
-    this.zoomTo(
-      this.zoomBase() * zoomStep ** (-Math.sign(event.deltaY) * steps),
-      event.clientX,
-      event.clientY,
-      notch,
-    );
+    this.zoom.wheel(event, this.modifierDown);
   };
   private onMouseUp = (event: MouseEvent) => {
     this.selecting = false;
@@ -828,9 +706,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
       this.navigation.stop();
       this.fitWidth = theme.zoom === "width";
       this.appliedZoom = theme.zoom;
-      this.zoomTarget = undefined;
-      // A zoom chosen elsewhere replaces a manual one not reported yet.
-      this.settleZoom(false);
+      this.zoom.reset();
       this.viewer.currentScaleValue = this.fitWidth
         ? "page-width"
         : String(theme.zoom);
@@ -861,7 +737,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     if (location.type !== "pdf" || this.disposed) return false;
     const block = referenceBlock(this.blockData, location, text);
     if (!block) return false;
-    this.settleZoom();
+    this.zoom.settle();
     this.fitWidth = false;
     this.clearSelection();
     this.appliedZoom = this.viewer.currentScale;
@@ -902,7 +778,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
   async focusBlock(blockId: string, layout: "source" | "parallel") {
     this.viewport.cancelAnimation();
     if (!this.blockData.some((block) => block.id === blockId)) return;
-    this.settleZoom();
+    this.zoom.settle();
     this.fitWidth = false;
     this.clearSelection();
     this.appliedZoom = this.viewer.currentScale;
@@ -919,7 +795,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     // Keep the first snapshot through rapid reversals, including hidden panes.
     if (this.sourceZoom || !this.container.clientWidth) return;
     // Snapshot the scale a zoom gesture still being previewed heads to.
-    this.settleZoom();
+    this.zoom.settle();
     this.sourceZoom = {
       width: this.container.clientWidth,
       scale: this.viewer.currentScale,
@@ -944,9 +820,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.viewport.cancelAnimation();
     this.navigation.resizeViewport();
     this.fitWidth = saved.fitWidth;
-    this.zoomTarget = undefined;
-    // The restored zoom replaces a manual one not reported yet.
-    this.settleZoom(false);
+    this.zoom.reset();
     const zoom = saved.fitWidth
       ? "width"
       : Math.max(
@@ -962,7 +836,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     return restored;
   }
   cancelBlockFocus() {
-    this.settleZoom();
+    this.zoom.settle();
     this.navigation.cancelMotion();
     this.viewport.cancelAnimation();
     // A second toggle can arrive at an intermediate width. Keep the original
@@ -970,7 +844,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.viewport.remember();
   }
   followBlock(anchor: import("@neoread/core").PDFReadingAnchor) {
-    this.settleZoom();
+    this.zoom.settle();
     return this.navigation.follow(anchor);
   }
   previewCitation(
@@ -991,7 +865,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     return this.navigation.sentenceRanges(passages);
   }
   focusSentences(blockId: string, sources: string[], scroll = false) {
-    if (scroll) this.settleZoom();
+    if (scroll) this.zoom.settle();
     return this.navigation.focusSentences(blockId, sources, scroll);
   }
   hoverBlock(blockId: string | null) {
@@ -1001,7 +875,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     passages: import("@neoread/core").PDFPassage[],
     scroll = false,
   ) {
-    if (scroll) this.settleZoom();
+    if (scroll) this.zoom.settle();
     return this.navigation.focusPassages(passages, scroll);
   }
   matchSentences(
@@ -1069,7 +943,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
   }
   async destroy() {
     if (this.disposed) return;
-    this.settleZoom();
+    this.zoom.reset();
     this.navigation.destroy();
     this.blocks.destroy();
     this.annotationLayer.destroy();
@@ -1092,9 +966,8 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.clearSelection();
     // PDF.js cancels renders and clears its page cache on detach. Release
     // the backing stores of the still-mounted high-DPI canvases as well.
-    const canvases = this.container.querySelectorAll<HTMLCanvasElement>(
-      ".pdfViewer canvas",
-    );
+    const canvases =
+      this.container.querySelectorAll<HTMLCanvasElement>(".pdfViewer canvas");
     this.viewer.setDocument(null as unknown as pdfjs.PDFDocumentProxy);
     for (const canvas of canvases) canvas.width = canvas.height = 0;
     this.container.replaceChildren();
