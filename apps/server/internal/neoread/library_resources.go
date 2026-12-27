@@ -10,7 +10,7 @@ import (
 )
 
 // LibraryResource is issued by a successful library tool, not parsed from model prose.
-// IDs are unique within a chat session: Pi keeps earlier tool results in the
+// IDs are unique within a chat session: the assistant keeps earlier tool results in the
 // model context, so a later turn continues the numbering and reuses an ID for
 // the same resource instead of restarting at R1.
 type LibraryResource struct {

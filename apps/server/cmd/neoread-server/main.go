@@ -106,7 +106,6 @@ func main() {
 	runContext, cancelRun := context.WithCancel(context.Background())
 	defer cancelRun()
 	context.AfterFunc(runContext, runtimeenv.Default.Stop)
-	server.StartPiWorker(runContext)
 	stopProcessing := server.StartProcessingAsync(runContext)
 	defer func() { cancelRun(); runtimeenv.Default.Stop(); stopProcessing() }()
 	httpServer := &http.Server{BaseContext: func(net.Listener) context.Context { return runContext }, Handler: server.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}

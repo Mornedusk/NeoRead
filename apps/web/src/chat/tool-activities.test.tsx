@@ -311,7 +311,7 @@ it("shows Work request and live output in the same expanded card through failure
     status: "running",
     startedAt: "2026-12-04T00:00:00Z",
     work: {
-      engine: "pi",
+      engine: "cli",
       request: '{"command":"printf start","timeout":30}',
       output: "start",
     },

@@ -27,12 +27,3 @@ func TestDocumentContextSources(t *testing.T) {
 		t.Fatal("runtime window ignored")
 	}
 }
-func TestAPIContextMetadata(t *testing.T) {
-	models, err := decodeAPIModels([]byte(`{"data":[{"id":"deepseek-v4-pro","context_window":1048576,"max_output_tokens":393216},{"id":"openrouter/model","context_length":256000,"top_provider":{"context_length":128000,"max_completion_tokens":16000}},{"id":"standard"}]}`))
-	if err != nil || len(models) != 3 {
-		t.Fatal(err)
-	}
-	if models[0].ContextWindow != 1048576 || models[0].MaxOutputTokens != 393216 || models[1].ContextWindow != 128000 || models[2].ContextWindow != 0 {
-		t.Fatalf("model metadata lost: %+v", models)
-	}
-}

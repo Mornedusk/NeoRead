@@ -223,16 +223,9 @@ func (c *chatInput) addWebSource(v WebSource) WebSource {
 	return v
 }
 
-func deepSeekSearchConnection(c APIConnection) bool {
-	u, e := url.Parse(strings.TrimRight(c.URL, "/"))
-	return e == nil && u.Scheme == "https" && strings.EqualFold(u.Host, "api.deepseek.com") && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Path == "" || u.Path == "/v1" || u.Path == "/beta") && c.Key != "" && c.Protocol != "anthropic" && c.Protocol != "gemini"
-}
-func validateWebSearchConfig(c AIConfig) error {
-	if webSearchEnabled(c, c.Primary) {
-		return nil
-	}
-	return generationError(ErrorConfiguration, "请在设置的联网搜索中配置搜索 API")
-}
+const webURLMaxLength = 8192
+const webFetchArgumentMaxBytes = 12*webURLMaxLength + 1024
+
 func webInstructions(base string, enabled bool) string {
 	if !enabled {
 		return base + "\n本轮未开启联网搜索。不得调用网页搜索或网页读取；历史网页资料只能作为历史快照，不声称已重新联网核实。"

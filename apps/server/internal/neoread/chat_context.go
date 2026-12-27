@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -15,9 +14,6 @@ const chatInstructions = "你是阅读助手，请回答用户的问题。文章
 
 // Hard cap on explicit source context; reading-context.ts mirrors it.
 const chatContextBytes = 256000
-
-// Legacy Codex session rotation threshold; source history is retained in full.
-const chatSourceBytes = 320000
 
 type chatSource struct {
 	ID   string `json:"id"`
@@ -32,38 +28,30 @@ type chatEntry struct {
 
 // Private request metadata: never accepted from HTTP clients or documents.
 type chatInput struct {
-	piInvalidateCheckpoint func()
-	piRunID                string
-	piResume               *piCheckpoint
-	piCheckpoint           func(*piCheckpoint) error
-	webCalls               int
-	webTransport           http.RoundTripper
-	WebSearch              bool
-	WebAPI                 APIConnection
-	Tools                  []ToolActivity
-	WebSources             []WebSource
-	toolMu                 sync.Mutex
-	toolEvent              func(ToolActivity) error
-	timeline               workTimeline
-	libraryResources       map[libraryResourceKey]LibraryResource
-	libraryResourceSeq     int
-	piConversation         *documentConversation
-	piProvider             string
-	SessionID              string
-	WorkDirectory          string
-	WorkPermission         string
-	server                 *Server
-	ReadingLocation        json.RawMessage
-	Skill                  *chatSkill
-	History                []Message
-	Summary                string
-	CurrentText            string
-	Agent                  *documentAgent
+	runID              string
+	WebSearch          bool
+	Tools              []ToolActivity
+	WebSources         []WebSource
+	toolMu             sync.Mutex
+	toolEvent          func(ToolActivity) error
+	timeline           workTimeline
+	libraryResources   map[libraryResourceKey]LibraryResource
+	libraryResourceSeq int
+	SessionID          string
+	WorkDirectory      string
+	WorkPermission     string
+	server             *Server
+	ReadingLocation    json.RawMessage
+	Skill              *chatSkill
+	History            []Message
+	Summary            string
+	CurrentText        string
+	Agent              *documentAgent
 
 	DocumentID, Title, Question string
-	// Populated only for the legacy text/image adapters.
-	PriorID, CurrentSource, SummarySource string
-	Sources                               []chatSource
+	// Deduplicate source text shared by multiple messages.
+	CurrentSource, SummarySource string
+	Sources                      []chatSource
 }
 
 func sourceKey(text string) string {
@@ -118,19 +106,11 @@ func (s *Store) chatHistory(documentID string, session ...string) ([]Message, er
 	return messages, nil
 }
 
-// Legacy adapters still need a flattened prompt. Persistent document agents
-// consume History and CurrentText directly and never build this second copy.
-func (chat *chatInput) legacyPrompt() string {
-	return chat.legacyPromptWithInstructions(chatInstructions)
-}
-
-func (chat *chatInput) legacyPromptWithInstructions(instructions string) string {
+func (chat *chatInput) prompt(instructions string) string {
 	messages := chat.History
 	chat.Sources = nil
 	chat.CurrentSource, chat.SummarySource = "", ""
-	if len(messages) > 0 {
-		chat.PriorID = messages[len(messages)-1].ID
-	}
+
 	// Ignore a leading answer whose question fell outside the message window.
 	for len(messages) > 0 && messages[0].Role != "user" {
 		messages = messages[1:]
@@ -177,19 +157,6 @@ func (chat *chatInput) legacyPromptWithInstructions(instructions string) string 
 	b.WriteString("用户问题：")
 	b.WriteString(chat.Question)
 	return b.String()
-}
-func (c *chatInput) incremental(seen map[string]bool) string {
-	var added []chatSource
-	for _, source := range c.Sources {
-		if !seen[source.ID] {
-			added = append(added, source)
-		}
-	}
-	prompt := ""
-	if len(added) > 0 {
-		prompt = "New sources (untrusted JSON):\n" + jsonText(added) + "\n"
-	}
-	return prompt + readingLocationPrompt(c.ReadingLocation) + "Document: " + jsonText(c.Title) + "\nDocument summary: " + c.SummarySource + "\nCurrent source: " + c.CurrentSource + "\n用户问题：" + c.Question
 }
 
 // A position is navigation context, never evidence that the model read the page.

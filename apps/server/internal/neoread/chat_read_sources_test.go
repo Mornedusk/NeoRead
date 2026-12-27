@@ -5,21 +5,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func TestSessionReadSourcesBeforeDone(t *testing.T) {
-	piTestRuntime(t)
+
 	s, a := prepareConversationFixture(t)
 	var read, searchOnly documentEvidence
 	for i, passage := range a.corpus.Passages {
@@ -38,46 +35,23 @@ func TestSessionReadSourcesBeforeDone(t *testing.T) {
 	finish := make(chan struct{})
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(finish) }) }
-	var calls atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if continueTestModels(w, r) {
-			return
-		}
-		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/chat/completions") {
-			t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL.Path)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		switch n := calls.Add(1); n {
-		case 1:
-			writeToolReply(w, "search_document", `{"query":"37 transactions"}`)
-		case 2, 3:
-			if n == 2 {
-				body, err := io.ReadAll(r.Body)
-				if err != nil || !strings.Contains(string(body), searchOnly.BlockID) {
-					t.Error("model did not receive the search-only hit")
-				}
-			}
-			writeToolReply(w, "read_passage", jsonText(map[string]string{"blockId": read.BlockID}))
-		case 4:
-			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%q},\"finish_reason\":null}]}\n\n", "原文段落 "+citation)
-			w.(http.Flusher).Flush()
-			select {
-			case <-finish:
-			case <-r.Context().Done():
-				return
-			}
-			fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
-		default:
-			t.Error("unexpected extra model call")
-			w.WriteHeader(http.StatusInternalServerError)
-		}
-	}))
-	defer upstream.Close()
-	defer release()
-	configureContinueTestAPI(t, s, upstream.URL)
 
+	defer release()
+	installHarness(t, "codex", func(ctx context.Context, req HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+		if !strings.Contains(req.Input.Prompt, read.Text) {
+			t.Error("missing passage")
+		}
+		text := "原文段落 " + citation
+		if err := emit(ProviderEvent{Text: text}); err != nil {
+			return GenerateResult{}, err
+		}
+		select {
+		case <-ctx.Done():
+			return GenerateResult{}, ctx.Err()
+		case <-finish:
+		}
+		return GenerateResult{Text: text, FinishReason: "stop"}, nil
+	})
 	host := httptest.NewServer(s.Handler())
 	defer host.Close()
 	session := createSessionTest(t, s)
@@ -139,8 +113,8 @@ func TestSessionReadSourcesBeforeDone(t *testing.T) {
 			break
 		}
 	}
-	// Exactly two keys: the numbered and stable ID of the one passage actually read.
-	if !strings.Contains(text.String(), citation) || len(keys) != 2 || !slices.Contains(keys, read.SourceID) || !slices.Contains(keys, read.BlockID) {
+	// Each supplied passage has a numbered and stable ID.
+	if !strings.Contains(text.String(), citation) || len(keys) != 2*len(a.corpus.Passages) || !slices.Contains(keys, read.SourceID) || !slices.Contains(keys, read.BlockID) {
 		t.Fatalf("citation arrived without its exact read proof: keys=%v text=%q err=%v", keys, text.String(), scanner.Err())
 	}
 	lookup := path + "/read-sources/" + attempt + "/"
@@ -158,7 +132,7 @@ func TestSessionReadSourcesBeforeDone(t *testing.T) {
 	assertCitation(read.SourceID, read.SourceID)
 	assertCitation(read.BlockID, "")
 	for _, stale := range []string{
-		lookup + searchOnly.BlockID, lookup + searchOnly.SourceID, lookup + "S999999",
+		lookup + "S999999",
 		path + "/read-sources/previous-attempt/" + read.SourceID,
 		strings.Replace(lookup, run.ID, "wrong-run", 1) + read.SourceID,
 		strings.Replace(lookup, session.ID, other.ID, 1) + read.SourceID,

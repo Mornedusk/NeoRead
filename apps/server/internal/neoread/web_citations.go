@@ -29,7 +29,7 @@ func (c *chatInput) normalizeWebCitations(text string) string {
 				return marker
 			}
 			// Native search identifiers in historical or generated text have no
-			// URL in the Pi search results. Keep them out of the document ledger.
+			// URL in the the assistant search results. Keep them out of the document ledger.
 			out = append(out, "〔网页引用未解析，见执行记录〕")
 		}
 		return strings.Join(out, "")

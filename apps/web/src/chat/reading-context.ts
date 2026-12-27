@@ -34,7 +34,7 @@ export async function readingContext(
     location,
     kind: "selection",
   }));
-  // Pi can use the reading position to retrieve text for an explicit summary.
+  // The assistant can use the reading position to retrieve text for an explicit summary.
   // Keep renderer text for explicit requests that also include images.
   if (useSection && hasImages && adapter) {
     context = await adapter.getContext();

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sort"
 	"sync"
 	"time"
 )
@@ -29,13 +28,6 @@ func tokenCount(n int64) *int64   { return &n }
 func validOptional(n *int64) bool { return n == nil || *n >= 0 }
 func validTokens(t *TokenCounts) bool {
 	return t != nil && t.InputTokens >= 0 && t.OutputTokens >= 0 && t.TotalTokens >= 0 && validOptional(t.CachedInputTokens) && validOptional(t.CacheWriteInputTokens) && validOptional(t.ReasoningOutputTokens)
-}
-func emitMetrics(callbacks []func([]ModelTokens), metrics []ModelTokens) {
-	for _, callback := range callbacks {
-		if callback != nil {
-			callback(metrics)
-		}
-	}
 }
 
 // Metadata is a cumulative snapshot, never a delta.
@@ -69,76 +61,6 @@ func mergeModelTokens(old, updates []ModelTokens) []ModelTokens {
 		}
 	}
 	return old
-}
-
-type completionUsage struct {
-	Input        *int64 `json:"prompt_tokens"`
-	Output       *int64 `json:"completion_tokens"`
-	Total        *int64 `json:"total_tokens"`
-	InputDetails struct {
-		Cached *int64 `json:"cached_tokens"`
-	} `json:"prompt_tokens_details"`
-	OutputDetails struct {
-		Reasoning *int64 `json:"reasoning_tokens"`
-	} `json:"completion_tokens_details"`
-}
-
-func completionTokens(u *completionUsage) *TokenCounts {
-	if u == nil || u.Input == nil || u.Output == nil || u.Total == nil {
-		return nil
-	}
-	t := &TokenCounts{InputTokens: *u.Input, OutputTokens: *u.Output, TotalTokens: *u.Total, CachedInputTokens: u.InputDetails.Cached, ReasoningOutputTokens: u.OutputDetails.Reasoning}
-	if !validTokens(t) {
-		return nil
-	}
-	return t
-}
-func reportClaudeMetrics(raw []byte, callbacks []func([]ModelTokens)) {
-	var event struct {
-		Type       string `json:"type"`
-		Subtype    string `json:"subtype"`
-		Model      string `json:"model"`
-		ModelUsage map[string]struct {
-			Input      *int64 `json:"inputTokens"`
-			Output     *int64 `json:"outputTokens"`
-			CacheRead  *int64 `json:"cacheReadInputTokens"`
-			CacheWrite *int64 `json:"cacheCreationInputTokens"`
-		} `json:"modelUsage"`
-	}
-	if json.Unmarshal(raw, &event) != nil {
-		return
-	}
-	if event.Type == "system" && event.Subtype == "init" {
-		emitMetrics(callbacks, []ModelTokens{{Model: event.Model}})
-	}
-	if event.Type != "result" || len(event.ModelUsage) == 0 {
-		return
-	}
-	names := []string{}
-	for name := range event.ModelUsage {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	metrics := []ModelTokens{}
-	for _, name := range names {
-		u := event.ModelUsage[name]
-		if u.Input == nil || u.Output == nil || !validOptional(u.CacheRead) || !validOptional(u.CacheWrite) {
-			metrics = append(metrics, ModelTokens{Model: name})
-			continue
-		}
-		input := *u.Input
-		if u.CacheRead != nil {
-			input += *u.CacheRead
-		}
-		if u.CacheWrite != nil {
-			input += *u.CacheWrite
-		}
-		t := &TokenCounts{InputTokens: input, OutputTokens: *u.Output, TotalTokens: input + *u.Output, CachedInputTokens: u.CacheRead, CacheWriteInputTokens: u.CacheWrite}
-		if validTokens(t) {
-			metrics = append(metrics, ModelTokens{Model: name, Tokens: t})
-		}
-	}
-	emitMetrics(callbacks, metrics)
 }
 
 type UsageCall struct {

@@ -50,9 +50,9 @@ func TestTranslationPromptAppliesToTextButNotChatOrSource(t *testing.T) {
 		prompt := req.Messages[len(req.Messages)-1].Content
 		prompts = append(prompts, prompt)
 		if strings.Contains(prompt, "输入资料：") {
-			writeAPIReply(w, translationLine(m.Blocks[0])+translationLine(m.Blocks[1]))
+			writeTestReply(w, translationLine(m.Blocks[0])+translationLine(m.Blocks[1]))
 		} else {
-			writeAPIReply(w, "划词译文")
+			writeTestReply(w, "划词译文")
 		}
 	}))
 	defer provider.Close()

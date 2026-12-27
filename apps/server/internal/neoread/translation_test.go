@@ -72,14 +72,10 @@ func TestTranslationPartialFailureAndRetryPreservesCompletedBlocks(t *testing.T)
 			text = mismatched
 		}
 
-		writeAPIReply(w, text)
+		writeTestReply(w, text)
 	}))
 	defer provider.Close()
-	c := AIConfig{Primary: "codex", Models: map[string]string{}, TextAPI: APIConnection{URL: provider.URL, Model: "test"}, Capabilities: map[string]Capability{}}
-	c.Capabilities["text-api"] = Capability{Text: true, Fingerprint: configPrint(c, "text-api")}
-	if err := s.writeAIConfig(c); err != nil {
-		t.Fatal(err)
-	}
+	configureTranslationTest(t, s, provider.URL)
 	if err := s.processTranslation(context.Background(), &p); err != nil {
 		t.Fatalf("individual paragraph failure interrupted processing: %v", err)
 	}
@@ -126,7 +122,7 @@ func TestTranslationResumesInterruptedWithoutPrioritizingRequestedParagraph(t *t
 			order = append(order, paragraph.BlockID)
 			out.WriteString(translationParagraphLine(paragraph))
 		}
-		writeAPIReply(w, out.String())
+		writeTestReply(w, out.String())
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)

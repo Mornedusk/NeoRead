@@ -197,8 +197,6 @@ it.skipIf(!readyFile)(
 it.skipIf(!readyFile || !process.env.NEOREAD_INTEGRATION_IMAGE)(
   "real image attachment uses the same SDK events and persistence",
   async () => {
-    const capability = await api.testAI(provider);
-    expect(capability.vision, capability.error).toBe(true);
     const id = process.env.NEOREAD_INTEGRATION_IMAGE!;
     const blocks = await api.blocks(id);
     const block = blocks.find((item) => item.id === "p1-b1")!;

@@ -1,4 +1,4 @@
-import { api, RequestError, watchChatRun } from "@neoread/api";
+import { api, watchChatRun } from "@neoread/api";
 import type { ChatRun } from "@neoread/core";
 import { ChatSession, type ChatTransport } from "./chat-session";
 import { refreshAIConfig } from "../store";
@@ -40,36 +40,6 @@ export function getChatSession(
     resume: async (active, signal, emit) => {
       run = active;
       await watch(active, signal, emit);
-    },
-    continueRun: async (active, signal, emit) => {
-      run = active;
-      // Let the POST acceptance resolve before server cancellation, just like a new run.
-      // Aborting the viewer stream must not hide a successfully accepted continuation.
-      starting = api
-        .continueChatRun(documentId, sessionId, active.id)
-        .catch(async (error) => {
-          // The accepted continuation can outlive a lost POST response; only attach,
-          // never issue another continuation or create a new question automatically.
-          if (
-            signal.aborted ||
-            (error instanceof RequestError && error.status === 409)
-          )
-            throw error;
-          const accepted = await latestRun();
-          if (
-            accepted?.id === active.id &&
-            accepted.userMessageId === active.userMessageId &&
-            (accepted.status === "running" || accepted.status === "completed")
-          )
-            return accepted;
-          throw error;
-        });
-      try {
-        run = await starting;
-        await watch(run, signal, emit);
-      } finally {
-        starting = undefined;
-      }
     },
     stream: async (_id, input, signal, emit) => {
       starting = api

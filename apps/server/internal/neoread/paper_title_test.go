@@ -25,11 +25,13 @@ func TestAutoPaperTitleFallback(t *testing.T) {
 	}))
 	defer titles.Close()
 	s.scholar.SemanticScholar = titles.URL + "/"
-	upstream, calls := fakeAPI(t, func(_ int, _ apiCall) string {
-		return `{"title":"A Reliable Paper Title","translatedTitle":"可靠的论文标题"}`
+	var captured []HarnessRequest
+	calls := func() []HarnessRequest { return captured }
+	installHarness(t, "codex", func(_ context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+		captured = append(captured, r)
+		return harnessReply(emit, `{"title":"A Reliable Paper Title","translatedTitle":"可靠的论文标题"}`)
 	})
-	config := AIConfig{Primary: "api", API: APIConnection{URL: upstream.URL + "/v1", Key: "sk-test"}, TranslationModels: map[string]string{"api": "deepseek-flash"}}
-	passModels(&config, map[string]bool{"deepseek-flash": false})
+	config := AIConfig{Primary: "codex", TranslationModels: map[string]string{"codex": "deepseek-flash"}}
 	if err := s.writeAIConfig(config); err != nil {
 		t.Fatal(err)
 	}

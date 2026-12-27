@@ -7,7 +7,7 @@
     "dev": "node scripts/prepare-assets.mjs && node scripts/dev.mjs",
     "dev:web": "pnpm --filter @neoread/web dev",
     "dev:server": "cd apps/server && go run ./cmd/neoread-server",
-    "build": "node scripts/prepare-assets.mjs && pnpm build:agent && pnpm build:processor && pnpm build:server && pnpm --filter @neoread/web build && pnpm --filter @neoread/desktop build",
+    "build": "node scripts/prepare-assets.mjs && pnpm build:processor && pnpm build:server && pnpm --filter @neoread/web build && pnpm --filter @neoread/desktop build",
     "build:server": "node scripts/build-server.mjs",
     "desktop": "pnpm build && pnpm --filter @neoread/desktop start",
     "typecheck": "tsc --noEmit",
@@ -21,11 +21,9 @@
     "postinstall": "node scripts/prepare-assets.mjs",
     "build:processor": "pnpm --filter @neoread/processor build",
     "package": "node scripts/package.mjs",
-    "package:dir": "node scripts/package.mjs --dir",
-    "build:agent": "pnpm --filter @neoread/agent build"
+    "package:dir": "node scripts/package.mjs --dir"
   },
   "devDependencies": {
-    "@electron/asar": "3.4.1",
     "@types/jsdom": "^21.1.7",
     "@types/node": "^22.19.0",
     "@types/react": "^19.2.0",

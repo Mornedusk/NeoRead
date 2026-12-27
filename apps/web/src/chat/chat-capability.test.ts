@@ -11,34 +11,20 @@ vi.mock("@neoread/api", () => ({
 const config: AIConfig = {
   primary: "codex",
   models: {},
-  capabilities: {},
-  api: { url: "", model: "", hasKey: false },
-  textAPI: { url: "", model: "", hasKey: false },
-  imageAPI: { url: "", model: "", hasKey: false },
 };
 afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
 it.each([false, true])(
-  "refreshes persisted capabilities after chat, including thrown failures: %s",
+  "refreshes persisted configuration after chat, including thrown failures: %s",
   async (fails) => {
     vi.stubGlobal("requestAnimationFrame", (callback: () => void) =>
       setTimeout(callback, 0),
     );
     vi.stubGlobal("cancelAnimationFrame", clearTimeout);
     useReaderStore.setState({ aiConfig: config });
-    const failed = {
-      ...config,
-      capabilities: {
-        codex: {
-          text: false,
-          vision: false,
-          checkedAt: "2026-10-05",
-          error: "Agent 调用失败",
-        },
-      },
-    };
+    const failed = { ...config, primary: "other" };
     vi.mocked(api.aiConfig).mockResolvedValue(failed);
     if (fails) vi.mocked(chat).mockRejectedValueOnce(new Error("failed"));
     else vi.mocked(chat).mockResolvedValueOnce(undefined);

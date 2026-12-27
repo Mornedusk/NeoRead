@@ -90,14 +90,14 @@ func (p *paddleVL) start(ctx context.Context) error {
 		"--ctx-size", "8192", "--temp", "0", "--parallel", "1", "--api-key", p.token, "--no-webui")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "NEOREAD_TOKEN=")
-	preparePaddleProcess(cmd)
+	isolateProcess(cmd)
 	if err = listener.Close(); err != nil {
 		return err
 	}
 	if err = cmd.Start(); err != nil {
 		return errors.New("无法启动本地识别引擎，请检查 PaddleOCR-VL 文件")
 	}
-	group, err := attachPiProcessGroup(cmd)
+	group, err := attachProcessGroup(cmd)
 	if err != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()

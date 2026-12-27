@@ -48,7 +48,7 @@ function examples(mode: Mode, outputLines: number): ToolActivity[] {
     step(
       "bash",
       {
-        engine: "pi",
+        engine: "cli",
         request: JSON.stringify({
           command: "python3 scripts/check_references.py notes.md",
           timeout: 30,
@@ -70,7 +70,7 @@ function examples(mode: Mode, outputLines: number): ToolActivity[] {
       },
     ),
     step("edit", {
-      engine: "pi",
+      engine: "cli",
       request: JSON.stringify({
         path: "research/notes.md",
         oldText: "待核对",
@@ -82,7 +82,7 @@ function examples(mode: Mode, outputLines: number): ToolActivity[] {
     step(
       "mcp__catalog__lookup",
       {
-        engine: "pi",
+        engine: "cli",
         request: JSON.stringify({ query: "attention", limit: 2 }),
         result: running
           ? undefined

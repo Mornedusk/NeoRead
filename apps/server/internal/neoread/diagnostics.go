@@ -190,7 +190,7 @@ func (s *Server) diagnosticSettings() map[string]any {
 		result[item.key] = safe
 	}
 	config := s.aiConfig()
-	result["ai"] = map[string]any{"provider": config.Primary, "chatModel": config.Models[config.Primary], "translationModel": config.TranslationModels[config.Primary]}
+	result["ai"] = map[string]any{"provider": config.Primary, "chatModel": config.Models[config.Primary], "translationModel": config.TranslationModels[config.translationProvider()]}
 	return result
 }
 func (s *Server) exportDiagnostics(w http.ResponseWriter, r *http.Request) {

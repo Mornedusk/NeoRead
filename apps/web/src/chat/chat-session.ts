@@ -1,4 +1,4 @@
-import { api, chat, RequestError, type ChatStreamEvent } from "@neoread/api";
+import { api, chat, type ChatStreamEvent } from "@neoread/api";
 import type {
   ChatRun,
   ToolActivity,
@@ -54,10 +54,8 @@ export type PendingAnswer = {
   error?: string;
   regenerationBlocked?: boolean;
   run?: ChatRun;
-  resumable?: boolean;
   reconnectable?: boolean;
   runStatusUnconfirmed?: boolean;
-  continuationRejected?: boolean;
   readSources?: LiveReadSources;
   controller: AbortController;
 };
@@ -88,11 +86,6 @@ export type ChatSnapshot = {
 export interface ChatTransport {
   messages: typeof api.messages;
   latestRun?: (signal?: AbortSignal) => Promise<ChatRun | undefined>;
-  continueRun?: (
-    run: ChatRun,
-    signal: AbortSignal,
-    emit: (event: ChatStreamEvent) => void,
-  ) => Promise<void>;
   resume?: (
     run: ChatRun,
     signal: AbortSignal,
@@ -146,7 +139,6 @@ export class ChatSession {
   private listeners = new Set<() => void>();
   private serial = 0;
   private regeneration?: number;
-  private continuing?: number;
   private alive = true;
   private frame = 0;
   constructor(
@@ -266,8 +258,7 @@ export class ChatSession {
   }
   async send(input: ChatInput) {
     if (!this.alive || this.state.busy) return;
-    if (!this.state.loaded)
-      throw new Error("对话还没加载好，请重试。");
+    if (!this.state.loaded) throw new Error("对话还没加载好，请重试。");
     await this.generate({
       ...structuredClone(input),
       userMessageId: crypto.randomUUID().replaceAll("-", ""),
@@ -277,7 +268,6 @@ export class ChatSession {
     input: ChatInput,
     replacing?: PendingAnswer,
     resumeRun?: ChatRun,
-    continuing = false,
   ) {
     const serial = ++this.serial;
     const controller = new AbortController();
@@ -285,16 +275,8 @@ export class ChatSession {
       key: replacing?.key ?? `request-${serial}`,
       content: "",
       phase: "generating",
-      notice: continuing ? "正在从已保存的进度继续…" : "正在阅读上下文…",
+      notice: "正在阅读上下文…",
       run: resumeRun,
-      tools: continuing
-        ? replacing?.tools?.filter((tool) =>
-            ["completed", "unavailable", "deferred"].includes(tool.status),
-          )
-        : undefined,
-      workTimeline: continuing
-        ? replacing?.workTimeline?.filter((part) => part.kind !== "draft")
-        : undefined,
       fallback: "",
       input,
       controller,
@@ -451,9 +433,7 @@ export class ChatSession {
       this.flush();
     };
     try {
-      if (continuing && resumeRun && this.io.continueRun)
-        await this.io.continueRun(resumeRun, controller.signal, emit);
-      else if (resumeRun && this.io.resume)
+      if (resumeRun && this.io.resume)
         await this.io.resume(resumeRun, controller.signal, emit);
       else
         await this.io.stream(this.documentId, input, controller.signal, emit);
@@ -471,19 +451,9 @@ export class ChatSession {
         pending.tools = pending.tools?.map((t) =>
           t.status === "running" ? { ...t, status: "failed" } : t,
         );
-        pending.continuationRejected =
-          continuing && error instanceof RequestError && error.status === 409;
-        if (pending.continuationRejected) {
-          pending.resumable = false;
-          pending.readSources = undefined;
-        }
-        pending.phase = pending.continuationRejected
-          ? "incomplete"
-          : "unconfirmed";
+        pending.phase = "unconfirmed";
         pending.error = (error as Error).message;
-        pending.notice = pending.continuationRejected
-          ? pending.error
-          : `${(error as Error).message}；正在确认回答状态…`;
+        pending.notice = `${(error as Error).message}；正在确认回答状态…`;
       }
     } finally {
       if (this.current(serial)) {
@@ -515,11 +485,7 @@ export class ChatSession {
       );
       pending.phase = "cancelled";
       pending.readSources = undefined;
-      pending.notice =
-        this.continuing === this.serial - 1
-          ? "已取消继续。"
-          : "已取消重新生成。";
-      this.continuing = undefined;
+      pending.notice = "已取消重新生成。";
       this.publish({ busy: false });
       return;
     }
@@ -622,19 +588,12 @@ export class ChatSession {
       pending.runStatusUnconfirmed = false;
       if (this.acceptsRun(run, pending)) {
         // Checkpoint presence cannot override a definite rejection for this run.
-        // A different run has its own eligibility; an explicit reload rebuilds state too.
-        if (pending.run?.id !== run.id) pending.continuationRejected = false;
         pending.run = run;
-        pending.resumable =
-          !pending.continuationRejected &&
-          !!run.resumable &&
-          !!this.io.continueRun;
         pending.reconnectable =
           run.status === "running" &&
           !!this.io.resume &&
           !pending.controller.signal.aborted;
       } else {
-        pending.resumable = false;
         pending.reconnectable = false;
       }
     } catch {
@@ -642,9 +601,8 @@ export class ChatSession {
         pending.runStatusUnconfirmed = true;
     }
   }
-  continueRun = () => this.resumePending(true);
-  reconnect = () => this.resumePending(false);
-  private async resumePending(continueFromCheckpoint: boolean) {
+  reconnect = () => this.resumePending();
+  private async resumePending() {
     const pending = this.active;
     if (
       !this.alive ||
@@ -652,15 +610,12 @@ export class ChatSession {
       !this.state.loaded ||
       !pending ||
       !pending.run ||
-      (!continueFromCheckpoint && !this.io.resume) ||
-      (continueFromCheckpoint &&
-        (!this.io.continueRun || pending.continuationRejected))
+      !this.io.resume
     )
       return;
     const originalRun = pending.run;
     const serial = ++this.serial;
     this.regeneration = serial;
-    if (continueFromCheckpoint) this.continuing = serial;
     this.publish({ busy: true });
     try {
       if (
@@ -674,27 +629,14 @@ export class ChatSession {
       if (!this.current(serial)) return;
       if (!this.acceptsRun(run, pending) || run.id !== originalRun.id)
         throw new Error("回答状态已更新，请重新加载对话。");
-      if (run.status === "running" && this.io.resume) {
+      if (run.status === "running") {
         this.regeneration = undefined;
         await this.generate(
           { ...pending.input, provider: run.provider },
           pending,
           run,
-        );
-      } else if (
-        continueFromCheckpoint &&
-        run.resumable &&
-        this.io.continueRun
-      ) {
-        this.regeneration = undefined;
-        await this.generate(
-          { ...pending.input, provider: run.provider },
-          pending,
-          run,
-          true,
         );
       } else {
-        pending.resumable = false;
         pending.reconnectable = false;
         throw new Error("当前回答无法继续，请重新加载对话。");
       }
@@ -705,7 +647,6 @@ export class ChatSession {
       }
     } finally {
       if (this.regeneration === serial) this.regeneration = undefined;
-      if (this.continuing === serial) this.continuing = undefined;
       if (this.current(serial)) this.publish({ busy: false });
     }
   }
@@ -756,33 +697,26 @@ export class ChatSession {
         pending.phase = "saved";
         pending.notice = "";
       } else {
-        // Keep the failure cause visible next to the continue affordance.
-        const reason = pending.error || pending.run?.error;
         pending.notice = pending.regenerationBlocked
           ? "这轮问题已有后续记录，无法重新生成。"
-          : pending.continuationRejected
-            ? pending.error || "回答已中断，请重新生成。"
-            : pending.phase === "syncing"
-              ? "回答已保存，暂未读取到对应记录，请重试。"
-              : pending.runStatusUnconfirmed
-                ? "暂时无法确认回答状态，请恢复连接后重试。"
-                : pending.reconnectable
-                  ? "连接暂时断开，回答还在生成中，点击重连即可继续查看。"
-                  : pending.resumable
-                    ? `${reason ? `${reason}。` : ""}回答已暂停，可从已保存的进度继续。`
-                    : pending.phase === "cancelled"
-                      ? "已停止生成。"
-                      : pending.error
-                        ? `${pending.error}（回答未完成，可重新生成）`
-                        : "回答未完成，可重新生成。";
+          : pending.phase === "syncing"
+            ? "回答已保存，暂未读取到对应记录，请重试。"
+            : pending.runStatusUnconfirmed
+              ? "暂时无法确认回答状态，请恢复连接后重试。"
+              : pending.reconnectable
+                ? "连接暂时断开，回答还在生成中，点击重连即可继续查看。"
+                : pending.phase === "cancelled"
+                  ? "已停止生成。"
+                  : pending.error
+                    ? `${pending.error}（回答未完成，可重新生成）`
+                    : "回答未完成，可重新生成。";
       }
       this.publish({ messages, messageKeys });
       return true;
     } catch {
       if (!this.current(serial)) return false;
-      pending.notice = pending.continuationRejected
-        ? pending.error || "回答已中断，请重新生成。"
-        : pending.phase === "syncing"
+      pending.notice =
+        pending.phase === "syncing"
           ? "回答已保存，暂时无法读取，请稍后重试。"
           : "暂时无法读取对话记录，请稍后重试。";
       this.publish({ pending: { ...pending } });
@@ -793,7 +727,7 @@ export class ChatSession {
 
 export function chatRetryAction(
   state: ChatSnapshot,
-): "reload" | "sync" | "regenerate" | "continue" | "reconnect" | undefined {
+): "reload" | "sync" | "regenerate" | "reconnect" | undefined {
   if (state.loadError) return "reload";
   const pending = state.pending;
   if (
@@ -802,9 +736,7 @@ export function chatRetryAction(
     ["generating", "saved"].includes(pending.phase)
   )
     return;
-  if (pending.continuationRejected) return "regenerate";
   if (pending.runStatusUnconfirmed) return "sync";
   if (pending.reconnectable) return "reconnect";
-  if (pending.resumable) return "continue";
   return pending.phase === "syncing" ? "sync" : "regenerate";
 }

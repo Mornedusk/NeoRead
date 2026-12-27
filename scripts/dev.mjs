@@ -12,9 +12,6 @@ execFileSync(
     stdio: "inherit",
   },
 );
-execFileSync(process.execPath, [pnpm, "--filter", "@neoread/agent", "build"], {
-  stdio: "inherit",
-});
 if (process.platform === "win32") await preparePaddleVL();
 const token = randomBytes(32).toString("hex");
 execFileSync(
@@ -39,9 +36,6 @@ const server = spawn(
       NEOREAD_TOKEN: token,
       NEOREAD_PADDLE_VL: paddleDir,
       NEOREAD_NODE: process.execPath,
-      NEOREAD_AGENT: fileURLToPath(
-        new URL("../apps/agent/dist/main.mjs", import.meta.url),
-      ),
       NEOREAD_PROCESSOR: fileURLToPath(
         new URL("../apps/processor/dist/main.mjs", import.meta.url),
       ),

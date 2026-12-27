@@ -2197,8 +2197,7 @@
                                 {
                                   "provider":
                                     {
-                                      "enum":
-                                        ["codex", "claude", "kimi", "api"],
+                                      "type":"string",
                                     },
                                   "attachments":
                                     {
@@ -2287,15 +2286,6 @@
         {
           "get":
             {
-              "parameters":
-                [
-                  {
-                    "name": "auth",
-                    "in": "query",
-                    "description": "Use skip for fast installation discovery; authentication is not a capability test.",
-                    "schema": { "type": "string", "enum": ["skip"] },
-                  },
-                ],
               "responses":
                 {
                   "200":
@@ -2726,143 +2716,35 @@
                 },
             },
         },
-      "/api/ai/quota": {
-        "get": {
-          "summary": "Read Claude weekly quota or Codex app allowance availability",
-          "parameters": [{"in": "query", "name": "provider", "required": true, "schema": {"type": "string", "enum": ["codex", "claude"]}}],
-          "responses": {"200": {"description": "Quota or an explicit unavailable reason", "content": {"application/json": {"schema": {"type": "object", "properties": {"remaining": {"type": "number", "minimum": 0, "maximum": 100}, "resetsAt": {"type": "string", "format": "date-time"}, "error": {"type": "string"}}}}}}}
-        }
-      },
-      "/api/ai/auth/{provider}":
-        {
-          "parameters":
-            [
-              {
-                "in": "path",
-                "name": "provider",
-                "required": true,
-                "schema":
-                  { "type": "string", "enum": ["codex", "claude", "kimi"] },
-              },
-            ],
-          "post":
-            {
-              "description": "Connect a built-in Pi provider with browser authorization or a device code. The NDJSON stream emits auth_url, device_code, progress (authorizing or exchanging), complete or error. Browser callbacks are handled by the SDK; complete confirms credentials were saved and activated. Failed upstream requests include optional upstreamStatus (HTTP 400-599) and upstreamErrorBody (the full response text) on the terminal error event.",
-              "requestBody":
-                {
-                  "required": true,
-                  "content":
-                    {
-                      "application/json":
-                        {
-                          "schema":
-                            {
-                              "type": "object",
-                              "additionalProperties": false,
-                            },
-                        },
-                    },
-                },
-              "responses":
-                {
-                  "200":
-                    {
-                      "description": "Connection events",
-                      "content":
-                        {
-                          "application/x-ndjson":
-                            { "schema": { "type": "string" } },
-                        },
-                    },
-                  "default":
-                    {
-                      "description": "Connection rejected",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/Error" },
-                            },
-                        },
-                    },
-                },
-            },
-          "delete":
-            {
-              "description": "Remove the local credential for a built-in Pi provider.",
-              "responses":
-                {
-                  "204": { "description": "Disconnected" },
-                  "default":
-                    {
-                      "description": "Disconnection rejected",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/Error" },
-                            },
-                        },
-                    },
-                },
-            },
-        },
       "/api/ai/models":
         {
-          "get":
-            {
-              "summary": "List models reported by the installed Agent SDK without sending a prompt",
-              "parameters":
-                [
-                  {
-                    "in": "query",
-                    "name": "provider",
-                    "required": true,
-                    "schema":
-                      {
-                        "type": "string",
-                        "enum": ["codex", "claude", "kimi", "api"],
-                      },
-                  },
-                  {
-                    "in": "query",
-                    "name": "refresh",
-                    "description": "Reload an expired catalog from the Settings picker. Fresh snapshots are reused.",
-                    "schema": { "type": "boolean", "default": false },
-                  },
-                  {
-                    "in": "query",
-                    "name": "cached",
-                    "description": "Read the existing snapshot, including expired data, without starting discovery.",
-                    "schema": { "type": "boolean", "default": false },
-                  },
-                ],
-              "responses":
-                {
-                  "200":
-                    {
-                      "description": "Models available through this SDK",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                {
-                                  "type": "array",
-                                  "items":
-                                    {
-                                      "$ref": "#/components/schemas/AgentModel",
-                                    },
-                                },
-                            },
-                        },
-                    },
-                  "400": { "description": "Unknown provider" },
-                  "502": { "description": "Agent model discovery failed" },
-                },
-            },
+          "get": {
+            "summary": "List harness models",
+            "parameters": [
+              {
+                "name": "provider",
+                "in": "query",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            ],
+            "responses": {
+              "200": {
+                "description": "List harness models",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentModel"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         },
       "/api/ai/config":
         {
@@ -2940,65 +2822,39 @@
         },
       "/api/ai/test/{provider}":
         {
-          "post":
-            {
-              "parameters":
-                [
-                  {
-                    "name": "capability",
-                    "in": "query",
-                    "description": "Test text or vision independently. Omit to run both. Vision requires a successful text check for the current configuration.",
-                    "schema":
-                      { "type": "string", "enum": ["text", "vision", "tools"] },
-                  },
-                  {
-                    "name": "model",
-                    "in": "query",
-                    "description": 'Required for the api provider, which is checked one model at a time; the result is stored under capabilities["api:<model>"].',
-                    "schema": { "type": "string" },
-                  },
-                  {
-                    "name": "timeoutSeconds",
-                    "in": "query",
-                    "description": "Per-stage wait limit for API model text/vision probes only. Omit or use 0 for defaults (text 45 seconds, vision 90 seconds). Does not change generation timeouts or saved connection settings.",
-                    "schema":
-                      { "type": "integer", "minimum": 0, "maximum": 600 },
-                  },
-                  {
-                    "name": "provider",
-                    "in": "path",
-                    "required": true,
-                    "schema": { "type": "string" },
-                  },
-                ],
-              "responses":
-                {
-                  "200":
-                    {
-                      "description": "Success",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/AICapability" },
-                            },
-                        },
-                    },
-                  "default":
-                    {
-                      "description": "Error",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/Error" },
-                            },
-                        },
-                    },
-                },
-            },
+          "post": {
+            "summary": "Test a local CLI harness",
+            "parameters": [
+              {
+                "name": "provider",
+                "in": "path",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            ],
+            "responses": {
+              "200": {
+                "description": "Test a local CLI harness",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "text"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
         },
       "/api/documents/{id}/translations/export":
         {
@@ -4886,8 +4742,7 @@
                                     { "type": "string", "maxLength": 80 },
                                   "provider":
                                     {
-                                      "enum":
-                                        ["api", "codex", "claude", "kimi"],
+                                      "type":"string",
                                     },
                                 },
                               "required": ["provider"],
@@ -5154,8 +5009,7 @@
                                 {
                                   "provider":
                                     {
-                                      "enum":
-                                        ["codex", "claude", "kimi", "api"],
+                                      "type":"string",
                                     },
                                   "attachments":
                                     {
@@ -5241,59 +5095,7 @@
               "summary": "Start a server-owned run; one active run per session, at most four globally",
             },
         },
-      "/api/documents/{id}/chat-sessions/{session}/runs/{run}/continue": {
-        "post": {
-          "summary": "Continue this run from its persisted Pi checkpoint without repeating the user message",
-          "parameters": [
-            {
-              "in": "path",
-              "name": "id",
-              "required": true,
-              "schema": {
-                "type": "string"
-              }
-            },
-            {
-              "in": "path",
-              "name": "session",
-              "required": true,
-              "schema": {
-                "type": "string"
-              }
-            },
-            {
-              "in": "path",
-              "name": "run",
-              "required": true,
-              "schema": {
-                "type": "string"
-              }
-            }
-          ],
-          "responses": {
-            "202": {
-              "description": "Continuation accepted; same logical run identity",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/ChatRun"
-                  }
-                }
-              }
-            },
-            "default": {
-              "description": "No checkpoint, identity changed, active run, or other error",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
+
       "/api/documents/{id}/chat-sessions/{session}/runs/{run}/read-sources/{attempt}/{source}": {
         "get": {
           "summary": "Resolve a paragraph actually read by this run and attempt against the current document revision",
@@ -6051,24 +5853,30 @@
           "Provider":
             {
               "type": "object",
-              "properties":
-                {
-                  "id":
-                    {
-                      "type": "string",
-                      "enum": ["codex", "claude", "kimi", "api"],
-                    },
-                  "installed":
-                    {
-                      "type": "boolean",
-                      "description": "Whether the connection is configured.",
-                    },
-                  "authMethod":
-                    { "type": "string", "enum": ["oauth"] },
-                  "authenticated": { "type": "boolean" },
-                  "status": { "type": "string" },
+              "properties": {
+                "id": {
+                  "type": "string"
                 },
-              "required": ["id", "installed", "authenticated", "status"],
+                "name": {
+                  "type": "string"
+                },
+                "available": {
+                  "type": "boolean"
+                },
+                "binary": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "available",
+                "binary",
+                "detail"
+              ]
             },
           "OCRStatus":
             {
@@ -6454,272 +6262,87 @@
                 },
               "required": ["id", "page", "label", "bounds", "text"],
             },
-          "AICapability":
-            {
-              "type": "object",
-              "properties":
-                {
-                  "text": { "type": "boolean" },
-                  "textFirstOutputMs":
-                    {
-                      "type": "integer",
-                      "minimum": 0,
-                      "description": "Last text probe's time to first nonempty reasoning or text output, excluding catalog lookup. Omitted if no output was observed. This is a single observation, not a provider benchmark.",
-                    },
-                  "visionFirstOutputMs":
-                    {
-                      "type": "integer",
-                      "minimum": 0,
-                      "description": "Last vision probe's time to first nonempty reasoning or text output, excluding catalog lookup. Omitted if no output was observed.",
-                    },
-                  "pendingVision":
-                    {
-                      "type": "boolean",
-                      "description": "Text passed; vision has not finished. Resume vision on the next check.",
-                    },
-                  "vision": { "type": "boolean" },
-                  "checkedAt": { "type": "string" },
-                  "error": { "type": "string" },
-                  "tools":
-                    {
-                      "type": "string",
-                      "enum": ["passed", "unsupported", "failed"],
-                      "description": "Independent structured tool-call capability; missing means not checked.",
-                    },
-                  "toolError": { "type": "string" },
-                  "toolSchemaVersion":
-                    {
-                      "type": "string",
-                      "description": "Server-owned fingerprint of the checked tool protocol and schemas.",
-                    },
-                },
-              "required": ["text", "vision", "checkedAt"],
-            },
-          "APIConnection":
-            {
-              "type": "object",
-              "properties":
-                {
-                  "protocol":
-                    {
-                      "type": "string",
-                      "description": "openai is Chat Completions. Responses return the protocol in use; auto is accepted only for configurations saved before the explicit choice.",
-                      "enum": ["openai", "responses", "anthropic", "gemini", "auto"],
-                      "default": "openai",
-                    },
-                  "url": { "type": "string" },
-                  "model": { "type": "string" },
-                  "key": { "type": "string", "writeOnly": true },
-                  "hasKey": { "type": "boolean" },
-                },
-              "required": ["url", "model", "hasKey"],
-            },
-          "APIProfile":
-            {
-              "type": "object",
-              "properties":
-                {
-                  "id": { "type": "string" },
-                  "name": { "type": "string" },
-                  "protocol":
-                    {
-                      "type": "string",
-                      "enum": ["openai", "responses", "anthropic", "gemini", "auto"],
-                    },
-                  "url": { "type": "string" },
-                  "key": { "type": "string", "writeOnly": true },
-                  "hasKey": { "type": "boolean" },
-                },
-              "required": ["id", "name", "url", "hasKey"],
-            },
           "AgentModel":
             {
               "type": "object",
-              "required": ["id", "name", "description", "isDefault"],
-              "properties":
-                {
-                  "contextWindow":
-                    {
-                      "type": "integer",
-                      "description": "Provider-reported context capacity; omitted when unavailable",
-                    },
-                  "maxOutputTokens": { "type": "integer" },
-                  "effortInfo":
-                    {
-                      "type": "object",
-                      "required": ["mode", "note"],
-                      "properties":
-                        {
-                          "mode":
-                            {
-                              "type": "string",
-                              "enum": ["levels", "budget", "fixed", "unknown"],
-                            },
-                          "note": { "type": "string" },
-                          "mappings":
-                            {
-                              "type": "object",
-                              "additionalProperties": { "type": "string" },
-                            },
-                        },
-                    },
-                  "id": { "type": "string" },
-                  "name": { "type": "string" },
-                  "description": { "type": "string" },
-                  "isDefault": { "type": "boolean" },
-                  "aliases": { "type": "array", "items": { "type": "string" } },
-                  "recommendedFor":
-                    {
-                      "type": "array",
-                      "description": "Tasks that use this model when no model is chosen. For the api provider, only models that passed the task's check are recommended.",
-                      "items":
-                        {
-                          "type": "string",
-                          "enum": ["chat", "translation", "vision"],
-                        },
-                    },
-                  "custom":
-                    {
-                      "type": "boolean",
-                      "description": "api provider: a model ID the user added.",
-                    },
-                  "capability":
-                    {
-                      "$ref": "#/components/schemas/AICapability",
-                      "description": "api provider: this model's current check result.",
-                    },
+              "properties": {
+                "provider": {
+                  "type": "string"
                 },
-            },
-          "ReasoningEffort":
-            { "type": "string", "enum": ["low", "medium", "high", "max"] },
-          "WebSearchConfig":
-            {
-              "type": "object",
-              "properties":
-                {
-                  "provider":
-                    {
-                      "type": "string",
-                      "enum": ["", "deepseek", "keenable"],
-                      "description": "Empty disables the search API.",
-                    },
-                  "url":
-                    {
-                      "type": "string",
-                      "description": "DeepSeek Search/Fetch compatible base URL. Independent of the chat model endpoint. Fixed to https://api.keenable.ai for keenable, which works without a key.",
-                    },
-                  "key": { "type": "string", "writeOnly": true },
-                  "hasKey":
-                    {
-                      "type": "boolean",
-                      "description": "An empty key with hasKey=true preserves the saved key only at the same address.",
-                    },
+                "id": {
+                  "type": "string"
                 },
-              "required": ["provider", "url", "hasKey"],
+                "name": {
+                  "type": "string"
+                },
+                "supportedEfforts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "contextWindow": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "provider",
+                "id",
+                "name"
+              ]
             },
           "AIConfig":
             {
               "type": "object",
-              "properties":
-                {
-                  "webSearch":
-                    { "$ref": "#/components/schemas/WebSearchConfig" },
-                  "primary": { "type": "string" },
-                  "models":
-                    {
-                      "type": "object",
-                      "additionalProperties": { "type": "string" },
-                    },
-                  "efforts":
-                    {
-                      "type": "object",
-                      "description": "NeoRead effort by provider and model ID. Defaults to medium; adapted to SDK-native values on invocation.",
-                      "additionalProperties":
-                        {
-                          "type": "object",
-                          "additionalProperties":
-                            { "$ref": "#/components/schemas/ReasoningEffort" },
-                        },
-                    },
-                  "translationModels":
-                    {
-                      "type": "object",
-                      "description": "Translation model by provider. Empty uses the provider's fast-tier recommendation.",
-                      "additionalProperties": { "type": "string" },
-                    },
-                  "translationPrompt":
-                    {
-                      "type": "string",
-                      "maxLength": 6000,
-                      "description": "Translation style and terminology preferences. Empty resets to default; omission preserves the saved value. Does not replace source-alignment or output-format rules.",
-                    },
-                  "translationEfforts":
-                    {
-                      "type": "object",
-                      "description": "Translation effort by provider and model ID. Defaults to medium.",
-                      "additionalProperties":
-                        {
-                          "type": "object",
-                          "additionalProperties":
-                            { "$ref": "#/components/schemas/ReasoningEffort" },
-                        },
-                    },
-                  "visionModels":
-                    {
-                      "type": "object",
-                      "description": "Image-input model by provider; used by the api agent only. Empty uses the recommended model that passed the vision check.",
-                      "additionalProperties": { "type": "string" },
-                    },
-                  "visionEfforts":
-                    {
-                      "type": "object",
-                      "additionalProperties":
-                        {
-                          "type": "object",
-                          "additionalProperties":
-                            { "$ref": "#/components/schemas/ReasoningEffort" },
-                        },
-                    },
-                  "apiModels":
-                    {
-                      "type": "array",
-                      "description": "Model IDs the user added beside the api endpoint's /models list.",
-                      "items": { "type": "string" },
-                    },
-                  "apiProfiles":
-                    {
-                      "type": "array",
-                      "description": "Saved API connections without model settings. On PUT, an empty array deletes all profiles; a key omitted with hasKey true keeps the saved key for the same profile and base URL.",
-                      "items": { "$ref": "#/components/schemas/APIProfile" },
-                    },
-                  "activeAPIProfile":
-                    {
-                      "type": "string",
-                      "description": "ID of the active connection. If the active profile is deleted, the first remaining profile is selected.",
-                    },
-                  "api":
-                    {
-                      "$ref": "#/components/schemas/APIConnection",
-                      "description": "Active endpoint of the api agent. The server mirrors the selected profile here. Model settings are separate.",
-                    },
-                  "textAPI": { "$ref": "#/components/schemas/APIConnection" },
-                  "imageAPI": { "$ref": "#/components/schemas/APIConnection" },
-                  "capabilities":
-                    {
-                      "type": "object",
-                      "additionalProperties":
-                        { "$ref": "#/components/schemas/AICapability" },
-                    },
+              "properties": {
+                "primary": {
+                  "type": "string"
                 },
-              "required":
-                [
-                  "primary",
-                  "models",
-                  "api",
-                  "textAPI",
-                  "imageAPI",
-                  "capabilities",
-                ],
+                "models": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "efforts": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "translationProvider": {
+                  "type": "string"
+                },
+                "translationModels": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "translationEfforts": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "translationPrompt": {
+                  "type": "string",
+                  "maxLength": 6000
+                },
+                "webSearch": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "primary",
+                "models"
+              ]
             },
           "TranslationSentence":
             {
@@ -7185,7 +6808,6 @@
                         ],
                     },
                   "error": { "type": "string" },
-                  "resumable": { "type": "boolean", "description": "A safe persisted checkpoint can continue this unanswered run." },
                   "startedAt": { "type": "string" },
                   "finishedAt": { "type": "string" },
                 },
@@ -7210,7 +6832,7 @@
               "properties":
                 {
                   "title": { "type": "string", "maxLength": 80 },
-                  "provider": { "enum": ["api", "codex", "claude", "kimi"] },
+                  "provider": { "type":"string" },
                   "mode": { "enum": ["chat", "work"] },
                   "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
                   "workspaceId":
@@ -7275,7 +6897,7 @@
               "required": ["engine"],
               "properties":
                 {
-                  "engine": { "enum": ["pi", "go"] },
+                  "engine": { "enum": ["cli", "go"] },
                   "request": { "type": "string" },
                   "output": { "type": "string" },
                   "result": { "type": "string" },

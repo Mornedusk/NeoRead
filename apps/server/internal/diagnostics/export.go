@@ -36,7 +36,7 @@ func (s *Store) Export(out io.Writer, library string, environment, settings any)
 	dropped := s.Dropped
 	s.mu.Unlock()
 	z := zip.NewWriter(out)
-	manifest := Manifest{FormatVersion: 1, ExportedAt: time.Now().UTC().Format(time.RFC3339Nano), Files: []Entry{}, Missing: []string{}, DroppedWrites: dropped, Redactions: []string{"credentials, URLs and user paths (except verbatim authorization error bodies)", "legacy raw document/model output removed", "settings allowlist; no library database or documents"}}
+	manifest := Manifest{FormatVersion: 1, ExportedAt: time.Now().UTC().Format(time.RFC3339Nano), Files: []Entry{}, Missing: []string{}, DroppedWrites: dropped, Redactions: []string{"credentials, URLs and user paths", "legacy raw document/model output removed", "settings allowlist; no library database or documents"}}
 	addJSON := func(name string, value any) error {
 		w, err := z.Create(name)
 		if err != nil {

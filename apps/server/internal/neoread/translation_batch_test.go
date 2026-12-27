@@ -17,11 +17,7 @@ import (
 
 func configureTranslationTest(t *testing.T, s *Server, url string) {
 	t.Helper()
-	c := AIConfig{Primary: "codex", Models: map[string]string{}, TextAPI: APIConnection{URL: url, Model: "test"}, Capabilities: map[string]Capability{}}
-	c.Capabilities["text-api"] = Capability{Text: true, Fingerprint: configPrint(c, "text-api")}
-	if err := s.writeAIConfig(c); err != nil {
-		t.Fatal(err)
-	}
+	configureTestStream(t, s, url, "")
 }
 func translationParagraphLine(p translationParagraph) string {
 	data, _ := json.Marshal(map[string]any{"blockId": p.BlockID, "sentences": []TranslationSentence{{Source: p.Source, Target: "译文。"}}})
@@ -109,12 +105,11 @@ func TestTranslationJSONLPublishesOnlyCompleteValidatedLines(t *testing.T) {
 	}
 }
 func sendTranslationDelta(w http.ResponseWriter, text string) {
-	data, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]string{"content": text}}}})
-	fmt.Fprintf(w, "data: %s\n\n", data)
+	fmt.Fprintln(w, jsonText(text))
 	w.(http.Flusher).Flush()
 }
 func finishTranslationStream(w http.ResponseWriter) {
-	fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	fmt.Fprintln(w, "done")
 	w.(http.Flusher).Flush()
 }
 func waitTranslationSignal(t *testing.T, ch <-chan string) string {
@@ -299,7 +294,7 @@ func TestTranslateBatchUsesBatchDeadline(t *testing.T) {
 	batch := translationBatch{Paragraphs: m.translationParagraphs()}
 	service := s.taskGenerationService(AIConfig{Primary: "codex"}, taskTranslation)
 	var observed time.Duration
-	service.connections["codex"] = generationConnection{VerifiedText: true, Adapter: adapterFunc(func(ctx context.Context, _ GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+	service.harness = adapterFunc(func(ctx context.Context, _ HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
 		if deadline, ok := ctx.Deadline(); ok {
 			observed = time.Until(deadline)
 		}
@@ -312,7 +307,7 @@ func TestTranslateBatchUsesBatchDeadline(t *testing.T) {
 			}
 		}
 		return GenerateResult{Text: text.String(), FinishReason: "stop"}, nil
-	})}
+	})
 	if err := s.translateBatch(t.Context(), Document{ID: "doc"}, m, batch, service, func() {}); err != nil {
 		t.Fatal(err)
 	}
@@ -323,8 +318,8 @@ func TestTranslateBatchUsesBatchDeadline(t *testing.T) {
 
 func TestTranslationDeadlineDoesNotChangeChatDeadline(t *testing.T) {
 	for _, timeout := range []time.Duration{0, translationBatchTimeout} {
-		service := &GenerationService{primary: "codex", timeout: timeout, connections: map[string]generationConnection{}}
-		service.connections["codex"] = generationConnection{VerifiedText: true, Adapter: adapterFunc(func(ctx context.Context, _ GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+		service := &GenerationService{primary: "codex", timeout: timeout}
+		service.harness = adapterFunc(func(ctx context.Context, _ HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
 			deadline, ok := ctx.Deadline()
 			want := timeout
 			if want == 0 {
@@ -337,7 +332,7 @@ func TestTranslationDeadlineDoesNotChangeChatDeadline(t *testing.T) {
 				return GenerateResult{}, err
 			}
 			return GenerateResult{Text: "ok", FinishReason: "stop"}, nil
-		})}
+		})
 		if _, err := service.Generate(context.Background(), AIInput{}, false, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -414,7 +409,7 @@ func TestTranslationAsksOnceMoreForParagraphsTheModelSkipped(t *testing.T) {
 			t.Errorf("follow-up did not ask for the skipped paragraph only: %+v", batch.Paragraphs)
 		}
 		// The model ends normally after the first paragraph it was given.
-		writeAPIReply(w, translationParagraphLine(batch.Paragraphs[0]))
+		writeTestReply(w, translationParagraphLine(batch.Paragraphs[0]))
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)
@@ -437,7 +432,7 @@ func TestTranslationFailureNamesTheCauseAndKeepsTheOutput(t *testing.T) {
 		if len(batch.Paragraphs) == 2 {
 			text = translationParagraphLine(batch.Paragraphs[0])
 		}
-		writeAPIReply(w, text)
+		writeTestReply(w, text)
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)

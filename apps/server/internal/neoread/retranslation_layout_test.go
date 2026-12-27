@@ -45,7 +45,7 @@ func init() {
 		_ = os.WriteFile(filepath.Join(out, "manifest.json"), data, 0600)
 		var m layoutManifest
 		_ = json.Unmarshal(data, &m)
-		image, _, _ := visionProbe()
+		image, _, _ := testPNG()
 		for _, b := range m.Blocks {
 			if b.Image != "" {
 				_ = os.WriteFile(filepath.Join(out, b.Image), image, 0600)
@@ -103,7 +103,7 @@ func TestRetranslationReparsesBeforeSendingNewTextAndAlgorithmImage(t *testing.T
 		if _, _, err := s.readBlockImage("doc", algorithm.ID); err != nil {
 			t.Error("algorithm image not published before translation", err)
 		}
-		writeAPIReply(w, translationLine(fresh.Blocks[0])+translationLine(fresh.Blocks[1]))
+		writeTestReply(w, translationLine(fresh.Blocks[0])+translationLine(fresh.Blocks[1]))
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)

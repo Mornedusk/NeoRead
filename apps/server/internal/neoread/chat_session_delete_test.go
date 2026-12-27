@@ -29,11 +29,6 @@ func TestDeleteChatSessionRemovesTranscriptAndKeepsOthers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, sid := range []string{gone.ID, kept.ID} {
-		if err := saveDocumentConversation(t.Context(), db, "doc", conversationProvider(sid, "codex"), documentConversation{ID: sid}); err != nil {
-			t.Fatal(err)
-		}
-	}
 
 	if out := request(t, s, "DELETE", "/api/documents/doc/chat-sessions/"+gone.ID, nil); out.Code != 200 {
 		t.Fatal(out.Code, out.Body.String())
@@ -53,8 +48,6 @@ func TestDeleteChatSessionRemovesTranscriptAndKeepsOthers(t *testing.T) {
 		"SELECT count(*) FROM chat_agent_runs WHERE id='agent-gone'":                                                                             0,
 		"SELECT count(*) FROM chat_agent_runs WHERE id='agent-kept'":                                                                             1,
 		"SELECT count(*) FROM chat_runs WHERE id='run-gone'":                                                                                     0,
-		"SELECT count(*) FROM document_conversations WHERE provider LIKE 'session:" + gone.ID + ":%'":                                            0,
-		"SELECT count(*) FROM document_conversations WHERE provider LIKE 'session:" + kept.ID + ":%'":                                            1,
 		"SELECT count(*) FROM annotations WHERE id='note-gone' AND json_extract(body,'$.answerId')='' AND json_extract(body,'$.text')='keep me'": 1,
 		"SELECT count(*) FROM annotations WHERE id='note-kept' AND json_extract(body,'$.answerId')='kept-a'":                                     1,
 	}

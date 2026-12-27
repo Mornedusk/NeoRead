@@ -21,14 +21,6 @@ export const usageStageLabels: Record<string, string> = {
   settling: "图片识别",
   translating: "正文翻译",
 };
-const providers: Record<string, string> = {
-  codex: "Codex",
-  claude: "Claude Code",
-  kimi: "Kimi Code",
-  api: "API",
-  "text-api": "文字 API",
-  "image-api": "图片 API",
-};
 const count = (value: number) => value.toLocaleString("zh-CN");
 export function usageDuration(ms: number) {
   const seconds = Math.floor(ms / 1000);
@@ -184,9 +176,7 @@ export function UsageDetails({ report }: { report: ProcessingUsage }) {
         共请求 {report.calls.length} 次（失败 {report.failedCalls}{" "}
         次），含重试。
       </p>
-      <p className="usage-note">
-        缓存与思考部分已包含在总量内，不重复计算。
-      </p>
+      <p className="usage-note">缓存与思考部分已包含在总量内，不重复计算。</p>
     </div>
   );
 }
@@ -274,7 +264,7 @@ function StageRows({
                   >
                     <div className="usage-model-heading">
                       <strong>{group.model || "未知模型"}</strong>
-                      <span>{providers[group.provider] || group.provider}</span>
+                      <span>{group.provider}</span>
                     </div>
                     <dl className="usage-model-metrics">
                       <div>

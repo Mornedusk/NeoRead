@@ -634,14 +634,14 @@ func translationCounts(items []TranslationBlock) (done, total int) {
 }
 
 func translationAgentReady(c AIConfig) bool {
-	return validAgent(c.Primary) && (primaryCapable(c, taskTranslation) || capable(c, "text-api", false))
+	return harnessReady(c.translationProvider())
 }
 
 // translationAgentConfig returns the config translation work should use. When
-// no agent can serve it (signed out, untested connection), the stage is saved
+// no agent can serve it (no available CLI), the stage is saved
 // as waiting.
 func (s *Server) translationAgentConfig(p *Processing, options *translationRunOptions) (AIConfig, bool, error) {
-	return s.agentConfigOrWait(p, options, translationAgentReady, "text_capability", "请选择主 Agent 并完成文字能力测试，随后继续翻译")
+	return s.agentConfigOrWait(p, options, translationAgentReady, "text_capability", "请在设置中选择可用的翻译助手")
 }
 
 // The final check runs under configMu so a concurrent connection change still

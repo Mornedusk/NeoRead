@@ -9,8 +9,8 @@ import (
 )
 
 func TestSelectionTranslationBoundsAndCompletion(t *testing.T) {
-	g := &GenerationService{primary: "codex", connections: map[string]generationConnection{}}
-	g.connections["codex"] = generationConnection{VerifiedText: true, Adapter: adapterFunc(func(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+	g := &GenerationService{primary: "codex"}
+	g.harness = adapterFunc(func(ctx context.Context, req HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
 		if !req.Input.SourceOnly || req.Input.Chat != nil {
 			t.Fatal("selection translation must use an isolated source-only request")
 		}
@@ -25,7 +25,7 @@ func TestSelectionTranslationBoundsAndCompletion(t *testing.T) {
 			return GenerateResult{}, err
 		}
 		return GenerateResult{Text: "译文", FinishReason: "stop"}, nil
-	})}
+	})
 	text, err := generateSelectionTranslation(t.Context(), g, selectionTranslationInput{Text: "selected", Before: strings.Repeat("far ", 100) + "nearest", After: "nearest " + strings.Repeat("far ", 100)})
 	if err != nil || text != "译文" {
 		t.Fatalf("%q %v", text, err)
@@ -34,14 +34,14 @@ func TestSelectionTranslationBoundsAndCompletion(t *testing.T) {
 
 func TestSelectionTranslationRejectsFailedPartialAndCancellation(t *testing.T) {
 	for _, canceled := range []bool{false, true} {
-		g := &GenerationService{primary: "codex", connections: map[string]generationConnection{}}
-		g.connections["codex"] = generationConnection{VerifiedText: true, Adapter: adapterFunc(func(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+		g := &GenerationService{primary: "codex"}
+		g.harness = adapterFunc(func(ctx context.Context, req HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
 			if canceled {
 				<-ctx.Done()
 				return GenerateResult{}, ctx.Err()
 			}
 			return GenerateResult{Text: "partial"}, errors.New("interrupted")
-		})}
+		})
 		ctx, cancel := context.WithCancel(t.Context())
 		if canceled {
 			cancel()

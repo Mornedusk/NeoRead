@@ -53,9 +53,9 @@ Long-form books and shorter research literature are organized differently. NeoRe
 
 AI in NeoRead is a tool for examining the text rather than replacing it. Whether explaining dense sentences, walking through equations, or outlining a chapter, answers carry inline source references — even while streaming, clicking a reference jumps straight back to and highlights the corresponding passage so you can verify it in context. What stays local and what is sent during translation or chat remains explicit throughout (see the [agent streaming contract (Chinese)](docs/agent-streaming-contract.md)).
 
-- **Grounded Q&A & cross-collection search**: supports selection translation and explanation, multi-selection prompts, current chapter/page summaries, and optional [web search (Chinese)](docs/web-search.md). With tool-capable models, the Agent can search and read across both Books and Articles (original text, existing translations, annotations, and text attachments) and import local files or online paper links directly from chat.
+- **Grounded Q&A** includes selection translation, multi-selection questions, chapter or page summaries, and optional [web search](docs/web-search.md) through the CLI.
 - **Multi-session, skills, and Work mode**: run parallel chat sessions in the sidebar, type `/` to invoke saved prompts or attach and create local skills (`SKILL.md`), or switch to **[Work mode (Chinese)](docs/side-chat-sessions.md)** to bind a local workspace folder with `Read-only`, `Workspace write`, or `Full access` permissions, project extensions, and MCP servers.
-- **Own accounts & multi-protocol APIs**: sign in with ChatGPT, Claude, or Kimi Code accounts (with copyable authorization links for external browsers), or configure OpenAI (Chat Completions / Responses), Anthropic Messages, and Google Gemini API keys (see [API provider compatibility (Chinese)](docs/api-provider-compatibility.md)), choosing separate models and reasoning levels for chat and translation.
+- **Local CLI assistants**. Install and configure Antigravity (agy), DeepSeek Harness (dsh), Codex or Claude Code in your terminal, then test the connection in Settings. Choose separate assistants, models and reasoning levels for chat and translation.
 - **Clear data boundaries**: PDFs parse locally on import and send text, captions, and formula/table crops only when translation starts (ordinary figures are not sent by default); EPUBs send only the chapter you translate; chat sends selected passages, retrieved context, and recent turns; Work mode accesses your chosen directory only when explicitly enabled.
 
 | Grounded Citations | Agent Settings |
@@ -83,7 +83,7 @@ The first `pnpm dev`, `pnpm desktop`, or `pnpm build` downloads the pinned ~67 M
 ```sh
 pnpm typecheck     # TypeScript type checking
 pnpm test          # Go integration tests and Vitest
-pnpm build         # Build Agent, Processor, Go, Web, Electron, and Connector
+pnpm build         # Build Processor, Go, Web, Electron, and Connector
 pnpm api:generate  # Regenerate client types from OpenAPI
 ```
 
@@ -95,7 +95,6 @@ apps/
 ├── web/           # React UI, PDF.js, and EPUB reader adapters
 ├── server/        # Go local server and neoread CLI
 ├── processor/     # Native PDFium rendering, PDF layout analysis, local model, and OCR
-├── agent/         # Built-in Pi runtime and worker
 ├── connector/     # NeoRead Connector browser extension
 └── cite-plugins/  # Word citation plugin
 packages/

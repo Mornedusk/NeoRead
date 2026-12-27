@@ -2045,8 +2045,7 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        /** @enum {unknown} */
-                        provider: "codex" | "claude" | "kimi" | "api";
+                        provider: string;
                         attachments?: string[];
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
@@ -2110,10 +2109,7 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: {
-                    /** @description Use skip for fast installation discovery; authentication is not a capability test. */
-                    auth?: "skip";
-                };
+                query?: never;
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -2571,131 +2567,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/ai/quota": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read Claude weekly quota or Codex app allowance availability */
-        get: {
-            parameters: {
-                query: {
-                    provider: "codex" | "claude";
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Quota or an explicit unavailable reason */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            remaining?: number;
-                            /** Format: date-time */
-                            resetsAt?: string;
-                            error?: string;
-                        };
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/ai/auth/{provider}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                provider: "codex" | "claude" | "kimi";
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** @description Connect a built-in Pi provider with browser authorization or a device code. The NDJSON stream emits auth_url, device_code, progress (authorizing or exchanging), complete or error. Browser callbacks are handled by the SDK; complete confirms credentials were saved and activated. Failed upstream requests include optional upstreamStatus (HTTP 400-599) and upstreamErrorBody (the full response text) on the terminal error event. */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    provider: "codex" | "claude" | "kimi";
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": Record<string, never>;
-                };
-            };
-            responses: {
-                /** @description Connection events */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/x-ndjson": string;
-                    };
-                };
-                /** @description Connection rejected */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        /** @description Remove the local credential for a built-in Pi provider. */
-        delete: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    provider: "codex" | "claude" | "kimi";
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Disconnected */
-                204: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Disconnection rejected */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/ai/models": {
         parameters: {
             query?: never;
@@ -2703,15 +2574,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List models reported by the installed Agent SDK without sending a prompt */
+        /** List harness models */
         get: {
             parameters: {
-                query: {
-                    provider: "codex" | "claude" | "kimi" | "api";
-                    /** @description Reload an expired catalog from the Settings picker. Fresh snapshots are reused. */
-                    refresh?: boolean;
-                    /** @description Read the existing snapshot, including expired data, without starting discovery. */
-                    cached?: boolean;
+                query?: {
+                    provider?: string;
                 };
                 header?: never;
                 path?: never;
@@ -2719,7 +2586,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Models available through this SDK */
+                /** @description List harness models */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -2727,20 +2594,6 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["AgentModel"][];
                     };
-                };
-                /** @description Unknown provider */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Agent model discovery failed */
-                502: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
                 };
             };
         };
@@ -2837,16 +2690,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Test a local CLI harness */
         post: {
             parameters: {
-                query?: {
-                    /** @description Test text or vision independently. Omit to run both. Vision requires a successful text check for the current configuration. */
-                    capability?: "text" | "vision" | "tools";
-                    /** @description Required for the api provider, which is checked one model at a time; the result is stored under capabilities["api:<model>"]. */
-                    model?: string;
-                    /** @description Per-stage wait limit for API model text/vision probes only. Omit or use 0 for defaults (text 45 seconds, vision 90 seconds). Does not change generation timeouts or saved connection settings. */
-                    timeoutSeconds?: number;
-                };
+                query?: never;
                 header?: never;
                 path: {
                     provider: string;
@@ -2855,22 +2702,15 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Success */
+                /** @description Test a local CLI harness */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["AICapability"];
-                    };
-                };
-                /** @description Error */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
+                        "application/json": {
+                            text: string;
+                        };
                     };
                 };
             };
@@ -4523,8 +4363,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         title?: string;
-                        /** @enum {unknown} */
-                        provider: "api" | "codex" | "claude" | "kimi";
+                        provider: string;
                     };
                 };
             };
@@ -4726,8 +4565,7 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        /** @enum {unknown} */
-                        provider: "codex" | "claude" | "kimi" | "api";
+                        provider: string;
                         attachments?: string[];
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
@@ -4766,55 +4604,6 @@ export interface paths {
                     };
                 };
                 /** @description Error */
-                default: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/documents/{id}/chat-sessions/{session}/runs/{run}/continue": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Continue this run from its persisted Pi checkpoint without repeating the user message */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                    session: string;
-                    run: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Continuation accepted; same logical run identity */
-                202: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ChatRun"];
-                    };
-                };
-                /** @description No checkpoint, identity changed, active run, or other error */
                 default: {
                     headers: {
                         [name: string]: unknown;
@@ -5235,14 +5024,11 @@ export interface components {
             webSources?: components["schemas"]["WebSource"][];
         };
         Provider: {
-            /** @enum {string} */
-            id: "codex" | "claude" | "kimi" | "api";
-            /** @description Whether the connection is configured. */
-            installed: boolean;
-            /** @enum {string} */
-            authMethod?: "oauth";
-            authenticated: boolean;
-            status: string;
+            id: string;
+            name: string;
+            available: boolean;
+            binary: string;
+            detail: string;
         };
         OCRStatus: {
             systemAvailable: boolean;
@@ -5411,131 +5197,34 @@ export interface components {
                 bounds: components["schemas"]["PDFPageBounds"];
             }[];
         };
-        AICapability: {
-            text: boolean;
-            /** @description Last text probe's time to first nonempty reasoning or text output, excluding catalog lookup. Omitted if no output was observed. This is a single observation, not a provider benchmark. */
-            textFirstOutputMs?: number;
-            /** @description Last vision probe's time to first nonempty reasoning or text output, excluding catalog lookup. Omitted if no output was observed. */
-            visionFirstOutputMs?: number;
-            /** @description Text passed; vision has not finished. Resume vision on the next check. */
-            pendingVision?: boolean;
-            vision: boolean;
-            checkedAt: string;
-            error?: string;
-            /**
-             * @description Independent structured tool-call capability; missing means not checked.
-             * @enum {string}
-             */
-            tools?: "passed" | "unsupported" | "failed";
-            toolError?: string;
-            /** @description Server-owned fingerprint of the checked tool protocol and schemas. */
-            toolSchemaVersion?: string;
-        };
-        APIConnection: {
-            /**
-             * @description openai is Chat Completions. Responses return the protocol in use; auto is accepted only for configurations saved before the explicit choice.
-             * @default openai
-             * @enum {string}
-             */
-            protocol: "openai" | "responses" | "anthropic" | "gemini" | "auto";
-            url: string;
-            model: string;
-            key?: string;
-            hasKey: boolean;
-        };
-        APIProfile: {
-            id: string;
-            name: string;
-            /** @enum {string} */
-            protocol?: "openai" | "responses" | "anthropic" | "gemini" | "auto";
-            url: string;
-            key?: string;
-            hasKey: boolean;
-        };
         AgentModel: {
-            /** @description Provider-reported context capacity; omitted when unavailable */
-            contextWindow?: number;
-            maxOutputTokens?: number;
-            effortInfo?: {
-                /** @enum {string} */
-                mode: "levels" | "budget" | "fixed" | "unknown";
-                note: string;
-                mappings?: {
-                    [key: string]: string;
-                };
-            };
+            provider: string;
             id: string;
             name: string;
-            description: string;
-            isDefault: boolean;
-            aliases?: string[];
-            /** @description Tasks that use this model when no model is chosen. For the api provider, only models that passed the task's check are recommended. */
-            recommendedFor?: ("chat" | "translation" | "vision")[];
-            /** @description api provider: a model ID the user added. */
-            custom?: boolean;
-            /** @description api provider: this model's current check result. */
-            capability?: components["schemas"]["AICapability"];
-        };
-        /** @enum {string} */
-        ReasoningEffort: "low" | "medium" | "high" | "max";
-        WebSearchConfig: {
-            /**
-             * @description Empty disables the search API.
-             * @enum {string}
-             */
-            provider: "" | "deepseek" | "keenable";
-            /** @description DeepSeek Search/Fetch compatible base URL. Independent of the chat model endpoint. Fixed to https://api.keenable.ai for keenable, which works without a key. */
-            url: string;
-            key?: string;
-            /** @description An empty key with hasKey=true preserves the saved key only at the same address. */
-            hasKey: boolean;
+            supportedEfforts?: string[];
+            contextWindow?: number;
         };
         AIConfig: {
-            webSearch?: components["schemas"]["WebSearchConfig"];
             primary: string;
             models: {
                 [key: string]: string;
             };
-            /** @description NeoRead effort by provider and model ID. Defaults to medium; adapted to SDK-native values on invocation. */
             efforts?: {
                 [key: string]: {
-                    [key: string]: components["schemas"]["ReasoningEffort"];
+                    [key: string]: string;
                 };
             };
-            /** @description Translation model by provider. Empty uses the provider's fast-tier recommendation. */
+            translationProvider?: string;
             translationModels?: {
                 [key: string]: string;
             };
-            /** @description Translation style and terminology preferences. Empty resets to default; omission preserves the saved value. Does not replace source-alignment or output-format rules. */
-            translationPrompt?: string;
-            /** @description Translation effort by provider and model ID. Defaults to medium. */
             translationEfforts?: {
                 [key: string]: {
-                    [key: string]: components["schemas"]["ReasoningEffort"];
+                    [key: string]: string;
                 };
             };
-            /** @description Image-input model by provider; used by the api agent only. Empty uses the recommended model that passed the vision check. */
-            visionModels?: {
-                [key: string]: string;
-            };
-            visionEfforts?: {
-                [key: string]: {
-                    [key: string]: components["schemas"]["ReasoningEffort"];
-                };
-            };
-            /** @description Model IDs the user added beside the api endpoint's /models list. */
-            apiModels?: string[];
-            /** @description Saved API connections without model settings. On PUT, an empty array deletes all profiles; a key omitted with hasKey true keeps the saved key for the same profile and base URL. */
-            apiProfiles?: components["schemas"]["APIProfile"][];
-            /** @description ID of the active connection. If the active profile is deleted, the first remaining profile is selected. */
-            activeAPIProfile?: string;
-            /** @description Active endpoint of the api agent. The server mirrors the selected profile here. Model settings are separate. */
-            api: components["schemas"]["APIConnection"];
-            textAPI: components["schemas"]["APIConnection"];
-            imageAPI: components["schemas"]["APIConnection"];
-            capabilities: {
-                [key: string]: components["schemas"]["AICapability"];
-            };
+            translationPrompt?: string;
+            webSearch?: boolean;
         };
         TranslationSentence: {
             /** @description The model's sentence; it may repair PDF extraction errors. */
@@ -5711,8 +5400,6 @@ export interface components {
             /** @enum {unknown} */
             status: "running" | "completed" | "failed" | "cancelled" | "interrupted";
             error?: string;
-            /** @description A safe persisted checkpoint can continue this unanswered run. */
-            resumable?: boolean;
             startedAt: string;
             finishedAt?: string;
         };
@@ -5726,8 +5413,7 @@ export interface components {
         WorkPermission: "read-only" | "workspace-write" | "full-access";
         UpdateDocumentChatSession: {
             title?: string;
-            /** @enum {unknown} */
-            provider?: "api" | "codex" | "claude" | "kimi";
+            provider?: string;
             /** @enum {unknown} */
             mode?: "chat" | "work";
             workPermission?: components["schemas"]["WorkPermission"];
@@ -5760,7 +5446,7 @@ export interface components {
         };
         WorkToolTrace: {
             /** @enum {unknown} */
-            engine: "pi" | "go";
+            engine: "cli" | "go";
             request?: string;
             output?: string;
             result?: string;

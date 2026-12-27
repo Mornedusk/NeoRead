@@ -102,7 +102,7 @@ func TestForcedTranslationRunsOnlyRequestedUnitAcrossRestart(t *testing.T) {
 				for _, paragraph := range batch.Paragraphs {
 					text.WriteString(translationParagraphLine(paragraph))
 				}
-				writeAPIReply(w, text.String())
+				writeTestReply(w, text.String())
 			}))
 			defer provider.Close()
 			configureTranslationTest(t, s, provider.URL)
@@ -186,7 +186,7 @@ func TestForcedCompletedReplacementPreservesAnnotationsAndOtherUnits(t *testing.
 			t.Errorf("replacement touched other paragraphs: %+v", batch)
 		}
 		assertVisibleOldTranslation(t, s)
-		writeAPIReply(w, translationLine(m.Blocks[0]))
+		writeTestReply(w, translationLine(m.Blocks[0]))
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)
@@ -281,7 +281,7 @@ func TestForcedReplacementFailureRetainsLastSuccessForRetry(t *testing.T) {
 			return
 		}
 		assertVisibleOldTranslation(t, s)
-		writeAPIReply(w, translationLine(m.Blocks[0]))
+		writeTestReply(w, translationLine(m.Blocks[0]))
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)

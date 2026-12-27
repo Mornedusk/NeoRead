@@ -166,7 +166,7 @@ it("serializes double clicks through preflight and ignores old attempt callbacks
   const query = deferred<Message[]>();
   h.messages.mockReturnValueOnce(query.promise);
   const first = h.session.regenerate("api");
-  await h.session.regenerate("kimi");
+  await h.session.regenerate("another-cli");
   await h.session.send({ ...input, prompt: "another question" });
   expect(h.stream).toHaveBeenCalledTimes(1);
   query.resolve([user(h.requests[0].userMessageId!)]);

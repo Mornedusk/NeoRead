@@ -1,31 +1,23 @@
-import { PiConnectionPanel } from "./PiConnectionPanel";
-import { loadModelCatalog } from "./model-catalog";
-import { useLocalQuota, type LocalQuota } from "./useLocalQuota";
+import { AgentDeck } from "./AgentDeck";
+import { ModelSelector, saveConfig } from "./ModelSelector";
 import { Switch } from "@neoread/ui/components/switch";
 import { Slider } from "@neoread/ui/components/slider";
 import { PaperServiceSettings } from "./papers/PaperServiceSettings";
 import { AutoTranslationSettings } from "./papers/AutoTranslationSettings";
 import { TranslationPromptSettings } from "./TranslationPromptSettings";
 import { CustomPromptSettings } from "./CustomPromptSettings";
-import { WebSearchSettings } from "./WebSearchSettings";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import type { SettingsTarget } from "./settings-destinations";
 import { OCRSettings } from "./OCRSettings";
 import { LayoutSettings } from "./LayoutSettings";
 import { FormulaSettings } from "./FormulaSettings";
 import {
-  ChevronLeft,
   FileText,
   Bot,
-  CircleCheck,
   Highlighter,
-  LoaderCircle,
   Monitor,
-  Pencil,
   RefreshCw,
   RotateCcw,
-  TriangleAlert,
-  X,
 } from "lucide-react";
 import { LegacyAnnotationMigration } from "./LegacyAnnotationMigration";
 import { DiagnosticExport } from "./DiagnosticExport";
@@ -36,22 +28,15 @@ import { ShortcutPanel } from "./shortcuts/ShortcutPanel";
 import { CommandLineSettings } from "./CommandLineSettings";
 import { PrimaryLanguagePicker } from "./PrimaryLanguagePicker";
 import { choosePrimaryLanguage } from "./neoread-settings";
-import { ProviderIcon, providerLabel } from "./ProviderIdentity";
-import { TaskModels } from "./TaskModels";
-import { APIProfilesForm, APIModelForm } from "./APIAgentForm";
 import { api } from "@neoread/api";
 import {
   validBrandColor,
-  type AICapability,
-  type AIConfig,
-  type AgentModel,
   type LibraryMode,
   type JournalRankConfig,
   type Provider,
   type ReaderTheme,
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
-import { cn } from "@neoread/ui/lib/utils";
 import { Input } from "@neoread/ui/components/input";
 import {
   Dialog,
@@ -60,12 +45,6 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@neoread/ui/components/dialog";
-import { Badge } from "@neoread/ui/components/badge";
-import {
-  Tooltip,
-  TooltipTrigger,
-  TooltipContent,
-} from "@neoread/ui/components/tooltip";
 import {
   Tabs,
   TabsContent,
@@ -93,41 +72,6 @@ import {
 import { openExternalLink } from "./reading-links";
 import { AppearancePicker } from "./AppearancePicker";
 import { themeBrandColor, useResolvedTheme } from "./appearance";
-import { AgentDeck, type DeckItem } from "./AgentDeck";
-import { recentAgentCalls } from "./agentUsage";
-// Checks run automatically for this many API models; the rest on demand.
-const agentConnections = ["codex", "claude", "kimi", "api"];
-const autoAPIChecks = 12;
-const quotaDateTime = new Intl.DateTimeFormat("zh-CN", {
-  year: "numeric",
-  month: "numeric",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
-// Codex uses this app's authorization allowance; Claude uses its weekly window.
-const providerQuota = (
-  provider: "codex" | "claude",
-  quota?: LocalQuota,
-): DeckItem["quota"] => {
-  const remaining =
-    quota?.remaining === undefined ? undefined : Math.round(quota.remaining);
-  return {
-    label: provider === "codex" ? "本应用额度" : "周额度剩余",
-    value: !quota ? "…" : remaining === undefined ? "—" : `${remaining}%`,
-    percent: remaining,
-    hint:
-      quota &&
-      (quota.error ??
-        (remaining === undefined
-          ? "暂无额度信息"
-          : quota.resetsAt
-            ? `下次重置 ${quotaDateTime.format(new Date(quota.resetsAt))}`
-            : "下次重置时间未知")),
-  };
-};
-
 function BrandColorSetting({
   theme,
   setTheme,
@@ -170,7 +114,9 @@ function BrandColorSetting({
           onChange={(event) => {
             const color = event.currentTarget.value;
             if (validBrandColor(color))
-              setTheme({ brandColors: { ...theme.brandColors, [mode]: color } });
+              setTheme({
+                brandColors: { ...theme.brandColors, [mode]: color },
+              });
           }}
         />
       </div>
@@ -207,50 +153,29 @@ export function Settings({
   }, [open, tab, target?.anchor, target?.tab]);
 
   const [providers, setProviders] = useState<Provider[]>([]);
-  const [testing, setTesting] = useState<Map<string, "text" | "vision">>(
-    new Map(),
-  );
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const checked = useRef(new Set<string>());
-  const refreshing = useRef(false);
-  const [refreshingAPI, setRefreshingAPI] = useState(false);
-  const refreshQueued = useRef(false);
-  const [saving, setSaving] = useState(false);
-  const pendingAgent = useRef<string | null>(null);
-  const agentSaveRunning = useRef(false);
-  const [deckOpen, setDeckOpen] = useState(false);
-  // This is a presentation preference, independent of asynchronous detection.
-  const [deckFront, setDeckFront] = useState(() => {
-    try {
-      const saved = localStorage.getItem("neoread.agent-deck-front");
-      return saved && agentConnections.includes(saved) ? saved : "codex";
-    } catch {
-      return "codex";
-    }
-  });
-  const rememberCard = (id: string) => {
-    setDeckFront(id);
-    try {
-      localStorage.setItem("neoread.agent-deck-front", id);
-    } catch {
-      /* Storage may be unavailable. */
-    }
-  };
-  const [quotaNonce, setQuotaNonce] = useState(0);
-  const localQuota = useLocalQuota(open, quotaNonce);
-  const [searchSaving, setSearchSaving] = useState(false);
+  const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(false);
-  // Whether a detection has finished since the dialog opened.
-  const [probed, setProbed] = useState(false);
-  const [modelRefresh, setModelRefresh] = useState(0);
-  const [apiModels, setAPIModels] = useState<AgentModel[]>([]);
-  const [apiModelsError, setAPIModelsError] = useState("");
-  const [apiDetails, setAPIDetails] = useState(false);
-  const [piDetails, setPiDetails] = useState<string | null>(null);
-  const [probeWait, setProbeWait] = useState("");
-  const probeSeconds = Number(probeWait);
-  const validProbeWait =
-    Number.isInteger(probeSeconds) && probeSeconds >= 0 && probeSeconds <= 600;
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    const before = useReaderStore.getState().aiConfig;
+    setLoading(true);
+    void Promise.all([api.providers(), api.aiConfig()])
+      .then(([list, c]) => {
+        if (!active) return;
+        setProviders(list);
+        if (useReaderStore.getState().aiConfig === before) setAIConfig(c);
+      })
+      .catch((e) => {
+        if (active) toast.error(e.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, revision]);
   const [journalRank, setJournalRank] = useState<JournalRankConfig | null>(
     null,
   );
@@ -293,12 +218,6 @@ export function Settings({
       setJournalSaving(false);
     }
   };
-  useEffect(() => {
-    if (!open) {
-      setAPIDetails(false);
-      setDeckOpen(false);
-    }
-  }, [open]);
   const {
     theme,
     setTheme,
@@ -311,542 +230,6 @@ export function Settings({
   const currentLibrary = libraryMode(libraryPreferences);
   const paperPreferences =
     useReaderStore((s) => s.libraryPreferences.papers) || {};
-  // Run the text check, then the vision check, for an agent or an API model
-  // ("api:<model>"). A result is dropped if its configuration changed meanwhile.
-  const check = async (
-    id: string,
-    first: "text" | "vision",
-    snapshot: AIConfig,
-    timeoutSeconds?: number,
-  ) => {
-    const model = id.startsWith("api:") ? id.slice(4) : undefined;
-    const run = (stage: "text" | "vision") =>
-      model
-        ? timeoutSeconds
-          ? api.testAI("api", stage, model, timeoutSeconds)
-          : api.testAI("api", stage, model)
-        : api.testAI(id, stage);
-    let stage = first;
-    const update = (capability: AICapability) => {
-      const current = useReaderStore.getState().aiConfig;
-      if (
-        !current ||
-        (model
-          ? current.api.url !== snapshot.api.url
-          : current.models[id] !== snapshot.models[id])
-      )
-        return false;
-      setAIConfig({
-        ...current,
-        capabilities: { ...current.capabilities, [id]: capability },
-      });
-      return true;
-    };
-    try {
-      if (stage === "text") {
-        const capability = await run("text");
-        if (!update(capability) || !capability.text) return;
-        stage = "vision";
-        setTesting((current) => new Map(current).set(id, "vision"));
-      }
-      update(await run("vision"));
-    } catch (error) {
-      setErrors((current) => ({
-        ...current,
-        [`${id}:${stage}`]: (error as Error).message,
-      }));
-    } finally {
-      setTesting((current) => {
-        const next = new Map(current);
-        next.delete(id);
-        return next;
-      });
-    }
-  };
-  const checkAll = async (
-    ids: string[],
-    firstStage: (id: string) => "text" | "vision",
-    snapshot: AIConfig,
-    timeoutSeconds?: number,
-  ) => {
-    setTesting((current) => {
-      const next = new Map(current);
-      for (const id of ids) next.set(id, firstStage(id));
-      return next;
-    });
-    setErrors((current) =>
-      Object.fromEntries(
-        Object.entries(current).filter(
-          ([key]) => !ids.some((id) => key.startsWith(`${id}:`)),
-        ),
-      ),
-    );
-    await Promise.all(
-      ids.map((id) => check(id, firstStage(id), snapshot, timeoutSeconds)),
-    );
-  };
-  const warnWithoutVision = (models: AgentModel[]) => {
-    // Checks may finish after the user switches providers. Read the live choice.
-    const current = useReaderStore.getState().aiConfig;
-    if (current?.primary !== "api") return;
-    const capabilities = current.capabilities;
-    const results = models.map(({ id }) => capabilities?.[`api:${id}`]);
-    if (
-      results.length &&
-      results.every((result) => result && !result.pendingVision) &&
-      !results.some((r) => r?.vision)
-    )
-      toast.warning(
-        "此 API Key 不符合图片理解要求：拉取到的模型都没有通过图片理解检测。",
-      );
-  };
-  const refresh = async (force = false, fromQueue = false) => {
-    // A connection refresh hides old-account quotas even while checks queue.
-    if (force && !fromQueue) setQuotaNonce((n) => n + 1);
-    if (refreshing.current) {
-      if (force) refreshQueued.current = true;
-      return;
-    }
-    refreshing.current = true;
-    setRefreshingAPI(true);
-    // Reopening refreshes metadata silently; preserve the last confirmed UI.
-    if (force) setLoading(true);
-    try {
-      const before = useReaderStore.getState().aiConfig;
-      const [providers, loadedConfig] = await Promise.all([
-        api.providers(),
-        api.aiConfig(),
-      ]);
-      setProviders(providers);
-      // Keep config changes published while this settings snapshot was loading.
-      const latest = useReaderStore.getState().aiConfig;
-      const config =
-        latest === before ? loadedConfig : (latest ?? loadedConfig);
-      if (latest === before) setAIConfig(config);
-      // Built-in connections check their selected model; custom API checks each model.
-      const pending = providers
-        .filter((provider) => {
-          if (provider.id === "api" || !provider.installed) return false;
-          // Saved results survive dialog remounts and application restarts.
-          // Only an explicit retry replaces an existing result, including failures.
-          if (
-            !force &&
-            config.capabilities[provider.id] &&
-            !config.capabilities[provider.id].pendingVision
-          )
-            return false;
-          const key = JSON.stringify([provider.id, config.models[provider.id]]);
-          if (!force && checked.current.has(key)) return false;
-          checked.current.add(key);
-          return true;
-        })
-        .map(({ id }) => id);
-      // Initialize missing catalogs; only the Settings model picker checks expiry.
-      const catalogProviders = providers.filter(({ installed }) => installed);
-      const results = await Promise.allSettled(
-        catalogProviders.map(({ id }) => loadModelCatalog(id)),
-      );
-      let models: AgentModel[] = [];
-      const apiIndex = catalogProviders.findIndex(({ id }) => id === "api");
-      const apiResult = results[apiIndex];
-      if (apiResult?.status === "fulfilled") {
-        models = apiResult.value;
-        setAPIModelsError("");
-      } else if (apiResult?.status === "rejected") {
-        setAPIModelsError((apiResult.reason as Error).message);
-      }
-      setAPIModels(models);
-      // Large catalogs are checked on demand, row by row.
-      const modelChecks = models
-        .filter((model) => {
-          const saved = config.capabilities[`api:${model.id}`];
-          if (!force && saved && !saved.pendingVision) return false;
-          return (
-            force || !checked.current.has(JSON.stringify(["api", model.id]))
-          );
-        })
-        .slice(0, autoAPIChecks);
-      for (const model of modelChecks)
-        checked.current.add(JSON.stringify(["api", model.id]));
-      const firstStage = (id: string): "text" | "vision" =>
-        !force && config.capabilities[id]?.pendingVision ? "vision" : "text";
-      await checkAll(
-        [...pending, ...modelChecks.map(({ id }) => `api:${id}`)],
-        firstStage,
-        config,
-      );
-      if (modelChecks.length) warnWithoutVision(models);
-    } catch (e) {
-      toast.error(String(e));
-    } finally {
-      refreshing.current = false;
-      setRefreshingAPI(false);
-      setLoading(false);
-      setProbed(true);
-      setModelRefresh((n) => n + 1);
-      if (refreshQueued.current) {
-        refreshQueued.current = false;
-        void refresh(true, true);
-      }
-    }
-  };
-  useEffect(() => {
-    if (open) void refresh();
-    else setPiDetails(null);
-  }, [open]);
-  const checkModel = async (model: AgentModel) => {
-    const snapshot = useReaderStore.getState().aiConfig;
-    if (!snapshot || !validProbeWait) return;
-    checked.current.add(JSON.stringify(["api", model.id]));
-    await checkAll(
-      [`api:${model.id}`],
-      () => "text",
-      snapshot,
-      probeSeconds || undefined,
-    );
-    warnWithoutVision(apiModels);
-  };
-  const checkTools = async (model: AgentModel) => {
-    const snapshot = useReaderStore.getState().aiConfig;
-    if (!snapshot) return;
-    setSaving(true);
-    try {
-      const capability = await api.testAI("api", "tools", model.id);
-      const current = useReaderStore.getState().aiConfig;
-      if (current && current.api.url === snapshot.api.url)
-        setAIConfig({
-          ...current,
-          capabilities: {
-            ...current.capabilities,
-            [`api:${model.id}`]: capability,
-          },
-        });
-      if (capability.tools !== "passed")
-        toast.error(
-          capability.toolError || "当前模型不支持高级工具，但仍可正常问答",
-        );
-    } catch (error) {
-      toast.error((error as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  };
-  const saveConfig = async (
-    change: (latest: AIConfig) => AIConfig,
-    refreshAfter = true,
-  ) => {
-    setSaving(true);
-    try {
-      setAIConfig(await api.saveAIConfig(change(await api.aiConfig())));
-    } catch (e) {
-      toast.error((e as Error).message);
-      return false;
-    } finally {
-      setSaving(false);
-    }
-    if (refreshAfter) await refresh();
-    return true;
-  };
-  const saveAPIProfiles = async (
-    change: (
-      latest: Pick<AIConfig, "apiProfiles" | "activeAPIProfile">,
-    ) => Pick<AIConfig, "apiProfiles" | "activeAPIProfile">,
-    connectionChanged: boolean,
-  ) => {
-    if (refreshing.current) return false;
-    const saved = await saveConfig(
-      (latest) => ({
-        ...latest,
-        ...change({
-          apiProfiles: latest.apiProfiles,
-          activeAPIProfile: latest.activeAPIProfile,
-        }),
-      }),
-      false,
-    );
-    if (saved && connectionChanged) {
-      // Never show the previous endpoint's catalog or failed checks.
-      for (const key of checked.current)
-        if (key.startsWith('["api"')) checked.current.delete(key);
-      setErrors((current) =>
-        Object.fromEntries(
-          Object.entries(current).filter(([key]) => !key.startsWith("api:")),
-        ),
-      );
-      setAPIModels([]);
-      setAPIModelsError("");
-      void refresh();
-    }
-    return saved;
-  };
-  const saveAPIModels = async (change: (models: string[]) => string[]) => {
-    await saveConfig((latest) => ({
-      ...latest,
-      apiModels: change(latest.apiModels ?? []),
-    }));
-  };
-  const checkStatus = (id: string, capability?: AICapability) => (
-    <div className="flex flex-wrap gap-x-5">
-      {(
-        [
-          ["text", "文本推理"],
-          ["vision", "图片理解"],
-        ] as const
-      ).map(([kind, label]) => {
-        const stage = testing.get(id);
-        const pending =
-          stage === "text" || (stage === "vision" && kind === "vision");
-        const error = errors[`${id}:${kind}`] || capability?.error;
-        const ready =
-          !errors[`${id}:text`] &&
-          !errors[`${id}:${kind}`] &&
-          !!capability?.[kind];
-        const state = pending ? "pending" : ready ? "passed" : "failed";
-        return (
-          <div
-            key={kind}
-            className="agent-check-status"
-            role="status"
-            aria-live="polite"
-            aria-label={`${label}：${pending ? "检测中" : ready ? "已通过" : "未通过"}`}
-          >
-            <span className="agent-check-icon" key={state} data-state={state}>
-              {pending ? (
-                <LoaderCircle className="animate-spin" />
-              ) : ready ? (
-                <CircleCheck />
-              ) : (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={<Button variant="ghost" size="icon" />}
-                    className="pointer-events-auto size-4 p-0 text-inherit hover:bg-transparent hover:text-inherit"
-                    aria-label={`${label}未通过：查看详情`}
-                  >
-                    <TriangleAlert />
-                  </TooltipTrigger>
-                  <TooltipContent className="block max-w-xs space-y-2 leading-5 break-words">
-                    <p>
-                      {error ||
-                        (capability?.text
-                          ? "文本推理可用，图片理解未通过检测。"
-                          : "连接失败，请检查配置、网络或额度。")}
-                    </p>
-                  </TooltipContent>
-                </Tooltip>
-              )}
-            </span>
-            <span>{label}</span>
-          </div>
-        );
-      })}
-    </div>
-  );
-  const apiReady = (kind: "text" | "vision") =>
-    // The API agent uses a separate model for each task. One passing model
-    // is enough for the corresponding capability on this summary card.
-    apiModels.some((model) => {
-      const id = `api:${model.id}`;
-      return (
-        !errors[`${id}:text`] &&
-        !errors[`${id}:${kind}`] &&
-        !!config?.capabilities[id]?.[kind]
-      );
-    });
-  const apiPending = () =>
-    loading || [...testing.keys()].some((id) => id.startsWith("api:"));
-  const providerReady = (name: string, kind: "text" | "vision") =>
-    !errors[`${name}:text`] &&
-    !errors[`${name}:${kind}`] &&
-    !!config?.capabilities[name]?.[kind];
-  // Why an agent card cannot be selected. Built-in agents only need a
-  // connection; their check result is informational.
-  const agentBlocker = (name: string) => {
-    const installed = providers.find((p) => p.id === name)?.installed;
-    if (name === "api") {
-      if (!installed) return "需要先配置 API Key";
-      if (apiReady("text")) return "";
-      if (apiPending()) return "正在检测，请稍候";
-      if (apiModelsError) return "无法获取模型列表，请检查 API 配置";
-      return "没有通过文本推理检测的模型";
-    }
-    if (loading) return "正在检测，请稍候";
-    if (!installed) return "请先连接";
-    return "";
-  };
-  const agentStatus = (name: string) => {
-    const installed = providers.find((p) => p.id === name)?.installed;
-    if (name === "api") {
-      if (!installed) return "missing";
-      return !agentBlocker(name)
-        ? "ready"
-        : apiPending()
-          ? "pending"
-          : "failed";
-    }
-    if (loading || (testing.has(name) && !config?.capabilities[name]))
-      return "pending";
-    if (!probed && !providers.length)
-      return config?.capabilities[name]
-        ? providerReady(name, "text")
-          ? "ready"
-          : "failed"
-        : "pending";
-    if (!installed) return "missing";
-    return agentBlocker(name) ? "failed" : "ready";
-  };
-  const selectAgent = async (name: string) => {
-    const blocker = agentBlocker(name);
-    if (blocker) {
-      toast.warning(`${providerLabel(name)} 未配置好：${blocker}`);
-      return;
-    }
-    // Serialize writes and retain the last choice while a previous save runs.
-    pendingAgent.current = name;
-    if (agentSaveRunning.current) return;
-    agentSaveRunning.current = true;
-    setSaving(true);
-    try {
-      while (pendingAgent.current) {
-        const next = pendingAgent.current;
-        pendingAgent.current = null;
-        try {
-          const latest = await api.aiConfig();
-          setAIConfig(
-            latest.primary === next
-              ? latest
-              : await api.saveAIConfig({ ...latest, primary: next }),
-          );
-          if (next === "api" && !pendingAgent.current)
-            warnWithoutVision(apiModels);
-          rememberCard(next);
-          setModelRefresh((n) => n + 1);
-        } catch (e) {
-          toast.error((e as Error).message);
-        }
-      }
-    } finally {
-      agentSaveRunning.current = false;
-      setSaving(false);
-    }
-  };
-  const apiCardStatus = () => (
-    <span className="flex flex-wrap gap-x-5">
-      {(["text", "vision"] as const).map((kind) => {
-        const label = kind === "text" ? "文本推理" : "图片理解";
-        const ready = apiReady(kind);
-        const pending = !ready && apiPending();
-        const state = pending ? "pending" : ready ? "passed" : "failed";
-        return (
-          <span
-            key={kind}
-            className="agent-check-status"
-            role="status"
-            aria-live="polite"
-            aria-label={`${label}：${pending ? "检测中" : ready ? "已通过" : "未通过"}`}
-          >
-            <span className="agent-check-icon" data-state={state}>
-              {pending ? (
-                <LoaderCircle className="animate-spin" />
-              ) : ready ? (
-                <CircleCheck />
-              ) : (
-                <TriangleAlert />
-              )}
-            </span>
-            <span>{label}</span>
-          </span>
-        );
-      })}
-    </span>
-  );
-  const installed = (name: string) =>
-    !!providers.find((p) => p.id === name)?.installed;
-  const openPiConfig = (name: string) => {
-    setDeckOpen(true);
-    setAPIDetails(false);
-    setPiDetails(name);
-  };
-  const openAPIConfig = () => {
-    setDeckOpen(true);
-    setAPIDetails(true);
-  };
-  // Handles a card click in the open deck; true moves the card to the middle.
-  const pickCard = (id: string) => {
-    if (!config || aiModelSaving) return false;
-    const status = agentStatus(id);
-    if (id === "api" && status === "missing") {
-      openAPIConfig();
-      return false;
-    }
-    if (status === "pending") {
-      toast.info("正在检查连接，请稍候");
-      return false;
-    }
-    if (id !== "api" && status !== "ready") {
-      openPiConfig(id);
-      return false;
-    }
-    void selectAgent(id);
-    return status === "ready";
-  };
-  const openDetail = (id: string) => {
-    const status = agentStatus(id);
-    if (status === "ready") return true;
-    if (status === "pending") toast.info("正在检查连接，请稍候");
-    else if (id === "api") toast.warning("请先配置 API Key");
-    else openPiConfig(id);
-    return false;
-  };
-  const deckItems: DeckItem[] = [
-    ...agentConnections.map((name): DeckItem => {
-      const capability = config?.capabilities[name];
-      const ready = installed(name);
-      const selected = config?.primary === name;
-      return {
-        id: name,
-        title: providerLabel(name),
-        subtitle:
-          !loading && !ready
-            ? name === "api"
-              ? "未配置"
-              : "未连接"
-            : undefined,
-        icon: <ProviderIcon provider={name} size={40} />,
-        status: agentStatus(name),
-        selected,
-        checks:
-          name === "api"
-            ? ready && apiCardStatus()
-            : (testing.has(name) || ready || capability) &&
-              checkStatus(name, capability),
-        passed:
-          name === "api"
-            ? ready && apiReady("text") && apiReady("vision")
-            : !testing.has(name) &&
-              providerReady(name, "text") &&
-              providerReady(name, "vision"),
-        quota:
-          ready && (name === "codex" || name === "claude")
-            ? providerQuota(name, localQuota[name])
-            : undefined,
-        extra: (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="pointer-events-auto -mb-1"
-            aria-label={
-              name === "api" ? "配置 API Key" : `配置${providerLabel(name)}`
-            }
-            onClick={() =>
-              name === "api" ? openAPIConfig() : openPiConfig(name)
-            }
-          >
-            <Pencil />
-          </Button>
-        ),
-      };
-    }),
-  ];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="settings-dialog p-6 sm:max-w-3xl">
@@ -904,7 +287,8 @@ export function Settings({
                 <DiagnosticExport />
               </div>
               <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                导出最近 7 天的本地日志，用于排查问题。不含你的文档、对话和批注，密钥等隐私信息会自动隐去。
+                导出最近 7
+                天的本地日志，用于排查问题。不含你的文档、对话和批注，密钥等隐私信息会自动隐去。
               </p>
             </section>
           </TabsContent>
@@ -1370,274 +754,53 @@ export function Settings({
             )}
           </TabsContent>
           <TabsContent value="agent" className="settings-panel" keepMounted>
-            <section>
+            <section data-detecting={loading}>
               <div id="settings-agent-connection">
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-medium">Agent 连接</h3>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-medium">本机助手</h3>
                   <Button
                     variant="ghost"
                     size="icon-sm"
                     aria-label="重新检测 Agent"
-                    title="重新检测 Agent"
-                    disabled={loading || testing.size > 0}
-                    onClick={() => void refresh(true)}
+
+                    disabled={loading}
+                    onClick={() => setRevision((r) => r + 1)}
                   >
                     <RefreshCw className={loading ? "animate-spin" : ""} />
                   </Button>
                 </div>
-                <AgentDeck
-                  items={deckItems}
-                  disabled={!config}
-                  front={config?.primary || deckFront}
-                  open={deckOpen}
-                  onOpenChange={setDeckOpen}
-                  panel={
-                    piDetails ? (
-                      <PiConnectionPanel
-                        key={piDetails}
-                        provider={piDetails}
-                        connected={installed(piDetails)}
-                        autoConnect={
-                          probed && !loading && !installed(piDetails)
-                        }
-                        onBack={() => setPiDetails(null)}
-                        onChange={() => {
-                          checked.current.clear();
-                          void refresh(true);
-                        }}
-                      />
-                    ) : apiDetails ? (
-                      <div className="p-5">
-                        <Button
-                          variant="ghost"
-                          aria-label="返回 Agent 设置"
-                          onClick={() => setAPIDetails(false)}
-                        >
-                          <ChevronLeft />
-                          API 配置
-                        </Button>
-                        <div className="settings-panel">
-                          <section>
-                            {config && (
-                              <APIProfilesForm
-                                config={config}
-                                disabled={
-                                  saving || refreshingAPI || testing.size > 0
-                                }
-                                onSave={saveAPIProfiles}
-                              />
-                            )}
-                            {config &&
-                              config.api.url &&
-                              providers.some(
-                                (p) => p.id === "api" && p.installed,
-                              ) && (
-                                <div className="mt-6">
-                                  <h3 className="mb-1 text-sm font-medium">
-                                    模型
-                                  </h3>
-                                  <label className="mb-1 flex items-center gap-3 text-xs text-muted-foreground">
-                                    检测等待上限（秒）
-                                    <Input
-                                      type="number"
-                                      min={0}
-                                      max={600}
-                                      step={1}
-                                      value={probeWait}
-                                      onChange={(event) =>
-                                        setProbeWait(event.target.value)
-                                      }
-                                      aria-label="检测等待上限（秒）"
-                                      aria-describedby="api-probe-wait-help"
-                                      aria-invalid={!validProbeWait}
-                                      placeholder="默认"
-                                      className="h-7 w-24"
-                                    />
-                                  </label>
-                                  <p
-                                    id="api-probe-wait-help"
-                                    className="mb-3 text-xs text-muted-foreground"
-                                  >
-                                    留空默认文字 45 秒、识图 90 秒，最长 600 秒。
-                                  </p>
-                                  {!validProbeWait && (
-                                    <p
-                                      className="mb-2 text-xs text-destructive"
-                                      role="alert"
-                                    >
-                                      请输入 0–600 的整数
-                                    </p>
-                                  )}
-                                  <ul className="api-model-list">
-                                    {apiModels.map((model) => {
-                                      const id = `api:${model.id}`;
-                                      const result = config.capabilities[id];
-                                      const error =
-                                        errors[`${id}:vision`] ||
-                                        errors[`${id}:text`] ||
-                                        result?.error;
-                                      const retry = result || error;
-                                      const timings = [
-                                        !errors[`${id}:text`] &&
-                                        result?.textFirstOutputMs != null
-                                          ? `文字响应 ${(result.textFirstOutputMs / 1000).toFixed(2)} 秒`
-                                          : "",
-                                        !errors[`${id}:text`] &&
-                                        !errors[`${id}:vision`] &&
-                                        result?.visionFirstOutputMs != null
-                                          ? `图片响应 ${(result.visionFirstOutputMs / 1000).toFixed(2)} 秒`
-                                          : "",
-                                      ]
-                                        .filter(Boolean)
-                                        .join(" · ");
-                                      return (
-                                        <li
-                                          key={model.id}
-                                          className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 py-1"
-                                        >
-                                          <span
-                                            className="min-w-0 flex-1 truncate text-sm"
-                                            title={model.id}
-                                          >
-                                            {model.name}
-                                          </span>
-                                          {(testing.has(id) ||
-                                            result ||
-                                            error) &&
-                                            checkStatus(id, result)}
-                                          <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            disabled={
-                                              saving ||
-                                              testing.has(id) ||
-                                              !validProbeWait
-                                            }
-                                            aria-label={`${retry ? "重新检测" : "检测"} ${model.id}`}
-                                            onClick={() =>
-                                              void checkModel(model)
-                                            }
-                                          >
-                                            {retry ? "重新检测" : "检测"}
-                                          </Button>
-                                          {result?.text && (
-                                            <Button
-                                              variant="ghost"
-                                              size="sm"
-                                              disabled={
-                                                saving || testing.has(id)
-                                              }
-                                              onClick={() =>
-                                                void checkTools(model)
-                                              }
-                                              title={result.toolError}
-                                            >
-                                              {result.tools === "passed"
-                                                ? "文档检索已通过"
-                                                : "测试文档检索"}
-                                            </Button>
-                                          )}
-                                          {model.custom && (
-                                            <Button
-                                              variant="destructive-ghost"
-                                              size="icon-sm"
-                                              aria-label={`移除 ${model.name}`}
-                                              title="移除"
-                                              disabled={
-                                                saving || testing.has(id)
-                                              }
-                                              onClick={() =>
-                                                void saveAPIModels((models) =>
-                                                  models.filter(
-                                                    (item) => item !== model.id,
-                                                  ),
-                                                )
-                                              }
-                                            >
-                                              <X />
-                                            </Button>
-                                          )}
-                                          {!testing.has(id) &&
-                                            (timings || error) && (
-                                              <div className="w-full break-words text-xs text-muted-foreground">
-                                                {timings && (
-                                                  <p title="本次首次收到思考或正文的耗时，不含模型列表加载，受网络和服务负载影响">
-                                                    {timings}
-                                                  </p>
-                                                )}
-                                                {error && <p>{error}</p>}
-                                              </div>
-                                            )}
-                                        </li>
-                                      );
-                                    })}
-                                  </ul>
-                                  {apiModelsError && (
-                                    <p
-                                      className="mt-1 text-xs text-muted-foreground"
-                                      role="alert"
-                                    >
-                                      {apiModelsError}
-                                    </p>
-                                  )}
-                                  <APIModelForm
-                                    disabled={saving}
-                                    onAdd={(id) =>
-                                      saveAPIModels((models) => [...models, id])
-                                    }
-                                  />
-                                </div>
-                              )}
-                          </section>
-                        </div>
-                      </div>
-                    ) : null
-                  }
-                  onPanelClose={() => {
-                    setAPIDetails(false);
-                    setPiDetails(null);
-                  }}
-                  onFallback={rememberCard}
-                  usable={(id) => agentStatus(id) === "ready"}
-                  onPick={pickCard}
-                  onDetail={openDetail}
-                  onRefresh={() => void refresh(true)}
-                  refreshing={loading}
-                  loadCalls={(id, signal) =>
-                    recentAgentCalls(id, documents, signal)
-                  }
-                />
+                <AgentDeck providers={providers} />
               </div>
               {config && (
-                <div className="mt-4 flex flex-col gap-2">
-                  <div id="settings-task-models">
-                    <TaskModels
-                      disabled={saving || testing.size > 0}
-                      refreshKey={modelRefresh}
-                      onAPIModelsLoaded={setAPIModels}
-                    />
-                  </div>
+                <div
+                  className="mt-4 flex flex-col gap-3"
+                  id="settings-task-models"
+
+                >
+                  <ModelSelector providers={providers} revision={revision} />
+                  <ModelSelector
+                    task="translation"
+                    providers={providers}
+                    revision={revision}
+                  />
                 </div>
               )}
             </section>
             {config && (
-              <div id="settings-web-search" data-settings-block>
-                <WebSearchSettings
-                  value={config.webSearch}
-                  disabled={aiModelSaving || (saving && !searchSaving)}
-                  onSave={async (webSearch) => {
-                    setSearchSaving(true);
-                    try {
-                      return await saveConfig(
-                        (latest) => ({ ...latest, webSearch }),
-                        false,
-                      );
-                    } finally {
-                      setSearchSaving(false);
-                    }
-                  }}
+              <label
+                id="settings-web-search"
+                data-settings-block
+                className="flex items-center justify-between gap-3 text-sm"
+              >
+                允许助手联网搜索
+                <Switch
+                  checked={!!config.webSearch}
+                  disabled={aiModelSaving}
+                  onCheckedChange={(webSearch) =>
+                    void saveConfig((c) => ({ ...c, webSearch }))
+                  }
                 />
-              </div>
+              </label>
             )}
             <div id="settings-command-line" data-settings-block>
               <CommandLineSettings open={open} />
@@ -1646,7 +809,7 @@ export function Settings({
               <div id="settings-translation-prompt" data-settings-block>
                 <TranslationPromptSettings
                   value={config.translationPrompt ?? ""}
-                  disabled={saving || aiModelSaving || testing.size > 0}
+                  disabled={aiModelSaving}
                   onSave={(translationPrompt) =>
                     saveConfig((latest) => ({ ...latest, translationPrompt }))
                   }

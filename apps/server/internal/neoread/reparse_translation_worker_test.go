@@ -20,7 +20,7 @@ func reparseTranslationProvider(t *testing.T, s *Server, paragraphs *atomic.Int3
 			paragraphs.Add(1)
 			response.WriteString(translationParagraphLine(paragraph))
 		}
-		writeAPIReply(w, response.String())
+		writeTestReply(w, response.String())
 	}))
 	configureTranslationTest(t, s, provider.URL)
 	return provider.Close

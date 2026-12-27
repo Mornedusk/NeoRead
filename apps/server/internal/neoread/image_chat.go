@@ -151,19 +151,9 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 	}
 	config := s.aiConfig()
 	config.Primary = provider
-	webSearch := webSearchEnabled(config, provider)
-	if len(search) > 0 {
-		webSearch = search[0]
-	}
-	s.diagnosticEvent(slog.LevelInfo, "web.search.permissions", "requestId", requestID(r.Context()), "provider", provider, "requested", webSearch, "enabled", webSearch && webSearchEnabled(config, provider), "configured", webSearchEnabled(config, provider))
-	if webSearch {
-		if err := validateWebSearchConfig(config); err != nil {
-			fail(w, 400, err.Error())
-			return
-		}
-	}
+	webSearch := config.WebSearch && len(search) > 0 && search[0]
 	if err := s.generationService(config).ValidateInput(AIInput{Images: images}, true); err != nil {
-		s.diagnosticEvent(slog.LevelError, "chat.admission.rejected", "requestId", requestID(r.Context()), "provider", provider, "errorCode", errorKind(err), "vision", len(images) > 0, "textReady", capable(config, provider, false))
+		s.diagnosticEvent(slog.LevelError, "chat.admission.rejected", "requestId", requestID(r.Context()), "provider", provider, "errorCode", errorKind(err), "vision", len(images) > 0)
 		fail(w, 400, err.Error())
 		return
 	}
@@ -199,7 +189,7 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 		return
 	}
 	s.logSkillAttachment(ctx, skill)
-	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: webSearch, server: s, DocumentID: documentID, Title: document.Title, Summary: document.Metadata.Abstract, Question: question, CurrentText: textContext + descriptions.String(), History: history, ReadingLocation: readingLocation, Skill: skill}
+	chat := &chatInput{WebSearch: webSearch, server: s, DocumentID: documentID, Title: document.Title, Summary: document.Metadata.Abstract, Question: question, CurrentText: textContext + descriptions.String(), History: history, ReadingLocation: readingLocation, Skill: skill}
 	s.streamChat(ctx, cancel, w, documentID, config, AIInput{Prompt: question, Images: images, Chat: chat})
 }
 
