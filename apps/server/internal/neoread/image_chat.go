@@ -3,6 +3,7 @@ package neoread
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,7 +27,7 @@ func (s *Server) readBlockImage(documentID, blockID string) (PDFBlock, []byte, e
 	if !blockIDPattern.MatchString(blockID) {
 		return PDFBlock{}, nil, errors.New("图片编号无效")
 	}
-	layout, err := s.readLayout(documentID)
+	layout, err := s.cachedLayout(documentID)
 	if err != nil {
 		return PDFBlock{}, nil, errors.New("图片索引不可用")
 	}
@@ -57,13 +58,15 @@ func (s *Server) readBlockImage(documentID, blockID string) (PDFBlock, []byte, e
 	return PDFBlock{}, nil, errors.New("这份文档中没有此图片")
 }
 func (s *Server) blockImage(w http.ResponseWriter, r *http.Request, documentID, blockID string) {
-	_, data, err := s.readBlockImage(documentID, blockID)
+	block, data, err := s.readBlockImage(documentID, blockID)
 	if err != nil {
 		fail(w, 404, err.Error())
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "private, no-cache")
+	// A reparse may reuse the block ID. Only the matching revision URL
+	// identifies an immutable crop. Chat also requests unversioned URLs.
+	cacheAsset(w, fmt.Sprintf("%x", sha256.Sum256(data)), r.URL.Query().Get("v") == block.Image)
 	http.ServeContent(w, r, blockID+".png", time.Time{}, bytes.NewReader(data))
 }
 

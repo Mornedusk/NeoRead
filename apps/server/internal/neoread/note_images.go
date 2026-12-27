@@ -171,7 +171,8 @@ func (s *Server) downloadNoteImage(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.closeAttachmentBlob(f)
 	w.Header().Set("Content-Type", mediaType)
-	w.Header().Set("Cache-Control", "no-store")
+	hash, _, _ := strings.Cut(name, ".")
+	cacheAsset(w, hash, true)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, name, time.Time{}, f)
 }

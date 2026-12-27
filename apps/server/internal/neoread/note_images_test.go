@@ -57,7 +57,7 @@ func addTestNoteImage(t *testing.T, s *Server, documentID string, data []byte, e
 func requireTestNoteImage(t *testing.T, s *Server, path string, data []byte, mediaType string) {
 	t.Helper()
 	w := request(t, s, "GET", noteImageURL(path), nil)
-	if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), data) || w.Header().Get("Content-Type") != mediaType || w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Cache-Control") != "no-store" {
+	if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), data) || w.Header().Get("Content-Type") != mediaType || w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Cache-Control") != immutableAsset {
 		t.Fatalf("read %s: status %d headers %v (%d bytes)", path, w.Code, w.Header(), w.Body.Len())
 	}
 }
