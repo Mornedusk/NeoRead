@@ -29,7 +29,7 @@ it("enables motion for old settings even when the system requests reduced motion
   expect(query).not.toHaveBeenCalled();
 });
 
-it("updates React, the shell and EPUB documents together and unsubscribes on disposal", async () => {
+it("updates React, the shell and Secondary documents together and unsubscribes on disposal", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal(
     "matchMedia",
@@ -38,10 +38,10 @@ it("updates React, the shell and EPUB documents together and unsubscribes on dis
     }),
   );
   useReaderStore.setState({ theme: defaultTheme });
-  const epub = document.implementation.createHTMLDocument("EPUB");
+  const secondary = document.implementation.createHTMLDocument("Secondary");
   const removeShell = installMotionPreference(document);
-  const removeEPUB = installMotionPreference(epub);
-  cleanups.push(removeShell, removeEPUB);
+  const removeSecondary = installMotionPreference(secondary);
+  cleanups.push(removeShell, removeSecondary);
   const host = document.createElement("div");
   const root = createRoot(host);
   function Status() {
@@ -55,7 +55,7 @@ it("updates React, the shell and EPUB documents together and unsubscribes on dis
     );
     expect(host.textContent).toBe("true");
     expect(document.documentElement.dataset.reducedMotion).toBe("true");
-    expect(epub.documentElement.dataset.reducedMotion).toBe("true");
+    expect(secondary.documentElement.dataset.reducedMotion).toBe("true");
     // Reader operations use the preference immediately, without waiting for a render.
     const page = document.createElement("div");
     await animatePDFScroll(
@@ -66,13 +66,13 @@ it("updates React, the shell and EPUB documents together and unsubscribes on dis
       () => {},
     );
     expect(page.scrollTop).toBe(40);
-    removeEPUB();
+    removeSecondary();
     await act(async () =>
       useReaderStore.getState().setTheme({ reducedMotion: false }),
     );
     expect(host.textContent).toBe("false");
     expect(document.documentElement.dataset.reducedMotion).toBe("false");
-    expect(epub.documentElement.hasAttribute("data-reduced-motion")).toBe(
+    expect(secondary.documentElement.hasAttribute("data-reduced-motion")).toBe(
       false,
     );
   } finally {

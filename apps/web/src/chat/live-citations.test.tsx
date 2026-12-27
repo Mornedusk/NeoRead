@@ -30,7 +30,7 @@ let finish: () => void;
 let history: Message[];
 let asked: ChatInput;
 const originalGetAnimations = Element.prototype.getAnimations;
-const location = { type: "epub" as const, href: "c.xhtml", progression: 0.4 };
+const location = { type: "pdf" as const, page: 4 };
 const reference: SourceReference = {
   sourceId: "S1",
   text: "read excerpt",

@@ -545,18 +545,16 @@ export function ExportDocumentDialog({
             </Toggle>
           ))}
         </div>
-        {targets.includes("original") &&
-          formats.includes("pdf") &&
-          documents.some((d) => d.type === "pdf") && (
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={originalAnnotations}
-                disabled={!!busy}
-                onCheckedChange={(checked) => setOriginalAnnotations(!!checked)}
-              />
-              原文 PDF 包含批注
-            </label>
-          )}
+        {targets.includes("original") && formats.includes("pdf") && (
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={originalAnnotations}
+              disabled={!!busy}
+              onCheckedChange={(checked) => setOriginalAnnotations(!!checked)}
+            />
+            原文 PDF 包含批注
+          </label>
+        )}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}

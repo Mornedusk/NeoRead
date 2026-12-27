@@ -201,45 +201,6 @@
                 },
             },
         },
-      "/api/documents/{id}/blocks/{block}/image":
-        {
-          "parameters":
-            [
-              {
-                "name": "id",
-                "in": "path",
-                "required": true,
-                "schema": { "type": "string" },
-              },
-              {
-                "name": "block",
-                "in": "path",
-                "required": true,
-                "schema": { "type": "string", "pattern": "^e-[0-9a-f]{32}$" },
-              },
-            ],
-          "put":
-            {
-              "summary": "Store the renderer's PNG of an EPUB SVG image block for image chat, preview and copy",
-              "requestBody":
-                {
-                  "required": true,
-                  "content":
-                    {
-                      "image/png":
-                        { "schema": { "type": "string", "format": "binary" } },
-                    },
-                },
-              "responses":
-                {
-                  "204": { "description": "Stored" },
-                  "404": { "description": "Missing document or image block" },
-                  "409": { "description": "The block's image is not SVG" },
-                  "413": { "description": "Image exceeds 16 MiB" },
-                  "415": { "description": "Body is not a PNG" },
-                },
-            },
-        },
       "/api/documents/{id}/note-images":
         {
           "parameters":
@@ -1088,7 +1049,7 @@
           "put":
             {
               "summary": "Store the renderer's first-page image as a PDF's cover",
-              "description": "EPUB covers come from the book. The cover is read from /pub/{capability}/{id}/neoread-cover.",
+              "description": "The cover is read from /pub/{capability}/{id}/neoread-cover.",
               "parameters":
                 [
                   {
@@ -1840,65 +1801,11 @@
                 ],
             },
         },
-      "/api/documents/{id}/search":
-        {
-          "get":
-            {
-              "responses":
-                {
-                  "200":
-                    {
-                      "description": "Success",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                {
-                                  "type": "array",
-                                  "items":
-                                    {
-                                      "$ref": "#/components/schemas/SearchResult",
-                                    },
-                                },
-                            },
-                        },
-                    },
-                  "default":
-                    {
-                      "description": "Error",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/Error" },
-                            },
-                        },
-                    },
-                },
-              "parameters":
-                [
-                  {
-                    "in": "path",
-                    "name": "id",
-                    "required": true,
-                    "schema": { "type": "string" },
-                  },
-                  {
-                    "in": "query",
-                    "name": "q",
-                    "required": true,
-                    "schema": { "type": "string" },
-                  },
-                ],
-            },
-        },
       "/api/documents/{id}/text":
         {
           "get":
             {
-              "description": "Readable text in reading order for the command line. PDFs have text only after layout parsing; units are pages for a PDF and reading-order chapters for an EPUB.",
+              "description": "Readable text in reading order for the command line. PDFs have text only after layout parsing; units are pages.",
               "responses":
                 {
                   "200":
@@ -1975,13 +1882,12 @@
                           "schema":
                             {
                               "type": "object",
-                              "required": ["blockId", "contentHash"],
+                              "required": ["blockId", "contentHash", "page"],
                               "properties":
                                 {
                                   "blockId": { "type": "string" },
                                   "contentHash": { "type": "string" },
                                   "page": { "type": "integer", "minimum": 1 },
-                                  "href": { "type": "string" },
                                 },
                             },
                         },
@@ -2735,7 +2641,7 @@
         {
           "post":
             {
-              "description": "Queue a background reparse of the PDF paper, PDF book, or EPUB, keeping document identity and user data. The stored original is parsed again; the previous source stays readable until the new layout or publication cache validates and is published, and `layoutRevision` then changes. Reparse does not grant translation permission. The current automatic translation settings are captured when the request is accepted: a PDF paper whose new layout has at most `autoTranslateMaxPages` pages is retranslated automatically; above the limit, with the limit 0, or with legacy `autoTranslatePDF=false`, it waits for manual translation (`manualTranslation=true`). PDF books and EPUB are never translated automatically after reparse; their new units stay idle until a chapter or paragraph is requested. The response is returned once the job is persisted; the job continues after the request disconnects or the app restarts.",
+              "description": "Queue a background reparse of the PDF paper or PDF book, keeping document identity and user data. The stored original is parsed again; the previous source stays readable until the new layout validates and is published, and `layoutRevision` then changes. Reparse does not grant translation permission. The current automatic translation settings are captured when the request is accepted: a PDF paper whose new layout has at most `autoTranslateMaxPages` pages is retranslated automatically; above the limit, with the limit 0, or with legacy `autoTranslatePDF=false`, it waits for manual translation (`manualTranslation=true`). PDF books are never translated automatically after reparse; their new units stay idle until a chapter or paragraph is requested. The response is returned once the job is persisted; the job continues after the request disconnects or the app restarts.",
               "parameters":
                 [
                   {
@@ -2801,169 +2707,6 @@
                                   "type": "array",
                                   "items":
                                     { "$ref": "#/components/schemas/PDFBlock" },
-                                },
-                            },
-                        },
-                    },
-                  "default":
-                    {
-                      "description": "Error",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/Error" },
-                            },
-                        },
-                    },
-                },
-            },
-        },
-      "/api/documents/{id}/epub-chapters":
-        {
-          "get":
-            {
-              "parameters":
-                [
-                  {
-                    "in": "path",
-                    "name": "id",
-                    "required": true,
-                    "schema": { "type": "string" },
-                  },
-                  {
-                    "in": "query",
-                    "name": "summary",
-                    "schema": { "type": "string", "enum": ["1"] },
-                    "description": "Return spine metadata with empty blocks and estimated character counts, without reading chapter bodies.",
-                  },
-                ],
-              "responses":
-                {
-                  "200":
-                    {
-                      "description": "EPUB in-document reader",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/EPUBChapters" },
-                            },
-                        },
-                    },
-                  "default":
-                    {
-                      "description": "Error",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/Error" },
-                            },
-                        },
-                    },
-                },
-            },
-        },
-      "/api/documents/{id}/epub-chapter":
-        {
-          "get":
-            {
-              "parameters":
-                [
-                  {
-                    "in": "path",
-                    "name": "id",
-                    "required": true,
-                    "schema": { "type": "string" },
-                  },
-                  {
-                    "in": "query",
-                    "name": "href",
-                    "required": true,
-                    "schema": { "type": "string" },
-                  },
-                ],
-              "responses":
-                {
-                  "200":
-                    {
-                      "description": "EPUB in-document reader",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                {
-                                  "type": "object",
-                                  "required": ["html"],
-                                  "properties":
-                                    {
-                                      "blocks":
-                                        {
-                                          "type": "array",
-                                          "items":
-                                            {
-                                              "$ref": "#/components/schemas/EPUBReadingBlock",
-                                            },
-                                        },
-                                      "html":
-                                        {
-                                          "type": "string",
-                                          "description": "Server sanitized reader-mode HTML; no publisher CSS",
-                                        },
-                                    },
-                                },
-                            },
-                        },
-                    },
-                  "default":
-                    {
-                      "description": "Error",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/Error" },
-                            },
-                        },
-                    },
-                },
-            },
-        },
-      "/api/documents/{id}/epub-blocks":
-        {
-          "get":
-            {
-              "parameters":
-                [
-                  {
-                    "in": "path",
-                    "name": "id",
-                    "required": true,
-                    "schema": { "type": "string" },
-                  },
-                ],
-              "responses":
-                {
-                  "200":
-                    {
-                      "description": "Ordered EPUB paragraphs with exact source locations",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                {
-                                  "type": "array",
-                                  "items":
-                                    {
-                                      "$ref": "#/components/schemas/EPUBReadingBlock",
-                                    },
                                 },
                             },
                         },
@@ -3261,7 +3004,7 @@
         {
           "get":
             {
-              "summary": "Export saved PDF or EPUB translations as Markdown or a ZIP with local images",
+              "summary": "Export saved PDF translations as Markdown or a ZIP with local images",
               "description": "Uses completed visible translations, including previous results during retranslation. Marks untranslated or unparsed content. Does not start translation.",
               "parameters":
                 [
@@ -3579,11 +3322,11 @@
                 },
             },
         },
-      "/api/documents/{id}/translations/chapter":
+      "/api/documents/{id}/translations/page-range-status":
         {
           "post":
             {
-              "description": "Queue the entire EPUB chapter at this location through the shared translation workers, retaining completed results. Top-level TOC boundaries (children of a sole book-title parent) take precedence; without a TOC use the spine file. Resumes paused work. No PDF page numbers.",
+              "description": "Count the translation units of the book chapter at the reader's position. Send the inclusive page range of its chapter. Failed units are counted separately and keep their own retry controls.",
               "parameters":
                 [
                   {
@@ -3603,123 +3346,9 @@
                           "schema":
                             {
                               "type": "object",
-                              "required": ["location"],
+                              "required": ["fromPage", "toPage"],
                               "properties":
                                 {
-                                  "retranslate":
-                                    {
-                                      "type": "boolean",
-                                      "default": false,
-                                      "description": "Explicitly retranslate this finished book chapter, keeping old translations until replacements complete. Rejects pending or running chapter work.",
-                                    },
-                                  "location":
-                                    {
-                                      "type": "object",
-                                      "required": ["type", "href"],
-                                      "properties":
-                                        {
-                                          "type":
-                                            {
-                                              "type": "string",
-                                              "enum": ["epub"],
-                                            },
-                                          "href": { "type": "string" },
-                                          "blockId": { "type": "string" },
-                                          "start":
-                                            { "type": "integer", "minimum": 0 },
-                                          "end":
-                                            { "type": "integer", "minimum": 0 },
-                                        },
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-              "responses":
-                {
-                  "202":
-                    {
-                      "description": "Chapter queued",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                {
-                                  "type": "object",
-                                  "required":
-                                    ["queued", "characters", "hasMore"],
-                                  "properties":
-                                    {
-                                      "queued": { "type": "integer" },
-                                      "characters": { "type": "integer" },
-                                      "hasMore":
-                                        {
-                                          "type": "boolean",
-                                          "description": "Legacy compatibility field; always false because the entire chapter is queued.",
-                                        },
-                                    },
-                                },
-                            },
-                        },
-                    },
-                  "default":
-                    {
-                      "description": "Error",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/Error" },
-                            },
-                        },
-                    },
-                },
-            },
-        },
-      "/api/documents/{id}/translations/chapter-status":
-        {
-          "post":
-            {
-              "description": "Count the translation units of the book chapter at the reader's position. EPUB sends `location` and uses the same chapter boundaries as `/translations/chapter`; a book PDF sends the inclusive page range of its chapter. Failed units are counted separately and keep their own retry controls.",
-              "parameters":
-                [
-                  {
-                    "name": "id",
-                    "in": "path",
-                    "required": true,
-                    "schema": { "type": "string" },
-                  },
-                ],
-              "requestBody":
-                {
-                  "required": true,
-                  "content":
-                    {
-                      "application/json":
-                        {
-                          "schema":
-                            {
-                              "type": "object",
-                              "properties":
-                                {
-                                  "location":
-                                    {
-                                      "type": "object",
-                                      "required": ["type", "href"],
-                                      "properties":
-                                        {
-                                          "type":
-                                            {
-                                              "type": "string",
-                                              "enum": ["epub"],
-                                            },
-                                          "href": { "type": "string" },
-                                          "blockId": { "type": "string" },
-                                        },
-                                    },
                                   "fromPage":
                                     { "type": "integer", "minimum": 1 },
                                   "toPage":
@@ -3764,7 +3393,7 @@
                                       "title":
                                         {
                                           "type": "string",
-                                          "description": "EPUB TOC title, or the chapter's opening words without a TOC. Empty for PDF; the reader names it from its outline or page range.",
+                                          "description": "The reader names the chapter from its outline or page range.",
                                         },
                                       "total": { "type": "integer" },
                                       "idle": { "type": "integer" },
@@ -3908,15 +3537,6 @@
                     "in": "path",
                     "required": true,
                     "schema": { "type": "string" },
-                  },
-                  {
-                    "in": "query",
-                    "name": "href",
-                    "style": "form",
-                    "explode": true,
-                    "schema":
-                      { "type": "array", "items": { "type": "string" } },
-                    "description": "EPUB chapter hrefs. When provided, only these chapters are parsed and their translations subscribed to.",
                   },
                 ],
               "responses":
@@ -6039,7 +5659,6 @@
                       },
                     "required": ["type", "page"],
                   },
-                  { "$ref": "#/components/schemas/EPUBLocation" },
                 ],
             },
           "Document":
@@ -6070,7 +5689,7 @@
                       "description": "Paper-library categories; a/b is nested in a",
                     },
                   "id": { "type": "string" },
-                  "type": { "enum": ["pdf", "epub"] },
+                  "type": { "enum": ["pdf"] },
                   "title": { "type": "string" },
                   "author": { "type": "string" },
                   "size": { "type": "number" },
@@ -6207,11 +5826,11 @@
               "properties":
                 {
                   "documentId": { "type": "string" },
-                  "type": { "type": "string", "enum": ["epub", "pdf"] },
+                  "type": { "type": "string", "enum": ["pdf"] },
                   "units":
                     {
                       "type": "integer",
-                      "description": "Page count of a PDF or chapter count of an EPUB.",
+                      "description": "Page count of a PDF.",
                     },
                   "parsed":
                     {
@@ -6241,12 +5860,7 @@
                   "unit":
                     {
                       "type": "integer",
-                      "description": "Page or chapter, starting at 1.",
-                    },
-                  "href":
-                    {
-                      "type": "string",
-                      "description": "EPUB chapter resource.",
+                      "description": "Page, starting at 1.",
                     },
                   "label": { "type": "string" },
                   "text":
@@ -6278,26 +5892,13 @@
                 {
                   "documentId": { "type": "string" },
                   "title": { "type": "string" },
-                  "type": { "type": "string", "enum": ["epub", "pdf"] },
+                  "type": { "type": "string", "enum": ["pdf"] },
                   "unit": { "type": "integer" },
-                  "href": { "type": "string" },
                   "blockId": { "type": "string" },
                   "side":
                     { "type": "string", "enum": ["source", "translation"] },
                   "excerpt": { "type": "string" },
                 },
-            },
-          "SearchResult":
-            {
-              "type": "object",
-              "properties":
-                {
-                  "id": { "type": "string" },
-                  "excerpt": { "type": "string" },
-                  "location":
-                    { "$ref": "#/components/schemas/DocumentLocation" },
-                },
-              "required": ["id", "excerpt", "location"],
             },
           "SkillSummary": {
             "type": "object",
@@ -6742,12 +6343,6 @@
                       "maximum": 150,
                       "multipleOf": 10,
                       "readOnly": true,
-                    },
-                  "epubManual":
-                    {
-                      "type": "boolean",
-                      "readOnly": true,
-                      "description": "EPUB work uses explicit chapter requests; the legacy automatic queue has been migrated.",
                     },
                   "translating":
                     { "$ref": "#/components/schemas/ProcessingStage" },
@@ -7553,111 +7148,10 @@
                               "start": { "type": "integer", "minimum": 0 },
                               "end": { "type": "integer", "minimum": 0 },
                               "quote": { "type": "string" },
-                              "location":
-                                { "$ref": "#/components/schemas/EPUBLocation" },
                             },
                         },
                     },
                 },
-            },
-          "EPUBLocation":
-            {
-              "type": "object",
-              "properties":
-                {
-                  "type": { "const": "epub" },
-                  "unresolved": { "type": "boolean" },
-                  "order":
-                    {
-                      "type": "object",
-                      "description": "Zero-based publication chapter and chapter-local block positions.",
-                      "properties":
-                        {
-                          "chapter": { "type": "integer", "minimum": 0 },
-                          "block": { "type": "integer", "minimum": 0 },
-                        },
-                      "required": ["chapter", "block"],
-                    },
-                  "href": { "type": "string" },
-                  "blockId": { "type": "string" },
-                  "start": { "type": "integer", "minimum": 0 },
-                  "end": { "type": "integer", "minimum": 0 },
-                  "endBlockId": { "type": "string" },
-                  "endHref": { "type": "string" },
-                  "progression": { "type": "number" },
-                  "quote": { "type": "string" },
-                  "sentenceLink":
-                    { "$ref": "#/components/schemas/SentenceLink" },
-                  "translation":
-                    { "$ref": "#/components/schemas/TranslationLocation" },
-                },
-              "required": ["type", "href"],
-            },
-          "EPUBChapters":
-            {
-              "type": "object",
-              "required": ["chapters", "toc"],
-              "properties":
-                {
-                  "chapters":
-                    {
-                      "type": "array",
-                      "items": { "$ref": "#/components/schemas/EPUBChapter" },
-                    },
-                  "toc":
-                    {
-                      "type": ["array", "null"],
-                      "items":
-                        { "$ref": "#/components/schemas/EPUBChapterLink" },
-                    },
-                },
-            },
-          "EPUBChapter":
-            {
-              "type": "object",
-              "required": ["href", "title", "index", "characters", "blocks"],
-              "properties":
-                {
-                  "href": { "type": "string" },
-                  "title": { "type": "string" },
-                  "index": { "type": "integer" },
-                  "characters": { "type": "integer" },
-                  "blocks":
-                    {
-                      "type": "array",
-                      "items":
-                        { "$ref": "#/components/schemas/EPUBReadingBlock" },
-                    },
-                },
-            },
-          "EPUBChapterLink":
-            {
-              "type": "object",
-              "required": ["href", "title"],
-              "properties":
-                {
-                  "href": { "type": "string" },
-                  "title": { "type": "string" },
-                  "children":
-                    {
-                      "type": "array",
-                      "items":
-                        { "$ref": "#/components/schemas/EPUBChapterLink" },
-                    },
-                },
-            },
-          "EPUBReadingBlock":
-            {
-              "type": "object",
-              "properties":
-                {
-                  "id": { "type": "string" },
-                  "label": { "type": "string" },
-                  "text": { "type": "string" },
-                  "location": { "$ref": "#/components/schemas/EPUBLocation" },
-                  "image": { "type": "string" },
-                },
-              "required": ["id", "label", "text", "location"],
             },
           "ChatRun":
             {
@@ -7804,7 +7298,6 @@
                   "label": { "type": "string" },
                   "blockId": { "type": "string" },
                   "page": { "type": "integer" },
-                  "href": { "type": "string" },
                   "annotationId": { "type": "string" },
                   "contentHash": { "type": "string" },
                 },

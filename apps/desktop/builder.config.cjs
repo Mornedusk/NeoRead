@@ -24,7 +24,7 @@ module.exports = {
     perMachine: false,
     allowToChangeInstallationDirectory: true,
     deleteAppDataOnUninstall: false,
-    // build/installer.nsh lists NeoRead under Open With for PDF and EPUB.
+    // build/installer.nsh lists NeoRead under Open With for PDF.
     include: "installer.nsh",
   },
 };

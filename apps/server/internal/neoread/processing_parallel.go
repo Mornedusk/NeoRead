@@ -88,8 +88,7 @@ func aggregateProcessing(p *Processing) {
 	}
 }
 
-// Translation starts after the PDF manifest is published, or directly for EPUB,
-// under one document lifetime.
+// Translation starts after the PDF manifest is published.
 func (s *Server) processTranslation(ctx context.Context, p *Processing) error {
 	if stage := p.Translating; stage != nil && stage.Status != "queued" && stage.Status != "running" {
 		if stage.Status == "failed" {
@@ -100,7 +99,7 @@ func (s *Server) processTranslation(ctx context.Context, p *Processing) error {
 	work := *p
 	work.lane, work.Phase, work.Status = "translating", "translating", "running"
 	work.Warning = ""
-	var m, source translationInput
+	var m, source layoutManifest
 	runErr := s.Store.saveProcessing(work)
 	if runErr == nil && work.Retranslating {
 		runErr = s.refreshRetranslationLayout(ctx, &work)
@@ -113,15 +112,15 @@ func (s *Server) processTranslation(ctx context.Context, p *Processing) error {
 		return err
 	}
 	if runErr == nil {
-		m, runErr = s.readTranslationSource(work.DocumentID)
+		m, runErr = s.readLayout(work.DocumentID)
 		source = m
 		if runErr == nil && len(work.TranslationBlocks) > 0 {
 			m = selectTranslationBlocks(m, work.TranslationBlocks)
 		}
 	}
 	if runErr == nil {
-		if layout, ok := m.(layoutManifest); ok && work.Retranslating {
-			work.PagesDone, work.PagesTotal = layout.Pages, layout.Pages
+		if work.Retranslating {
+			work.PagesDone, work.PagesTotal = m.Pages, m.Pages
 		}
 		runErr = s.translateContent(ctx, &work, m)
 	}

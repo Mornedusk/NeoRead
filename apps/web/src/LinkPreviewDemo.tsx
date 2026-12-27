@@ -150,11 +150,7 @@ export default function LinkPreviewDemo() {
         key={file?.name ?? "sample"}
         preview={preview}
         onDismiss={() => setPreview(null)}
-        onNavigate={(target) =>
-          setMessage(
-            `跳转目标：第 ${target.type === "pdf" ? target.page : ""} 页`,
-          )
-        }
+        onNavigate={(target) => setMessage(`跳转目标：第 ${target.page} 页`)}
         renderKey={String(dark)}
       />
     </div>

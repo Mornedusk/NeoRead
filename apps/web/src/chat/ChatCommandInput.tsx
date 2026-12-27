@@ -14,7 +14,7 @@ const commands = [
   { name: "new", description: "新建会话" },
   { name: "exit", description: "收起面板" },
   { name: "prompt", description: "插入常用提示词" },
-  { name: "import", description: "导入本地 PDF 或 EPUB" },
+  { name: "import", description: "导入本地 PDF" },
   { name: "create-skill", description: "创建技能" },
 ] as const;
 const promptPrefix = "/prompt ";

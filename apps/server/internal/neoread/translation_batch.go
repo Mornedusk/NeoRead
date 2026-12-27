@@ -105,9 +105,6 @@ func translationBatches(m translationInput, items []TranslationBlock, target int
 func translationPrompt(doc Document, m translationInput, batch translationBatch, instructions string) string {
 	frontMatter := m.translationFrontMatter()
 	sourceRule := `source 默认逐字保留原文，仅修正确定的 PDF 提取错误，如多余空格、断词和错位上下标；不确定时保持原样。行内数学是例外：source 与 target 中对应的数学须写成相同的 $...$ KaTeX，恢复可确定的上下标，公式以外不改写。输入段落中的 ^{…} 和 _{…} 标记 PDF 版面上的上标和下标，用于还原公式；公式以外的标记（如脚注或引用上标）在输出中按普通字符写出，不保留 ^{} 或 _{}。`
-	if doc.Type == "epub" {
-		sourceRule = "EPUB 的 sentences.source 必须逐字保留，禁止修正、改写、增删或重排；source 不写成 LaTeX。"
-	}
 	data, _ := json.Marshal(struct {
 		Title       string           `json:"title"`
 		Author      string           `json:"author"`
@@ -141,8 +138,7 @@ func translationStyle(instructions string) string {
 }
 
 type translationJSONL struct {
-	strictSource bool
-	buffer       string
+	buffer string
 	// lines counts non-empty output lines; malformed ones no paragraph could claim.
 	lines          int
 	malformed      int
@@ -257,7 +253,7 @@ func (d *translationJSONL) line(line string) error {
 	if !ok || d.completed[row.BlockID] {
 		return nil
 	} // Never write context, unknown IDs or duplicate output.
-	sentences, err := parseTranslationSource(parsedLine, source.Source, !d.strictSource)
+	sentences, err := parseTranslation(parsedLine, source.Source)
 	if err != nil {
 		d.invalid[row.BlockID] = err.Error()
 		return nil
@@ -307,7 +303,6 @@ func (s *Server) translationAttempt(ctx context.Context, doc Document, m transla
 		progress()
 		return nil
 	})
-	a.decoder.strictSource = doc.Type == "epub"
 	service.usageSink = s.processingUsageSink(doc.ID, "translating", batch.Paragraphs[0].BlockID+"…"+batch.Paragraphs[len(batch.Paragraphs)-1].BlockID)
 	_, a.err = service.Generate(ctx, AIInput{Prompt: translationPrompt(doc, m, batch, service.translationInstructions), SystemPrompt: translationSystemPrompt}, false, func(event ProviderEvent) error {
 		if event.Text == "" {

@@ -47,7 +47,6 @@ export type BlockTool = {
   icon: ReactNode;
   run: () => void;
 };
-// Shared by PDF layout blocks and EPUB paragraphs.
 export function BlockActions<Block extends { image?: string }>({
   block,
   onAction,

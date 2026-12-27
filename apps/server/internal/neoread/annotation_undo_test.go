@@ -80,36 +80,27 @@ func TestAnnotationUndoRestoresEditsAndDeletedIdentity(t *testing.T) {
 	}
 }
 func TestAnnotationUndoRestoresAllMergedUnderlines(t *testing.T) {
-	for _, kind := range []string{"pdf", "epub"} {
-		t.Run(kind, func(t *testing.T) {
-			s, _ := processingFixture(t)
-			var a, b, bridge Annotation
-			if kind == "epub" {
-				_, _ = s.Store.DB.Exec("UPDATE documents SET type='epub' WHERE id='doc'")
-				a, b, bridge = epubUnderline("a", 0, 5, "first"), epubUnderline("b", 10, 15, "third"), epubUnderline("", 3, 12, "middle")
-			} else {
-				a = pdfUnderline("a", []annotationRect{{.1, .2, .2, .02}}, "first")
-				b = pdfUnderline("b", []annotationRect{{.5, .2, .2, .02}}, "third")
-				bridge = pdfUnderline("", []annotationRect{{.2, .2, .4, .02}}, "middle")
-			}
-			if _, err := s.Store.saveAnnotation(a); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.Store.saveAnnotation(b); err != nil {
-				t.Fatal(err)
-			}
-			before, _ := annotationSnapshot(s.Store.DB, "doc")
-			undoMark(t, s, "client", bridge)
-			after, _ := annotationSnapshot(s.Store.DB, "doc")
-			if len(after) != 1 {
-				t.Fatalf("expected one merged mark: %v", after)
-			}
-			undoLast(t, s, "client")
-			restored, _ := annotationSnapshot(s.Store.DB, "doc")
-			if !reflect.DeepEqual(before, restored) {
-				t.Fatal("merged ranges or original identities lost")
-			}
-		})
+	s, _ := processingFixture(t)
+	var a, b, bridge Annotation
+	a = pdfUnderline("a", []annotationRect{{.1, .2, .2, .02}}, "first")
+	b = pdfUnderline("b", []annotationRect{{.5, .2, .2, .02}}, "third")
+	bridge = pdfUnderline("", []annotationRect{{.2, .2, .4, .02}}, "middle")
+	if _, err := s.Store.saveAnnotation(a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.saveAnnotation(b); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := annotationSnapshot(s.Store.DB, "doc")
+	undoMark(t, s, "client", bridge)
+	after, _ := annotationSnapshot(s.Store.DB, "doc")
+	if len(after) != 1 {
+		t.Fatalf("expected one merged mark: %v", after)
+	}
+	undoLast(t, s, "client")
+	restored, _ := annotationSnapshot(s.Store.DB, "doc")
+	if !reflect.DeepEqual(before, restored) {
+		t.Fatal("merged ranges or original identities lost")
 	}
 }
 func TestAnnotationUndoRestoresMergedHighlights(t *testing.T) {

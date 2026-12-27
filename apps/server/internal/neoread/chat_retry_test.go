@@ -58,7 +58,7 @@ func TestChatRegenerationReusesQuestionWithCurrentModel(t *testing.T) {
 	}))
 	defer upstream.Close()
 	configureDocumentAPI(t, s, upstream.URL)
-	body := `{"provider":"api","prompt":"RETRY-QUESTION","context":"original source","references":[],"readingLocation":{"type":"epub","href":"a.xhtml","progression":0},"userMessageId":"11111111111111111111111111111111","skill":"review"}`
+	body := `{"provider":"api","prompt":"RETRY-QUESTION","context":"original source","references":[],"readingLocation":{"type":"pdf","page":1},"userMessageId":"11111111111111111111111111111111","skill":"review"}`
 	first := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(body))
 	if !strings.Contains(first.Body.String(), "event: error") {
 		t.Fatal("expected interrupted generation", first.Body.String())
@@ -113,12 +113,12 @@ func TestChatRetryRejectsChangedOrNonTailQuestion(t *testing.T) {
 			defer upstream.Close()
 			configureDocumentAPI(t, s, upstream.URL)
 			uid := "22222222222222222222222222222222"
-			m := Message{ID: uid, DocumentID: "doc", Role: "user", Content: "original", Context: "source", References: json.RawMessage(`[{"text":"quote"}]`), ReadingLocation: json.RawMessage(`{"type":"epub","href":"a.xhtml","progression":0}`)}
+			m := Message{ID: uid, DocumentID: "doc", Role: "user", Content: "original", Context: "source", References: json.RawMessage(`[{"text":"quote"}]`), ReadingLocation: json.RawMessage(`{"type":"pdf","page":1}`)}
 			if kind == "assistant-id" {
 				m.Role = "assistant"
 			}
 			if kind == "foreign-id" {
-				if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES('other','epub','other','',0,?,?)", now(), now()); err != nil {
+				if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES('other','pdf','other','',0,?,?)", now(), now()); err != nil {
 					t.Fatal(err)
 				}
 				m.DocumentID = "other"
@@ -136,7 +136,7 @@ func TestChatRetryRejectsChangedOrNonTailQuestion(t *testing.T) {
 			case "references":
 				body["references"] = []any{}
 			case "location":
-				body["readingLocation"] = map[string]any{"type": "epub", "href": "b.xhtml"}
+				body["readingLocation"] = map[string]any{"type": "pdf", "page": 2}
 			case "answered", "later-question":
 				role := "assistant"
 				if kind == "later-question" {

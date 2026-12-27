@@ -113,27 +113,7 @@ func (s *Server) recoverAnnotations(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, map[string]bool{"checked": false})
 		return
 	}
-	// Opening an EPUB with only source notes does not need a full translation
-	// source scan. Recovery only rewrites translation marks and legacy links.
-	var sourceOnlyEPUB bool
-	err = s.Store.DB.QueryRowContext(ctx, `SELECT type='epub' AND NOT EXISTS (
-	 SELECT 1 FROM annotations WHERE document_id=? AND
-	 (json_type(body,'$.location.translation') IS NOT NULL OR json_type(body,'$.location.sentenceLink') IS NOT NULL)
-	) FROM documents WHERE id=?`, document, document).Scan(&sourceOnlyEPUB)
-	if err != nil {
-		fail(w, 500, "无法读取批注检查状态")
-		return
-	}
-	if sourceOnlyEPUB {
-		_, err = s.Store.DB.ExecContext(ctx, "INSERT INTO annotation_recovery(document_id,checked) VALUES(?,1) ON CONFLICT(document_id) DO UPDATE SET checked=1", document)
-		if err != nil {
-			fail(w, 500, "无法保存批注检查状态")
-			return
-		}
-		respond(w, 200, map[string]bool{"checked": true})
-		return
-	}
-	m, err := s.readTranslationSource(document)
+	m, err := s.readLayout(document)
 	if err != nil || len(m.translationParagraphs()) == 0 {
 		respond(w, 200, map[string]bool{"checked": false})
 		return
@@ -344,36 +324,19 @@ func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m 
 		}
 	}
 	// A layout can renumber blocks. Only exact source evidence on the original
-	// page/chapter may establish a replacement; fuzzy targets never pick a block.
+	// page may establish a replacement; fuzzy targets never pick a block.
 	source := recoveryNormalize(part.SourceText)
 	if source == "" {
 		var q string
 		_ = json.Unmarshal(loc["quote"], &q)
 		source = recoveryNormalize(q)
 	}
-	var page int
-	var href string
-	page = recoverySourcePage(part, loc)
-	_ = json.Unmarshal(loc["href"], &href)
-	if len(part.Location) > 0 {
-		var location struct {
-			Href string `json:"href"`
-		}
-		if json.Unmarshal(part.Location, &location) == nil && location.Href != "" {
-			href = location.Href
-		}
-	}
+	page := recoverySourcePage(part, loc)
 	candidates := map[string]bool{}
 	switch input := m.(type) {
 	case layoutManifest:
 		for _, b := range input.Blocks {
 			if b.Page == page {
-				candidates[b.ID] = true
-			}
-		}
-	case epubTranslationDocument:
-		for _, b := range input {
-			if strings.Split(b.Location.Href, "#")[0] == strings.Split(href, "#")[0] {
 				candidates[b.ID] = true
 			}
 		}
@@ -476,14 +439,6 @@ func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translati
 				if b.ID == p.BlockID {
 					loc["page"] = json.RawMessage(jsonText(b.Page))
 					loc["rects"] = json.RawMessage(jsonText([]any{b.Bounds}))
-					break
-				}
-			}
-		}
-		if input, ok := m.(epubTranslationDocument); ok {
-			for _, b := range input {
-				if b.ID == p.BlockID {
-					part.Location = json.RawMessage(jsonText(b.Location))
 					break
 				}
 			}

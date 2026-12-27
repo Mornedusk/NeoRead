@@ -23,7 +23,7 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();
 });
-it("keeps the format filter and leaves reading status to the sidebar", async () => {
+it("omits the format filter and leaves reading status to the sidebar", async () => {
   await act(async () =>
     root.render(
       <LibraryFilterBar
@@ -37,7 +37,7 @@ it("keeps the format filter and leaves reading status to the sidebar", async () 
     ),
   );
   expect(host.querySelector('[aria-label="文档类型筛选"]')).toBeNull();
-  expect(host.querySelector('[aria-label="文件格式筛选"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label="文件格式筛选"]')).toBeNull();
   expect(host.querySelector('[aria-label="阅读状态筛选"]')).toBeNull();
 });
 it("shows selected tag chips separately and removes one on click", async () => {

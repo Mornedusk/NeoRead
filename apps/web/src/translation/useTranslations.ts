@@ -7,45 +7,38 @@ import { api } from "@neoread/api";
  */
 export function useTranslations(
   documentId: string,
-  hrefs?: string[],
   active = true,
   layoutRevision = "",
 ) {
   const [translations, setTranslations] = useState<TranslationBlock[]>([]);
   const [error, setError] = useState("");
-  const scope = hrefs?.join("\0");
   const source = `${documentId}\0${layoutRevision}`;
   const previousSource = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (previousSource.current !== source || scope === "") setTranslations([]);
+    if (previousSource.current !== source) setTranslations([]);
     previousSource.current = source;
     setError("");
-    if (!active || scope === "") return;
+    if (!active) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let retryDelay = 500;
     const subscribe = async () => {
       try {
-        await api.translationStream(
-          documentId,
-          controller.signal,
-          (event) => {
-            if (controller.signal.aborted) return;
-            retryDelay = 500;
-            setError("");
-            if (event.event === "snapshot") setTranslations(event.data);
-            else {
-              setTranslations((current) => {
-                const index = current.findIndex(
-                  (b) => b.blockId === event.data.blockId,
-                );
-                if (index < 0) return [...current, event.data];
-                return current.map((b, i) => (i === index ? event.data : b));
-              });
-            }
-          },
-          scope?.split("\0"),
-        );
+        await api.translationStream(documentId, controller.signal, (event) => {
+          if (controller.signal.aborted) return;
+          retryDelay = 500;
+          setError("");
+          if (event.event === "snapshot") setTranslations(event.data);
+          else {
+            setTranslations((current) => {
+              const index = current.findIndex(
+                (b) => b.blockId === event.data.blockId,
+              );
+              if (index < 0) return [...current, event.data];
+              return current.map((b, i) => (i === index ? event.data : b));
+            });
+          }
+        });
       } catch (e) {
         if (!controller.signal.aborted) setError((e as Error).message);
       } finally {
@@ -60,6 +53,6 @@ export function useTranslations(
       controller.abort();
       clearTimeout(timer);
     };
-  }, [documentId, source, scope, active]);
+  }, [documentId, source, active]);
   return { translations, error };
 }

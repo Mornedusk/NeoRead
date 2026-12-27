@@ -17,7 +17,7 @@ it("takes documents passed by Windows Open with", () => {
       false,
       win32.resolve,
     ),
-  ).toEqual(["D:\\Books\\Notes.PDF", "C:\\Users\\me\\a.epub"]);
+  ).toEqual(["D:\\Books\\Notes.PDF"]);
 });
 
 it("resolves relative paths against the launching directory", () => {
@@ -34,11 +34,11 @@ it("resolves relative paths against the launching directory", () => {
 it("skips the entry script of development runs", () => {
   expect(
     documentArguments(
-      ["/usr/bin/electron", "/repo/main.pdf", "/tmp/book.epub"],
+      ["/usr/bin/electron", "/repo/main.pdf", "/tmp/book.pdf"],
       "/",
       true,
       posix.resolve,
     ),
-  ).toEqual(["/tmp/book.epub"]);
+  ).toEqual(["/tmp/book.pdf"]);
   expect(documentArguments(["/usr/bin/electron", "."], "/", true)).toEqual([]);
 });

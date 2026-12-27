@@ -208,40 +208,6 @@ func TestTranslationExportBundlesImagesAndPreservesFormulaAndCode(t *testing.T) 
 	}
 }
 
-func TestTranslationExportEPUBReadingOrderAndLocalImages(t *testing.T) {
-	s, _ := epubRangeFixture(t, nil)
-	cache := filepath.Join(s.Store.Root, "cache", "doc")
-	if err := os.WriteFile(filepath.Join(cache, "a.xhtml"), []byte(`<html><body><h1>Title</h1><p>Paragraph.</p><img src="figure.png" alt="Figure"/><img src="figure.png" alt="Again"/></body></html>`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cache, "figure.png"), []byte("EPUB image"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	m, err := s.readEPUBBlocks("doc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range m.translationItems() {
-		item.Status = "complete"
-		item.Sentences = []TranslationSentence{{Target: "译文 " + item.BlockID}}
-		if err := s.saveTranslation("doc", item); err != nil {
-			t.Fatal(err)
-		}
-	}
-	w := request(t, s, "GET", "/api/documents/doc/translations/export?format=zip", nil)
-	if w.Code != 200 {
-		t.Fatal(w.Code, w.Body.String())
-	}
-	files := unzipExport(t, w.Body.Bytes())
-	text := files["translation.md"]
-	if len(files) != 2 || files["assets/image-0001.png"] != "EPUB image" || strings.Count(text, "(assets/image-0001.png)") != 2 {
-		t.Fatal(files)
-	}
-	if strings.Contains(text, "## 第 1 页") || !strings.Contains(text, "### 译文 "+m[0].ID) || strings.Index(text, m[1].ID) > strings.Index(text, m[len(m)-1].ID) {
-		t.Fatal("lost EPUB reading order", text)
-	}
-}
-
 func TestTranslationArchiveRejectsEscapingImages(t *testing.T) {
 	root := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "private.png")

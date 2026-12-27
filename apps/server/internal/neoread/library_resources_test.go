@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestLibraryResourceLinksResolvePDFEPUBAndStaleBlocks(t *testing.T) {
+func TestLibraryResourceLinksResolvePDFAndStaleBlocks(t *testing.T) {
 	s := textFixture(t)
 	chat := &chatInput{server: s, DocumentID: "doc"}
 	call := func(name, arguments string) []LibraryResource {
@@ -30,11 +30,11 @@ func TestLibraryResourceLinksResolvePDFEPUBAndStaleBlocks(t *testing.T) {
 	}
 	pdf := call("library_search", `{"query":"长事务"}`)[0]
 	read := call("library_read", `{"side":"translation"}`)[0]
-	if pdf.ID != "R2" || read.ID != pdf.ID || pdf.Page != 1 || pdf.BlockID != "p1-b2" || pdf.Href != "" {
+	if pdf.ID != "R2" || read.ID != pdf.ID || pdf.Page != 1 || pdf.BlockID != "p1-b2" {
 		t.Fatal(pdf, read)
 	}
 	resolve := func(r LibraryResource) *strings.Reader {
-		return strings.NewReader(jsonText(map[string]any{"blockId": r.BlockID, "page": r.Page, "href": r.Href, "contentHash": r.ContentHash}))
+		return strings.NewReader(jsonText(map[string]any{"blockId": r.BlockID, "page": r.Page, "contentHash": r.ContentHash}))
 	}
 	res := request(t, s, "POST", "/api/documents/doc/library-passage", resolve(pdf))
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"y":0.3`) {
@@ -52,30 +52,7 @@ func TestLibraryResourceLinksResolvePDFEPUBAndStaleBlocks(t *testing.T) {
 		t.Fatal(stale.Code, stale.Body.String())
 	}
 
-	if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library) VALUES('book','epub','Example','',1,?,?,'books')`, now(), now()); err != nil {
-		t.Fatal(err)
-	}
-	root := filepath.Join(s.Store.Root, "cache", "book")
-	if err := os.MkdirAll(filepath.Join(root, "EPUB"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "manifest.json"), []byte(`{"readingOrder":[{"href":"EPUB/chapter.xhtml","type":"application/xhtml+xml"}]}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	chapter := filepath.Join(root, "EPUB", "chapter.xhtml")
-	if err := os.WriteFile(chapter, []byte(`<html><body><p>Unique chapter passage.</p></body></html>`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	epub := call("library_search", `{"query":"Unique passage","document":"book"}`)[0]
-	res = request(t, s, "POST", "/api/documents/book/library-passage", resolve(epub))
-	if res.Code != http.StatusOK {
-		t.Fatal(res.Code, res.Body.String())
-	}
-	position := decodeBody[EPUBReadingLocation](t, res.Body.Bytes())
-	if epub.Href != "EPUB/chapter.xhtml" || epub.Page != 0 || position.Href != epub.Href || position.BlockID != epub.BlockID || position.End <= position.Start {
-		t.Fatal(epub, position)
-	}
-	if missing := request(t, s, "POST", "/api/documents/missing/library-passage", resolve(epub)); missing.Code != http.StatusNotFound {
+	if missing := request(t, s, "POST", "/api/documents/missing/library-passage", resolve(pdf)); missing.Code != http.StatusNotFound {
 		t.Fatal(missing.Code, missing.Body.String())
 	}
 }

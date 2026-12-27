@@ -234,7 +234,6 @@ function TranslationContent({
   linked = [],
   formulaNumber,
   onCitation,
-  imageURL,
   renderImage,
   imageTheme,
   source,
@@ -243,7 +242,6 @@ function TranslationContent({
   formulaOriginal = false,
   tableOriginal = false,
 }: {
-  // PDF blocks and EPUB paragraphs share these fields.
   block: DisplayBlock;
   translation?: TranslationBlock;
   documentId: string;
@@ -258,8 +256,6 @@ function TranslationContent({
   linked?: number[];
   formulaNumber?: string;
   onCitation?: (blockId: string, label: string) => void;
-  /** EPUB images come from the publication rather than the PDF asset store. */
-  imageURL?: string;
   /** Replaces the low-resolution layout crop with a render sized for display. */
   renderImage?: (blockId: string, width: number) => Promise<string>;
   imageTheme?: string;
@@ -284,17 +280,15 @@ function TranslationContent({
     !!block.image ||
     ["algorithm", "table", "chart", "image"].includes(block.label);
   const image = block.image ? (
-      <BlockImage
-        key={`${block.id}:${block.image}:${imageTheme ?? ""}`}
-        src={imageURL ?? blockImageURL(documentId, block.id, block.image)}
-        alt={block.caption || block.text || block.label}
-        render={
-          imageURL || !renderImage
-            ? undefined
-            : (width) => renderImage(block.id, width)
-        }
-      />
-    ) : null;
+    <BlockImage
+      key={`${block.id}:${block.image}:${imageTheme ?? ""}`}
+      src={blockImageURL(documentId, block.id, block.image)}
+      alt={block.caption || block.text || block.label}
+      render={
+        !renderImage ? undefined : (width) => renderImage(block.id, width)
+      }
+    />
+  ) : null;
   // PDF tables convert to Markdown during translation. A captioned table's
   // record status belongs to its caption, so the conversion has its own.
   // Showing the original image leaves the conversion and its status unseen.

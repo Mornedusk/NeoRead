@@ -37,7 +37,6 @@ export function pdfOrder(
   blocks: PDFBlock[],
   fallback = 0,
 ): number[] {
-  if (location.type !== "pdf") return [fallback];
   const page = blocks.filter((b) => b.page === location.page);
   if (location.y === undefined) return [location.page, -1, fallback];
   const x = location.x ?? 0,
@@ -117,7 +116,6 @@ export function buildNavigation(
   blocks: PDFBlock[],
   annotations: Annotation[],
   state: DocumentNavigation,
-  epubOrders: Record<string, number[]> = {},
 ): NavigationItem[] {
   const hasOutline = outline.some((i) => !i.id.startsWith("page-"));
   const headings = blocks.filter(
@@ -150,11 +148,7 @@ export function buildNavigation(
     for (const item of items) {
       const edit = state.entries[item.id] ?? {};
       let location = item.location;
-      if (
-        location.type === "pdf" &&
-        location.y === undefined &&
-        !item.id.startsWith("page-")
-      ) {
+      if (location.y === undefined && !item.id.startsWith("page-")) {
         const page = location.page;
         const title = (value: string) =>
           value
@@ -182,13 +176,7 @@ export function buildNavigation(
         parentId,
         collapsed: edit.collapsed ?? false,
         children: [],
-        order:
-          location.type === "pdf"
-            ? pdfOrder(location, blocks, nodes.length)
-            : [
-                ...(epubOrders[item.id] ?? item.order ?? [nodes.length]),
-                nodes.length,
-              ],
+        order: pdfOrder(location, blocks, nodes.length),
       });
       add(item.children, item.id);
     }
@@ -200,21 +188,8 @@ export function buildNavigation(
       edit = state.entries[id] ?? {};
     // A manifest entry and a local annotation must never create duplicate keys.
     if (nodes.some((n) => n.id === id)) continue;
-    const originalLabel =
-      a.note.trim() ||
-      (a.location.type === "pdf" ? `第 ${a.location.page} 页书签` : "书签");
-    const fallback = nodes.find(
-      (n) =>
-        n.location.type === "epub" &&
-        a.location.type === "epub" &&
-        n.location.href.split("#")[0] === a.location.href.split("#")[0],
-    )?.order ?? [nodes.length];
-    const order =
-      a.location.type === "pdf"
-        ? pdfOrder(a.location, blocks, nodes.length)
-        : epubOrders[id]
-          ? [...epubOrders[id], nodes.length]
-          : fallback;
+    const originalLabel = a.note.trim() || `第 ${a.location.page} 页书签`;
+    const order = pdfOrder(a.location, blocks, nodes.length);
     nodes.push({
       id,
       bookmarkId: a.id,

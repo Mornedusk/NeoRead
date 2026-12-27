@@ -133,7 +133,7 @@ func (s *Server) formulaConcurrency() int {
 // With conversion off, unconverted formulas and tables become idle: they show
 // the original image (or a retained earlier result), leave progress, and are
 // not requeued.
-func (s *Server) translateContent(ctx context.Context, p *Processing, input translationInput) error {
+func (s *Server) translateContent(ctx context.Context, p *Processing, m layoutManifest) error {
 	finish, err := s.startUsageStage(p.DocumentID, "translating")
 	if err != nil {
 		return err
@@ -142,15 +142,6 @@ func (s *Server) translateContent(ctx context.Context, p *Processing, input tran
 	wakes := s.processingWakes.Load()
 	p.Phase = "translating"
 	p.Detail = "正在翻译正文"
-	m, ok := input.(layoutManifest)
-	if !ok {
-		// EPUB paragraphs have no image conversions.
-		if err = s.Store.saveProcessing(*p); err != nil {
-			return err
-		}
-		textErr := s.settleTranslations(ctx, p, input)
-		return errors.Join(s.waitIfBlocked(p, wakes, textErr), s.refreshTranslationCounts(p, input))
-	}
 	// Image conversions queue beside the text, not inside it: the same start
 	// admits both, and neither waits for the other.
 	conversionErr := s.startConversions(p, m)

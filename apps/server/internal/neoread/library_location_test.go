@@ -30,7 +30,7 @@ func migrationSource(t *testing.T) string {
 	if err := s.DB.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for name, content := range map[string]string{"papers/paper.pdf": "pdf bytes", "books/book.epub": "epub bytes", "cache/analysis.md": "analysis", "attachments/supplement": "attachment bytes", "server.json": "stale token", "ai-work/transient": "temporary"} {
+	for name, content := range map[string]string{"papers/paper.pdf": "pdf bytes", "books/book.pdf": "pdf bytes", "cache/analysis.md": "analysis", "attachments/supplement": "attachment bytes", "server.json": "stale token", "ai-work/transient": "temporary"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -248,7 +248,7 @@ func TestCopyLibraryPreservesCorpusAndReferences(t *testing.T) {
 				t.Fatal(err)
 			}
 			if stale {
-				if err := os.WriteFile(filepath.Join(s.Store.Root, "cache", "doc", "a.xhtml"), []byte("Changed original content"), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte("Changed original content"), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -163,10 +163,10 @@ export function translationFont(
 /** Rendered text inset in px from each side of its reading pane. */
 export const READING_MARGIN = { min: 0, max: 96, step: 4 };
 
-/** EPUB source size as a percentage of the default size. */
-export const epubSizePercent = (fontSize: number) =>
+/** Reflowed source size as a percentage of the default size. */
+export const reflowSizePercent = (fontSize: number) =>
   Math.round((fontSize / defaultTheme.fontSize) * 100);
-export const epubFontSize = (percent: number) =>
+export const reflowFontSize = (percent: number) =>
   Math.round((percent / 100) * defaultTheme.fontSize * 1000) / 1000;
 
 /** CSS font-family for reflowable source text. */

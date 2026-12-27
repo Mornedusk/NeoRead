@@ -24,7 +24,6 @@ type Processing struct {
 	AutoTranslateMaxPages *int   `json:"autoTranslateMaxPages,omitempty"`
 	ManualTranslation     bool   `json:"manualTranslation,omitempty"`
 	Enabled               bool   `json:"enabled"`
-	EPUBManual            bool   `json:"epubManual,omitempty"`
 	Retranslating         bool   `json:"retranslating,omitempty"`
 	LayoutRevision        string `json:"layoutRevision,omitempty"`
 	// TranslationBlocks isolates explicit units from inactive full-document work.
@@ -40,7 +39,7 @@ type Processing struct {
 	ConversionsTotal int              `json:"conversionsTotal,omitempty"`
 	// convertingUpdate marks a save from the image queue: only these replace
 	// the conversion stage, so text lane saves never overwrite its progress.
-	convertingUpdate bool
+	convertingUpdate  bool
 	lane              string
 	resetStages       bool
 	wakeStages        bool
@@ -200,17 +199,8 @@ func importedProcessing(id, library, value string) Processing {
 	return p
 }
 
-// EPUB has no layout pass and waits for explicit chapter requests.
 func initialDocumentProcessing(d Document, settings string) Processing {
-	if d.Type == "pdf" {
-		return importedProcessing(d.ID, d.Library, settings)
-	}
-	p := initialProcessing(d.ID)
-	p.Enabled = true
-	p.EPUBManual = true
-	p.Translating = &ProcessingStage{Status: "complete", Detail: "可按章节翻译"}
-	aggregateProcessing(&p)
-	return p
+	return importedProcessing(d.ID, d.Library, settings)
 }
 func (s *Store) enqueueDocument(d Document) error {
 	var value string
@@ -229,7 +219,7 @@ func (s *Server) processingList(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "无法读取解析进度")
 		return
 	}
-	rows, e := s.Store.DB.Query("SELECT body FROM document_processing ORDER BY rowid DESC")
+	rows, e := s.Store.DB.Query("SELECT p.body FROM document_processing p JOIN documents d ON d.id=p.document_id WHERE d.type='pdf' ORDER BY p.rowid DESC")
 	if e != nil {
 		fail(w, 500, "无法读取解析进度")
 		return
@@ -396,32 +386,18 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	if err := s.Store.recoverPausedPaperParsing(); err != nil {
 		log.Printf("cannot recover paper parsing: %v", err)
 	}
-	if err := s.Store.prepareManualEPUBProcessing(); err != nil {
-		log.Printf("cannot prepare EPUB processing: %v", err)
-		return cancel
-	}
 	var workers sync.WaitGroup
 	workers.Add(1)
 	go func() { defer workers.Done(); s.conversionWorker(ctx) }()
 	workers.Add(1)
 	go func() { defer workers.Done(); s.sealOriginals(ctx) }()
-	workers.Add(1)
-	go func() {
-		defer workers.Done()
-		if ctx.Err() != nil {
-			return
-		}
-		if err := s.fillEPUBBookMetadataContext(ctx); err != nil {
-			log.Printf("cannot read EPUB book details: %v", err)
-		}
-	}()
 	if _, e := s.Store.DB.Exec("UPDATE document_corpus_jobs SET status='queued' WHERE status='running'"); e != nil {
 		log.Printf("cannot recover document indexing: %v", e)
 	}
 	s.recoverConversions()
 	if _, e := s.Store.DB.Exec(`INSERT OR IGNORE INTO document_corpus_jobs(document_id,status)
  SELECT d.id,'queued' FROM documents d LEFT JOIN document_corpora c ON c.document_id=d.id
- WHERE c.document_id IS NULL AND d.deleted_at=''`); e != nil {
+ WHERE d.type='pdf' AND c.document_id IS NULL AND d.deleted_at=''`); e != nil {
 		log.Printf("cannot queue document indexing: %v", e)
 	}
 	rows, e := s.Store.DB.Query("SELECT body FROM document_processing WHERE status='running' OR json_extract(body,'$.translating.status')='running'")
@@ -460,7 +436,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 				s.processingMu.Lock()
 				var body string
 				// Documents in the trash keep their queue position until restored.
-				e := s.Store.DB.QueryRow("SELECT p.body FROM document_processing p JOIN documents d ON d.id=p.document_id WHERE p.phase=? AND p.status='queued' AND (json_extract(p.body,'$.enabled')=1 OR json_array_length(json_extract(p.body,'$.translationBlocks'))>0) AND d.deleted_at='' ORDER BY p.rowid LIMIT 1", phase).Scan(&body)
+				e := s.Store.DB.QueryRow("SELECT p.body FROM document_processing p JOIN documents d ON d.id=p.document_id WHERE d.type='pdf' AND p.phase=? AND p.status='queued' AND (json_extract(p.body,'$.enabled')=1 OR json_array_length(json_extract(p.body,'$.translationBlocks'))>0) AND d.deleted_at='' ORDER BY p.rowid LIMIT 1", phase).Scan(&body)
 				var p Processing
 				if e == nil {
 					e = json.Unmarshal([]byte(body), &p)

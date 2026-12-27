@@ -11,10 +11,8 @@ import (
 func TestChatReadingLocationValidation(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	for _, location := range []string{
-		`{"type":"pdf","page":1}`, `{"type":"epub","href":"../outside"}`,
-		`{"type":"epub","href":"a.xhtml","progression":2}`, `null`,
-		`{"type":"epub","href":"a.xhtml","locator":"invalid"}`,
-		`{"type":"epub","href":"a.xhtml","extra":"` + strings.Repeat("x", 16384) + `"}`,
+		`{"type":"pdf","page":0}`, `{"type":"other","page":1}`, `null`,
+		`{"type":"pdf","page":1,"extra":"` + strings.Repeat("x", 16384) + `"}`,
 	} {
 		out := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(`{"provider":"api","prompt":"这里是什么","context":"","readingLocation":`+location+`}`))
 		if out.Code != http.StatusBadRequest {
@@ -29,14 +27,14 @@ func TestChatReadingLocationValidation(t *testing.T) {
 
 func TestDocumentReadingLocationIsNavigationUntilToolRead(t *testing.T) {
 	_, a := prepareConversationFixture(t)
-	position := json.RawMessage(`{"type":"epub","href":"b.xhtml#end","progression":0.7,"locator":"{}"}`)
+	position := json.RawMessage(`{"type":"pdf","page":2}`)
 	in := AIInput{Chat: &chatInput{Title: "test", Question: "这里的实验是什么", ReadingLocation: position}}
 	a.provider = "api"
 	if _, err := a.beginConversation(t.Context(), in, "test"); err != nil {
 		t.Fatal(err)
 	}
 	prompt := a.conversationInput(in, true)
-	if !strings.Contains(prompt, `"sectionId":"b.xhtml"`) || strings.Contains(prompt, "37 transactions") || strings.Contains(prompt, "COBALT-19") || len(a.Evidence) != 0 {
+	if !strings.Contains(prompt, `"fromPage":2`) || strings.Contains(prompt, "37 transactions") || strings.Contains(prompt, "COBALT-19") || len(a.Evidence) != 0 {
 		t.Fatal("navigation attached original text or counted as evidence", prompt)
 	}
 	if _, err := a.call(t.Context(), "read_passage", readingLocationSelector(position)); err != nil {
@@ -46,7 +44,7 @@ func TestDocumentReadingLocationIsNavigationUntilToolRead(t *testing.T) {
 		t.Fatal("could not read the captured chapter")
 	}
 	for _, e := range a.Evidence {
-		if !strings.Contains(string(e.Location), "b.xhtml") {
+		if !strings.Contains(string(e.Location), `"page":2`) {
 			t.Fatal("read another chapter")
 		}
 	}
@@ -74,7 +72,7 @@ func TestAPIReadingPositionPersistsAndKeepsToollessFallback(t *testing.T) {
 				}
 				calls++
 				text := jsonText(payload.Messages)
-				if !strings.Contains(text, "导航信息") || !strings.Contains(text, `b.xhtml`) {
+				if !strings.Contains(text, "导航信息") || !strings.Contains(text, `fromPage`) {
 					t.Error("sending position missing")
 				}
 				if strings.Contains(text, "37 transactions") == tools {
@@ -93,16 +91,16 @@ func TestAPIReadingPositionPersistsAndKeepsToollessFallback(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			out := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(`{"provider":"api","prompt":"这里讲了什么","context":"","readingLocation":{"type":"epub","href":"b.xhtml#end","progression":0.7}}`))
+			out := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(`{"provider":"api","prompt":"这里讲了什么","context":"","readingLocation":{"type":"pdf","page":2}}`))
 			if strings.Count(out.Body.String(), "event: done") != 1 || calls != 1 {
 				t.Fatal("request failed", out.Body.String(), calls)
 			}
 			history, err := s.Store.chatHistory("doc")
-			if err != nil || len(history) != 2 || history[0].Context != "" || len(history[0].References) > 0 || !strings.Contains(string(history[0].ReadingLocation), "b.xhtml#end") {
+			if err != nil || len(history) != 2 || history[0].Context != "" || len(history[0].References) > 0 || !strings.Contains(string(history[0].ReadingLocation), `"page":2`) {
 				t.Fatal("position was not stored independently", history, err)
 			}
 			mirror := conversationHistory(history)
-			if !strings.Contains(jsonText(mirror), "b.xhtml#end") {
+			if !strings.Contains(jsonText(mirror), `\"page\":2`) {
 				t.Fatal("provider handoff lost previous question's position")
 			}
 		})

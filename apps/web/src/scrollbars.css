@@ -33,7 +33,6 @@
   .markdown-math.display,
   .translation-formula-content,
   .translation-toolbar,
-  .epub-web-chapter table,
   .usage-table-scroll,
   .paper-tag-summary,
   [data-slot="table-container"]
@@ -46,7 +45,6 @@
     .markdown-math.display,
     .translation-formula-content,
     .translation-toolbar,
-    .epub-web-chapter table,
     .usage-table-scroll,
     .paper-tag-summary,
     [data-slot="table-container"]

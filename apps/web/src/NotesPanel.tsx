@@ -207,9 +207,6 @@ function NoteCard({
           />
         </Button>
       )}
-      {a.location.type === "epub" && a.location.unresolved && (
-        <p className="note-card-status">定位异常</p>
-      )}
       {editing ? (
         <div
           className="note-editor"

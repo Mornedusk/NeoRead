@@ -152,7 +152,7 @@ func TestSessionReadSourcesBeforeDone(t *testing.T) {
 			Location                                                   json.RawMessage
 		}
 		if out.Code != http.StatusOK || json.Unmarshal(out.Body.Bytes(), &source) != nil || source.SourceID != sourceID || source.BlockID != read.BlockID || source.Text != read.Text || source.Kind != "section" || source.CorpusRevision != read.Revision || source.ContentHash != read.Hash || !bytes.Equal(source.Location, read.Location) {
-			t.Fatalf("lookup did not resolve to the native EPUB passage: %d %s", out.Code, out.Body.String())
+			t.Fatalf("lookup did not resolve to the native PDF passage: %d %s", out.Code, out.Body.String())
 		}
 	}
 	assertCitation(read.SourceID, read.SourceID)

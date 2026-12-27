@@ -43,12 +43,10 @@ import {
   compareOrder,
   type NavigationItem,
 } from "./navigation-model";
-import { epubNavigationOrders } from "./epub-navigation-order";
 import { startNavigationStackDrag } from "./navigation-drag-image";
 
 export function NavigationTree({
   documentId,
-  type,
   outline,
   blocks,
   annotations,
@@ -59,7 +57,6 @@ export function NavigationTree({
   visible: panelVisible = true,
 }: {
   documentId: string;
-  type: "pdf" | "epub";
   outline: TOCItem[];
   blocks: PDFBlock[];
   annotations: Annotation[];
@@ -74,18 +71,13 @@ export function NavigationTree({
   const [state, setState] = useState<DocumentNavigation>(emptyNavigation);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
   const [allCollapsed, setAllCollapsed] = useState(false);
   const revision = useRef(0);
   const queued = useRef<DocumentNavigation | undefined>(undefined);
   const saving = useRef<Promise<boolean> | undefined>(undefined);
   const [savePending, setSavePending] = useState(false);
   const alive = useRef(true);
-  const [orders, setOrders] = useState<Record<string, number[]>>({});
   const [resolving, setResolving] = useState(false);
-  const [ordering, setOrdering] = useState(type === "epub");
-  const orderAbort = useRef<AbortController | undefined>(undefined);
-  const ordersExact = useRef(false);
   const [renaming, setRenaming] = useState<string>();
   const renameInput = useRef<HTMLInputElement>(null);
   const [label, setLabel] = useState("");
@@ -126,57 +118,26 @@ export function NavigationTree({
     );
   };
   useEffect(load, [documentId]);
-  useEffect(() => {
-    if (type !== "epub") return;
-    const controller = new AbortController();
-    orderAbort.current = controller;
-    ordersExact.current = false;
-    setOrdering(true);
-    void epubNavigationOrders(
-      documentId,
-      outline,
-      annotations,
-      controller.signal,
-      false,
-    ).then(
-      (value) => {
-        if (!controller.signal.aborted && !ordersExact.current) {
-          setOrders(value);
-        }
-      },
-      (e) => {
-        if (!controller.signal.aborted) setError(e.message);
-      },
-    ).finally(() => {
-      if (!controller.signal.aborted) setOrdering(false);
-    });
-    return () => controller.abort();
-  }, [documentId, type, outline, annotations, retry]);
   const tree = useMemo(
-    () => buildNavigation(outline, blocks, annotations, state, orders),
-    [outline, blocks, annotations, state, orders],
+    () => buildNavigation(outline, blocks, annotations, state),
+    [outline, blocks, annotations, state],
   );
   const flat = flattenTOC(tree);
   const byId = new Map(flat.map((item) => [item.id, item]));
   const sameSection = (item: NavigationItem) =>
-    location?.type === "pdf" && item.location.type === "pdf"
-      ? item.location.page === location.page
-      : location?.type === "epub" &&
-        item.location.type === "epub" &&
-        item.location.href.split("#")[0] === location.href.split("#")[0];
+    item.location.page === location?.page;
   const clicked = selected ? byId.get(selected) : undefined;
-  const currentOrder =
-    location?.type === "pdf"
-      ? pdfOrder(location, blocks, Number.MAX_SAFE_INTEGER)
-      : undefined;
+  const currentOrder = location
+    ? pdfOrder(location, blocks, Number.MAX_SAFE_INTEGER)
+    : undefined;
   const active =
     clicked && sameSection(clicked)
       ? clicked.id
-      : location?.type === "pdf"
+      : location
         ? flat
             .filter((item) => compareOrder(item.order, currentOrder!) <= 0)
             .at(-1)?.id
-        : flat.find(sameSection)?.id;
+        : undefined;
   const disabled = !loaded || resolving;
   let followTarget = active;
   let parent = active ? byId.get(active)?.parentId : undefined;
@@ -186,7 +147,12 @@ export function NavigationTree({
     parent = item?.parentId;
   }
   const followPaused =
-    !panelVisible || disabled || selecting || !!renaming || !!dragging || savePending || ordering;
+    !panelVisible ||
+    disabled ||
+    selecting ||
+    !!renaming ||
+    !!dragging ||
+    savePending;
   useEffect(() => {
     const scroll = viewport.current;
     if (followPaused || !followTarget || !scroll) return;
@@ -326,35 +292,17 @@ export function NavigationTree({
   async function move(ids: readonly string[], parentId: string | null) {
     if (resolving) return;
     setResolving(true);
-    const signal = orderAbort.current?.signal;
     try {
-      const exact =
-        type === "epub"
-          ? await epubNavigationOrders(documentId, outline, annotations, signal)
-          : orders;
-      if (signal?.aborted || !alive.current) return;
-      const preciseTree = buildNavigation(
-        outline,
-        blocks,
-        annotations,
-        state,
-        exact,
-      );
-      const error = moveNavigation(preciseTree, ids, parentId);
+      const error = moveNavigation(tree, ids, parentId);
       if (error) {
         toast.error(error);
         return;
       }
-      ordersExact.current = true;
-      setOrders(exact);
       await save(
-        ids.reduce(
-          (next, id) => editNavigation(next, id, { parentId }),
-          state,
-        ),
+        ids.reduce((next, id) => editNavigation(next, id, { parentId }), state),
       );
     } catch (e) {
-      if (!signal?.aborted && alive.current) setError((e as Error).message);
+      if (alive.current) setError((e as Error).message);
     } finally {
       if (alive.current) setResolving(false);
     }
@@ -496,11 +444,9 @@ export function NavigationTree({
                     <Bookmark className="size-3 shrink-0" aria-label="书签" />
                   )}
                   <span className="navigation-label">{item.label}</span>
-                  {item.location.type === "pdf" && (
-                    <small className="navigation-page">
-                      {item.location.page}
-                    </small>
-                  )}
+                  <small className="navigation-page">
+                    {item.location.page}
+                  </small>
                 </Button>
               )}
               {hasChildren && renaming !== item.id && (
@@ -608,7 +554,6 @@ export function NavigationTree({
                 size="sm"
                 onClick={() => {
                   load();
-                  setRetry((v) => v + 1);
                 }}
               >
                 重新加载

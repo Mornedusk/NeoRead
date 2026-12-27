@@ -74,7 +74,7 @@ export function BookMenuItems({
         <FileDown />
         导出…
       </K.Item>
-      {actions.move && (doc.type === "pdf" || doc.library === "papers") && (
+      {actions.move && (
         <K.Item
           onClick={() =>
             actions.move!(doc, doc.library === "papers" ? "books" : "papers")

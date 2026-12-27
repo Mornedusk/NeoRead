@@ -52,14 +52,14 @@ func TestProviderCitationPersistsAndValidatesOriginalLocation(t *testing.T) {
 	}
 	history, _ := s.Store.chatHistory("doc")
 	message := history[len(history)-1]
-	if message.Content != text || !strings.Contains(string(message.References), `"href"`) {
-		t.Fatal("lost original stream text or EPUB location", message)
+	if message.Content != text || !strings.Contains(string(message.References), `"page"`) {
+		t.Fatal("lost original stream text or PDF location", message)
 	}
 	path := "/api/documents/doc/messages/" + message.ID + "/sources/" + source
 	if out := request(t, s, "GET", path, nil); out.Code != 200 {
 		t.Fatal(out.Code, out.Body.String())
 	}
-	if err := os.WriteFile(filepath.Join(s.Store.Root, "cache", "doc", "manifest.json"), []byte(`{"readingOrder":[]}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(`{}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if out := request(t, s, "GET", path, nil); out.Code != 409 {
@@ -175,7 +175,7 @@ func TestSearchOnlyCitationsPersistWithoutReadCoverage(t *testing.T) {
 	if out := request(t, s, "GET", base+"S1", nil); out.Code != 409 {
 		t.Fatal("forged block content accepted", out.Code)
 	}
-	if err := os.WriteFile(filepath.Join(s.Store.Root, "cache", "doc", "manifest.json"), []byte(`{"readingOrder":[]}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(`{}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if out := request(t, s, "GET", base+block, nil); out.Code != 409 {

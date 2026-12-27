@@ -16,7 +16,6 @@ import type { RefObject } from "react";
 import type {
   Annotation,
   PDFBlock,
-  EPUBReadingBlock,
   ReaderAdapter,
   ReaderEvents,
   ReaderAnnotationTarget,
@@ -25,8 +24,6 @@ import type {
 } from "@neoread/core";
 import { translatedAnnotationRanges } from "./annotations";
 import { sourcePassage, translatedSentenceRanges } from "./sentence-links";
-import { blockRange } from "../readers/epub-web-location";
-import { epubSentenceSlice } from "./epub-links";
 import { searchRanges } from "./search-ranges";
 import {
   hasReflowSource,
@@ -55,7 +52,7 @@ const hit = (range: Range, x: number, y: number) =>
 export function useSentenceMarks(
   root: RefObject<HTMLDivElement | null>,
   engine: ReaderAdapter | undefined,
-  blocks: (PDFBlock | EPUBReadingBlock)[],
+  blocks: PDFBlock[],
   translations: TranslationBlock[],
   annotations: Annotation[],
   linked: boolean,
@@ -99,9 +96,6 @@ export function useSentenceMarks(
     let marks: Mark[] = [],
       names: string[] = [],
       frame = 0;
-    // The EPUB adapter draws its own source marks; read them when hit-testing,
-    // since it repaints on its own schedule.
-    const allMarks = () => [...marks, ...(engine.annotationRanges?.() ?? [])];
     const searchName = `${prefix}-search`;
     const cache = new Map<string, Range[]>();
     let geometry = new WeakMap<Range, DOMRect[]>();
@@ -118,21 +112,9 @@ export function useSentenceMarks(
     const sourceRanges = (t: TranslationBlock, i: number) => {
       const key = `${t.blockId}:${i}`;
       if (!cache.has(key)) {
-        const block = latest.current.blocks.find((b) => b.id === t.blockId);
         // Reflowed PDF text renders each source sentence as its own element.
         if (hasReflowSource(host, t.blockId)) {
           cache.set(key, reflowSourceRanges(host, t.blockId, i));
-        } else if (block && "location" in block) {
-          const slice = epubSentenceSlice(block, t.sentences, [i]);
-          // A failed alignment must not highlight the entire paragraph.
-          const range = slice
-            ? blockRange(host, {
-                block,
-                start: slice.start,
-                end: slice.end,
-              })
-            : undefined;
-          cache.set(key, range ? [range] : []);
         } else {
           cache.set(key, engine.sentenceRanges?.([sourcePassage(t, i)]) ?? []);
         }
@@ -329,7 +311,7 @@ export function useSentenceMarks(
         }
       }
       // Noted highlights get the same small bubble beside their last line as
-      // the PDF and EPUB readers draw; those draw their own, so only the
+      // the PDF reader draws, so only the
       // reflow and translation panes are marked here.
       const layers = new Map<Element, HTMLElement>();
       const noted = new Map<string, { annotation: Annotation; range: Range }>();
@@ -409,7 +391,7 @@ export function useSentenceMarks(
       const direct = annotationsAtPoint(
         host,
         latest.current.annotations,
-        allMarks(),
+        marks,
         point.x,
         point.y,
         rectsOf,
@@ -466,22 +448,18 @@ export function useSentenceMarks(
           return;
         }
       } else {
-        const epubId =
-          target.closest<HTMLElement>("[data-epub-run]")?.dataset.epubRun ??
-          target.closest<HTMLElement>("[data-epub-block]")?.dataset.epubBlock;
         const page = target.closest<HTMLElement>(".page[data-page-number]");
         const rect = page?.getBoundingClientRect();
         const x = rect ? (event.clientX - rect.left) / rect.width : 0,
           y = rect ? (event.clientY - rect.top) / rect.height : 0;
-        const block = blocks.find((b) =>
-          "location" in b
-            ? b.id === epubId
-            : !!page &&
-              b.page === Number(page.dataset.pageNumber) &&
-              x >= b.bounds.x &&
-              x <= b.bounds.x + b.bounds.width &&
-              y >= b.bounds.y &&
-              y <= b.bounds.y + b.bounds.height,
+        const block = blocks.find(
+          (b) =>
+            !!page &&
+            b.page === Number(page.dataset.pageNumber) &&
+            x >= b.bounds.x &&
+            x <= b.bounds.x + b.bounds.width &&
+            y >= b.bounds.y &&
+            y <= b.bounds.y + b.bounds.height,
         );
         t = translations.find(
           (t) => t.blockId === block?.id && t.status === "complete",
@@ -519,12 +497,7 @@ export function useSentenceMarks(
       );
       activeMarked = [
         ...new Set([
-          ...annotationsInRects(
-            host,
-            latest.current.annotations,
-            allMarks(),
-            rects,
-          ),
+          ...annotationsInRects(host, latest.current.annotations, marks, rects),
           ...direct.annotations,
         ]),
       ];
@@ -535,7 +508,7 @@ export function useSentenceMarks(
     // beneath the marks.
     const applyPoint = (x: number, y: number) => {
       const hit = activeMarked.length
-        ? annotationsAtPoint(host, activeMarked, allMarks(), x, y, rectsOf)
+        ? annotationsAtPoint(host, activeMarked, marks, x, y, rectsOf)
         : { annotations: [], rects: [] };
       report(hit.annotations, hit.rects, x);
       if (activeHover) hover.show(activeHover.key, activeHover.ranges);
@@ -606,7 +579,7 @@ export function useSentenceMarks(
         return;
       const target = event.target instanceof Element ? event.target : undefined;
       if (target?.closest(skipTargets)) return;
-      const matches = allMarks().filter((m) =>
+      const matches = marks.filter((m) =>
         hit(m.range, event.clientX, event.clientY),
       );
       if (!matches.length) return;
@@ -619,7 +592,7 @@ export function useSentenceMarks(
       });
     };
     const textSelector =
-      ".textLayer, [data-epub-block], [data-translation-block], [data-reflow-block]";
+      ".textLayer, [data-translation-block], [data-reflow-block]";
     const containsText = (node: Node) =>
       node instanceof Element &&
       (node.matches(textSelector) || !!node.querySelector(textSelector));
@@ -650,8 +623,8 @@ export function useSentenceMarks(
     repaint.current = paint;
     // Noted text shows its card in the scroll pane it sits in: on the PDF
     // page at the end of its text-layer range (marks made in reflowed text
-    // keep paragraph anchors, not page rectangles); in reflowed, translated
-    // and EPUB text above the first line, at the paragraph's right edge.
+    // keep paragraph anchors, not page rectangles); in reflowed and translated
+    // text above the first line, at the paragraph's right edge.
     const elementOf = (node: Node) =>
       node instanceof Element ? node : node.parentElement;
     const paintedRects = (range: Range | undefined) =>
@@ -681,7 +654,7 @@ export function useSentenceMarks(
       }
     >();
     // A note stays on the side it was made on: source notes in source text
-    // (the PDF page, reflowed source, EPUB chapters), translation notes in
+    // (the PDF page, reflowed source), translation notes in
     // translated text. Linked marks and figure badges on the other side of a
     // parallel view never host its card. Translated text is a translation
     // pane's row or a reflowed paragraph's sentences; a reflowed table or
@@ -691,16 +664,16 @@ export function useSentenceMarks(
         ".translation-sentences, section[data-translation-block]",
       ) === !!annotation.location.translation;
     const removeNoteAnchors = addNoteAnchorSource((id) => {
-      for (const { annotation, range } of allMarks()) {
+      for (const { annotation, range } of marks) {
         if (annotation.id !== id || !annotation.note?.trim()) continue;
         if (!onSide(annotation, range)) continue;
         const pane = elementOf(range.endContainer)?.closest<HTMLElement>(
-          ".pdf-container, .translation-document, .epub-web-reader",
+          ".pdf-container, .translation-document",
         );
         if (!pane) continue;
         // The noted ranges in this pane, read live: repaints rebuild them.
         const ranges = () =>
-          allMarks().flatMap((mark) =>
+          marks.flatMap((mark) =>
             mark.annotation.id === id &&
             onSide(mark.annotation, mark.range) &&
             pane.contains(mark.range.endContainer)
@@ -726,7 +699,7 @@ export function useSentenceMarks(
                   if (!line) return;
                   const paragraph =
                     elementOf(first.startContainer)?.closest(
-                      "[data-reflow-block], [data-translation-block], [data-epub-block], .epub-web-chapter",
+                      "[data-reflow-block], [data-translation-block]",
                     ) ?? pane;
                   return new DOMRect(
                     paragraph.getBoundingClientRect().right,
@@ -755,7 +728,7 @@ export function useSentenceMarks(
       // A note on an image block (figure, table, formula) has no text range;
       // its card sits above the block, right-aligned, like reflowed text.
       // Figure notes belong to the source: the PDF page places its own, and
-      // badges count only in reflowed PDF source and EPUB chapters, never in
+      // badges count only in reflowed PDF source, never in
       // a parallel translation pane.
       if (
         !latest.current.annotations.some((a) => a.id === id && a.note?.trim())
@@ -767,20 +740,13 @@ export function useSentenceMarks(
         // Source panes, or the only pane shown (reflow, translation-only); a
         // parallel translation pane's badge mirrors the source's.
         const pane = badge.closest<HTMLElement>(
-          '.translation-panes[data-mode="translation"] .translation-document, .epub-web-reader',
+          '.translation-panes[data-mode="translation"] .translation-document',
         );
         const visible = pane && visibleIn(pane, badge.getBoundingClientRect());
         if (!pane || !visible) continue;
         let end = ends.get(id);
         if (end?.node !== badge) {
-          // Translation rows hold their badge; the EPUB reader lays badges
-          // over its images and tags them with the block.
-          const block = () =>
-            badge.closest("section") ??
-            pane.querySelector(
-              `[data-epub-block=${JSON.stringify(badge.dataset.blockId ?? "")}]`,
-            ) ??
-            badge;
+          const block = () => badge.closest("section") ?? badge;
           const element = live(badge, () => badge.getBoundingClientRect());
           end = {
             node: badge,
@@ -827,9 +793,7 @@ export function useSentenceMarks(
       repaint.current = undefined;
       removeNoteAnchors();
       host
-        .querySelectorAll(
-          ".translation-document > .neoread-card-layer, .epub-web-reader > .neoread-card-layer",
-        )
+        .querySelectorAll(".translation-document > .neoread-card-layer")
         .forEach((layer) => layer.remove());
       latest.current.events.annotationHover?.(null);
       hover.destroy();

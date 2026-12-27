@@ -28,7 +28,7 @@ const docs: Document[] = ["Alpha", "Beta"].map((title, i) => ({
   id: String(i),
   title,
   author: "",
-  type: "epub",
+  type: "pdf",
   category: "book",
   categorySource: "manual",
   classificationStatus: "done",

@@ -61,7 +61,7 @@ import { reflowBlockText, restoredSource } from "./reflow";
 import { reflowSourceSelection } from "./reflow-selection";
 import { flashReflowReference } from "./reflow-reference";
 import { copyText } from "../chat/clipboard";
-import { EPUBBlockOverlay } from "../readers/epub-block-focus";
+import { ReflowBlockOverlay } from "../readers/reflow-block-focus";
 import { DeferredBlockFocus } from "../readers/deferred-block-focus";
 import { blockImageCache } from "./block-images";
 import { useSentenceMarks } from "./useSentenceMarks";
@@ -149,7 +149,6 @@ export function PDFReadingView({
   const layoutRevision = processing?.layoutRevision;
   const { translations: streamed, error } = useTranslations(
     doc.id,
-    undefined,
     active,
     layoutRevision,
   );
@@ -398,10 +397,7 @@ export function PDFReadingView({
   const annotatedIds = useMemo(() => {
     const ids = new Set<string>();
     for (const annotation of annotations) {
-      const mark =
-        annotation.location.type === "pdf"
-          ? annotation.location.translation
-          : undefined;
+      const mark = annotation.location.translation;
       for (const range of mark ? (mark.ranges ?? [mark]) : [])
         if (
           range.sentenceIndexes.length &&
@@ -580,8 +576,7 @@ export function PDFReadingView({
   const go = async (location: DocumentLocation, jump = false) => {
     startJump();
     const operation = explicitFocus.current.operation;
-    if (location.type === "pdf") pinPage(location.page);
-    if (location.type !== "pdf") return;
+    pinPage(location.page);
     const block = locationBlock(location);
     if (block) {
       const anchor = {
@@ -706,31 +701,32 @@ export function PDFReadingView({
       () => engine.hideCitationPreview?.(),
     );
   }, [engine, blocks, mode]);
-  // Reflowed paragraphs share the EPUB paragraph box: hover outline, copy and
+  // Reflowed paragraphs share one paragraph box: hover outline, copy and
   // ask-AI actions, and an optional click-to-focus movement.
-  const overlay = useRef<EPUBBlockOverlay<PDFBlock> | undefined>(undefined);
+  const overlay = useRef<ReflowBlockOverlay<PDFBlock> | undefined>(undefined);
   useEffect(() => {
     const host = pane.current;
     if (!reflow || !host) return;
-    const value: EPUBBlockOverlay<PDFBlock> = new EPUBBlockOverlay<PDFBlock>(
-      host,
-      () => {},
-      (id) => {
-        if (state.current.theme.blockFocus !== false) void value.focus(id);
-      },
-      () => state.current.blocks,
-      (block, action) => {
-        if (action === "copy" && !block.image) {
-          const translation = state.current.translations.find(
-            (t) => t.blockId === block.id,
-          );
-          void copyText(reflowBlockText(block.text, translation));
-          return;
-        }
-        state.current.events.blockAction?.(block, action);
-      },
-      paragraphToolsFor,
-    );
+    const value: ReflowBlockOverlay<PDFBlock> =
+      new ReflowBlockOverlay<PDFBlock>(
+        host,
+        () => {},
+        (id) => {
+          if (state.current.theme.blockFocus !== false) void value.focus(id);
+        },
+        () => state.current.blocks,
+        (block, action) => {
+          if (action === "copy" && !block.image) {
+            const translation = state.current.translations.find(
+              (t) => t.blockId === block.id,
+            );
+            void copyText(reflowBlockText(block.text, translation));
+            return;
+          }
+          state.current.events.blockAction?.(block, action);
+        },
+        paragraphToolsFor,
+      );
     overlay.current = value;
     return () => {
       overlay.current = undefined;
@@ -1453,9 +1449,7 @@ export function PDFReadingView({
               active={active}
               document={doc}
               theme={theme}
-              annotations={annotations.filter(
-                (a) => a.location.type !== "pdf" || !a.location.translation,
-              )}
+              annotations={annotations.filter((a) => !a.location.translation)}
               blocks={blocks}
               onReady={ready}
               events={{

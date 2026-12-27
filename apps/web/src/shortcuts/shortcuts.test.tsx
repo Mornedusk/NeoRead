@@ -267,7 +267,7 @@ it("supports bare function keys, exact modifiers, persistence and conflicts", ()
   ).toContain("冲突");
 });
 
-it("forwards library function keys from EPUB frames and blocks them in dialogs", async () => {
+it("forwards library function keys from frames and blocks them in dialogs", async () => {
   const run = vi.fn();
   function Harness() {
     useShortcut("primaryLibrary", run);

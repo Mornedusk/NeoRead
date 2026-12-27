@@ -92,9 +92,9 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
     library: "books" | "papers",
     folder = "",
   ) => ipcRenderer.invoke("neoread:import-large", ids, library, folder),
-  showDocumentFile: (id: string, type: "pdf" | "epub") =>
+  showDocumentFile: (id: string, type: "pdf") =>
     ipcRenderer.invoke("neoread:document-file", id, type, "show"),
-  openDocumentFile: (id: string, type: "pdf" | "epub") =>
+  openDocumentFile: (id: string, type: "pdf") =>
     ipcRenderer.invoke("neoread:document-file", id, type, "open"),
   openExternal: (url: string) =>
     ipcRenderer.invoke("neoread:open-external", url),

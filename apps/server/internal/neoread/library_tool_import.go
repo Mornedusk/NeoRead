@@ -71,8 +71,8 @@ func (s *Server) importChatFiles(ctx context.Context, raw json.RawMessage, repor
 	seen := make(map[string]bool, len(in.Paths))
 	for _, path := range in.Paths {
 		ext := strings.ToLower(filepath.Ext(path))
-		if !filepath.IsAbs(path) || strings.HasPrefix(filepath.ToSlash(path), "//") || strings.ContainsRune(path, 0) || (ext != ".pdf" && ext != ".epub") {
-			return libraryImportResult{}, invalidLibraryArgs("invalid_import_path", "请提供本地 PDF 或 EPUB 文件的绝对路径。")
+		if !filepath.IsAbs(path) || strings.HasPrefix(filepath.ToSlash(path), "//") || strings.ContainsRune(path, 0) || ext != ".pdf" {
+			return libraryImportResult{}, invalidLibraryArgs("invalid_import_path", "请提供本地 PDF 文件的绝对路径。")
 		}
 		if !seen[path] {
 			seen[path] = true
@@ -91,9 +91,6 @@ func (s *Server) importChatFiles(ctx context.Context, raw json.RawMessage, repor
 		library := in.Library
 		if library == "" {
 			library = "papers"
-			if strings.EqualFold(filepath.Ext(path), ".epub") {
-				library = "books"
-			}
 		}
 		fileType := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
 		started := time.Now()
@@ -132,7 +129,7 @@ func (s *Server) importChatFile(ctx context.Context, path, library string) (item
 	case err != nil:
 		return fail("open_source", "file_stat_failed", "无法检查指定的文件，请确认文件可访问。")
 	case !info.Mode().IsRegular():
-		return fail("open_source", "not_a_regular_file", "请选择一个 PDF 或 EPUB 文件。")
+		return fail("open_source", "not_a_regular_file", "请选择一个 PDF 文件。")
 	case info.Size() > maxImportBytes:
 		return fail("validate", "file_too_large", "文件超过 512 MB。")
 	}
@@ -185,15 +182,9 @@ func (s *Server) importChatFile(ctx context.Context, path, library string) (item
 
 func importFailureMessage(failure documentImportFailure) string {
 	switch failure.reason {
-	case "invalid_epub":
-		return "EPUB 格式无效或没有可读章节，请检查文件。"
-	case "epub_cache_write_failed":
-		return "无法写入 EPUB 章节缓存，请检查书库磁盘空间和写入权限。"
-	case "epub_source_read_failed":
-		return "无法读取 EPUB 文件，请检查文件是否仍可访问。"
 	default:
 		// The two dynamic messages in the shared importer come from category
-		// validation and the EPUB reader. Only server-authored messages are safe.
+		// validation. Only server-authored messages are safe.
 		if failure.reason == "invalid_category" {
 			return "导入分类无效，请检查书库选择。"
 		}

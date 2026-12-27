@@ -1,7 +1,6 @@
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type {
-  EPUBReadingBlock,
   PDFBlock,
   PDFBlockAction,
   ReaderSelection,
@@ -15,8 +14,6 @@ import {
 import { copyText } from "../chat/clipboard";
 import { restoredSource, translatedText } from "./reflow";
 
-type Block = PDFBlock | EPUBReadingBlock;
-
 /**
  * Translation-pane hover, kept out of React state so a hover never re-renders
  * the paragraph list. It marks the hovered paragraph with data-hovered and
@@ -27,7 +24,7 @@ type Block = PDFBlock | EPUBReadingBlock;
  * Leaving goes through `deferLeave`, so the toolbar stays clickable while the
  * pointer crosses a gap to it.
  */
-export class TranslationHover<B extends Block> {
+export class TranslationHover<B extends PDFBlock> {
   private host = document.createElement("div");
   private root = createRoot(this.host);
   private block?: B;
@@ -142,7 +139,7 @@ export function movesOntoToolbar(event: { relatedTarget: EventTarget | null }) {
 
 /** A paragraph's complete translation as a quote anchored to the translation. */
 export function blockTranslationQuote(
-  block: Block,
+  block: PDFBlock,
   translation?: TranslationBlock,
 ): ReaderSelection | undefined {
   const text = translatedText(translation);
@@ -156,15 +153,12 @@ export function blockTranslationQuote(
   };
   return {
     text,
-    location:
-      "location" in block
-        ? { ...block.location, translation: mark }
-        : {
-            type: "pdf",
-            page: block.page,
-            rects: [block.bounds],
-            translation: mark,
-          },
+    location: {
+      type: "pdf",
+      page: block.page,
+      rects: [block.bounds],
+      translation: mark,
+    },
   };
 }
 
@@ -172,7 +166,7 @@ export function blockTranslationQuote(
  * Translation-pane actions: copy gives the translation, ask-AI quotes the
  * source and translation together. Images keep their source actions.
  */
-export function translationBlockAction<B extends Block>(
+export function translationBlockAction<B extends PDFBlock>(
   block: B,
   action: PDFBlockAction,
   translation: TranslationBlock | undefined,

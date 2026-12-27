@@ -27,9 +27,8 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 const location = {
-  type: "epub" as const,
-  href: "chapter.xhtml",
-  progression: 0.3,
+  type: "pdf" as const,
+  page: 3,
 };
 const message: Message = {
   id: "answer",

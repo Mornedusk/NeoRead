@@ -3,8 +3,6 @@ package neoread
 import (
 	"fmt"
 	"net/http"
-	"strings"
-	"unicode/utf8"
 )
 
 // translationChapterStatus counts the translation units of the reader's
@@ -46,68 +44,20 @@ func countTranslationStatus(out *translationChapterStatus, items []TranslationBl
 	}
 }
 
-// A chapter without a TOC title is named by its first words.
-func chapterOpening(blocks epubTranslationDocument) string {
-	for _, b := range blocks {
-		text := strings.Join(strings.Fields(b.Text), " ")
-		if text == "" {
-			continue
-		}
-		if utf8.RuneCountInString(text) > 24 {
-			text = string([]rune(text)[:24]) + "…"
-		}
-		return text
-	}
-	return ""
-}
-
 func (s *Server) translationChapterState(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || (d.Type != "epub" && (d.Type != "pdf" || d.Library != "books")) {
+	if err != nil || d.Type != "pdf" || d.Library != "books" {
 		fail(w, 404, "图书不存在")
 		return
 	}
 	var req struct {
-		Location *EPUBReadingLocation `json:"location"`
-		FromPage int                  `json:"fromPage"`
-		ToPage   int                  `json:"toPage"`
+		FromPage int `json:"fromPage"`
+		ToPage   int `json:"toPage"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
 	out := translationChapterStatus{}
-	if d.Type == "epub" {
-		if req.Location == nil || req.Location.Type != "epub" || req.Location.Href == "" {
-			fail(w, 400, "章节位置无效")
-			return
-		}
-		blocks, err := s.readEPUBBlocks(d.ID)
-		if err != nil {
-			fail(w, 500, "无法读取 EPUB 正文")
-			return
-		}
-		from, to, title, err := s.epubTranslationChapter(d.ID, blocks, *req.Location)
-		if err != nil {
-			fail(w, 400, err.Error())
-			return
-		}
-		chapter := blocks[from:to]
-		items, err := s.translationRecords(d.ID, chapter, false, true)
-		if err != nil {
-			fail(w, 500, "无法读取译文")
-			return
-		}
-		countTranslationStatus(&out, items)
-		if from < len(blocks) {
-			out.Key = blocks[from].ID
-		}
-		out.Title = title
-		if out.Title == "" {
-			out.Title = chapterOpening(chapter)
-		}
-		respond(w, 200, out)
-		return
-	}
 	if req.FromPage < 1 || req.ToPage < req.FromPage {
 		fail(w, 400, "页码范围无效")
 		return

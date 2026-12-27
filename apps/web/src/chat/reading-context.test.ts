@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import type { EPUBLocation, PDFLocation, ReaderSelection } from "@neoread/core";
+import type { PDFLocation, ReaderSelection } from "@neoread/core";
 import { readingContext } from "./reading-context";
 
 it("never extracts page text for ordinary questions or image attachments", async () => {
@@ -25,31 +25,6 @@ it("never extracts page text for ordinary questions or image attachments", async
     expect(result.readingLocation).not.toHaveProperty("quote");
     expect(reader.getContext).not.toHaveBeenCalled();
   }
-});
-
-it("sends a native EPUB position for explicit chapter questions", async () => {
-  const position: EPUBLocation = {
-    type: "epub",
-    href: "ch2.xhtml#section",
-    progression: 0.7,
-
-    blockId: "b7",
-  };
-  const reader = {
-    getLocation: () => position,
-    getContext: vi.fn(async () => "whole chapter"),
-  };
-  const result = await readingContext(reader, [], true, false);
-  position.href = "ch3.xhtml";
-  expect(result.readingLocation).toMatchObject({
-    href: "ch2.xhtml#section",
-    progression: 0.7,
-
-    blockId: "b7",
-  });
-  expect(result.context).toBe("");
-  expect(result.references).toEqual([]);
-  expect(reader.getContext).not.toHaveBeenCalled();
 });
 
 it("sends only the selected passage without requiring parsed chapter text", async () => {

@@ -19,19 +19,7 @@ export function referenceLabel(
   location: DocumentLocation,
   toc: TOCItem[],
 ): string {
-  if (location.type === "pdf") return `第 ${location.page} 页`;
-  const find = (items: TOCItem[]): TOCItem | undefined => {
-    for (const item of items) {
-      if (
-        item.location.type === "epub" &&
-        item.location.href.split("#")[0] === location.href.split("#")[0]
-      )
-        return item;
-      const child = find(item.children);
-      if (child) return child;
-    }
-  };
-  return find(toc)?.label || "章节原文";
+  return `第 ${location.page} 页`;
 }
 export function referenceCards(
   message: Pick<Message, "references" | "context">,
@@ -89,14 +77,7 @@ export function contextReferences(
     ? [
         {
           text,
-          location:
-            location.type === "pdf"
-              ? { type: "pdf", page: location.page }
-              : {
-                  type: "epub",
-                  href: location.href.split("#")[0],
-                  progression: 0,
-                },
+          location: { type: "pdf", page: location.page },
           kind: "section",
         },
       ]

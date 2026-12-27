@@ -55,7 +55,7 @@ it("grows a word to its sentence across PDF text layer lines", () => {
   expect(selection.toString()).toBe("Nextone.");
 });
 
-it("keeps EPUB sentences within their paragraph and ignores outside text", () => {
+it("keeps sentences within their paragraph and ignores outside text", () => {
   document.body.innerHTML =
     "<p id='a'>One <em>two</em> three. Four.</p><p id='b'>Five six.</p>";
   const selection = selectWord(document.querySelector("em")!, "two");

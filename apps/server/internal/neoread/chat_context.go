@@ -193,7 +193,7 @@ func (c *chatInput) incremental(seen map[string]bool) string {
 }
 
 // A position is navigation context, never evidence that the model read the page.
-// Keep native locators in storage; only send the bounded page/chapter selector.
+// Only the page number is needed for navigation.
 func readingLocationPrompt(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -206,16 +206,12 @@ func readingLocationSelector(raw json.RawMessage) json.RawMessage {
 	var location struct {
 		Type string `json:"type"`
 		Page int    `json:"page"`
-		Href string `json:"href"`
 	}
 	if json.Unmarshal(raw, &location) != nil {
 		return nil
 	}
 	if location.Type == "pdf" && location.Page > 0 {
 		return json.RawMessage(jsonText(map[string]any{"fromPage": location.Page, "toPage": location.Page}))
-	}
-	if location.Type == "epub" && location.Href != "" {
-		return json.RawMessage(jsonText(map[string]any{"sectionId": strings.Split(location.Href, "#")[0]}))
 	}
 	return nil
 }

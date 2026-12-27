@@ -511,8 +511,6 @@ func compactDocumentLocation(raw json.RawMessage) any {
 	compact := map[string]any{"type": location["type"]}
 	if location["type"] == "pdf" {
 		compact["page"] = location["page"]
-	} else {
-		compact["href"] = location["href"]
 	}
 	return compact
 }

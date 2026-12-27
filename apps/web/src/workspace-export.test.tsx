@@ -54,12 +54,6 @@ vi.mock("./translation/PDFReadingView", () => ({
     return null;
   },
 }));
-vi.mock("./translation/EPUBReadingView", () => ({
-  EPUBReadingView: (props: ComponentProps<typeof PDFReadingView>) => {
-    panels.reader = props;
-    return null;
-  },
-}));
 vi.mock("./chat/AssistantPanel", () => ({ AssistantPanel: () => null }));
 vi.mock("./ModelSelector", () => ({ ModelSelector: () => null }));
 vi.mock("./ProcessingUsage", () => ({ ProcessingUsageDialog: () => null }));
@@ -134,48 +128,45 @@ it.each([
   ["pdf", "parallel"],
   ["pdf", "reflow"],
   ["pdf", "translation"],
-  ["epub", "parallel"],
-  ["epub", "reflow"],
-  ["epub", "translation"],
-] as const)("restores each %s document's %s mode after reopening", async (type, mode) => {
-  const first = { ...doc, type };
-  const second = { ...first, id: "other-doc" };
-  await act(async () => render(0, defaultTheme, first));
-  expect(panels.reader!.readingMode).toBe("source");
-  await act(async () => panels.reader!.onReadingModeChange(mode));
-  await act(async () => root.render(null));
-  await act(async () => render(1, useReaderStore.getState().theme, second));
-  expect(panels.reader!.readingMode).toBe("source");
-  await act(async () => panels.reader!.onReadingModeChange("reflow"));
-  const saved = JSON.parse(JSON.stringify(useReaderStore.getState().theme));
-  await act(async () => root.render(null));
-  useReaderStore.setState({ theme: saved });
-  await act(async () => render(2, saved, first));
-  expect(panels.reader!.readingMode).toBe(mode);
-  expect(panels.reader!.theme.textReflow).toBe(mode === "reflow");
-  await act(async () => panels.reader!.onReadingModeChange("source"));
-  await act(async () => root.render(null));
-  await act(async () => render(3, useReaderStore.getState().theme, first));
-  expect(panels.reader!.readingMode).toBe("source");
-  await act(async () => render(4, useReaderStore.getState().theme, second));
-  expect(panels.reader!.readingMode).toBe("reflow");
-});
-
-it.each(["pdf", "epub"] as const)(
-  "keeps the source mode while applying the source reflow preference only to PDF (%s)",
-  async (type) => {
-    const document = { ...doc, type };
-    await act(async () => render(0, defaultTheme, document));
-    expect(panels.reader!.theme.textReflow).toBe(false);
-    await act(async () =>
-      render(1, { ...defaultTheme, sourceReflow: true }, document),
-    );
+] as const)(
+  "restores each %s document's %s mode after reopening",
+  async (type, mode) => {
+    const first = { ...doc, type };
+    const second = { ...first, id: "other-doc" };
+    await act(async () => render(0, defaultTheme, first));
     expect(panels.reader!.readingMode).toBe("source");
-    expect(panels.reader!.theme.textReflow).toBe(type === "pdf");
-    await act(async () => panels.reader!.onReadingModeChange("parallel"));
-    expect(panels.reader!.theme.textReflow).toBe(false);
+    await act(async () => panels.reader!.onReadingModeChange(mode));
+    await act(async () => root.render(null));
+    await act(async () => render(1, useReaderStore.getState().theme, second));
+    expect(panels.reader!.readingMode).toBe("source");
+    await act(async () => panels.reader!.onReadingModeChange("reflow"));
+    const saved = JSON.parse(JSON.stringify(useReaderStore.getState().theme));
+    await act(async () => root.render(null));
+    useReaderStore.setState({ theme: saved });
+    await act(async () => render(2, saved, first));
+    expect(panels.reader!.readingMode).toBe(mode);
+    expect(panels.reader!.theme.textReflow).toBe(mode === "reflow");
+    await act(async () => panels.reader!.onReadingModeChange("source"));
+    await act(async () => root.render(null));
+    await act(async () => render(3, useReaderStore.getState().theme, first));
+    expect(panels.reader!.readingMode).toBe("source");
+    await act(async () => render(4, useReaderStore.getState().theme, second));
+    expect(panels.reader!.readingMode).toBe("reflow");
   },
 );
+
+it("keeps the source mode while applying the PDF source reflow preference", async () => {
+  const document = doc;
+  await act(async () => render(0, defaultTheme, document));
+  expect(panels.reader!.theme.textReflow).toBe(false);
+  await act(async () =>
+    render(1, { ...defaultTheme, sourceReflow: true }, document),
+  );
+  expect(panels.reader!.readingMode).toBe("source");
+  expect(panels.reader!.theme.textReflow).toBe(true);
+  await act(async () => panels.reader!.onReadingModeChange("parallel"));
+  expect(panels.reader!.theme.textReflow).toBe(false);
+});
 
 it("saves one latest PDF paragraph across mode switches despite an old global reflow preference", async () => {
   await act(async () => render(0, { ...defaultTheme, textReflow: true }));

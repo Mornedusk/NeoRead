@@ -22,7 +22,7 @@ func waitPreparedCorpus(t *testing.T, s *Server, documentID string) {
 
 func TestDocumentCorpusPreparedAfterImportWithoutChat(t *testing.T) {
 	s := testServer(t)
-	w := upload(t, s, "the-art-of-reading.epub", sample(t, "the-art-of-reading.epub"))
+	w := upload(t, s, "reading-notes.pdf", sample(t, "reading-notes.pdf"))
 	if w.Code != 201 {
 		t.Fatal(w.Body.String())
 	}
@@ -34,6 +34,7 @@ func TestDocumentCorpusPreparedAfterImportWithoutChat(t *testing.T) {
 	if err := s.Store.DB.QueryRow("SELECT status FROM document_corpus_jobs WHERE document_id=?", d.ID).Scan(&status); err != nil || status != "queued" {
 		t.Fatalf("import did not queue indexing: %s %v", status, err)
 	}
+	writeCorpusPDF(t, s, d.ID, []string{"PDF source"})
 	ctx, cancel := context.WithCancel(t.Context())
 	stop := s.StartProcessing(ctx)
 	defer func() { cancel(); stop() }()
@@ -70,7 +71,7 @@ func TestDocumentCorpusPreparedDuringPDFParsing(t *testing.T) {
 }
 
 func TestDocumentCorpusRecoveryAndJobDeletion(t *testing.T) {
-	s, _ := epubRangeFixture(t, nil)
+	s, _ := processingFixture(t)
 	if err := s.Store.queueDocumentCorpus("doc"); err != nil {
 		t.Fatal(err)
 	}

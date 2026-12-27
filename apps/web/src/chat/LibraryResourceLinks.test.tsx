@@ -24,17 +24,17 @@ const passage: LibraryResourceRef = {
   id: "R1",
   documentId: "other-book",
   kind: "passage",
-  title: "参考 EPUB",
-  label: "第 3 章",
-  href: "EPUB/chapter.xhtml",
-  blockId: "epub-block-8",
+  title: "参考 PDF",
+  label: "第 3 页",
+  page: 3,
+  blockId: "p3-b8",
   contentHash: "0".repeat(64),
 };
 const annotation: LibraryResourceRef = {
   id: "R2",
   documentId: "other-book",
   kind: "annotation",
-  title: "参考 EPUB",
+  title: "参考 PDF",
   annotationId: "mark-1",
 };
 const tool: ToolActivity = {
@@ -48,11 +48,8 @@ const tool: ToolActivity = {
   resources: [passage, annotation],
 };
 const location = {
-  type: "epub" as const,
-  href: passage.href!,
-  blockId: passage.blockId,
-  start: 0,
-  end: 6,
+  type: "pdf" as const,
+  page: 3,
 };
 
 beforeEach(() => {
@@ -83,7 +80,7 @@ it("opens a verified passage from either the Work card or the model reply", asyn
       ),
     );
     const button = Array.from(host.querySelectorAll("button")).find((node) =>
-      node.textContent?.includes("R1参考 EPUB"),
+      node.textContent?.includes("R1参考 PDF"),
     );
     expect(button).toBeDefined();
     await act(async () => button!.click());
@@ -103,7 +100,7 @@ it("opens a verified passage from either the Work card or the model reply", asyn
     ).toBeNull();
     await act(async () =>
       Array.from(host.querySelectorAll("button"))
-        .find((node) => node.textContent?.includes("R2参考 EPUB"))!
+        .find((node) => node.textContent?.includes("R2参考 PDF"))!
         .click(),
     );
     expect(openLinkTarget).toHaveBeenLastCalledWith({
@@ -130,7 +127,7 @@ it("opens the document without a stale position and explains the fallback", asyn
     await act(async () => root.render(<ToolActivities tools={[tool]} />));
     await act(async () =>
       Array.from(host.querySelectorAll("button"))
-        .find((node) => node.textContent?.includes("R1参考 EPUB"))!
+        .find((node) => node.textContent?.includes("R1参考 PDF"))!
         .click(),
     );
     expect(openLinkTarget).toHaveBeenCalledExactlyOnceWith({

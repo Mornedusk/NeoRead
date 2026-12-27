@@ -44,15 +44,13 @@ const documents = [
   makeDoc({
     id: "book",
     category: "book",
-    type: "epub",
     tags: ["安全"],
     title: "A book",
   }),
 ];
-it("combines format, search and all selected tags", () => {
+it("combines search and all selected tags", () => {
   const filters = {
     ...initialFilters,
-    format: "pdf",
     tags: ["web", "安全"],
   };
   expect(
@@ -64,9 +62,6 @@ it("combines format, search and all selected tags", () => {
       tags: ["WEB", "安全"],
     }).map((d) => d.id),
   ).toEqual(["paper"]);
-  expect(
-    filterDocuments(documents, "", { ...filters, format: "epub" }),
-  ).toEqual([]);
 });
 it("searches titles and tags and sorts without mutating the library", () => {
   expect(

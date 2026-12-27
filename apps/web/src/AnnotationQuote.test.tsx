@@ -140,21 +140,13 @@ it.each([
 ])("reflows PDF layout lines: %j", (input, expected) => {
   expect(reflowPDFQuote(input)).toBe(expected);
 });
-it("reflows existing PDF quotes without changing stored anchors or EPUB quotes", () => {
+it("reflows existing PDF quotes without changing stored anchors", () => {
   const quote = "粗定\n位，提高准确\n性。";
   const location: PDFLocation = { type: "pdf", page: 4, quote };
   expect(
     renderToStaticMarkup(<AnnotationQuote quote={quote} location={location} />),
   ).toBe("粗定位，提高准确性。");
   expect(location.quote).toBe(quote);
-  expect(
-    renderToStaticMarkup(
-      <AnnotationQuote
-        quote={quote}
-        location={{ type: "epub", href: "chapter.xhtml" }}
-      />,
-    ),
-  ).toBe(quote);
 });
 
 it("reflows a linked PDF source while preserving authored translation paragraphs", () => {

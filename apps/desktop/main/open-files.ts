@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 
-export const documentFile = /\.(epub|pdf)$/i;
+export const documentFile = /\.pdf$/i;
 
 /**
  * Documents named on a command line, as Windows "Open with" starts NeoRead.

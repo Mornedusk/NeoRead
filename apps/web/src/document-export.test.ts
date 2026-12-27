@@ -11,7 +11,7 @@ import {
   originalMarkdown,
 } from "./document-export";
 vi.mock("@neoread/api", () => ({
-  api: { blocks: vi.fn(), epubBlocks: vi.fn() },
+  api: { blocks: vi.fn() },
   publicationURL: () => "/original.pdf",
 }));
 vi.mock("./download", async (original) => ({
@@ -84,27 +84,7 @@ it("does not save an original PDF returned after cancellation", async () => {
   ).rejects.toMatchObject({ name: "AbortError" });
   expect(saveExportBlob).not.toHaveBeenCalled();
 });
-it("exports EPUB source Markdown using the same cancellation signal", async () => {
-  vi.mocked(api.epubBlocks).mockResolvedValue([
-    {
-      id: "a",
-      label: "text",
-      text: "EPUB source",
-      location: { type: "epub", href: "chapter.xhtml" },
-    },
-  ]);
-  const signal = new AbortController().signal;
-  await exportOriginal({ ...doc, type: "epub" }, "markdown", signal, true);
-  expect(api.epubBlocks).toHaveBeenCalledWith(doc.id, signal);
-  expect(await vi.mocked(saveExportBlob).mock.calls[0][0].text()).toContain(
-    "EPUB source",
-  );
-  expect(saveExportBlob).toHaveBeenCalledWith(
-    expect.any(Blob),
-    "Title-原文.md",
-    signal,
-  );
-});
+
 it("includes question answers but excludes unrelated chat, bookmarks and other annotation kinds", () => {
   const question = {
     id: "q",

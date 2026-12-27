@@ -21,26 +21,21 @@ type LibraryResource struct {
 	Label        string `json:"label,omitempty"`
 	BlockID      string `json:"blockId,omitempty"`
 	Page         int    `json:"page,omitempty"`
-	Href         string `json:"href,omitempty"`
 	AnnotationID string `json:"annotationId,omitempty"`
 	ContentHash  string `json:"contentHash,omitempty"`
 }
 
 type libraryResourceKey struct {
-	kind, document, block, href, annotation, hash string
-	page                                          int
+	kind, document, block, annotation, hash string
+	page                                    int
 }
 
 func (r LibraryResource) key() libraryResourceKey {
-	return libraryResourceKey{r.Kind, r.DocumentID, r.BlockID, r.Href, r.AnnotationID, r.ContentHash, r.Page}
+	return libraryResourceKey{r.Kind, r.DocumentID, r.BlockID, r.AnnotationID, r.ContentHash, r.Page}
 }
 
-func libraryPassageResource(id, title, kind, block, href string, unit int, hash string) LibraryResource {
-	r := LibraryResource{Kind: "passage", DocumentID: id, Title: title, BlockID: block, Href: href, ContentHash: hash, Label: unitLabel(kind, unit)}
-	if kind == "pdf" {
-		r.Page = unit
-	}
-	return r
+func libraryPassageResource(id, title, block string, unit int, hash string) LibraryResource {
+	return LibraryResource{Kind: "passage", DocumentID: id, Title: title, BlockID: block, Page: unit, ContentHash: hash, Label: unitLabel(unit)}
 }
 
 func libraryContentHash(text string) string {
@@ -104,14 +99,13 @@ func (s *Server) resolveLibraryPassage(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		BlockID     string `json:"blockId"`
 		Page        int    `json:"page,omitempty"`
-		Href        string `json:"href,omitempty"`
 		ContentHash string `json:"contentHash"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	if strings.TrimSpace(in.BlockID) == "" || len(in.ContentHash) != 64 ||
-		!(in.Page > 0 && in.Href == "" || in.Page == 0 && in.Href != "") {
+		in.Page < 1 {
 		fail(w, http.StatusBadRequest, "书库引用的位置无效")
 		return
 	}
@@ -132,46 +126,8 @@ func (s *Server) resolveLibraryPassage(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-	} else if doc.Type == "epub" && in.Href != "" {
-		if location, ok := s.libraryEPUBPassage(doc.ID, in.Href, in.BlockID, in.ContentHash); ok {
-			respond(w, http.StatusOK, location)
-			return
-		}
 	}
 	fail(w, http.StatusConflict, "原文位置已失效，可打开文档查看")
-}
-
-func (s *Server) libraryEPUBPassage(documentID, href, blockID, hash string) (EPUBReadingLocation, bool) {
-	manifest, err := s.readerManifest(documentID)
-	if err != nil {
-		return EPUBReadingLocation{}, false
-	}
-	chapter := -1
-	for i, link := range manifest.ReadingOrder {
-		if link.Href == href && (link.Type == "application/xhtml+xml" || link.Type == "text/html") {
-			if chapter >= 0 {
-				return EPUBReadingLocation{}, false
-			}
-			chapter = i
-		}
-	}
-	name, err := safeResource(href)
-	if chapter < 0 || err != nil {
-		return EPUBReadingLocation{}, false
-	}
-	blocks, err := s.Store.readEPUBChapterBlocks(documentID, href, name)
-	if err != nil {
-		return EPUBReadingLocation{}, false
-	}
-	for i, block := range blocks {
-		if block.ID == blockID && libraryContentHash(block.Text) == hash {
-			location := block.Location
-			location.BlockID = block.ID
-			location.Order = &EPUBReadingOrder{Chapter: chapter, Block: i}
-			return location, true
-		}
-	}
-	return EPUBReadingLocation{}, false
 }
 
 // Extend the existing object rather than nesting it, so tool consumers can keep

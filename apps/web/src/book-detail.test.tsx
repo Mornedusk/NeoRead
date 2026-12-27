@@ -40,7 +40,7 @@ const book = (value: Partial<Document> = {}): Document => ({
   id: "b1",
   title: "设计数据密集型应用",
   author: "Martin Kleppmann",
-  type: "epub",
+  type: "pdf",
   category: "book",
   categorySource: "manual",
   classificationStatus: "done",
@@ -109,7 +109,7 @@ it("shows the book's details and saves a rating", async () => {
   expect(field("出版日期").value).toBe("2017-03");
   expect(field("ISBN").value).toBe("9781449373320");
   expect(field("作者").value).toBe("Martin Kleppmann");
-  expect(host.textContent).toContain("EPUB · 3.0 MB");
+  expect(host.textContent).toContain("PDF · 3.0 MB");
   expect(host.textContent).toContain("关于数据系统的书");
   expect(host.textContent).toContain("2 条批注");
 
@@ -141,17 +141,6 @@ it("clears the rating when the current score is chosen again", async () => {
   expect(field("3 星").getAttribute("aria-checked")).toBe("true");
   await act(async () => field("3 星").click());
   expect(mocks.update).toHaveBeenCalledWith("b1", { metadata: { rating: 0 } });
-});
-
-it("keeps the drawn cover when an EPUB has no cover image", async () => {
-  await act(async () =>
-    root.render(<BookCoverImage doc={book({ id: "no-cover" })} />),
-  );
-  const img = host.querySelector("img")!;
-  expect(img.getAttribute("src")).toBe("/cover/no-cover");
-  await act(async () => img.dispatchEvent(new Event("error")));
-  expect(host.querySelector("img")).toBeNull();
-  expect(mocks.getDocument).not.toHaveBeenCalled();
 });
 
 it("renders and stores the first page of a PDF without a cover", async () => {

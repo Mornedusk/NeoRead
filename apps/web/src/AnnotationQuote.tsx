@@ -5,7 +5,7 @@ function legacyPositionedQuote(
   quote: string,
   location: DocumentLocation,
 ): string {
-  if (location.type !== "pdf" || location.sentenceLink) return quote;
+  if (location.sentenceLink) return quote;
   const anchors = location.sourceAnchors;
   const translation = location.translation;
   let parts: string[] | undefined;
@@ -79,15 +79,9 @@ export function AnnotationQuote({
   quote: string;
   location: DocumentLocation;
 }) {
-  const pair = location.type === "pdf" ? location.sentenceLink : undefined;
+  const pair = location.sentenceLink;
   if (!pair?.parts.length)
-    return (
-      <>
-        {location.type === "pdf"
-          ? reflowPDFQuote(legacyPositionedQuote(quote, location))
-          : quote}
-      </>
-    );
+    return <>{reflowPDFQuote(legacyPositionedQuote(quote, location))}</>;
   const source =
     pair.origin === "source"
       ? quote

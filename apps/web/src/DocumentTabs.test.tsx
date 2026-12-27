@@ -204,7 +204,7 @@ it("keeps tabs open if progress cannot be saved and supports cycling/numbered ke
   expect(useReaderStore.getState().tabIds).toEqual(["a", "b"]);
 });
 
-it("forwards tab navigation and close commands from EPUB frames", async () => {
+it("forwards tab navigation and close commands from frames", async () => {
   const cycle = new KeyboardEvent("keydown", {
     key: "Tab",
     ctrlKey: true,

@@ -20,7 +20,7 @@ type markdownExportDocument struct {
 
 var archiveMarkdownParser = goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser()
 
-func originalArchiveMarkdown(title string, source translationInput, assets *exportSourceAssets) (string, bool) {
+func originalArchiveMarkdown(title string, source layoutManifest, assets *exportSourceAssets) (string, bool) {
 	var out strings.Builder
 	fmt.Fprintf(&out, "# %s\n\n", strings.NewReplacer("\r", " ", "\n", " ").Replace(title))
 	page := 0
@@ -49,16 +49,9 @@ func originalArchiveMarkdown(title string, source translationInput, assets *expo
 			out.WriteString(body + "\n\n")
 		}
 	}
-	switch source := source.(type) {
-	case layoutManifest:
-		for _, b := range source.Blocks {
-			if !isPDFPageDecoration(b) {
-				writeBlock(b)
-			}
-		}
-	case epubTranslationDocument:
-		for _, b := range source {
-			writeBlock(PDFBlock{Label: b.Label, Text: b.Text, Image: b.Image})
+	for _, b := range source.Blocks {
+		if !isPDFPageDecoration(b) {
+			writeBlock(b)
 		}
 	}
 	return out.String(), hasContent

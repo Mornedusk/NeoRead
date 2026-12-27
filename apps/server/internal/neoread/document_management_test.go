@@ -29,7 +29,7 @@ func TestDocumentMetadataPatch(t *testing.T) {
 func TestDeleteDocumentCancelsWorkAndCleansOwnedData(t *testing.T) {
 	s := testServer(t)
 	d := organizationDoc(t, s)
-	_, err := s.Store.DB.Exec(`INSERT INTO search_index(document_id,href,content) VALUES(?, 'p1', 'hello');`, d.ID)
+	_, err := s.Store.DB.Exec(`INSERT INTO document_passages_fts(document_id,revision,block_id,content) VALUES(?, 'rev','p1', 'hello');`, d.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestDeleteDocumentCancelsWorkAndCleansOwnedData(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("did not join document task")
 	}
-	for _, table := range []string{"documents", "annotations", "messages", "translations", "document_processing", "search_index"} {
+	for _, table := range []string{"documents", "annotations", "messages", "translations", "document_processing", "document_passages_fts"} {
 		var count int
 		if err := s.Store.DB.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("%s: count=%d err=%v", table, count, err)
@@ -91,7 +91,7 @@ func TestDeleteDocumentCancelsWorkAndCleansOwnedData(t *testing.T) {
 func TestDeleteDocumentRollsBackOnDatabaseFailure(t *testing.T) {
 	s := testServer(t)
 	d := organizationDoc(t, s)
-	_, err := s.Store.DB.Exec(`INSERT INTO search_index(document_id,href,content) VALUES(?, 'p1', 'keep');`, d.ID)
+	_, err := s.Store.DB.Exec(`INSERT INTO document_passages_fts(document_id,revision,block_id,content) VALUES(?, 'rev','p1', 'keep');`, d.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestDeleteDocumentRollsBackOnDatabaseFailure(t *testing.T) {
 		t.Fatal("lost original", err)
 	}
 	var count int
-	s.Store.DB.QueryRow("SELECT count(*) FROM search_index WHERE document_id=?", d.ID).Scan(&count)
+	s.Store.DB.QueryRow("SELECT count(*) FROM document_passages_fts WHERE document_id=?", d.ID).Scan(&count)
 	if count != 1 {
 		t.Fatal("lost search index")
 	}

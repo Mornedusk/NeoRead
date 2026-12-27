@@ -144,8 +144,8 @@ func TestPiChatImportsPathsChosenByAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	book, missing := filepath.Join(dir, "book.epub"), filepath.Join(dir, "missing.pdf")
-	if err := os.WriteFile(book, sample(t, "the-art-of-reading.epub"), 0600); err != nil {
+	book, missing := filepath.Join(dir, "book.pdf"), filepath.Join(dir, "missing.pdf")
+	if err := os.WriteFile(book, append(source, 10), 0600); err != nil {
 		t.Fatal(err)
 	}
 	calls := 0
@@ -218,14 +218,11 @@ func TestPiChatImportsPathsChosenByAgent(t *testing.T) {
 		}
 		switch d.Type {
 		case "pdf":
-			if d.Title != "sample paper" || d.Library != "papers" || p.Status != "queued" ||
+			if (d.Title != "sample paper" && d.Title != "book") || d.Library != "papers" || p.Status != "queued" ||
 				p.AutoTranslateMaxPages == nil || *p.AutoTranslateMaxPages != 0 {
 				t.Fatalf("unexpected imported paper: %s, %+v", d.Title, p)
 			}
-		case "epub":
-			if d.Library != "books" || !p.EPUBManual {
-				t.Fatalf("unexpected imported EPUB: %+v, %+v", d, p)
-			}
+
 		}
 	}
 	history, err := s.Store.chatHistory("doc", session.ID)

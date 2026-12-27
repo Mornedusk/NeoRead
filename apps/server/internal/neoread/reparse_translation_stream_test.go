@@ -24,11 +24,11 @@ func nextReparseStreamData(t *testing.T, scan *bufio.Scanner) string {
 	return ""
 }
 
-func openReparseTranslationStream(t *testing.T, server *httptest.Server, href string) (*http.Response, *bufio.Scanner) {
+func openReparseTranslationStream(t *testing.T, server *httptest.Server) (*http.Response, *bufio.Scanner) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	t.Cleanup(cancel)
-	req, err := http.NewRequestWithContext(ctx, "GET", server.URL+"/api/documents/doc/translations/stream"+href, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", server.URL+"/api/documents/doc/translations/stream", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestReparseStreamRejectsReusedBlockFromNewSourceGeneration(t *testing.T) {
 			}
 			server := httptest.NewServer(s.Handler())
 			t.Cleanup(server.Close)
-			_, scan := openReparseTranslationStream(t, server, "")
+			_, scan := openReparseTranslationStream(t, server)
 			nextReparseStreamData(t, scan)
 			fresh := old
 			fresh.Blocks = append([]PDFBlock(nil), old.Blocks...)
@@ -87,35 +87,11 @@ func TestReparseStreamRejectsReusedBlockFromNewSourceGeneration(t *testing.T) {
 			if err := json.Unmarshal([]byte(nextReparseStreamData(t, scan)), &got); err != nil || got.BlockID != "p2-b1" {
 				t.Fatal("incremental book layout block was filtered", got, err)
 			}
-			_, newScan := openReparseTranslationStream(t, server, "")
+			_, newScan := openReparseTranslationStream(t, server)
 			var snapshot []TranslationBlock
 			if err := json.Unmarshal([]byte(nextReparseStreamData(t, newScan)), &snapshot); err != nil || snapshot[0].SourceHash != newItem.SourceHash || snapshot[0].Sentences[0].Target != "新版本译文" {
 				t.Fatal("reconnection did not adopt the new source generation", snapshot, err)
 			}
 		})
-	}
-}
-
-func TestReparseStreamRetainsEPUBChapterScopeAndSourceHash(t *testing.T) {
-	s, blocks := epubRangeFixture(t, nil)
-	server := httptest.NewServer(s.Handler())
-	t.Cleanup(server.Close)
-	_, scan := openReparseTranslationStream(t, server, "?href=a.xhtml")
-	nextReparseStreamData(t, scan)
-	outside := TranslationBlock{BlockID: blocks[4].ID, SourceHash: translationHash(blocks[4].Text), Status: "running", Sentences: []TranslationSentence{}}
-	if err := s.saveTranslation("doc", outside); err != nil {
-		t.Fatal(err)
-	}
-	changed := TranslationBlock{BlockID: blocks[1].ID, SourceHash: translationHash("Different chapter source."), Status: "running", Sentences: []TranslationSentence{}}
-	if err := s.saveTranslation("doc", changed); err != nil {
-		t.Fatal(err)
-	}
-	valid := TranslationBlock{BlockID: blocks[1].ID, SourceHash: translationHash(blocks[1].Text), Status: "running", Sentences: []TranslationSentence{}}
-	if err := s.saveTranslation("doc", valid); err != nil {
-		t.Fatal(err)
-	}
-	var got TranslationBlock
-	if err := json.Unmarshal([]byte(nextReparseStreamData(t, scan)), &got); err != nil || got.BlockID != valid.BlockID || got.SourceHash != valid.SourceHash {
-		t.Fatal("EPUB chapter stream accepted a different source or chapter", got, err)
 	}
 }

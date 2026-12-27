@@ -144,9 +144,9 @@ func TestDocumentToolCapabilityVersionDoesNotInvalidateText(t *testing.T) {
 	}
 }
 func TestDocumentReadReturnsAllRequestedNeighbors(t *testing.T) {
-	s, _ := epubRangeFixture(t, nil)
+	s, _ := processingFixture(t)
 	text := strings.Repeat("原始中文段落", 1200)
-	os.WriteFile(s.Store.Root+"/cache/doc/a.xhtml", []byte("<html><body><p>"+text+"</p></body></html>"), 0600)
+	writeCorpusPDF(t, s, "doc", []string{text})
 	corpus, err := s.documentCorpus(t.Context(), "doc", nil)
 	if err != nil {
 		t.Fatal(err)

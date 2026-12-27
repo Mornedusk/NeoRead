@@ -570,7 +570,7 @@ export function AnnotationHoverCard({
   onDelete?: (annotation: Annotation) => void;
   /**
    * Show cards without hovering: pinned to the original PDF page, and at a
-   * default place in reflowed, translated and EPUB text.
+   * default place in reflowed and translated text.
    */
   alwaysShow?: boolean;
   opacity?: number;

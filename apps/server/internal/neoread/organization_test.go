@@ -97,7 +97,7 @@ func TestOrganizationMigrationPreservesLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = db.Exec(`CREATE TABLE documents(id TEXT PRIMARY KEY,type TEXT NOT NULL,title TEXT NOT NULL,author TEXT NOT NULL,size INTEGER NOT NULL,created_at TEXT NOT NULL,last_opened_at TEXT NOT NULL,favorite INTEGER NOT NULL DEFAULT 0,progress TEXT,percentage REAL NOT NULL DEFAULT 0);
- INSERT INTO documents VALUES('old','epub','Existing','Author',123,'before','before',1,'{"type":"epub","href":"chapter.xhtml"}',0.5);`)
+ INSERT INTO documents VALUES('old','pdf','Existing','Author',123,'before','before',1,'{"type":"pdf","page":3}',0.5);`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestOrganizationMigrationPreservesLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Category != "book" || d.ClassificationStatus != "pending" || len(d.Tags) != 0 || !d.Favorite || d.Percentage != .5 || !strings.Contains(string(d.Progress), "chapter.xhtml") {
+	if d.Category != "article" || d.ClassificationStatus != "pending" || len(d.Tags) != 0 || !d.Favorite || d.Percentage != .5 || !strings.Contains(string(d.Progress), `"page":3`) {
 		t.Fatalf("migration lost data: %+v", d)
 	}
 	_, err = store.DB.Exec("UPDATE documents SET category='paper',category_source='manual',tags='[\"Security\"]' WHERE id='old'")
@@ -247,17 +247,15 @@ func TestClassificationCompletionAndManualRace(t *testing.T) {
 	}
 }
 
-func TestClassificationEvidenceComesFromEachFormat(t *testing.T) {
+func TestClassificationEvidenceRequiresParsedPDF(t *testing.T) {
 	s := testServer(t)
 	d := organizationDoc(t, s)
 	if _, err := s.classificationInput(d); err == nil {
 		t.Fatal("classified a PDF without extracted text")
 	}
-	w := upload(t, s, "the-art-of-reading.epub", sample(t, "the-art-of-reading.epub"))
-	if w.Code != 201 {
-		t.Fatal(w.Body.String())
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
+	s, _, _ = translationFixture(t)
+	d, err := s.Store.Document("doc")
+	if err != nil {
 		t.Fatal(err)
 	}
 	input, err := s.classificationInput(d)
@@ -265,6 +263,6 @@ func TestClassificationEvidenceComesFromEachFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(input.Prompt, `"excerpts":[`) || strings.Contains(input.Prompt, `"excerpts":null`) {
-		t.Fatal("missing EPUB excerpts")
+		t.Fatal("missing PDF excerpts")
 	}
 }

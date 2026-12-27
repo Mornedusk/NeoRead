@@ -10,7 +10,6 @@ import (
 	"neoread.local/server/internal/runtimeenv"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -49,30 +48,6 @@ func (s *Server) corpusFingerprint(d Document) (string, error) {
 
 func (s *Server) corpusFingerprintAt(d Document, logicalRoot string) (string, error) {
 	paths := []string{s.Store.File(d)}
-	if d.Type == "epub" {
-		root := filepath.Join(s.Store.Root, "cache", d.ID)
-		manifestPath := filepath.Join(root, "manifest.json")
-		paths = append(paths, manifestPath)
-		data, err := os.ReadFile(manifestPath)
-		if err != nil {
-			return "", err
-		}
-		var manifest struct {
-			ReadingOrder []struct {
-				Href string `json:"href"`
-			} `json:"readingOrder"`
-		}
-		if err = json.Unmarshal(data, &manifest); err != nil {
-			return "", err
-		}
-		for _, link := range manifest.ReadingOrder {
-			name, e := safeResource(link.Href)
-			if e != nil {
-				return "", e
-			}
-			paths = append(paths, filepath.Join(root, filepath.FromSlash(name)))
-		}
-	}
 	paths = append(paths, filepath.Join(s.analysisDir(d.ID), "manifest.json"))
 	var parts []string
 	for _, p := range paths {
@@ -88,9 +63,6 @@ func (s *Server) corpusFingerprintAt(d Document, logicalRoot string) (string, er
 		}
 	}
 	version := corpusVersion
-	if d.Type == "epub" {
-		version += "-paragraph-locations-v1"
-	}
 	return sourceKey(version + "\n" + strings.Join(parts, "\n")), nil
 }
 func (s *Server) documentCorpus(ctx context.Context, documentID string, preparing func() error) (*documentCorpus, error) {
@@ -98,7 +70,7 @@ func (s *Server) documentCorpus(ctx context.Context, documentID string, preparin
 		return nil, ctx.Err()
 	}
 	d, err := s.Store.Document(documentID)
-	if err != nil || d.DeletedAt != "" {
+	if err != nil || d.Type != "pdf" || d.DeletedAt != "" {
 		return nil, generationError(ErrorCanceled, "文档已不可用")
 	}
 	fingerprint, err := s.corpusFingerprint(d)
@@ -124,11 +96,7 @@ func (s *Server) documentCorpus(ctx context.Context, documentID string, preparin
 		}
 	}
 	c := &documentCorpus{DocumentID: d.ID, Fingerprint: fingerprint, Coverage: corpusCoverage{Status: "ready", Missing: []string{}, Warnings: []string{}}}
-	if d.Type == "epub" {
-		err = s.epubCorpus(ctx, d, c)
-	} else {
-		err = s.pdfCorpus(ctx, d, c)
-	}
+	err = s.pdfCorpus(ctx, d, c)
 	if err != nil {
 		return nil, err
 	}
@@ -191,8 +159,8 @@ func (s *Server) corpusWorker(ctx context.Context) {
 		// running. Paused/failed layout and manual books can index without it.
 		err := s.Store.DB.QueryRowContext(ctx, `SELECT j.document_id FROM document_corpus_jobs j
  JOIN documents d ON d.id=j.document_id LEFT JOIN document_processing p ON p.document_id=d.id
- WHERE j.status='queued' AND d.deleted_at='' AND NOT
- (d.type='pdf' AND COALESCE(p.phase,'')='learning' AND p.status IN ('queued','running'))
+ WHERE j.status='queued' AND d.deleted_at='' AND d.type='pdf' AND NOT
+ (COALESCE(p.phase,'')='learning' AND p.status IN ('queued','running'))
  ORDER BY j.rowid LIMIT 1`).Scan(&documentID)
 		if err != nil {
 			continue
@@ -228,7 +196,6 @@ func addCorpusPassage(c *documentCorpus, section, label, text string, location a
 		return
 	}
 	raw, _ := json.Marshal(location)
-	offset := 0
 	// Bounded slices preserve reachability for long paragraphs.
 	for text != "" {
 		n := min(len(text), 2400)
@@ -246,88 +213,9 @@ func addCorpusPassage(c *documentCorpus, section, label, text string, location a
 			}
 		}
 		piece := text[:n]
-		pieceLocation := raw
-		if loc, ok := location.(EPUBReadingLocation); ok {
-			loc.Quote = piece
-			loc.Start, loc.End = offset, offset+utf16Length(piece)
-			pieceLocation, _ = json.Marshal(loc)
-		}
-		c.Passages = append(c.Passages, documentPassage{Section: section, Label: label, Text: piece, Location: pieceLocation, Precision: precision})
-		offset += utf16Length(piece)
+		c.Passages = append(c.Passages, documentPassage{Section: section, Label: label, Text: piece, Location: raw, Precision: precision})
 		text = text[n:]
 	}
-}
-func (s *Server) epubCorpus(ctx context.Context, d Document, c *documentCorpus) error {
-	blocks, err := s.readEPUBBlocks(d.ID)
-	if err != nil {
-		return generationError(ErrorConfiguration, "EPUB 原文索引无法读取")
-	}
-	seen := map[string]bool{}
-	readable := map[string]bool{}
-	for _, b := range blocks {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		seen[b.Location.Href] = true
-		if b.Image == "" && strings.TrimSpace(b.Text) != "" {
-			readable[b.Location.Href] = true
-			addCorpusPassage(c, b.Location.Href, b.Label, b.Text, b.Location, "paragraph")
-		}
-	}
-	// Include spine resources with no text, rather than infer coverage from blocks.
-	data, e := os.ReadFile(filepath.Join(s.Store.Root, "cache", d.ID, "manifest.json"))
-	if e != nil {
-		return e
-	}
-	var m epubReaderManifest
-	if json.Unmarshal(data, &m) != nil {
-		return fmt.Errorf("EPUB manifest invalid")
-	}
-	for _, r := range m.ReadingOrder {
-		seen[r.Href] = true
-	}
-	titles := map[string]string{}
-	for _, r := range m.ReadingOrder {
-		if r.Title != "" {
-			titles[r.Href] = r.Title
-		}
-	}
-	var visit func([]epubReaderLink)
-	visit = func(links []epubReaderLink) {
-		for _, link := range links {
-			href := strings.Split(link.Href, "#")[0]
-			if titles[href] == "" && link.Title != "" {
-				titles[href] = link.Title
-			}
-			visit(link.Children)
-		}
-	}
-	visit(m.TOC)
-	for _, b := range blocks {
-		if b.Label == "paragraph_title" && titles[b.Location.Href] == "" {
-			titles[b.Location.Href] = truncateChatText(b.Text, 200)
-		}
-	}
-	for i := range c.Passages {
-		if title := titles[c.Passages[i].Section]; title != "" {
-			c.Passages[i].Label = title
-		} else {
-			c.Passages[i].Label = c.Passages[i].Section
-		}
-	}
-	c.Coverage.TotalUnits = len(seen)
-	c.Coverage.SearchableUnits = len(readable)
-	for href := range seen {
-		if !readable[href] {
-			c.Coverage.Missing = append(c.Coverage.Missing, href)
-		}
-	}
-	sort.Strings(c.Coverage.Missing)
-	if len(c.Coverage.Missing) > 0 {
-		c.Coverage.Status = "partial"
-		c.Coverage.Warnings = append(c.Coverage.Warnings, "部分 EPUB 资源没有可用文字")
-	}
-	return nil
 }
 
 type extractedPDF struct {

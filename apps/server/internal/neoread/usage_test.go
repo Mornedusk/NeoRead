@@ -160,11 +160,7 @@ func TestChatUsageRecordsTextAndImageAndSeparatesProcessing(t *testing.T) {
 	if err != nil || len(processing.Calls) != 0 || processing.Total.TotalTokens != 0 {
 		t.Fatal(processing, err)
 	}
-	// EPUB chat reporting needs no PDF processing task.
 	if _, err = s.Store.DB.Exec("DELETE FROM document_processing WHERE document_id='doc'"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.Store.DB.Exec("UPDATE documents SET type='epub' WHERE id='doc'"); err != nil {
 		t.Fatal(err)
 	}
 	res := request(t, s, "GET", "/api/documents/doc/chat-usage", nil)
@@ -214,7 +210,7 @@ func TestChatUsageMigrationAndDocumentIsolation(t *testing.T) {
 		t.Fatal(r, err)
 	}
 	stamp := now()
-	if _, err = s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES('other','epub','other','',0,?,?)", stamp, stamp); err != nil {
+	if _, err = s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES('other','pdf','other','',0,?,?)", stamp, stamp); err != nil {
 		t.Fatal(err)
 	}
 	sink := s.processingUsageSink(p.DocumentID, "chat", "request")

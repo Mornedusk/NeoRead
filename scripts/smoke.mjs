@@ -28,20 +28,24 @@ try {
     if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
     return res;
   };
-  for (const name of ["the-art-of-reading.epub", "reading-notes.pdf"]) {
-    const form = new FormData();
-    form.append(
-      "file",
-      new Blob([await readFile("apps/web/public/samples/" + name)]),
-      name,
-    );
-    const doc = await (
-      await api("/api/documents", { method: "POST", body: form })
-    ).json();
-    console.log(`Imported ${doc.type}: ${doc.title}`);
-  }
+  const name = "reading-notes.pdf";
+  const form = new FormData();
+  form.append(
+    "file",
+    new Blob([await readFile("apps/web/public/samples/" + name)]),
+    name,
+  );
+  const doc = await (
+    await api("/api/documents", { method: "POST", body: form })
+  ).json();
+  console.log(`Imported ${doc.type}: ${doc.title}`);
   const docs = await (await api("/api/documents")).json();
-  if (docs.length !== 2) throw new Error("library mismatch");
+  if (
+    !docs.every((item) => item.type === "pdf") ||
+    docs.filter((item) => item.id === doc.id).length !== 1
+  ) {
+    throw new Error("Expected one copy of the imported PDF in the library");
+  }
   const providers = await (await api("/api/providers")).json();
   console.log(
     "Model connections:",

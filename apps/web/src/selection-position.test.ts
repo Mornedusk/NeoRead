@@ -15,7 +15,7 @@ it("places the toolbar next to the release point and flips above the bottom edge
     toolbarPosition({ x: 301, top: 70, bottom: 90 }, pane, size).left,
   ).toBe(8);
 });
-it("uses the focus end for reversed selections and translates EPUB iframe coordinates", () => {
+it("uses the focus end for reversed selections and translates iframe coordinates", () => {
   const frame = document.createElement("iframe");
   document.body.append(frame);
   const doc = frame.contentDocument!;

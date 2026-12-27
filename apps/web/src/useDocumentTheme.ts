@@ -27,7 +27,7 @@ export function useDocumentTheme(
   const temporary = useRef<ReaderTheme["zoom"] | undefined>(undefined);
   const layout = useRef<ReaderTheme["zoom"] | undefined>(undefined);
   useEffect(() => {
-    if (!active || doc.type !== "pdf") return;
+    if (!active) return;
     const state = useReaderStore.getState();
     if (state.theme.documentZooms?.[doc.id] !== undefined) return;
     state.setTheme({
@@ -36,7 +36,7 @@ export function useDocumentTheme(
         [doc.id]: 1,
       },
     });
-  }, [active, doc.id, doc.type]);
+  }, [active, doc.id]);
   useEffect(() => {
     if (!active) {
       temporary.current = undefined;
@@ -44,18 +44,15 @@ export function useDocumentTheme(
     }
   }, [active]);
   const theme = useMemo(
-    () =>
-      doc.type === "pdf"
-        ? {
-            ...shared,
-            zoom: focusZoom ?? layoutZoom ?? documentZoom(shared, doc.id),
-          }
-        : shared,
-    [shared, doc.id, doc.type, focusZoom, layoutZoom],
+    () => ({
+      ...shared,
+      zoom: focusZoom ?? layoutZoom ?? documentZoom(shared, doc.id),
+    }),
+    [shared, doc.id, focusZoom, layoutZoom],
   );
   const setTheme = (patch: Partial<ReaderTheme>) => {
     const state = useReaderStore.getState();
-    if (doc.type === "pdf" && patch.zoom !== undefined) {
+    if (patch.zoom !== undefined) {
       temporary.current = undefined;
       layout.current = undefined;
       setFocusZoom(undefined);

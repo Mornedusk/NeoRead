@@ -248,9 +248,9 @@ func TestDraftSkillRequestValidation(t *testing.T) {
 	s := testServer(t)
 	stamp := now()
 	if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,deleted_at)
-		VALUES('doc','epub','Document','',0,?,?,''),
-		      ('other','epub','Other','',0,?,?,''),
-		      ('deleted','epub','Deleted','',0,?,?,?)`, stamp, stamp, stamp, stamp, stamp, stamp, stamp); err != nil {
+		VALUES('doc','pdf','Document','',0,?,?,''),
+		      ('other','pdf','Other','',0,?,?,''),
+		      ('deleted','pdf','Deleted','',0,?,?,?)`, stamp, stamp, stamp, stamp, stamp, stamp, stamp); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Store.DB.Exec(`INSERT INTO chat_sessions(id,document_id,title,provider,created_at,updated_at)

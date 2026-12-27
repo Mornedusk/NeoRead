@@ -4,16 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode"
-	"unicode/utf8"
-
-	"golang.org/x/net/html"
 )
 
 // The first language is the one the reader reads without translation. A
@@ -196,100 +192,7 @@ func (s *Server) sameLanguagePDF(metadata string, m layoutManifest) bool {
 	return estimateLanguage(pdfLanguageSamples(m), metadata, s.primaryLanguage()).SameLanguage
 }
 
-// Read only a bounded prefix of each sampled chapter, without rendering it.
-func epubLanguageSample(filename string) ([]string, error) {
-	file, err := os.Open(filename)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	tokenizer := html.NewTokenizer(io.LimitReader(file, 128<<10))
-	tokenizer.SetMaxBuf(64 << 10)
-	texts := []string{}
-	var paragraph strings.Builder
-	characters, paragraphCharacters := 0, 0
-	body, skipTag, skipDepth := false, "", 0
-	flush := func() {
-		text := strings.TrimSpace(paragraph.String())
-		paragraph.Reset()
-		if text != "" {
-			texts = append(texts, text)
-			characters += utf8.RuneCountInString(text)
-		}
-		paragraphCharacters = 0
-	}
-	for characters < 700 {
-		kind := tokenizer.Next()
-		if kind == html.ErrorToken {
-			flush()
-			if tokenizer.Err() != io.EOF {
-				return texts, tokenizer.Err()
-			}
-			return texts, nil
-		}
-		if kind == html.StartTagToken || kind == html.EndTagToken || kind == html.SelfClosingTagToken {
-			token := tokenizer.Token()
-			tag := token.Data
-			if skipTag != "" {
-				if tag == skipTag {
-					if kind == html.StartTagToken {
-						skipDepth++
-					}
-					if kind == html.EndTagToken {
-						skipDepth--
-						if skipDepth == 0 {
-							skipTag = ""
-						}
-					}
-				}
-				continue
-			}
-			if tag == "body" {
-				body = kind == html.StartTagToken
-			}
-			if !body {
-				continue
-			}
-			skip := false
-			switch tag {
-			case "head", "script", "style", "pre", "code", "nav", "table", "math", "svg", "h1", "h2", "h3", "h4", "h5", "h6":
-				skip = true
-			}
-			for _, attr := range token.Attr {
-				if attr.Key == "epub:type" || attr.Key == "type" || attr.Key == "role" {
-					for _, value := range strings.Fields(attr.Val) {
-						switch value {
-						case "toc", "bibliography", "titlepage", "copyright-page", "doc-bibliography", "doc-toc":
-							skip = true
-						}
-					}
-				}
-			}
-			if skip && kind == html.StartTagToken {
-				flush()
-				skipTag, skipDepth = tag, 1
-				continue
-			}
-			switch tag {
-			case "p", "div", "li", "blockquote", "body":
-				flush()
-			}
-		} else if kind == html.TextToken && body && skipTag == "" {
-			for _, r := range string(tokenizer.Text()) {
-				paragraph.WriteRune(r)
-				paragraphCharacters++
-				if paragraphCharacters+characters >= 700 {
-					flush()
-					return texts, nil
-				}
-			}
-		}
-	}
-	return texts, nil
-}
-
 // Cache depends only on the selected source files, metadata and target language.
-// A changed parse/EPUB chapter invalidates it; transient missing files never cache.
 type cachedLanguageEstimate struct {
 	Signature string           `json:"signature"`
 	Estimate  languageEstimate `json:"estimate"`
@@ -321,7 +224,7 @@ func cachedLanguage(path, signature string) (languageEstimate, bool) {
 // this document. Missing or mixed evidence always answers false.
 func (s *Server) documentLanguage(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || (d.Type != "epub" && d.Type != "pdf") {
+	if err != nil || d.Type != "pdf" {
 		fail(w, 404, "文档不存在")
 		return
 	}
@@ -335,66 +238,17 @@ func (s *Server) documentLanguage(w http.ResponseWriter, r *http.Request) {
 	cachePath := filepath.Join(s.Store.Root, "cache", d.ID, "language-sample.json")
 	signature := ""
 	metadata := d.Metadata.Language
-	if d.Type == "epub" {
-		manifest, err := s.readerManifest(d.ID)
-		if err != nil {
-			respond(w, 200, languageEstimate{})
-			return
-		}
-		if metadata == "" {
-			var meta struct {
-				Language json.RawMessage `json:"language"`
-			}
-			_ = json.Unmarshal(manifest.Metadata, &meta)
-			if json.Unmarshal(meta.Language, &metadata) != nil {
-				var languages []string
-				if json.Unmarshal(meta.Language, &languages) == nil && len(languages) > 0 {
-					metadata = languages[0]
-				}
-			}
-		}
-		files := []string{filepath.Join(s.Store.Root, "cache", d.ID, "manifest.json")}
-		for _, position := range languageSamplePositions(len(manifest.ReadingOrder)) {
-			name, e := safeResource(manifest.ReadingOrder[position].Href)
-			if e != nil {
-				respond(w, 200, languageEstimate{})
-				return
-			}
-			files = append(files, filepath.Join(s.Store.Root, "cache", d.ID, filepath.FromSlash(name)))
-		}
-		signature = languageSignature(files, metadata, target)
-		if cached, ok := cachedLanguage(cachePath, signature); ok {
-			respond(w, 200, cached)
-			return
-		}
-		for _, position := range languageSamplePositions(len(manifest.ReadingOrder)) {
-			if r.Context().Err() != nil {
-				return
-			}
-			name, _ := safeResource(manifest.ReadingOrder[position].Href)
-			texts, e := epubLanguageSample(filepath.Join(s.Store.Root, "cache", d.ID, filepath.FromSlash(name)))
-			if e != nil {
-				// An unreadable chapter is missing evidence, not an empty page:
-				// keep the translation modes and do not cache the answer.
-				s.diagnosticEvent(slog.LevelWarn, "document.language.sample_unavailable", "requestId", requestID(r.Context()), "reason", "chapter_unavailable")
-				respond(w, 200, languageEstimate{})
-				return
-			}
-			samples = append(samples, texts)
-		}
-	} else {
-		signature = languageSignature([]string{filepath.Join(s.analysisDir(d.ID), "manifest.json")}, metadata, target)
-		if cached, ok := cachedLanguage(cachePath, signature); ok {
-			respond(w, 200, cached)
-			return
-		}
-		m, err := s.readLayout(d.ID)
-		if err != nil {
-			respond(w, 200, languageEstimate{})
-			return
-		}
-		samples = pdfLanguageSamples(m)
+	signature = languageSignature([]string{filepath.Join(s.analysisDir(d.ID), "manifest.json")}, metadata, target)
+	if cached, ok := cachedLanguage(cachePath, signature); ok {
+		respond(w, 200, cached)
+		return
 	}
+	m, err := s.readLayout(d.ID)
+	if err != nil {
+		respond(w, 200, languageEstimate{})
+		return
+	}
+	samples = pdfLanguageSamples(m)
 	result := estimateLanguage(samples, metadata, target)
 	if signature != "" && r.Context().Err() == nil {
 		data, _ := json.Marshal(cachedLanguageEstimate{Signature: signature, Estimate: result})

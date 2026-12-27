@@ -1,10 +1,5 @@
 import { expect, it } from "vitest";
-import type {
-  Annotation,
-  EPUBLocation,
-  EPUBReadingBlock,
-  PDFBlock,
-} from "@neoread/core";
+import type { Annotation, PDFBlock } from "@neoread/core";
 import {
   figureBlock,
   figureImages,
@@ -69,43 +64,4 @@ it("does not attach a note to a different or split figure", () => {
       pdfBlock("p3-b4"),
     ]),
   ).toBeUndefined();
-});
-
-it("identifies EPUB figure notes by the empty range at the start of an image block", () => {
-  const block: EPUBReadingBlock = {
-    id: "img-7",
-    label: "image",
-    text: "Map of the city",
-    image: "OEBPS/map.png",
-    location: {
-      type: "epub",
-      href: "OEBPS/ch02.html",
-      order: { chapter: 2, block: 7 },
-    },
-  };
-  const selection = figureSelection(block);
-  expect(selection).toEqual({
-    text: "Map of the city",
-    location: {
-      type: "epub",
-      href: "OEBPS/ch02.html",
-      order: { chapter: 2, block: 7 },
-      blockId: "img-7",
-      start: 0,
-      end: 0,
-    },
-  });
-  const annotation = note(selection.location);
-  expect(figureBlock(annotation, [block])).toBe(block);
-  expect(figureImages([annotation], []).get("n1")).toMatchObject({
-    id: "img-7",
-    page: 0,
-  });
-  const text = note({
-    ...(selection.location as EPUBLocation),
-    start: 0,
-    end: 3,
-  });
-  expect(figureBlock(text, [block])).toBeUndefined();
-  expect(figureImages([text], []).size).toBe(0);
 });

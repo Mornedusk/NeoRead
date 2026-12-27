@@ -1,5 +1,4 @@
-.pdf-reading,
-.epub-reading {
+.pdf-reading {
   position: relative;
   height: 100%;
   display: flex;
@@ -153,10 +152,6 @@
   /* Inline buttons sit on a flat reading surface; avoid per-paragraph blur layers. */
   backdrop-filter: none;
 }
-/* Stacked source text keeps the same line width as the translation below. */
-.epub-reading .translation-panes[data-stacked] .epub-web-reader {
-  scrollbar-gutter: stable;
-}
 .translation-document [data-label="doc_title"] {
   font-size: 1.45em;
   font-weight: 600;
@@ -195,8 +190,7 @@
   background-color: rgb(100 170 255 / 36%);
 }
 /* KaTeX defaults to 1.21em, which reads larger than the surrounding prose. */
-.translation-document .katex,
-.epub-reflow-translation .katex {
+.translation-document .katex {
   font-size: 1em;
 }
 /* A selection touching a formula paints the formula's whole box (see
@@ -288,8 +282,7 @@
   border-radius: 999px;
   background: transparent;
 }
-.pdf-reading[data-theme="sepia"] .pdf-page-navigation,
-.epub-reading[data-theme="sepia"] .pdf-page-navigation {
+.pdf-reading[data-theme="sepia"] .pdf-page-navigation {
   background: color-mix(in srgb, #f7f6f2 70%, transparent);
   color: #1f1e1d;
 }
@@ -319,8 +312,7 @@
     scroll-behavior: auto;
   }
 }
-.pdf-reading[data-theme="sepia"] .translation-document,
-.epub-reading[data-theme="sepia"] .translation-document {
+.pdf-reading[data-theme="sepia"] .translation-document {
   background: #f7f6f2;
   color: #1f1e1d;
 }
@@ -359,7 +351,6 @@
   outline: 0.5px solid var(--primary-10);
 }
 
-.epub-reading,
 .pdf-reading {
   --sentence-hover-background: var(--primary-10);
 }
@@ -437,21 +428,6 @@
     animation: none;
   }
 }
-/* Reflowed text: each translation sits under its source paragraph. */
-.epub-reflow-translation {
-  display: block;
-  margin-top: 0.8em;
-  font-family: var(--reflow-translation-font, inherit);
-  font-size: calc(1em * var(--reflow-translation-scale, 1));
-  font-weight: var(--reflow-translation-weight, inherit);
-}
-.epub-reflow[data-reflow-mode="translation"] .epub-web-chapter [data-epub-run] {
-  display: none;
-}
-.epub-reflow[data-reflow-mode="translation"] .epub-reflow-translation {
-  margin-top: 0;
-}
-.epub-reflow-translation .translation-pending,
 .pdf-reading[data-reflow] .translation-pending {
   min-height: 0;
   justify-content: flex-start;

@@ -63,15 +63,9 @@ export function LibraryFilterBar({
   count: number;
 }) {
   const tags = libraryTags(documents);
-  const changed = filters.format !== "all" || filters.tags.length > 0;
+  const changed = filters.tags.length > 0;
   return (
     <div className="library-filter-bar">
-      <Choice
-        label="文件格式筛选"
-        value={filters.format}
-        options={{ all: "全部格式", epub: "EPUB", pdf: "PDF" }}
-        onChange={(format) => onChange({ ...filters, format })}
-      />
       <Select
         multiple
         value={filters.tags}

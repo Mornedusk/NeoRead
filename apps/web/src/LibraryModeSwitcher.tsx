@@ -35,7 +35,7 @@ export const libraryModes: Record<
   },
   books: {
     label: "图书库",
-    description: "EPUB 与 PDF 书籍、文章",
+    description: "PDF 书籍、文章",
     short: "书库",
     icon: Book,
   },

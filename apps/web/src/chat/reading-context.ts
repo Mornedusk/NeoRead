@@ -18,22 +18,12 @@ export async function readingContext(
 ) {
   const position = adapter?.getLocation();
   const readingLocation = position
-    ? position.type === "pdf"
-      ? {
-          type: "pdf" as const,
-          page: position.page,
-          x: position.x,
-          y: position.y,
-        }
-      : {
-          type: "epub" as const,
-          href: position.href,
-          progression: position.progression,
-          blockId: position.blockId,
-          start: position.start,
-          end: position.end,
-          endBlockId: position.endBlockId,
-        }
+    ? {
+        type: "pdf" as const,
+        page: position.page,
+        x: position.x,
+        y: position.y,
+      }
     : undefined;
   const quotes = structuredClone(useSection ? [] : selected);
   let context = quotes

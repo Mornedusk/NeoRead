@@ -2,25 +2,26 @@
 import { useReaderStore } from "../store";
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { EPUBReadingBlock } from "@neoread/core";
+import type { PDFBlock } from "@neoread/core";
 import { blockActionsHold } from "../BlockActions";
 import {
-  EPUBBlockOverlay,
-  epubBlockId,
-  epubBlockRect,
-} from "./epub-block-focus";
+  ReflowBlockOverlay,
+  reflowBlockId,
+  reflowBlockRect,
+} from "./reflow-block-focus";
 
 let container: HTMLDivElement;
-let overlay: EPUBBlockOverlay;
+let overlay: ReflowBlockOverlay;
 const onHover = vi.fn(),
   onFocus = vi.fn(),
   onAction = vi.fn();
-const block = (id: string, image?: string): EPUBReadingBlock => ({
+const block = (id: string, image?: string): PDFBlock => ({
   id,
   label: image ? "image" : "text",
   text: id,
   image,
-  location: { type: "epub", href: "a.xhtml" },
+  page: 1,
+  bounds: { x: 0, y: 0, width: 1, height: 1 },
 });
 const rect = (element: Element, top: number, left = 40, height = 40) =>
   ((element as HTMLElement).getBoundingClientRect = () =>
@@ -31,23 +32,23 @@ beforeEach(() => {
   useReaderStore.getState().setTheme({ reducedMotion: true });
   container = document.createElement("div");
   container.innerHTML = `<section>
-    <p data-epub-block="p">Plain <em>paragraph</em>.</p>
-    <div><span data-epub-run="m" data-epub-block="m">Mixed one</span><br>
-    <span data-epub-run="m">mixed two</span></div>
-    <p data-epub-block="tall">Tall</p>
-    <img data-epub-block="pic" alt="Chart">
+    <p data-reflow-block="p">Plain <em>paragraph</em>.</p>
+    <div><span data-reflow-block="m">Mixed one</span><br>
+    <span data-reflow-block="m">mixed two</span></div>
+    <p data-reflow-block="tall">Tall</p>
+    <img data-reflow-block="pic" alt="Chart">
   </section>`;
   document.body.append(container);
   Object.defineProperty(container, "clientHeight", { value: 400 });
   Object.defineProperty(container, "scrollHeight", { value: 5000 });
   container.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400);
-  rect(container.querySelector('[data-epub-block="p"]')!, 600);
-  const [first, second] = container.querySelectorAll("[data-epub-run]");
+  rect(container.querySelector('[data-reflow-block="p"]')!, 600);
+  const [first, second] = container.querySelectorAll("[data-reflow-block=m]");
   rect(first, 100, 60, 20);
   rect(second, 130, 40, 20);
-  rect(container.querySelector('[data-epub-block="tall"]')!, 800, 40, 900);
-  rect(container.querySelector('[data-epub-block="pic"]')!, 1800);
-  overlay = new EPUBBlockOverlay(
+  rect(container.querySelector('[data-reflow-block="tall"]')!, 800, 40, 900);
+  rect(container.querySelector('[data-reflow-block="pic"]')!, 1800);
+  overlay = new ReflowBlockOverlay(
     container,
     onHover,
     onFocus,
@@ -65,13 +66,13 @@ afterEach(() => {
 });
 
 it("identifies paragraphs and the shared runs of mixed containers", () => {
-  expect(epubBlockId(container.querySelector("em"))).toBe("p");
-  expect(epubBlockId(container.querySelectorAll("[data-epub-run]")[1])).toBe(
-    "m",
-  );
-  expect(epubBlockId(container.querySelector("section"))).toBeUndefined();
+  expect(reflowBlockId(container.querySelector("em"))).toBe("p");
+  expect(
+    reflowBlockId(container.querySelectorAll("[data-reflow-block=m]")[1]),
+  ).toBe("m");
+  expect(reflowBlockId(container.querySelector("section"))).toBeUndefined();
   // Union of both runs, padded like a parsed block.
-  expect(epubBlockRect(container, "m")).toEqual({
+  expect(reflowBlockRect(container, "m")).toEqual({
     top: 96,
     left: 32,
     width: 236,
@@ -80,7 +81,7 @@ it("identifies paragraphs and the shared runs of mixed containers", () => {
 });
 
 it("shows the hover box and reports the hovered block", () => {
-  const run = container.querySelectorAll("[data-epub-run]")[1];
+  const run = container.querySelectorAll("[data-reflow-block=m]")[1];
   run.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
   const box = container.querySelector<HTMLElement>(".neoread-block-hover")!;
   expect(box.dataset.blockId).toBe("m");
@@ -96,7 +97,7 @@ it("shows the hover box and reports the hovered block", () => {
 });
 
 it("focuses a clicked block but not after a drag or text selection", () => {
-  const paragraph = container.querySelector('[data-epub-block="p"]')!;
+  const paragraph = container.querySelector('[data-reflow-block="p"]')!;
   const event = (x: number) => {
     paragraph.dispatchEvent(
       new MouseEvent("pointerdown", { bubbles: true, clientX: 0, button: 0 }),
@@ -122,11 +123,17 @@ it("focuses a clicked block but not after a drag or text selection", () => {
 it("defers mouse focus and cancels it for a double click or a selection", () => {
   vi.useFakeTimers();
   try {
-    const paragraph = container.querySelector('[data-epub-block="p"]')!;
+    const paragraph = container.querySelector('[data-reflow-block="p"]')!;
     const click = (detail: number) => {
-      paragraph.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+      paragraph.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
       const event = new MouseEvent("click", { bubbles: true, detail });
-      paragraph.addEventListener("click", (e) => overlay.click(e as MouseEvent), { once: true });
+      paragraph.addEventListener(
+        "click",
+        (e) => overlay.click(e as MouseEvent),
+        { once: true },
+      );
       paragraph.dispatchEvent(event);
     };
     click(1);
@@ -176,9 +183,9 @@ it("offers copy and ask-AI on paragraphs, and note and preview on images", () =>
       ),
       (button) => button.dataset.blockAction,
     );
-  hover('[data-epub-block="p"]');
+  hover('[data-reflow-block="p"]');
   expect(actions()).toEqual(["copy", "explain"]);
-  hover('[data-epub-block="pic"]');
+  hover('[data-reflow-block="pic"]');
   expect(actions()).toEqual(["note", "preview", "copy", "explain"]);
   const button = container.querySelector<HTMLElement>(
     '[data-block-action="preview"]',
@@ -207,7 +214,7 @@ it("keeps the toolbar reachable across the box margin above the block", () => {
       ),
     );
   // The paragraph's text starts at y=600; its box starts 4px higher.
-  at(container.querySelector('[data-epub-block="p"]')!, 100, 610);
+  at(container.querySelector('[data-reflow-block="p"]')!, 100, 610);
   at(section, 230, 597);
   const box = () =>
     container.querySelector<HTMLElement>(".neoread-block-hover");
@@ -226,7 +233,7 @@ it("keeps the toolbar reachable across the box margin above the block", () => {
 });
 
 it("covers a reflowed translation placed after a mixed block's runs", () => {
-  const runs = container.querySelectorAll('[data-epub-run="m"]');
+  const runs = container.querySelectorAll('[data-reflow-block="m"]');
   const translation = document.createElement("div");
   translation.dataset.reflowBlock = "m";
   translation.innerHTML = "<span>译文</span>";
@@ -234,8 +241,8 @@ it("covers a reflowed translation placed after a mixed block's runs", () => {
   rect(runs[0], 100);
   rect(runs[1], 140);
   rect(translation, 180);
-  expect(epubBlockId(translation.firstElementChild)).toBe("m");
-  const box = epubBlockRect(container, "m")!;
+  expect(reflowBlockId(translation.firstElementChild)).toBe("m");
+  const box = reflowBlockRect(container, "m")!;
   expect(box.top + box.height).toBeGreaterThanOrEqual(220);
   expect(box.top).toBeLessThanOrEqual(100);
 });

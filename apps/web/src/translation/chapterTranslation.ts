@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { EPUBLocation } from "@neoread/core";
 import { api, type ChapterTranslationStatus } from "@neoread/api";
 
-export type ChapterQuery =
-  { location: EPUBLocation } | { fromPage: number; toPage: number };
+export type ChapterQuery = { fromPage: number; toPage: number };
 
 export type ChapterPhase =
   "untranslated" | "translating" | "paused" | "complete";
@@ -24,15 +22,6 @@ export function chapterPhase(
 
 export function chapterQueryKey(query?: ChapterQuery) {
   if (!query) return "";
-  if ("location" in query)
-    return `${query.location.href}\0${query.location.blockId ?? ""}`;
-  return `${query.fromPage}-${query.toPage}`;
-}
-
-/** Anchors in different spine files or page ranges never share a chapter. */
-function chapterScope(query?: ChapterQuery) {
-  if (!query) return "";
-  if ("location" in query) return query.location.href.split("#")[0];
   return `${query.fromPage}-${query.toPage}`;
 }
 
@@ -44,7 +33,7 @@ const poll = 3000;
  * (processing or translation updates) refetches after a short pause; work in
  * progress is also polled, since the stream may not cover the whole chapter.
  * Counts fetched for an earlier anchor are `stale`: hidden once the anchor
- * leaves their file or page range, and never acted on.
+ * leaves their page range, and never acted on.
  */
 export function useChapterTranslation(
   documentId: string,
@@ -54,21 +43,19 @@ export function useChapterTranslation(
 ) {
   const [saved, setSaved] = useState<{
     key: string;
-    scope: string;
     value: ChapterTranslationStatus;
   }>();
   const [tick, setTick] = useState(0);
   const latest = useRef(query);
   latest.current = query;
   const key = chapterQueryKey(query);
-  const scope = chapterScope(query);
   useEffect(() => {
     setSaved(undefined);
   }, [documentId]);
   useEffect(() => {
     const current = latest.current;
     if (!active || !current) return;
-    const fetched = { key, scope: chapterScope(current) };
+    const fetched = { key };
     const controller = new AbortController();
     const timer = setTimeout(() => {
       Promise.resolve()
@@ -85,8 +72,8 @@ export function useChapterTranslation(
       clearTimeout(timer);
     };
   }, [documentId, key, revision, tick, active]);
-  const status = saved?.scope === scope ? saved.value : undefined;
-  const stale = !status || saved?.key !== key;
+  const status = saved?.key === key ? saved.value : undefined;
+  const stale = !status;
   const working =
     !!status &&
     (status.pending + status.running > 0 || status.parsing === true);

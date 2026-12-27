@@ -107,30 +107,6 @@ func TestDocumentTextReportsUnparsedPDF(t *testing.T) {
 	}
 }
 
-func TestDocumentTextReadsEPUBChapters(t *testing.T) {
-	s := testServer(t)
-	w := upload(t, s, "the-art-of-reading.epub", sample(t, "the-art-of-reading.epub"))
-	if w.Code != 201 {
-		t.Fatalf("import: %d %s", w.Code, w.Body.String())
-	}
-	doc := decodeBody[Document](t, w.Body.Bytes())
-	w = request(t, s, "GET", "/api/documents/"+doc.ID+"/text", nil)
-	text := decodeBody[documentText](t, w.Body.Bytes())
-	if !text.Parsed || text.Units < 2 || len(text.Blocks) == 0 {
-		t.Fatalf("%+v", text)
-	}
-	w = request(t, s, "GET", "/api/documents/"+doc.ID+"/text?from=2&to=2", nil)
-	chapter := decodeBody[documentText](t, w.Body.Bytes())
-	if len(chapter.Blocks) == 0 {
-		t.Fatal("second chapter is empty")
-	}
-	for _, b := range chapter.Blocks {
-		if b.Unit != 2 || b.Href != chapter.Blocks[0].Href {
-			t.Fatalf("chapter range crossed chapters: %+v", b)
-		}
-	}
-}
-
 func TestLibrarySearchMatchesSourceAndTranslation(t *testing.T) {
 	s := textFixture(t)
 	search := func(query string) []searchHit {

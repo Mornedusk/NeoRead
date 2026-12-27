@@ -32,38 +32,32 @@ func forceTranslationBlock(t *testing.T, s *Server, blockID string) {
 }
 
 func TestForcedTranslationRunsOnlyRequestedUnitAcrossRestart(t *testing.T) {
-	for _, kind := range []string{"paused-paper", "manual-paper", "mismatch-paper", "enabled-mismatch-paper", "enabled-pending-paper", "failed-paper", "paused-completed", "pdf-book", "epub"} {
+	for _, kind := range []string{"paused-paper", "manual-paper", "mismatch-paper", "enabled-mismatch-paper", "enabled-pending-paper", "failed-paper", "paused-completed", "pdf-book"} {
 		t.Run(kind, func(t *testing.T) {
 			var s *Server
-			var input translationInput
-			if kind == "epub" {
-				s, input = epubRangeFixture(t, nil)
+			var layout layoutManifest
+			if kind == "mismatch-paper" || kind == "enabled-mismatch-paper" || kind == "paused-completed" {
+				s, _, layout = completedTranslationFixture(t)
 			} else {
-				var layout layoutManifest
-				if kind == "mismatch-paper" || kind == "enabled-mismatch-paper" || kind == "paused-completed" {
-					s, _, layout = completedTranslationFixture(t)
-				} else {
-					s, _, layout = translationFixture(t)
+				s, _, layout = translationFixture(t)
+			}
+			if kind == "mismatch-paper" || kind == "enabled-mismatch-paper" {
+				layout.Blocks[1].ID = "p1-b9"
+				if kind == "enabled-mismatch-paper" {
+					layout.Blocks[0].ID = "p1-b8"
 				}
-				if kind == "mismatch-paper" || kind == "enabled-mismatch-paper" {
-					layout.Blocks[1].ID = "p1-b9"
-					if kind == "enabled-mismatch-paper" {
-						layout.Blocks[0].ID = "p1-b8"
-					}
-					published := map[string]any{}
-					if err := json.Unmarshal([]byte(jsonText(layout)), &published); err != nil {
-						t.Fatal(err)
-					}
-					published["retranslationRun"] = id()
-					if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(published)), 0600); err != nil {
-						t.Fatal(err)
-					}
+				published := map[string]any{}
+				if err := json.Unmarshal([]byte(jsonText(layout)), &published); err != nil {
+					t.Fatal(err)
 				}
-				input = layout
-				if kind == "pdf-book" {
-					if _, err := s.Store.DB.Exec("UPDATE documents SET library='books' WHERE id='doc'"); err != nil {
-						t.Fatal(err)
-					}
+				published["retranslationRun"] = id()
+				if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(published)), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if kind == "pdf-book" {
+				if _, err := s.Store.DB.Exec("UPDATE documents SET library='books' WHERE id='doc'"); err != nil {
+					t.Fatal(err)
 				}
 			}
 			p, err := s.Store.processing("doc")
@@ -83,7 +77,7 @@ func TestForcedTranslationRunsOnlyRequestedUnitAcrossRestart(t *testing.T) {
 			if err = s.Store.saveProcessing(p); err != nil {
 				t.Fatal(err)
 			}
-			items := input.translationItems()
+			items := layout.translationItems()
 			selected := items[1].BlockID
 			// Paused papers can already have every unit persisted as pending.
 			if kind == "paused-paper" || kind == "enabled-pending-paper" || kind == "failed-paper" {
@@ -170,7 +164,7 @@ func TestForcedTranslationRunsOnlyRequestedUnitAcrossRestart(t *testing.T) {
 			if calls.Load() != 1 || p.Enabled != enabled || p.AutoTranslateMaxPages == nil || *p.AutoTranslateMaxPages != 0 || p.ManualTranslation != (kind == "manual-paper") {
 				t.Fatal("single-unit request changed automatic/full-paper policy", calls.Load(), p)
 			}
-			if (kind == "pdf-book" || kind == "epub") && (p.TranslationsDone != 1 || p.TranslationsTotal != 1) {
+			if kind == "pdf-book" && (p.TranslationsDone != 1 || p.TranslationsTotal != 1) {
 				t.Fatal("unrequested idle units inflated single-paragraph progress", p)
 			}
 		})

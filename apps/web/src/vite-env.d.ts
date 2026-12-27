@@ -56,8 +56,8 @@ interface Window {
       library: "books" | "papers",
       folder?: string,
     ) => Promise<string[]>;
-    showDocumentFile: (id: string, type: "pdf" | "epub") => Promise<void>;
-    openDocumentFile: (id: string, type: "pdf" | "epub") => Promise<void>;
+    showDocumentFile: (id: string, type: "pdf") => Promise<void>;
+    openDocumentFile: (id: string, type: "pdf") => Promise<void>;
     openExternal: (url: string) => Promise<void>;
     onOpenLink?: (
       callback: (target: import("@neoread/core").NeoReadLinkTarget) => void,

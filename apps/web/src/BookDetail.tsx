@@ -219,14 +219,10 @@ export function BookDetail({
               placeholder={placeholder}
             />
           ))}
-          {doc.type === "pdf" && (
-            <>
-              <dt>页数</dt>
-              <dd className="paper-field-static">
-                {pages && pages > 0 ? `${pages} 页` : "—"}
-              </dd>
-            </>
-          )}
+          <dt>页数</dt>
+          <dd className="paper-field-static">
+            {pages && pages > 0 ? `${pages} 页` : "—"}
+          </dd>
           <dt>文件</dt>
           <dd className="paper-field-static">
             {doc.type.toUpperCase()} · {(doc.size / 1024 / 1024).toFixed(1)} MB

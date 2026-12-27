@@ -12,16 +12,13 @@ import (
 // leaving independent chat requests and already published results intact.
 func (s *Server) getAssistance(w http.ResponseWriter, r *http.Request) {
 	d, e := s.Store.Document(r.PathValue("id"))
-	if e != nil || (d.Type != "pdf" && d.Type != "epub") {
+	if e != nil || d.Type != "pdf" {
 		fail(w, 404, "文档不存在")
 		return
 	}
 	p, e := s.Store.processing(d.ID)
 	if e != nil {
 		p = initialProcessing(d.ID)
-		if d.Type == "epub" {
-			p = initialDocumentProcessing(d, "")
-		}
 	}
 	respond(w, 200, p)
 }
@@ -43,7 +40,7 @@ func (s *Server) setAssistance(w http.ResponseWriter, r *http.Request) {
 	s.processingControlMu.Lock()
 	defer s.processingControlMu.Unlock()
 	d, e := s.Store.Document(r.PathValue("id"))
-	if e != nil || (d.Type != "pdf" && d.Type != "epub") {
+	if e != nil || d.Type != "pdf" {
 		fail(w, 404, "文档不存在")
 		return
 	}
@@ -51,9 +48,6 @@ func (s *Server) setAssistance(w http.ResponseWriter, r *http.Request) {
 	p, e := s.Store.processing(d.ID)
 	if e != nil {
 		p = initialProcessing(d.ID)
-		if d.Type == "epub" {
-			p = initialDocumentProcessing(d, "")
-		}
 	}
 	// Initial paper parsing is mandatory. Translation controls must neither
 	// cancel its worker nor discard the import-time translation preference.
@@ -135,7 +129,7 @@ func (s *Server) setAssistance(w http.ResponseWriter, r *http.Request) {
 		// Completed translations and formula results are reused.
 		// A paper with a published layout goes straight to translation; the serial parse
 		// lane may be busy with a large import for many minutes.
-		direct := d.Type == "epub" || p.Retranslating
+		direct := p.Retranslating
 		if !direct && d.Library == "papers" {
 			_, layoutErr := s.readLayout(d.ID)
 			direct = layoutErr == nil
@@ -176,7 +170,7 @@ func (s *Server) finishProcessingTask(id string, t *documentTask) {
 
 // Callers hold processingControlMu and processingMu after validating the chapter.
 // Keep claims blocked while dropping processingMu to join the old worker.
-func (s *Server) preemptParagraphTranslation(id string, source translationInput) (Processing, error) {
+func (s *Server) preemptParagraphTranslation(id string, source layoutManifest) (Processing, error) {
 	p, err := s.Store.processing(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return initialProcessing(id), nil

@@ -29,7 +29,6 @@ import type {
   DocumentLocation,
   LibraryResourceRef,
   Annotation,
-  SearchResult,
   Provider,
   Message,
   ReaderTheme,
@@ -200,7 +199,7 @@ export type PaperAttachment = components["schemas"]["PaperAttachment"];
 export type PaperRefreshProgress =
   components["schemas"]["PaperRefreshProgress"];
 export type ChapterTranslationStatus =
-  paths["/api/documents/{id}/translations/chapter-status"]["post"]["responses"]["200"]["content"]["application/json"];
+  paths["/api/documents/{id}/translations/page-range-status"]["post"]["responses"]["200"]["content"]["application/json"];
 export type OCRStatus = components["schemas"]["OCRStatus"];
 export type OCRAction = components["schemas"]["OCRAction"];
 
@@ -245,15 +244,6 @@ export const api = {
         method: "POST",
         headers: { "Content-Type": file.type || "application/octet-stream" },
         body: file,
-      },
-    ),
-  saveEPUBImageRaster: (id: string, blockId: string, png: Blob) =>
-    request<void>(
-      `/api/documents/${encodeURIComponent(id)}/blocks/${encodeURIComponent(blockId)}/image`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "image/png" },
-        body: png,
       },
     ),
   noteImage: async (path: string, signal?: AbortSignal): Promise<Blob> => {
@@ -422,10 +412,9 @@ export const api = {
     id: string,
     signal: AbortSignal,
     onEvent: (event: TranslationEvent) => void,
-    hrefs?: string[],
   ) => {
     const response = await diagnosticFetch(
-      `/api/documents/${encodeURIComponent(id)}/translations/stream${hrefs?.length ? `?${new URLSearchParams(hrefs.map((href) => ["href", href]))}` : ""}`,
+      `/api/documents/${encodeURIComponent(id)}/translations/stream`,
       {
         headers: {
           Authorization: `Bearer ${sessionToken}`,
@@ -443,24 +432,6 @@ export const api = {
     }
     return consumeTranslationStream(response.body, signal, onEvent);
   },
-  epubChapters: (id: string, signal?: AbortSignal) =>
-    request<import("@neoread/core").EPUBChapters>(
-      `/api/documents/${encodeURIComponent(id)}/epub-chapters?summary=1`,
-      { signal },
-    ),
-  epubChapter: (id: string, href: string, signal?: AbortSignal) =>
-    request<{
-      html: string;
-      blocks?: import("@neoread/core").EPUBReadingBlock[];
-    }>(
-      `/api/documents/${encodeURIComponent(id)}/epub-chapter?href=${encodeURIComponent(href)}`,
-      { signal },
-    ),
-  epubBlocks: (id: string, signal?: AbortSignal) =>
-    request<import("@neoread/core").EPUBReadingBlock[]>(
-      `/api/documents/${id}/epub-blocks`,
-      { signal },
-    ),
   translations: (id: string, signal?: AbortSignal) =>
     request<import("@neoread/core").TranslationBlock[]>(
       `/api/documents/${id}/translations`,
@@ -507,50 +478,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ fromPage, toPage, retranslate }),
     }),
-  translateEPUBChapter: (
-    id: string,
-    location: import("@neoread/core").EPUBLocation,
-    retranslate = false,
-  ) =>
-    request<{ queued: number; characters: number; hasMore: boolean }>(
-      `/api/documents/${id}/translations/chapter`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          retranslate,
-          location: {
-            type: "epub",
-            href: location.href,
-            blockId: location.blockId,
-            start: location.start,
-            end: location.end,
-          },
-        }),
-      },
-    ),
-  /** Translation counts of the book chapter at an EPUB location or PDF range. */
   chapterTranslationStatus: (
     id: string,
-    chapter:
-      | { location: import("@neoread/core").EPUBLocation }
-      | { fromPage: number; toPage: number },
+    chapter: { fromPage: number; toPage: number },
     signal?: AbortSignal,
   ) =>
     request<ChapterTranslationStatus>(
-      `/api/documents/${id}/translations/chapter-status`,
+      `/api/documents/${id}/translations/page-range-status`,
       {
         method: "POST",
-        body: JSON.stringify(
-          "location" in chapter
-            ? {
-                location: {
-                  type: "epub",
-                  href: chapter.location.href,
-                  blockId: chapter.location.blockId,
-                },
-              }
-            : chapter,
-        ),
+        body: JSON.stringify(chapter),
         signal,
       },
     ),
@@ -794,10 +731,6 @@ export const api = {
     annotationRequest<void>(`/api/documents/${id}/annotations/${annotation}`, {
       method: "DELETE",
     }),
-  search: (id: string, query: string) =>
-    request<SearchResult[]>(
-      `/api/documents/${id}/search?q=${encodeURIComponent(query)}`,
-    ),
   skills: (signal?: AbortSignal) =>
     request<SkillSummary[]>("/api/skills", { signal }),
   draftSkill: (
@@ -917,7 +850,6 @@ export const api = {
         body: JSON.stringify({
           blockId: resource.blockId,
           page: resource.page,
-          href: resource.href,
           contentHash: resource.contentHash,
         }),
       },
