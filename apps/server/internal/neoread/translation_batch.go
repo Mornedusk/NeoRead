@@ -456,7 +456,8 @@ func (s *Server) recordTranslationFailure(documentID string, batch translationBa
 		b.WriteString("\n")
 	}
 	dir := filepath.Join(s.Store.Root, "cache", documentID, "translation-failures")
-	name := time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + translationFileID.ReplaceAllString(batch.Paragraphs[0].BlockID, "_") + ".txt"
+	// Windows can report the same time for consecutive failures of one block.
+	name := time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + translationFileID.ReplaceAllString(batch.Paragraphs[0].BlockID, "_") + "-" + id()[:12] + ".txt"
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		log.Printf("cannot record translation failure: %v", err)
 		return
