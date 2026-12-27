@@ -23,7 +23,6 @@ vi.mock("@neoread/api", () => ({
     chatSessions: vi.fn(async () => []),
     paperAttachments: vi.fn(async () => []),
     removePaperAttachment: vi.fn(async () => {}),
-    snapshotStatus: vi.fn(async () => ({ available: false })),
     journalRankConfig: vi.fn(async () => ({
       enabled: true,
       hasKey: false,

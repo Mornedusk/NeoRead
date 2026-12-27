@@ -185,17 +185,6 @@ func TestSearchExcerptKeepsContextAroundTheTerm(t *testing.T) {
 	}
 }
 
-func TestImportBumpsLibraryRevision(t *testing.T) {
-	s := testServer(t)
-	before := s.connectorRevision.Load()
-	if w := upload(t, s, "reading-notes.pdf", sample(t, "reading-notes.pdf")); w.Code != 201 {
-		t.Fatalf("%d %s", w.Code, w.Body.String())
-	}
-	if s.connectorRevision.Load() == before {
-		t.Fatal("open windows would not see the imported document")
-	}
-}
-
 func TestDiscoveryFileIsPrivateAndRemovedOnlyByItsWriter(t *testing.T) {
 	root := t.TempDir()
 	first := Discovery{URL: "http://127.0.0.1:1", Token: "secret", PID: 1, Version: "dev"}

@@ -26,7 +26,6 @@ let finishPreparation: () => void;
 let feedbackDestroyed = false;
 let auxiliaryWindowOpen = false;
 let quittingWindows = false;
-let citationStop: ReturnType<typeof vi.fn>;
 let ipc: EventEmitter;
 let handlers: Map<string, (...args: any[]) => any>;
 let migrate: ReturnType<typeof vi.fn>;
@@ -102,10 +101,6 @@ beforeEach(async ({ task }) => {
   }));
   auxiliaryWindowOpen = false;
   quittingWindows = false;
-  citationStop = vi.fn();
-  vi.doMock("./citation-service", () => ({
-    startCitationService: vi.fn(() => ({ stop: citationStop })),
-  }));
   handlers = new Map();
   ipc = Object.assign(new EventEmitter(), {
     handle: (name: string, fn: (...args: any[]) => any) => {
@@ -206,16 +201,6 @@ beforeEach(async ({ task }) => {
     });
     return child;
   });
-  vi.doMock("./citation-window", () => ({
-    createCitationWindow: vi.fn(async () => ({})),
-  }));
-  vi.doMock("./cite-plugins", () => ({
-    citePluginStatus: vi.fn(async () => []),
-    wordAccessFolder: vi.fn(() => null as string | null),
-    authorizeWordPluginAccess: vi.fn(async () => {}),
-    installCitePlugin: vi.fn(),
-    uninstallCitePlugin: vi.fn(),
-  }));
   vi.doMock("node:child_process", () => ({ spawn: serverSpawn }));
   vi.doMock("node:fs/promises", () => ({
     readFile: vi.fn(),
@@ -322,69 +307,6 @@ beforeEach(async ({ task }) => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-});
-
-it.each([
-  [
-    { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", killed: true },
-    "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
-  ],
-  [{ killed: true }, "timeout"],
-  [{ code: "EACCES" }, "EACCES"],
-  [{ code: "private-dynamic-value" }, "status"],
-])(
-  "reports plugin detection failures safely and allows a later query",
-  async (details, errorCode) => {
-    const { citePluginStatus } = await import("./cite-plugins");
-    const failure = Object.assign(
-      new Error("private registry contents"),
-      details,
-    );
-    vi.mocked(citePluginStatus).mockRejectedValueOnce(failure);
-    const query = handlers.get("neoread:cite-plugins")!;
-    await expect(query(event())).rejects.toThrow(
-      errorCode === "EACCES"
-        ? "访问被拒绝"
-        : errorCode === "timeout"
-          ? "检测超时"
-          : errorCode === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
-            ? "配置信息过多"
-            : "无法读取插件状态",
-    );
-    expect(diagnosticLog).toHaveBeenCalledWith("desktop", {
-      level: "error",
-      event: "cite_plugin.status_failed",
-      durationMs: expect.any(Number),
-      errorCode,
-    });
-    expect(JSON.stringify(diagnosticLog.mock.calls)).not.toContain("private");
-    await expect(query(event())).resolves.toEqual([]);
-    expect(diagnosticLog).toHaveBeenCalledWith("desktop", {
-      level: "info",
-      event: "cite_plugin.status_finish",
-      durationMs: expect.any(Number),
-    });
-  },
-);
-
-it("only authorizes a Word folder after a denied status check", async () => {
-  const { citePluginStatus, wordAccessFolder, authorizeWordPluginAccess } =
-    await import("./cite-plugins");
-  const query = handlers.get("neoread:cite-plugins")!;
-  const authorize = handlers.get("neoread:cite-plugin-authorize-word")!;
-  await expect(authorize(event())).rejects.toThrow("请先重新检测");
-  vi.mocked(wordAccessFolder).mockReturnValueOnce("/word-folder");
-  vi.mocked(citePluginStatus).mockRejectedValueOnce(
-    Object.assign(new Error("denied"), { code: "EACCES" }),
-  );
-  await expect(query(event())).rejects.toThrow("WORD_ACCESS_REQUIRED:");
-  await authorize(event());
-  expect(authorizeWordPluginAccess).toHaveBeenCalledWith(
-    "/word-folder",
-    expect.any(Object),
-  );
-  await query(event());
-  await expect(authorize(event())).rejects.toThrow("请先重新检测");
 });
 
 it("waits for flushed reading data, then copies once despite repeated quit events", async () => {
@@ -589,10 +511,6 @@ it("can select a replacement when the active library directory has disappeared",
   expect(saveLocation).not.toHaveBeenCalled();
 });
 
-it("does not create an idle citation renderer at startup", async () => {
-  const { createCitationWindow } = await import("./citation-window");
-  expect(createCitationWindow).not.toHaveBeenCalled();
-});
 
 it("exits after saving the main window even with an auxiliary window open", async () => {
   auxiliaryWindowOpen = true;
@@ -611,7 +529,6 @@ it("macOS: destroys the main window, keeps services and recreates once on activa
   window.close();
   ipc.emit("neoread:flushed", event(), null);
   expect(stop).not.toHaveBeenCalled();
-  expect(citationStop).not.toHaveBeenCalled();
   app.emit("activate");
   app.emit("activate");
   await vi.waitFor(() => expect(window).not.toBe(original));
@@ -622,7 +539,6 @@ it("macOS: destroys the main window, keeps services and recreates once on activa
   expect(stop).not.toHaveBeenCalled();
   ipc.emit("neoread:flushed", event(), null);
   expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
-  await vi.waitFor(() => expect(citationStop).toHaveBeenCalledOnce());
 });
 
 it("macOS: reopens through second-instance and can cancel an explicit quit on save failure", async () => {
@@ -652,11 +568,9 @@ it("macOS: explicit quit without a main window waits for the server to finish", 
   const quit = vi.spyOn(app, "quit");
   app.quit();
   expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
-  expect(citationStop).not.toHaveBeenCalled();
   expect(quit).toHaveBeenCalledOnce();
   stopped();
-  await vi.waitFor(() => expect(citationStop).toHaveBeenCalledOnce());
-  expect(quit).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(quit).toHaveBeenCalledTimes(2));
   expect(serverSpawn.mock.results[0].value.kill).not.toHaveBeenCalled();
 });
 
@@ -682,7 +596,6 @@ it.each([false, true])(
       "NeoRead 本地服务已停止",
       expect.any(String),
     );
-    expect(citationStop).toHaveBeenCalledOnce();
     expect(quit).not.toHaveBeenCalled();
     app.emit("activate");
     app.emit("second-instance", {}, []);
@@ -692,7 +605,6 @@ it.each([false, true])(
     dismiss();
     await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
     expect(stop).not.toHaveBeenCalled();
-    expect(citationStop).toHaveBeenCalledOnce();
   },
 );
 
@@ -720,7 +632,6 @@ it("macOS: updating follows the explicit quit path even before app before-quit",
   expect(stop).not.toHaveBeenCalled();
   ipc.emit("neoread:flushed", event(), null);
   expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
-  await vi.waitFor(() => expect(citationStop).toHaveBeenCalledOnce());
 });
 
 it("keeps loading feedback on top when activated during the minimum display interval", async () => {
@@ -731,7 +642,6 @@ it("keeps loading feedback on top when activated during the minimum display inte
   expect(mainWindow.show).not.toHaveBeenCalled();
   app.emit("activate");
   app.emit("second-instance", {}, ["NeoRead.exe"], "/");
-  handlers.get("neoread:focus-window")!(event());
   expect(mainWindow.show).not.toHaveBeenCalled();
   finishMinimum();
   await vi.waitFor(() => expect(mainWindow.show).toHaveBeenCalledOnce());

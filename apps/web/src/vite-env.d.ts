@@ -66,21 +66,6 @@ interface Window {
     showDocumentFile: (id: string, type: "pdf" | "epub") => Promise<void>;
     openDocumentFile: (id: string, type: "pdf" | "epub") => Promise<void>;
     openExternal: (url: string) => Promise<void>;
-    focusWindow?: () => Promise<void>;
-    setCitationVisible?: (visible: boolean) => Promise<void>;
-    setCitationSize?: (width: number, height: number) => Promise<void>;
-    onCitationEvent?: (
-      callback: (event: import("@neoread/api").CiteEvent) => void,
-    ) => () => void;
-    completeCitation?: (transaction: string, error: string) => Promise<void>;
-    citePlugins?: () => Promise<import("./cite/plugins").CitePluginStatus[]>;
-    authorizeWordPluginAccess?: () => Promise<void>;
-    installCitePlugin?: (
-      kind: "word" | "wps",
-    ) => Promise<import("./cite/plugins").CitePluginStatus[]>;
-    uninstallCitePlugin?: (
-      kind: "word" | "wps",
-    ) => Promise<import("./cite/plugins").CitePluginStatus[]>;
     onOpenLink?: (
       callback: (target: import("@neoread/core").NeoReadLinkTarget) => void,
     ) => () => void;

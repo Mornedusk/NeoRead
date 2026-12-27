@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   BookOpen,
   ExternalLink,
   FolderPlus,
-  Globe,
   Loader2,
   MoreHorizontal,
   Pin,
@@ -21,13 +20,6 @@ import type {
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
-import { api, publicationURL } from "@neoread/api";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@neoread/ui/components/dialog";
 import { Input } from "@neoread/ui/components/input";
 import { Textarea } from "@neoread/ui/components/textarea";
 import {
@@ -189,22 +181,6 @@ export function PaperDetail({
   const [abstractOpen, setAbstractOpen] = useState(false);
   const [editingAbstract, setEditingAbstract] = useState(false);
   const [lookingUp, setLookingUp] = useState(false);
-  const [snapshotAvailable, setSnapshotAvailable] = useState(false);
-  const [snapshotOpen, setSnapshotOpen] = useState(false);
-  useEffect(() => {
-    let active = true;
-    void api
-      .snapshotStatus(doc.id)
-      .then((result) => {
-        if (active) setSnapshotAvailable(result.available);
-      })
-      .catch(() => {
-        if (active) setSnapshotAvailable(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [doc.id]);
   const m = doc.metadata;
   const link = paperLink(m);
   const percent = Math.round(doc.percentage * 100);
@@ -212,21 +188,6 @@ export function PaperDetail({
   const pinned = !!prefs.pinned?.includes(pinKey);
   return (
     <aside className="paper-detail" aria-label="论文详情">
-      <Dialog open={snapshotOpen} onOpenChange={setSnapshotOpen}>
-        <DialogContent className="max-w-5xl h-[85vh] flex flex-col">
-          <DialogHeader>
-            <DialogTitle>来源网页快照</DialogTitle>
-          </DialogHeader>
-          <iframe
-            title="来源网页快照"
-            sandbox="allow-popups"
-            className="min-h-0 flex-1 w-full rounded border"
-            src={
-              snapshotOpen ? publicationURL(doc.id, "snapshot.html") : undefined
-            }
-          />
-        </DialogContent>
-      </Dialog>
       <div className="paper-detail-body">
         <Textarea
           key={`${doc.id}:${doc.title}`}
@@ -339,14 +300,6 @@ export function PaperDetail({
                 docs={[doc]}
                 actions={actions}
                 inPanel
-                extra={
-                  snapshotAvailable && (
-                    <DropdownMenuItem onClick={() => setSnapshotOpen(true)}>
-                      <Globe />
-                      查看网页快照
-                    </DropdownMenuItem>
-                  )
-                }
               />
             </DropdownMenuContent>
           </DropdownMenu>

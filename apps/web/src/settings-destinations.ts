@@ -195,12 +195,6 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "书库 library 目录 文件夹 迁移 硬盘",
   },
   {
-    id: "settings-cite-plugin",
-    tab: "papers",
-    title: "引用插件",
-    keywords: "cite 引用 word 插件 plugin",
-  },
-  {
     id: "settings-import",
     tab: "papers",
     title: "导入设置",

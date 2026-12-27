@@ -185,13 +185,11 @@ export function PaperMenuItems({
   kind,
   docs,
   actions,
-  extra,
   inPanel = false,
 }: {
   kind: keyof typeof kits;
   docs: Document[];
   actions: PaperMenuActions;
-  extra?: React.ReactNode;
   /** The detail panel has its own open, star and pin buttons. */
   inPanel?: boolean;
 }) {
@@ -281,7 +279,6 @@ export function PaperMenuItems({
       {kind === "dropdown" && (
         <CitationMenuItems kind={kind} docs={docs} nested />
       )}
-      {extra}
       {one && (
         <>
           <K.Separator />
@@ -325,7 +322,7 @@ export function PaperMenuItems({
           </K.Item>
         </>
       )}
-      {(kind === "dropdown" || one || extra) && <K.Separator />}
+      {(kind === "dropdown" || one) && <K.Separator />}
       <K.Item variant="destructive" onClick={() => actions.trash(docs)}>
         <Trash2 />
         {docs.length > 1 ? `将 ${docs.length} 篇移到回收站` : "移到回收站"}
