@@ -1,3 +1,4 @@
+import { chooseDirectory } from "./choose-directory";
 import { useEffect, useState } from "react";
 import { api, type LocalModels, type LocalModelID } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
@@ -172,7 +173,7 @@ export function LocalModelSettings({ open }: { open: boolean }) {
                   disabled={busy || downloading}
                   onClick={() =>
                     void run(async () => {
-                      const { directory } = await api.chooseChatWorkDirectory();
+                      const directory = await chooseDirectory();
                       if (directory) return save(directory);
                     })
                   }

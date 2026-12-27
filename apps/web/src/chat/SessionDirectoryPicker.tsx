@@ -1,3 +1,4 @@
+import { chooseDirectory } from "../choose-directory";
 import { useRef, useState } from "react";
 import { Check, Folder, FolderPlus, FolderMinus } from "lucide-react";
 import { api } from "@neoread/api";
@@ -31,9 +32,6 @@ export function SessionDirectoryPicker({
   const directory = session.workDirectory;
   const workspaceName =
     directory?.split(/[/\\]/).filter(Boolean).at(-1) ?? directory;
-  const chooseDirectory =
-    window.neoreadDesktop?.chooseChatWorkDirectory ??
-    (async () => (await api.chooseChatWorkDirectory()).directory);
 
   const perform = async (action: () => Promise<void>) => {
     setBusy(true);

@@ -66,6 +66,20 @@ it("selects a mirror and an offline model, restores defaults and cancels downloa
       id: "layout",
       customPath: "D:/models",
     });
+    const native = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue("D:/native");
+    vi.stubGlobal("neoreadDesktop", { chooseChatWorkDirectory: native });
+    vi.mocked(api.updateLocalModels).mockClear();
+    await click("选择本地路径");
+    expect(api.updateLocalModels).not.toHaveBeenCalled();
+    await click("选择本地路径");
+    expect(api.updateLocalModels).toHaveBeenCalledWith({
+      id: "layout",
+      customPath: "D:/native",
+    });
+    expect(api.chooseChatWorkDirectory).toHaveBeenCalledTimes(1);
     await click("恢复默认");
     expect(api.updateLocalModels).toHaveBeenCalledWith({
       id: "layout",
@@ -75,6 +89,7 @@ it("selects a mirror and an offline model, restores defaults and cancels downloa
     expect(api.downloadLocalModel).toHaveBeenCalledWith("vision", true);
   } finally {
     await act(async () => root.unmount());
+    vi.unstubAllGlobals();
     host.remove();
   }
 });
