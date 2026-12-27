@@ -3,7 +3,15 @@ import {
   choosePrimaryLanguage,
   useSaveReaderSettings,
 } from "./neoread-settings";
-import { Activity, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Activity,
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   BookOpen,
   Search,
@@ -44,7 +52,6 @@ import { LibrarySidebar } from "./LibrarySidebar";
 import { LibrarySidebarResizer } from "./LibrarySidebarResizer";
 import { usePaperUI } from "./papers/state";
 import { ImportPaperDialog } from "./papers/ImportPaperDialog";
-import { Settings } from "./Settings";
 import { PrimaryLanguageDialog } from "./PrimaryLanguageDialog";
 import {
   searchSettingsDestinations,
@@ -59,6 +66,10 @@ import { applyDocumentTheme, useResolvedTheme } from "./appearance";
 import { filterPapers } from "./papers/model";
 import { SearchInput } from "./SearchInput";
 import { openExternalLink } from "./reading-links";
+const Settings = lazy(() =>
+  import("./Settings").then(({ Settings }) => ({ default: Settings })),
+);
+
 export function App() {
   const {
     documents,
@@ -77,7 +88,7 @@ export function App() {
     () => new Map(jobs.map((job) => [job.documentId, job])),
     [jobs],
   );
-  const [settings, setSettings] = useState(false);
+  const [settings, setSettings] = useState<boolean>();
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget>();
   const openSettings = (target?: SettingsTarget) => {
     setSettingsTarget(target);
@@ -378,14 +389,18 @@ export function App() {
             />
           </div>
         </Activity>
-        <Settings
-          open={settings}
-          target={settingsTarget}
-          onOpenChange={(open) => {
-            setSettings(open);
-            if (!open) setSettingsTarget(undefined);
-          }}
-        />
+        {settings !== undefined && (
+          <Suspense fallback={null}>
+            <Settings
+              open={settings}
+              target={settingsTarget}
+              onOpenChange={(open) => {
+                setSettings(open);
+                if (!open) setSettingsTarget(undefined);
+              }}
+            />
+          </Suspense>
+        )}
         <ImportPaperDialog
           open={importingPaper}
           onOpenChange={setImportingPaper}

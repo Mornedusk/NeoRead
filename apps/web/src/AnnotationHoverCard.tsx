@@ -27,7 +27,7 @@ import {
   PopoverTitle,
 } from "@neoread/ui/components/popover";
 import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
-import { MessageMarkdown } from "./chat/MessageMarkdown";
+import { LazyMessageMarkdown } from "./chat/LazyMessageMarkdown";
 import {
   Tooltip,
   TooltipContent,
@@ -494,7 +494,7 @@ function NoteCard({
                 data-note-id={annotation.id}
                 className="border-b pb-2 last:border-0 last:pb-0"
               >
-                <MessageMarkdown
+                <LazyMessageMarkdown
                   content={annotation.note}
                   animated={false}
                   literalHtml

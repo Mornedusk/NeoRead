@@ -1,5 +1,5 @@
 import { reducedMotion } from "./motion";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Plus, RotateCcw, X, Check, ChevronDown } from "lucide-react";
 import { documentTabCommand, type Document } from "@neoread/core";
 import type { Processing, ReaderTheme } from "@neoread/core";
@@ -32,7 +32,6 @@ import { toast } from "sonner";
 import { useReaderStore, refreshLibrary, documentTabsShown } from "./store";
 import { flushProgress } from "./progress";
 import { tabCloseWarning } from "./document-tab-guards";
-import { Workspace } from "./Workspace";
 import { useTabReorder } from "./useTabReorder";
 import { Library, FileText } from "lucide-react";
 import "./document-tabs.css";
@@ -474,6 +473,10 @@ export function DocumentTabs({
   );
 }
 
+const Workspace = lazy(() =>
+  import("./Workspace").then(({ Workspace }) => ({ default: Workspace })),
+);
+
 /** Only visited tabs create readers; switching keeps their drafts and streams alive. */
 export function ReadingWorkspaces({
   theme,
@@ -505,14 +508,16 @@ export function ReadingWorkspaces({
         data-background={selected ? undefined : ""}
       >
         {visitedTabs.includes(id) && (
-          <Workspace
-            document={doc}
-            active={selected}
-            theme={theme}
-            processing={jobs.find((job) => job.documentId === id)}
-            onBack={onLibrary}
-            onSettings={onSettings}
-          />
+          <Suspense fallback={null}>
+            <Workspace
+              document={doc}
+              active={selected}
+              theme={theme}
+              processing={jobs.find((job) => job.documentId === id)}
+              onBack={onLibrary}
+              onSettings={onSettings}
+            />
+          </Suspense>
         )}
       </div>
     );

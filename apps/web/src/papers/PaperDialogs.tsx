@@ -7,7 +7,7 @@ import { createCategory, addTags, savePaperPreferences } from "./actions";
 import { hasTag, saveSmartCategory } from "./model";
 import { usePaperUI } from "./state";
 
-import { ExportDocumentDialog } from "../ExportDocumentDialog";
+import { LazyExportDocumentDialog } from "../LazyExportDocumentDialog";
 
 import { CategoryDialog } from "./CategoryDialog";
 import { CitationDialog } from "./CitationDialog";
@@ -51,7 +51,7 @@ export function PaperDialogs({
   return (
     <>
       {exportDocuments && (
-        <ExportDocumentDialog
+        <LazyExportDocumentDialog
           key={exportDocuments.map((doc) => doc.id).join()}
           documents={exportDocuments}
           onClose={() => setExportDocuments(null)}

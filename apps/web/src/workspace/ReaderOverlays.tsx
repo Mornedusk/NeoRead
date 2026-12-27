@@ -14,7 +14,7 @@ import { toast } from "sonner";
 
 import { ImagePreview, imageLabel } from "../ImagePreview";
 
-import { ExportDocumentDialog } from "../ExportDocumentDialog";
+import { LazyExportDocumentDialog } from "../LazyExportDocumentDialog";
 
 import { useReaderStore } from "../store";
 
@@ -147,7 +147,7 @@ export function ReaderOverlays({
         />
       )}
       {active && exportingNotes && (
-        <ExportDocumentDialog
+        <LazyExportDocumentDialog
           key={`export-${doc.id}`}
           documents={[doc]}
           annotations={annotations}

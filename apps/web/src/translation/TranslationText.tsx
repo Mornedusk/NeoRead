@@ -20,13 +20,11 @@ import {
   ReadingLinkNavigation,
 } from "../reading-links";
 import { ErrorBoundary } from "../ErrorBoundary";
+import { LazyMessageMarkdown } from "../chat/LazyMessageMarkdown";
+
 const FormulaFragment = lazy(() => import("./FormulaFragment"));
-const Markdown = lazy(() =>
-  import("../chat/MessageMarkdown").then((module) => ({
-    default: module.MessageMarkdown,
-  })),
-);
-function MessageMarkdown({
+
+function ReadingMarkdown({
   content,
   blockId,
   onCitation,
@@ -38,15 +36,13 @@ function MessageMarkdown({
   resizableTables?: boolean;
 }) {
   return (
-    <Suspense fallback={<span>{content}</span>}>
-      <ReadingLinkNavigation.Provider value={onCitation}>
-        <Markdown
-          content={content}
-          citationBlockId={onCitation ? blockId : undefined}
-          resizableTables={resizableTables}
-        />
-      </ReadingLinkNavigation.Provider>
-    </Suspense>
+    <ReadingLinkNavigation.Provider value={onCitation}>
+      <LazyMessageMarkdown
+        content={content}
+        citationBlockId={onCitation ? blockId : undefined}
+        resizableTables={resizableTables}
+      />
+    </ReadingLinkNavigation.Provider>
   );
 }
 
@@ -169,7 +165,7 @@ function sourceText(
   if (markdownSource.test(text))
     return (
       <>
-        <MessageMarkdown
+        <ReadingMarkdown
           content={text}
           blockId={blockId}
           onCitation={onCitation}
@@ -301,7 +297,7 @@ function TranslationContent({
   const tableError = captioned ? conversion?.error : translation?.error;
   const table = conversion?.markdown ? (
     <div className="translation-table">
-      <MessageMarkdown content={conversion.markdown} resizableTables />
+      <ReadingMarkdown content={conversion.markdown} resizableTables />
     </div>
   ) : (
     image
@@ -320,7 +316,7 @@ function TranslationContent({
         <span>{tableNote}</span>
       </div>
     ) : null;
-  const formulaFallback = image || <MessageMarkdown content={block.text} />;
+  const formulaFallback = image || <ReadingMarkdown content={block.text} />;
   const preservedFailure =
     translation?.status === "failed" &&
     (translation.sentences.length > 0 || translation.formulaMarkdown) ? (
@@ -390,7 +386,7 @@ function TranslationContent({
       {!preserve && source}
       {!preserve && !showTranslation ? null : preserve ? (
         !asset && (
-          <MessageMarkdown
+          <ReadingMarkdown
             content={block.text}
             blockId={block.id}
             onCitation={onCitation}
@@ -410,7 +406,7 @@ function TranslationContent({
                 data-sentence={i}
                 data-linked={linked.includes(i) || undefined}
               >
-                <MessageMarkdown
+                <ReadingMarkdown
                   content={sentence.target}
                   blockId={block.id}
                   onCitation={onCitation}

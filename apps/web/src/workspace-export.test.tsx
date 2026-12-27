@@ -283,6 +283,7 @@ it.each(["Close"])(
         .click(),
     );
     await act(async () => button("导出").click());
+    await act(async () => vi.dynamicImportSettled());
     expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
     const dialog = document.querySelector('[role="dialog"]');
     for (let tick = 1; tick <= 3; tick++) await act(async () => render(tick));

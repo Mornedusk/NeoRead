@@ -1,6 +1,6 @@
 import { FormulaRow } from "./FormulaRow";
 import katex from "katex";
-import { MessageMarkdown } from "../chat/MessageMarkdown";
+import { LazyMessageMarkdown } from "../chat/LazyMessageMarkdown";
 import type { ReactNode } from "react";
 
 export default function FormulaFragment({
@@ -30,7 +30,7 @@ export default function FormulaFragment({
   }
   return (
     <FormulaRow number={number}>
-      <MessageMarkdown content={content} />
+      <LazyMessageMarkdown content={content} />
     </FormulaRow>
   );
 }

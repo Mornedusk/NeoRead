@@ -23,7 +23,7 @@ import { imageLabel } from "./ImagePreview";
 import { Button } from "@neoread/ui/components/button";
 import { CopyButton } from "./CopyButton";
 import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
-import { MessageMarkdown } from "./chat/MessageMarkdown";
+import { LazyMessageMarkdown } from "./chat/LazyMessageMarkdown";
 import { ScrollArea } from "@neoread/ui/components/scroll-area";
 import {
   ToggleGroup,
@@ -240,7 +240,7 @@ function NoteCard({
         </div>
       ) : (
         a.note && (
-          <MessageMarkdown
+          <LazyMessageMarkdown
             content={a.note}
             animated={false}
             literalHtml

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import {
   ArrowUpRight,
   BookOpen,
@@ -29,11 +29,7 @@ import { openExternalLink } from "../reading-links";
 import { Thinking } from "./Thinking";
 import { WorkToolCard } from "./WorkToolCard";
 
-const TimelineMarkdown = lazy(() =>
-  import("./MessageMarkdown").then(({ MessageMarkdown }) => ({
-    default: MessageMarkdown,
-  })),
-);
+import { LazyMessageMarkdown } from "./LazyMessageMarkdown";
 
 const states: Record<ToolActivity["status"], string | undefined> = {
   running: "执行中",
@@ -189,15 +185,7 @@ export function ToolActivities({
           data-work-kind={part.kind}
           className={`min-w-0 text-sm ${part.kind === "reasoning" ? "italic text-muted-foreground" : ""}`}
         >
-          <Suspense
-            fallback={
-              <div className="whitespace-pre-wrap wrap-anywhere">
-                {part.text}
-              </div>
-            }
-          >
-            <TimelineMarkdown content={part.text} />
-          </Suspense>
+          <LazyMessageMarkdown content={part.text} />
         </div>
       );
     });

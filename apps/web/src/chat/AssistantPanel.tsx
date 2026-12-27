@@ -3,7 +3,7 @@ import {
   withEarlierResources,
 } from "./LibraryResourceLinks";
 import { ToolActivities } from "./ToolActivities";
-import { lazy, Suspense, useSyncExternalStore, type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { ArrowDown, BookOpen, LoaderCircle } from "lucide-react";
 import type { Message, ToolActivity } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
@@ -22,11 +22,7 @@ import {
   type PendingAnswer,
 } from "./chat-session";
 import { AnswerActions } from "./AnswerActions";
-const MessageMarkdown = lazy(() =>
-  import("./MessageMarkdown").then((module) => ({
-    default: module.MessageMarkdown,
-  })),
-);
+import { LazyMessageMarkdown } from "./LazyMessageMarkdown";
 import { useChatScroll } from "./useChatScroll";
 export type ChatRow = {
   key: string;
@@ -138,18 +134,12 @@ export function AssistantPanel({
               ? new Date(message.createdAt)
               : undefined;
             const markdown = (
-              <Suspense
-                fallback={
-                  <div style={{ whiteSpace: "pre-wrap" }}>{content}</div>
-                }
-              >
-                <LibraryResourceScope tools={scopedTools}>
-                  <MessageMarkdown
-                    content={content}
-                    generating={answer?.phase === "generating"}
-                  />
-                </LibraryResourceScope>
-              </Suspense>
+              <LibraryResourceScope tools={scopedTools}>
+                <LazyMessageMarkdown
+                  content={content}
+                  generating={answer?.phase === "generating"}
+                />
+              </LibraryResourceScope>
             );
             return (
               <div
