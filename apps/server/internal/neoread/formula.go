@@ -107,6 +107,37 @@ func normalizeFormula(raw, source string) (string, error) {
 	return formulaMarkdown("$$\n" + text + "\n$$")
 }
 
+func formulaInk(img image.Image, x, y int) bool {
+	r, g, b, a := img.At(x, y).RGBA()
+	return a > 0x8000 && (r+g+b)/3 < a*3/4
+}
+
+// A crop touching a horizontal rule can mark every column as occupied.
+// Remove only full-width edge rules before both recognition and projection.
+func trimFormulaRules(img image.Image) image.Image {
+	bounds := img.Bounds()
+	rule := func(y int) bool {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if !formulaInk(img, x, y) {
+				return false
+			}
+		}
+		return true
+	}
+	for !bounds.Empty() && rule(bounds.Min.Y) {
+		bounds.Min.Y++
+	}
+	for !bounds.Empty() && rule(bounds.Max.Y-1) {
+		bounds.Max.Y--
+	}
+	if bounds.Empty() || bounds == img.Bounds() {
+		return img
+	}
+	out := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
+	draw.Draw(out, out.Bounds(), img, bounds.Min, draw.Src)
+	return out
+}
+
 // A small white margin keeps the crop edges from looking like delimiters.
 func formulaCrop(data []byte) ([]byte, image.Image) {
 	cfg, err := png.DecodeConfig(bytes.NewReader(data))
@@ -117,6 +148,7 @@ func formulaCrop(data []byte) ([]byte, image.Image) {
 	if err != nil {
 		return data, nil
 	}
+	img = trimFormulaRules(img)
 	b := img.Bounds()
 	padded := image.NewRGBA(b.Inset(-4))
 	draw.Draw(padded, padded.Bounds(), image.White, image.Point{}, draw.Src)
@@ -142,8 +174,7 @@ func equationNumberCrop(img image.Image) []byte {
 	}
 	ink := func(x int) bool {
 		for y := 0; y < h; y++ {
-			r, g, b, a := img.At(x, y).RGBA()
-			if a > 0x8000 && (r+g+b)/3 < a*3/4 {
+			if formulaInk(img, x, y) {
 				return true
 			}
 		}
@@ -158,7 +189,8 @@ func equationNumberCrop(img image.Image) []byte {
 			gap = 0
 		} else if right >= 0 {
 			gap++
-			if gap >= w/9 {
+			// Equation spacing follows the typeset height, even on very long lines.
+			if gap >= min(w/9, max(4, h/2)) {
 				if right < w*4/5 || right-x-gap > w/5 {
 					return nil
 				}

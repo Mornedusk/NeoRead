@@ -328,14 +328,14 @@ func TestFormulaKeepsOneEquationNumber(t *testing.T) {
 func TestFormulaReadsIsolatedScanNumberOnlyWhenMissing(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 500, 80))
 	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
-	for _, box := range []image.Rectangle{image.Rect(10, 20, 300, 55), image.Rect(460, 20, 490, 55)} {
+	for _, box := range []image.Rectangle{image.Rect(0, 0, 500, 1), image.Rect(0, 78, 500, 80), image.Rect(10, 20, 414, 55), image.Rect(460, 20, 490, 55)} {
 		draw.Draw(img, box, image.NewUniform(color.Black), image.Point{}, draw.Src)
 	}
 	var data bytes.Buffer
 	if err := png.Encode(&data, img); err != nil {
 		t.Fatal(err)
 	}
-	for _, source := range []string{"", "x=1 (7.1)"} {
+	for _, source := range []string{"", "x=1 (7.1) R M", "x=1 (7.1)"} {
 		s := NewServer(nil, "", "")
 		labels := 0
 		s.recognize = func(ctx context.Context, prompt string, crop []byte, ready func()) (string, error) {
@@ -345,14 +345,14 @@ func TestFormulaReadsIsolatedScanNumberOnlyWhenMissing(t *testing.T) {
 			}
 			labels++
 			cfg, err := png.DecodeConfig(bytes.NewReader(crop))
-			if err != nil || prompt != "OCR:" || cfg.Width >= 150 {
+			if err != nil || prompt != "OCR:" || cfg.Width >= 150 || cfg.Height != 77 {
 				t.Fatal(cfg, prompt, err)
 			}
 			return "(7.1)", nil
 		}
 		got, err := s.recognizeCrop(t.Context(), PDFBlock{Label: "display_formula", Text: source}, data.Bytes(), func() {})
 		s.Close()
-		if err != nil || got != "$$\nx=1\n\\tag*{(7.1)}\n$$\n" || (source == "" && labels != 1) || (source != "" && labels != 0) {
+		if err != nil || got != "$$\nx=1\n\\tag*{(7.1)}\n$$\n" || (strings.HasSuffix(source, "(7.1)") && labels != 0) || (!strings.HasSuffix(source, "(7.1)") && labels != 1) {
 			t.Fatal(got, labels, err)
 		}
 	}
