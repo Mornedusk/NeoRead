@@ -214,9 +214,15 @@ async function renderView(
     root.render(
       <ControlledPDFReadingView
         initialMode={requestedMode}
-        sidebarsOpen={sidebarsOpen}
         document={{ id: "doc", type: "pdf", progress } as Document}
-        theme={theme}
+        theme={{
+          ...theme,
+          readerLayout: {
+            ...theme.readerLayout,
+            navigationOpen: sidebarsOpen.left,
+            assistantOpen: sidebarsOpen.right,
+          },
+        }}
         annotations={[]}
         searchResults={searchResults}
         blocks={[
@@ -2597,7 +2603,10 @@ it("lets an explicit jump supersede the queued source viewport restore", async (
     expect(adapter.goTo).toHaveBeenCalledExactlyOnceWith(target);
     expect(adapter.discardSourceZoom).toHaveBeenCalledOnce();
     expect(adapter.restoreSourceZoom).not.toHaveBeenCalled();
-    expect(events.location).toHaveBeenLastCalledWith(target, expect.any(Number));
+    expect(events.location).toHaveBeenLastCalledWith(
+      target,
+      expect.any(Number),
+    );
   } finally {
     vi.useRealTimers();
   }

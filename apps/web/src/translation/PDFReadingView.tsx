@@ -87,7 +87,6 @@ export function PDFReadingView({
   /** Where the sync toggle renders; null hides it, undefined keeps it in the toolbar. */
   autoCenterHost?: HTMLElement | null;
   pageNavigation?: ReactNode;
-  sidebarsOpen?: { left: boolean; right: boolean };
   searchResults?: SearchResult[];
   searchQuery?: string;
   onReady: (adapter: ReaderAdapter, toc: TOCItem[]) => void;
