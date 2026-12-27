@@ -11,6 +11,8 @@
     "build:server": "node scripts/build-server.mjs",
     "desktop": "pnpm build && pnpm --filter @neoread/desktop start",
     "typecheck": "tsc --noEmit",
+    "vet:go": "cd apps/server && go vet ./...",
+    "check": "pnpm typecheck && pnpm vet:go",
     "test": "pnpm test:go && vitest run",
     "test:go": "cd apps/server && go test ./...",
     "bench:pdf": "pnpm --filter @neoread/desktop exec electron ../web/scripts/pdf-render-benchmark.cjs",
