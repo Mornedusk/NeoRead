@@ -3,16 +3,13 @@ package neoread
 import (
 	"bytes"
 	"log/slog"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// This must include normal service initialization between migration and cleanup.
-// Calling the two migration functions back-to-back misses citation's writes.
-func cleanupWithCitation(t *testing.T, previousFiles bool, legacy ...bool) (string, string, *Server) {
+func cleanupWithCitation(t *testing.T, previousFiles bool, legacy ...bool) (string, string) {
 	t.Helper()
 	old, current, _ := legacyFixture(t, false)
 	if previousFiles {
@@ -63,19 +60,20 @@ func cleanupWithCitation(t *testing.T, previousFiles bool, legacy ...bool) (stri
 	t.Cleanup(func() { store.DB.Close() })
 	server := NewServer(store, "fixture-auth", "")
 	t.Cleanup(server.Close)
-	if err := server.SetCiteCredential(filepath.Join(old, "cite-credential")); err != nil {
+	// Simulate credentials written by installed plugins after migration.
+	if err := os.WriteFile(filepath.Join(old, "cite-credential"), []byte(strings.Repeat("5", 64)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(old, "cite-wps-key"), []byte(strings.Repeat("3", 64)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	return old, current, server
+	return old, current
 }
 
 func TestReaderCleanupPreservesLiveCitationFiles(t *testing.T) {
 	for _, scenario := range []string{"new_files", "rotated_files", "unversioned_record", "legacy_rotated"} {
 		t.Run(scenario, func(t *testing.T) {
-			old, current, server := cleanupWithCitation(t, scenario != "new_files", scenario == "unversioned_record" || scenario == "legacy_rotated")
+			old, current := cleanupWithCitation(t, scenario != "new_files", scenario == "unversioned_record" || scenario == "legacy_rotated")
 			if scenario == "unversioned_record" {
 				file, state, err := readMigration(current)
 				if err != nil {
@@ -112,12 +110,9 @@ func TestReaderCleanupPreservesLiveCitationFiles(t *testing.T) {
 			if err != nil || string(preserved) != string(credential) {
 				t.Fatal("Word credential lost or changed")
 			}
-			request := httptest.NewRequest("POST", "http://127.0.0.1:17841/v1/cite/bootstrap", nil)
-			request.Header.Set("Authorization", "Bearer "+strings.Repeat("3", 64))
-			response := httptest.NewRecorder()
-			server.citeBootstrap(response, request)
-			if response.Code != 200 {
-				t.Fatalf("WPS bootstrap broke after cleanup: %d", response.Code)
+			key, err := os.ReadFile(filepath.Join(old, "cite-wps-key"))
+			if err != nil || string(key) != strings.Repeat("3", 64) {
+				t.Fatal("WPS key lost or changed")
 			}
 			if _, err := MigrateReaderData(old, current); err != nil {
 				t.Fatal(err)
@@ -129,7 +124,7 @@ func TestReaderCleanupPreservesLiveCitationFiles(t *testing.T) {
 func TestReaderCleanupStillRejectsOtherChanges(t *testing.T) {
 	for _, scenario := range []string{"document_change", "unexpected_file", "invalid_credential", "credential_symlink", "tampered_snapshot"} {
 		t.Run(scenario, func(t *testing.T) {
-			old, current, _ := cleanupWithCitation(t, scenario == "tampered_snapshot", scenario == "invalid_credential" || scenario == "credential_symlink" || scenario == "tampered_snapshot")
+			old, current := cleanupWithCitation(t, scenario == "tampered_snapshot", scenario == "invalid_credential" || scenario == "credential_symlink" || scenario == "tampered_snapshot")
 			var err error
 			switch scenario {
 			case "document_change":
@@ -166,7 +161,7 @@ func TestReaderCleanupStillRejectsOtherChanges(t *testing.T) {
 }
 
 func TestReaderCleanupDiagnosticPrivacy(t *testing.T) {
-	old, current, _ := cleanupWithCitation(t, false)
+	old, current := cleanupWithCitation(t, false)
 	if err := os.WriteFile(filepath.Join(old, "library", "PRIVATE_NEW_NOTE"), []byte("PRIVATE_DOCUMENT_SENTINEL"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +205,7 @@ func TestReaderCleanupRuntimeSnapshotAndHashFormat(t *testing.T) {
 }
 
 func TestReaderCleanupKeepsDataWhenQuarantineExists(t *testing.T) {
-	old, current, _ := cleanupWithCitation(t, false)
+	old, current := cleanupWithCitation(t, false)
 	_, state, err := readMigration(current)
 	if err != nil {
 		t.Fatal(err)
@@ -233,7 +228,7 @@ func TestReaderCleanupKeepsDataWhenQuarantineExists(t *testing.T) {
 func TestReaderCleanupRetryIsExplicit(t *testing.T) {
 	for _, status := range []string{"failed", "kept"} {
 		t.Run(status, func(t *testing.T) {
-			old, current, _ := cleanupWithCitation(t, false)
+			old, current := cleanupWithCitation(t, false)
 			file, state, err := readMigration(current)
 			if err != nil {
 				t.Fatal(err)
@@ -266,7 +261,7 @@ func TestReaderCleanupRetryIsExplicit(t *testing.T) {
 }
 
 func TestReaderCleanupRetryDoesNotReplaceInitialChoice(t *testing.T) {
-	old, current, _ := cleanupWithCitation(t, false)
+	old, current := cleanupWithCitation(t, false)
 	if _, err := RetryReaderCleanup(old, current); err == nil {
 		t.Fatal("used retry before initial cleanup decision")
 	}

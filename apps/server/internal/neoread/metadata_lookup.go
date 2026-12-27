@@ -162,9 +162,6 @@ func (s *Server) applyFound(id string, found PaperMetadata, title, source, looku
 			return d, err
 		}
 		if n, _ := result.RowsAffected(); n == 1 {
-			if nextTitle != d.Title || string(after) != string(before) {
-				s.connectorRevision.Add(1)
-			}
 			return s.Store.Document(id)
 		}
 	}

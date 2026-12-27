@@ -29,7 +29,6 @@ const server = spawn(
     "../../.neoread",
     "--port",
     "17840",
-    ...(process.env.NEOREAD_DEV_CONNECTOR === "1" ? [] : ["--connector=false"]),
   ],
   {
     cwd: new URL("../apps/server/", import.meta.url),

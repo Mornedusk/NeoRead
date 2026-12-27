@@ -225,7 +225,6 @@ ON CONFLICT(document_id) DO UPDATE SET status='queued'`, p.DocumentID); err != n
 	}
 	units = len(items)
 	*p = prepared
-	s.connectorRevision.Add(1)
 	return nil
 }
 

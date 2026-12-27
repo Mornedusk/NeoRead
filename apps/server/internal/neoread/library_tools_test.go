@@ -228,9 +228,6 @@ func TestPiChatImportsPathsChosenByAgent(t *testing.T) {
 			}
 		}
 	}
-	if s.connectorRevision.Load() != 2 {
-		t.Fatal("successful import did not notify the library")
-	}
 	history, err := s.Store.chatHistory("doc", session.ID)
 	if err != nil || len(history) != 4 {
 		t.Fatalf("chat history: %d messages, %v", len(history), err)
@@ -306,8 +303,8 @@ func TestPiChatImportsOnlinePaperThroughAgentTool(t *testing.T) {
 		}
 	}
 	docs, err := s.Store.Documents()
-	if err != nil || len(docs) != 2 || modelCalls != 6 || downloads.Load() == 0 || s.connectorRevision.Load() < 2 {
-		t.Fatalf("documents=%v model calls=%d download requests=%d library refresh=%d error=%v", docs, modelCalls, downloads.Load(), s.connectorRevision.Load(), err)
+	if err != nil || len(docs) != 2 || modelCalls != 6 || downloads.Load() == 0 {
+		t.Fatalf("documents=%v model calls=%d download requests=%d error=%v", docs, modelCalls, downloads.Load(), err)
 	}
 	if !slices.ContainsFunc(docs, func(d Document) bool {
 		return d.Library == "papers" && d.Title == "Attention Is All You Need" && d.Metadata.ArXiv == "1706.03762"

@@ -16,6 +16,8 @@ import (
 	"testing"
 )
 
+func mustJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
+
 func testServer(t *testing.T) *Server {
 	t.Helper()
 	store, e := OpenStore(t.TempDir())

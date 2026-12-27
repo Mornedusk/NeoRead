@@ -19,8 +19,6 @@ import {
   type ChatStreamEvent,
 } from "./chat-stream";
 export { ChatStreamError, type ChatStreamEvent } from "./chat-stream";
-import { consumeCiteEvents, type CiteEvent } from "./cite-events";
-export type { CiteEvent } from "./cite-events";
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
 import type {
@@ -368,16 +366,6 @@ export const api = {
   documentJournalRank: (id: string, refresh = false) =>
     request<JournalRankResult>(
       `/api/documents/${encodeURIComponent(id)}/journal-rank${refresh ? "?refresh=1" : ""}`,
-    ),
-  connectorStatus: () =>
-    request<
-      paths["/api/connector/status"]["get"]["responses"][200]["content"]["application/json"]
-    >("/api/connector/status"),
-  connectorRevision: () =>
-    request<{ revision: number }>("/api/connector/revision"),
-  snapshotStatus: (id: string) =>
-    request<{ available: boolean; sourceUrl?: string }>(
-      `/api/documents/${encodeURIComponent(id)}/snapshot`,
     ),
   scanEndNote: (directory: string) =>
     request<ZoteroScan>("/api/import/endnote/scan", {
@@ -1136,38 +1124,6 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(preferences),
     }),
-  citeEvents: async (
-    signal: AbortSignal,
-    onEvent: (event: CiteEvent) => void,
-  ) => {
-    const response = await diagnosticFetch("/api/cite/events", {
-      headers: {
-        Authorization: `Bearer ${sessionToken}`,
-        Accept: "text/event-stream",
-      },
-      signal,
-    });
-    if (!response.ok || !response.body)
-      throw new Error(`无法连接引用插件 (${response.status})`);
-    return consumeCiteEvents(response.body, signal, onEvent);
-  },
-  /** One document operation in the Word or WPS plugin; resolves with its result. */
-  citeCall: (transaction: string, operation: object) =>
-    request<unknown>(
-      `/api/cite/transactions/${encodeURIComponent(transaction)}/call`,
-      {
-        method: "POST",
-        body: JSON.stringify({ ...operation, transaction }),
-      },
-    ),
-  citeComplete: (
-    transaction: string,
-    result: { activate: boolean; error?: string },
-  ) =>
-    request<void>(
-      `/api/cite/transactions/${encodeURIComponent(transaction)}/complete`,
-      { method: "POST", body: JSON.stringify(result) },
-    ),
   ocr: () => request<OCRStatus>("/api/ocr"),
   updateOCR: (payload: OCRAction) =>
     request<OCRStatus>("/api/ocr", {

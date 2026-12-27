@@ -1,6 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { startupAppearanceFromArguments } from "../startup-appearance";
-import type { CiteEvent } from "../../../packages/api-client/src/cite-events";
 import type { ProxySettings } from "../../../packages/neoread-core/src/proxy-settings";
 import type { UpdateProgress } from "../../../packages/neoread-core/src/update-progress";
 async function proxyRequest(channel: string, ...args: unknown[]) {
@@ -105,26 +104,6 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
     ipcRenderer.invoke("neoread:document-file", id, type, "show"),
   openDocumentFile: (id: string, type: "pdf" | "epub") =>
     ipcRenderer.invoke("neoread:document-file", id, type, "open"),
-  focusWindow: () => ipcRenderer.invoke("neoread:focus-window"),
-  setCitationVisible: (visible: boolean) =>
-    ipcRenderer.invoke("neoread:citation-visible", visible),
-  setCitationSize: (width: number, height: number) =>
-    ipcRenderer.invoke("neoread:citation-size", width, height),
-  onCitationEvent: (callback: (event: CiteEvent) => void) => {
-    const listener = (_event: unknown, value: CiteEvent) => callback(value);
-    ipcRenderer.on("neoread:citation-event", listener);
-    ipcRenderer.send("neoread:citation-ready");
-    return () => ipcRenderer.removeListener("neoread:citation-event", listener);
-  },
-  completeCitation: (transaction: string, error: string) =>
-    ipcRenderer.invoke("neoread:citation-complete", transaction, error),
-  citePlugins: () => proxyRequest("neoread:cite-plugins"),
-  authorizeWordPluginAccess: () =>
-    proxyRequest("neoread:cite-plugin-authorize-word"),
-  installCitePlugin: (kind: "word" | "wps") =>
-    proxyRequest("neoread:cite-plugin-install", kind),
-  uninstallCitePlugin: (kind: "word" | "wps") =>
-    proxyRequest("neoread:cite-plugin-uninstall", kind),
   openExternal: (url: string) =>
     ipcRenderer.invoke("neoread:open-external", url),
   onOpenLink: (callback: (target: unknown) => void) => {

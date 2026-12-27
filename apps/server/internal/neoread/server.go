@@ -38,11 +38,6 @@ type Server struct {
 	workspaceWriteMu       sync.Mutex
 	chatRuns               map[string]*chatRun
 	Diagnostics            *diagnostics.Store
-	connectorMu            sync.Mutex
-	connectorAvailable     bool
-	connectorReason        string
-	connectorRevision      atomic.Int64
-	cite                   citeBroker
 	zoteroMu               sync.Mutex
 	zoteroScans            map[string]*zoteroScan
 	endnoteScans           map[string]*endnoteScan
@@ -157,15 +152,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/tag-boards/{id}", s.saveTagBoard)
 	mux.HandleFunc("DELETE /api/tag-boards/{id}", s.deleteTagBoard)
 	mux.HandleFunc("GET /api/import/zotero", s.zoteroDefaults)
-	mux.HandleFunc("GET /api/connector/status", s.connectorStatus)
 	mux.HandleFunc("GET /api/journal-ranks/config", s.getJournalRankConfig)
 	mux.HandleFunc("PUT /api/journal-ranks/config", s.putJournalRankConfig)
 	mux.HandleFunc("GET /api/documents/{id}/journal-rank", s.documentJournalRank)
-	mux.HandleFunc("GET /api/connector/revision", s.connectorRevisionStatus)
-	mux.HandleFunc("GET /api/cite/events", s.citeEvents)
-	mux.HandleFunc("POST /api/cite/transactions/{id}/call", s.citeCall)
-	mux.HandleFunc("POST /api/cite/transactions/{id}/complete", s.citeComplete)
-	mux.HandleFunc("GET /api/documents/{id}/snapshot", s.connectorSnapshotStatus)
 	mux.HandleFunc("POST /api/import/zotero/scan", s.scanZotero)
 	mux.HandleFunc("POST /api/import/endnote/scan", s.scanEndNote)
 	mux.HandleFunc("POST /api/import/endnote", s.importEndNote)
@@ -480,11 +469,6 @@ func (s *Server) importDocument(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(w, status, err.Error())
 		return
-	}
-	if status < 300 {
-		// Open windows reload the library when the revision changes, so files
-		// imported from the command line appear without a restart.
-		s.connectorRevision.Add(1)
 	}
 	respond(w, status, d)
 }
@@ -985,10 +969,6 @@ func (s *Server) resource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if d.Type == "pdf" {
-		if name == "snapshot.html" {
-			s.connectorSnapshot(w, r, d.ID)
-			return
-		}
 		if strings.HasPrefix(name, "assets/") && strings.HasSuffix(name, ".png") {
 			blockID := strings.TrimSuffix(strings.TrimPrefix(name, "assets/"), ".png")
 			s.blockImage(w, r, d.ID, blockID)

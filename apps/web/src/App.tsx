@@ -38,7 +38,6 @@ import {
 import { toast } from "sonner";
 import { useAgentWaitNotice } from "./agent-wait-notice";
 import { Toaster } from "@neoread/ui/components/sonner";
-import { CiteHost } from "./cite/CiteHost";
 import { NoteImagePreviewHost } from "./NoteImage";
 import {
   useReaderStore,
@@ -366,26 +365,6 @@ export function App() {
       }),
     [],
   );
-  useEffect(() => {
-    let active = true;
-    let revision: number | null = null;
-    const check = async () => {
-      try {
-        const latest = (await api.connectorRevision()).revision;
-        if (!active) return;
-        if (revision !== null && latest !== revision) await refreshLibrary();
-        revision = latest;
-      } catch {
-        /* NeoRead shutdown is handled by the desktop shell. */
-      }
-    };
-    void check();
-    const timer = window.setInterval(() => void check(), 5000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, []);
   const importFiles = async (files: File[], folder = currentFolder()) => {
     const target = currentMode();
     const accepted = files.filter((file) =>
@@ -1138,7 +1117,6 @@ export function App() {
           open={settingsHydrated && !theme.primaryLanguage}
           onChoose={choosePrimaryLanguage}
         />
-        {!window.neoreadDesktop?.setCitationVisible && <CiteHost />}
         <NoteImagePreviewHost />
         <Toaster
           richColors

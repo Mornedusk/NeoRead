@@ -53,7 +53,6 @@ func (s *Server) importChatPaper(ctx context.Context, raw json.RawMessage, repor
 		}
 		return nil, err
 	}
-	s.connectorRevision.Add(1)
 	item := libraryImportItem{Status: "existing"}
 	view := libraryDocumentSummary(doc)
 	item.Document = &view
@@ -179,7 +178,6 @@ func (s *Server) importChatFile(ctx context.Context, path, library string) (item
 	if status == 201 {
 		item.Status, item.phase = "imported", "persist"
 	}
-	s.connectorRevision.Add(1)
 	view := libraryDocumentSummary(doc)
 	item.Document = &view
 	return item

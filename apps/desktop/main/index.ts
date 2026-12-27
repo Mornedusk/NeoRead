@@ -60,15 +60,6 @@ import { startDiagnosticService } from "./diagnostic-service";
 import { serverSpawnDiagnostics } from "./server-spawn-diagnostics";
 import { discoverEndNote } from "./endnote-discovery";
 import { commandLineStatus, setCommandLine } from "./command-line";
-import { startCitationService } from "./citation-service";
-import {
-  citePluginStatus,
-  authorizeWordPluginAccess,
-  wordAccessFolder,
-  installCitePlugin,
-  uninstallCitePlugin,
-  type CitePluginKind,
-} from "./cite-plugins";
 const isolation = devIsolation({
   isPackaged: app.isPackaged,
   env: process.env,
@@ -108,7 +99,6 @@ function startupStage(event: string, started = startupStarted) {
   });
 }
 let documentTabActive = false;
-let citationService: ReturnType<typeof startCitationService> | undefined;
 let reopenMainWindow: (() => Promise<void>) | undefined;
 let mainWindowOpening: Promise<void> | undefined;
 let quitRequested = false;
@@ -163,11 +153,6 @@ let pendingLibraryMove:
     }
   | undefined;
 const root = resolve(__dirname, "../..");
-/** Word template and WPS add-in files (apps/cite-plugins in development). */
-const citePluginsDirectory = () =>
-  app.isPackaged
-    ? join(process.resourcesPath, "cite-plugins")
-    : join(root, "cite-plugins");
 function bundledBinary(name: "neoread-server" | "neoread") {
   const file = process.platform === "win32" ? `${name}.exe` : name;
   return app.isPackaged
@@ -201,7 +186,6 @@ async function startServer() {
   const web = app.isPackaged
     ? join(process.resourcesPath, "web")
     : join(root, "web", "dist");
-  const citePlugins = citePluginsDirectory();
   if (quitting) throw new Error("Startup cancelled");
   let documentsDirectory: string | undefined;
   try {
@@ -224,9 +208,6 @@ async function startServer() {
       "--desktop-runtime",
       "--web",
       web,
-      "--cite-plugins",
-      citePlugins,
-      ...(!isolation.enableConnector ? ["--connector=false"] : []),
     ],
     {
       env: {
@@ -283,8 +264,6 @@ async function startServer() {
       if (started && !quitting) {
         quitRequested = true;
         flushed = true;
-        citationService?.stop();
-        citationService = undefined;
         void diagnostics!
           .failure(
             "NeoRead 本地服务已停止",
@@ -1256,182 +1235,6 @@ app
       openedClaimed = true;
       return pendingOpened.splice(0);
     });
-    const citeOptions = () => ({
-      platform: process.platform,
-      home: homedir(),
-      appData: app.getPath("appData"),
-      plugins: citePluginsDirectory(),
-      requestFolderAccess: async (folder: string) => {
-        const selected = await dialog.showOpenDialog(window!, {
-          title: "允许访问 Word 插件文件夹",
-          message: "请选择当前文件夹，允许 NeoRead 访问 Word 引用插件。",
-          buttonLabel: "允许访问",
-          defaultPath: folder,
-          properties: ["openDirectory"],
-        });
-        return selected.canceled ? null : selected.filePaths[0] || null;
-      },
-    });
-    const citeKind = (kind: unknown): CitePluginKind => {
-      if (kind !== "word" && kind !== "wps") throw new Error("Invalid plugin");
-      return kind;
-    };
-    const fromWindow = (event: Electron.IpcMainInvokeEvent) => {
-      if (
-        event.sender !== window?.webContents ||
-        event.senderFrame !== window.webContents.mainFrame
-      )
-        throw new Error("Invalid sender");
-    };
-    let wordAccessDeniedFolder: string | null = null;
-    ipcMain.handle("neoread:cite-plugins", async (event) => {
-      fromWindow(event);
-      wordAccessDeniedFolder = null;
-      const started = Date.now();
-      diagnostics?.logs.record("desktop", {
-        level: "info",
-        event: "cite_plugin.status_start",
-      });
-      try {
-        const plugins = await citePluginStatus(citeOptions());
-        diagnostics?.logs.record("desktop", {
-          level: "info",
-          event: "cite_plugin.status_finish",
-          durationMs: Date.now() - started,
-        });
-        return plugins;
-      } catch (error) {
-        const failure = error as NodeJS.ErrnoException & { killed?: boolean };
-        const code = failure?.code;
-        diagnostics?.logs.record("desktop", {
-          level: "error",
-          event: "cite_plugin.status_failed",
-          durationMs: Date.now() - started,
-          errorCode: [
-            "EPERM",
-            "EACCES",
-            "ENOENT",
-            "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
-          ].includes(code || "")
-            ? code
-            : failure?.killed
-              ? "timeout"
-              : "status",
-        });
-        wordAccessDeniedFolder = wordAccessFolder(error, citeOptions());
-        if (wordAccessDeniedFolder)
-          throw new Error(
-            "WORD_ACCESS_REQUIRED:访问被拒绝，请授权访问 Word 插件目录。",
-          );
-        if (code === "EACCES" || code === "EPERM")
-          throw new Error(
-            "访问被拒绝，请检查 Word 或 WPS 配置目录的访问权限。",
-          );
-        if (code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
-          throw new Error("Word 配置信息过多，无法完成检测。请导出诊断包。");
-        if (failure?.killed)
-          throw new Error("检测超时，请重试；如果持续失败，请导出诊断包。");
-        if (
-          error instanceof Error &&
-          error.message.startsWith("Word 启动目录配置无效")
-        )
-          throw error;
-        throw new Error(
-          "无法读取插件状态，请重试；如果持续失败，请导出诊断包。",
-        );
-      }
-    });
-    ipcMain.handle("neoread:cite-plugin-authorize-word", async (event) => {
-      fromWindow(event);
-      if (!wordAccessDeniedFolder)
-        throw new Error("请先重新检测 Word 插件状态。");
-      const started = Date.now();
-      diagnostics?.logs.record("desktop", {
-        level: "info",
-        event: "cite_plugin.authorize_start",
-      });
-      try {
-        await authorizeWordPluginAccess(wordAccessDeniedFolder, citeOptions());
-        diagnostics?.logs.record("desktop", {
-          level: "info",
-          event: "cite_plugin.authorize_finish",
-          durationMs: Date.now() - started,
-        });
-      } catch (error) {
-        const cancelled =
-          error instanceof Error &&
-          error.message === "已取消 Word 插件文件夹授权";
-        diagnostics?.logs.record("desktop", {
-          level: cancelled ? "info" : "error",
-          event: cancelled
-            ? "cite_plugin.authorize_cancelled"
-            : "cite_plugin.authorize_failed",
-          durationMs: Date.now() - started,
-          ...(cancelled ? {} : { errorCode: "authorization" }),
-        });
-        throw error;
-      }
-    });
-    ipcMain.handle("neoread:cite-plugin-install", async (event, kind) => {
-      fromWindow(event);
-      const plugin = citeKind(kind);
-      const started = Date.now();
-      diagnostics?.logs.record("desktop", {
-        level: "info",
-        event: "cite_plugin.install_start",
-        kind: plugin,
-      });
-      try {
-        await installCitePlugin(plugin, citeOptions());
-        diagnostics?.logs.record("desktop", {
-          level: "info",
-          event: "cite_plugin.install_finish",
-          kind: plugin,
-          durationMs: Date.now() - started,
-        });
-      } catch (error) {
-        const cause = (error as Error).cause || error;
-        const code = (cause as NodeJS.ErrnoException).code;
-        diagnostics?.logs.record("desktop", {
-          level: "error",
-          event: "cite_plugin.install_failed",
-          kind: plugin,
-          durationMs: Date.now() - started,
-          errorCode: ["EPERM", "EACCES", "EBUSY", "ENOENT"].includes(code || "")
-            ? code
-            : "install",
-        });
-        throw error;
-      }
-      return citePluginStatus(citeOptions());
-    });
-    ipcMain.handle("neoread:cite-plugin-uninstall", async (event, kind) => {
-      fromWindow(event);
-      await uninstallCitePlugin(citeKind(kind), citeOptions());
-      return citePluginStatus(citeOptions());
-    });
-    // A Word or WPS command opens a citation dialog here. Both systems keep a
-    // background app from taking focus, so this has to insist.
-    ipcMain.handle("neoread:focus-window", (event) => {
-      if (
-        event.sender !== window?.webContents ||
-        event.senderFrame !== window.webContents.mainFrame
-      )
-        throw new Error("Invalid sender");
-      if (startupWindow) {
-        showMainWindow();
-        return;
-      }
-      if (window.isMinimized()) window.restore();
-      window.show();
-      if (process.platform === "darwin") app.focus({ steal: true });
-      else {
-        window.setAlwaysOnTop(true);
-        window.focus();
-        window.setAlwaysOnTop(false);
-      }
-      window.focus();
-    });
     ipcMain.handle("neoread:open-external", async (event, url: unknown) => {
       if (
         event.sender !== window?.webContents ||
@@ -1576,13 +1379,6 @@ app
     await mainWindowOpening;
     mainWindowOpening = undefined;
     if (quitRequested || quitting) return;
-    if (!recoveryServer)
-      citationService = startCitationService({
-        url,
-        token: serverToken,
-        preload: join(__dirname, "preload.cjs"),
-        record: (event) => diagnostics?.record(event),
-      });
     if (migration && !recoveryServer)
       await promptLegacyCleanup(
         window!,
@@ -1673,7 +1469,6 @@ app.on("before-quit", (event) => {
     restartRequested = false;
     app.relaunch();
   }
-  citationService?.stop();
   diagnostics?.record("desktop.stopping");
   updateService?.stop();
   proxySettings?.stop();

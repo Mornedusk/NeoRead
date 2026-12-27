@@ -71,7 +71,6 @@ import {
   TabsList,
   TabsTrigger,
 } from "@neoread/ui/components/tabs";
-import { CitePluginSettings } from "./cite/CitePluginSettings";
 import { HighlightColorsEditor } from "./HighlightColorsEditor";
 import { ProxySettings } from "./ProxySettings";
 import {
@@ -1212,9 +1211,6 @@ export function Settings({
             )}
             {currentLibrary === "papers" && (
               <>
-                <div id="settings-cite-plugin" data-settings-block>
-                  <CitePluginSettings open={open} />
-                </div>
                 <section id="settings-import" data-settings-block>
                   <h3 className="mb-3 text-sm font-medium">导入设置</h3>
                   <label className="flex items-center justify-between gap-4 text-sm">

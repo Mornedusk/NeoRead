@@ -49,7 +49,6 @@ func (s *Server) savePaperTitleTranslation(ctx context.Context, id, title, trans
 	if err = tx.Commit(); err != nil {
 		return false, err
 	}
-	s.connectorRevision.Add(1)
 	return true, nil
 }
 

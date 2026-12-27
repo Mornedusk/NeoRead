@@ -39,13 +39,9 @@ func TestAutoPaperTitleFallback(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
 	}
-	revision := s.connectorRevision.Load()
 	got, err := s.lookupDocument(context.Background(), d.ID, false)
 	if err != nil || got.Title != "A Reliable Paper Title" || got.Metadata.TranslatedTitle != "可靠的论文标题" || got.Metadata.SuggestedTitle != "" || got.Metadata.Lookup != "done" || got.Metadata.Venue != "Example Journal" || got.Author != "Alex Smith" {
 		t.Fatalf("suggested-title lookup: %+v err=%v", got, err)
-	}
-	if s.connectorRevision.Load() <= revision {
-		t.Fatal("title update did not notify library")
 	}
 	if len(calls()) != 1 || calls()[0].Model != "deepseek-flash" {
 		t.Fatalf("unexpected calls: %+v", calls())

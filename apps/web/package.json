@@ -15,7 +15,6 @@
     "@neoread/api": "workspace:*",
     "@neoread/core": "workspace:*",
     "@neoread/ui": "workspace:*",
-    "citeproc": "2.4.63",
     "d3-force": "3.0.0",
     "katex": "0.18.1",
     "lucide-react": "^0.577.0",
