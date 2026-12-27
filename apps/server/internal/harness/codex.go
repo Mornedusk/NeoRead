@@ -1,4 +1,4 @@
-package neoread
+package harness
 
 import (
 	"context"
@@ -6,17 +6,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"neoread.local/server/internal/fault"
 )
 
 type codexHarness struct{}
 
-func init()                       { RegisterHarness(codexHarness{}) }
+func init()                       { register(codexHarness{}) }
 func (codexHarness) ID() string   { return "codex" }
 func (codexHarness) Name() string { return "Codex" }
-func (codexHarness) Detect(ctx context.Context) HarnessStatus {
+func (codexHarness) Detect(ctx context.Context) Status {
 	return detectCLI(ctx, "codex", filepath.Join(os.Getenv("APPDATA"), "npm", "codex.cmd"))
 }
-func (codexHarness) Models(context.Context) ([]AgentModel, error) {
+func (codexHarness) Models(context.Context) ([]Model, error) {
 	home, _ := os.UserHomeDir()
 	dir := filepath.Join(home, ".codex")
 	var cache struct {
@@ -41,13 +43,13 @@ func (codexHarness) Models(context.Context) ([]AgentModel, error) {
 			break
 		}
 	}
-	models := []AgentModel{{Name: "CLI 默认", SupportedEfforts: []string{"low", "medium", "high"}}}
+	models := []Model{{Name: "CLI 默认", SupportedEfforts: []string{"low", "medium", "high"}}}
 	found := false
 	for _, m := range cache.Models {
 		if m.Visibility == "hide" || !cliOption.MatchString(m.Slug) {
 			continue
 		}
-		model := AgentModel{ID: m.Slug, Name: m.Name, ContextWindow: m.Window}
+		model := Model{ID: m.Slug, Name: m.Name, ContextWindow: m.Window}
 		if model.Name == "" {
 			model.Name = m.Slug
 		}
@@ -63,11 +65,11 @@ func (codexHarness) Models(context.Context) ([]AgentModel, error) {
 		models = append(models, model)
 	}
 	if !found && cliOption.MatchString(configured) {
-		models = append(models, AgentModel{ID: configured, Name: configured, SupportedEfforts: models[0].SupportedEfforts})
+		models = append(models, Model{ID: configured, Name: configured, SupportedEfforts: models[0].SupportedEfforts})
 	}
 	return models, nil
 }
-func (h codexHarness) Stream(ctx context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+func (h codexHarness) Stream(ctx context.Context, r Request, emit func(Event) error) (Result, error) {
 	args := []string{"exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox"}
 	if r.Model != "" {
 		args = append(args, "-m", r.Model)
@@ -77,13 +79,13 @@ func (h codexHarness) Stream(ctx context.Context, r HarnessRequest, emit func(Pr
 	}
 	files, err := r.stageImages()
 	if err != nil {
-		return GenerateResult{}, err
+		return Result{}, err
 	}
 	defer files.cleanup()
 	for _, path := range files.paths {
 		args = append(args, "--image", path)
 	}
-	return streamCLI(ctx, h, r, append(args, "-"), r.prompt(), parseCodex, emit)
+	return streamCLI(ctx, h, r, append(args, "-"), r.FullPrompt(), parseCodex, emit)
 }
 func parseCodex(s *cliStream, line []byte) error {
 	var e struct {
@@ -103,24 +105,24 @@ func parseCodex(s *cliStream, line []byte) error {
 	case "item.completed":
 		switch e.Item.Type {
 		case "reasoning":
-			return s.send(ProviderEvent{Reasoning: e.Item.Text})
+			return s.send(Event{Reasoning: e.Item.Text})
 		case "agent_message":
 			if e.Item.Phase == "commentary" {
-				return s.send(ProviderEvent{Reasoning: e.Item.Text})
+				return s.send(Event{Reasoning: e.Item.Text})
 			}
-			return s.send(ProviderEvent{Text: e.Item.Text})
+			return s.send(Event{Text: e.Item.Text})
 		}
 	case "turn.completed":
 		u := e.Usage
 		if u.Input+u.Output > 0 {
 			tokens := &TokenCounts{InputTokens: u.Input, OutputTokens: u.Output, TotalTokens: u.Input + u.Output, CachedInputTokens: u.Cached, ReasoningOutputTokens: u.Reasoning}
-			if err := s.send(ProviderEvent{Metrics: []ModelTokens{{Tokens: tokens}}}); err != nil {
+			if err := s.send(Event{Metrics: []ModelTokens{{Tokens: tokens}}}); err != nil {
 				return err
 			}
 		}
 		return s.finish("")
 	case "turn.failed":
-		return generationError(ErrorUpstream, "Codex 请求失败，请检查终端配置")
+		return fault.New(fault.ErrorUpstream, "Codex 请求失败，请检查终端配置")
 	}
 	return nil
 }

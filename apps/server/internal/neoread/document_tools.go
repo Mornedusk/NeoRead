@@ -11,6 +11,8 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf8"
+
+	"neoread.local/server/internal/fault"
 )
 
 type documentToolDefinition struct {
@@ -133,15 +135,15 @@ func (a *documentAgent) check(ctx context.Context) error {
 	}
 	d, e := a.server.Store.Document(a.corpus.DocumentID)
 	if e != nil || d.DeletedAt != "" {
-		return generationError(ErrorCanceled, "文档已不可用")
+		return fault.New(fault.ErrorCanceled, "文档已不可用")
 	}
 	fingerprint, e := a.server.corpusFingerprint(d)
 	if e != nil || fingerprint != a.corpus.Fingerprint {
-		return generationError(ErrorProtocol, "原文版本已改变，请重新提问")
+		return fault.New(fault.ErrorProtocol, "原文版本已改变，请重新提问")
 	}
 	var revision string
 	if e = a.server.Store.DB.QueryRowContext(ctx, "SELECT revision FROM document_corpora WHERE document_id=?", d.ID).Scan(&revision); e != nil || revision != a.corpus.Revision {
-		return generationError(ErrorProtocol, "原文索引已更新，请重新提问")
+		return fault.New(fault.ErrorProtocol, "原文索引已更新，请重新提问")
 	}
 	return nil
 }

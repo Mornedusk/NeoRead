@@ -6,9 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	"neoread.local/server/internal/scholar"
+	"neoread.local/server/internal/harness"
+
 	"strings"
 	"testing"
+
+	"neoread.local/server/internal/scholar"
 )
 
 func TestPaperRefreshEligibility(t *testing.T) {
@@ -122,9 +125,9 @@ func TestPaperRefreshUsesTitleSuggestion(t *testing.T) {
 	}))
 	defer titles.Close()
 	s.scholar.SemanticScholar = titles.URL + "/"
-	var captured []HarnessRequest
-	calls := func() []HarnessRequest { return captured }
-	installHarness(t, "codex", func(_ context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+	var captured []harness.Request
+	calls := func() []harness.Request { return captured }
+	installHarness(t, "codex", func(_ context.Context, r harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 		captured = append(captured, r)
 		return harnessReply(emit, `{"title":"A Reliable Paper Title"}`)
 	})

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"neoread.local/server/internal/fault"
 )
 
 // Parse long chapters in bounded worker runs, continuing automatically.
@@ -19,7 +21,7 @@ const bookLayoutPages = 30
 
 const layoutIdleTimeout = 30 * time.Minute
 
-var errLayoutIdle = generationError(ErrorTimeout, "PDF 解析长时间无进展")
+var errLayoutIdle = fault.New(fault.ErrorTimeout, "PDF 解析长时间无进展")
 
 type PageRange struct {
 	From int `json:"fromPage"`
@@ -128,10 +130,10 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 	worker := os.Getenv("NEOREAD_PROCESSOR")
 	node := os.Getenv("NEOREAD_NODE")
 	if worker == "" || node == "" {
-		return 0, false, generationError(ErrorLocalParse, "本地解析程序未启动，请重新构建并打开 NeoRead")
+		return 0, false, fault.New(fault.ErrorLocalParse, "本地解析程序未启动，请重新构建并打开 NeoRead")
 	}
 	if err := os.RemoveAll(work); err != nil {
-		return 0, false, generationError(ErrorSave, "无法清理未完成的解析")
+		return 0, false, fault.New(fault.ErrorSave, "无法清理未完成的解析")
 	}
 	// A long scan can take hours while making steady page progress. Bound
 	// inactivity instead of total runtime, while retaining caller cancellation.
@@ -154,7 +156,7 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 	var saveErr error
 	lastStage = "bootstrap"
 	if model.Error != "" {
-		return 0, false, generationError(ErrorLocalParse, model.Error)
+		return 0, false, fault.New(fault.ErrorLocalParse, model.Error)
 	}
 	config := layoutConfig{node, worker, ortProvider, model.Path}
 	var err error
@@ -207,7 +209,7 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 		return 0, false, ctx.Err()
 	}
 	if saveErr != nil {
-		return 0, false, generationError(ErrorSave, "无法保存解析进度")
+		return 0, false, fault.New(fault.ErrorSave, "无法保存解析进度")
 	}
 	if err != nil {
 		if ortProvider != "cpu" && layoutNeedsCPU(lastStage, stderr) {
@@ -218,7 +220,7 @@ func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, fro
 		} else if lastStage == "page_render" && layoutCrashed(signal, exitCode) {
 			crashed = lastPage
 		}
-		return crashed, fallbackCPU, generationError(ErrorLocalParse, "PDF 解析未完成。请检查文件，或重新构建或安装 NeoRead 后重试")
+		return crashed, fallbackCPU, fault.New(fault.ErrorLocalParse, "PDF 解析未完成。请检查文件，或重新构建或安装 NeoRead 后重试")
 	}
 	return 0, false, nil
 }

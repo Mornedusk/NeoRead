@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+
+	"neoread.local/server/internal/fault"
 )
 
 // This input is enough for unchanged paragraph IDs. Workers supply their already
@@ -196,7 +198,7 @@ func (s *Server) migrateLegacyAnnotations(w http.ResponseWriter, r *http.Request
 		result.Skipped += skipped
 		if err != nil {
 			result.Failed++
-			s.diagnosticEvent(slog.LevelWarn, "annotation.legacy_migration.document_failed", "documentId", document, "errorCode", errorKind(err))
+			s.diagnosticEvent(slog.LevelWarn, "annotation.legacy_migration.document_failed", "documentId", document, "errorCode", fault.KindOf(err))
 		}
 	}
 	s.diagnosticEvent(slog.LevelInfo, "annotation.legacy_migration.finish", "migrated", result.Migrated, "skipped", result.Skipped, "failed", result.Failed)

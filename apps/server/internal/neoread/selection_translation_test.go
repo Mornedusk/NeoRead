@@ -6,25 +6,27 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"neoread.local/server/internal/harness"
 )
 
 func TestSelectionTranslationBoundsAndCompletion(t *testing.T) {
 	g := &GenerationService{primary: "codex"}
-	g.harness = adapterFunc(func(ctx context.Context, req HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
-		if !req.Input.SourceOnly || req.Input.Chat != nil {
+	g.harness = adapterFunc(func(ctx context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
+		if !req.SourceOnly || req.Chat {
 			t.Fatal("selection translation must use an isolated source-only request")
 		}
 		var input selectionTranslationInput
-		if err := json.Unmarshal([]byte(strings.SplitN(req.Input.Prompt, "资料：\n", 2)[1]), &input); err != nil {
+		if err := json.Unmarshal([]byte(strings.SplitN(req.Prompt, "资料：\n", 2)[1]), &input); err != nil {
 			t.Fatal(err)
 		}
 		if input.Text != "selected" || len(strings.Fields(input.Before)) != 30 || len(strings.Fields(input.After)) != 30 || !strings.HasSuffix(input.Before, "nearest") || !strings.HasPrefix(input.After, "nearest") {
 			t.Fatalf("unexpected context: %+v", input)
 		}
-		if err := emit(ProviderEvent{Text: "译文"}); err != nil {
-			return GenerateResult{}, err
+		if err := emit(harness.Event{Text: "译文"}); err != nil {
+			return harness.Result{}, err
 		}
-		return GenerateResult{Text: "译文", FinishReason: "stop"}, nil
+		return harness.Result{Text: "译文", FinishReason: "stop"}, nil
 	})
 	text, err := generateSelectionTranslation(t.Context(), g, selectionTranslationInput{Text: "selected", Before: strings.Repeat("far ", 100) + "nearest", After: "nearest " + strings.Repeat("far ", 100)})
 	if err != nil || text != "译文" {
@@ -35,12 +37,12 @@ func TestSelectionTranslationBoundsAndCompletion(t *testing.T) {
 func TestSelectionTranslationRejectsFailedPartialAndCancellation(t *testing.T) {
 	for _, canceled := range []bool{false, true} {
 		g := &GenerationService{primary: "codex"}
-		g.harness = adapterFunc(func(ctx context.Context, req HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+		g.harness = adapterFunc(func(ctx context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 			if canceled {
 				<-ctx.Done()
-				return GenerateResult{}, ctx.Err()
+				return harness.Result{}, ctx.Err()
 			}
-			return GenerateResult{Text: "partial"}, errors.New("interrupted")
+			return harness.Result{Text: "partial"}, errors.New("interrupted")
 		})
 		ctx, cancel := context.WithCancel(t.Context())
 		if canceled {

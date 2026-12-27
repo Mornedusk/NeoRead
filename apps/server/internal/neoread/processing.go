@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"neoread.local/server/internal/fault"
 )
 
 type ProcessingStage struct {
@@ -515,10 +517,10 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 					_ = s.Store.saveProcessing(p)
 				}
 				level := slog.LevelInfo
-				kind := ErrorKind("")
+				kind := fault.Kind("")
 				if e != nil {
 					level = slog.LevelError
-					kind = errorKind(e)
+					kind = fault.KindOf(e)
 				}
 				s.diagnosticEvent(level, "processing.finish", "taskId", taskID, "durationMs", time.Since(taskStarted).Milliseconds(), "documentId", p.DocumentID, "phase", phase, "errorCode", kind)
 				finish()

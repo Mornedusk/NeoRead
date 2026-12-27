@@ -14,6 +14,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"neoread.local/server/internal/fault"
 )
 
 type ImageAttachment struct {
@@ -155,7 +157,7 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 	config := s.aiConfig()
 	config.Primary = provider
 	if err := s.generationService(config).ValidateInput(AIInput{Images: images}, true); err != nil {
-		s.diagnosticEvent(slog.LevelError, "chat.admission.rejected", "requestId", requestID(r.Context()), "provider", provider, "errorCode", errorKind(err), "vision", len(images) > 0)
+		s.diagnosticEvent(slog.LevelError, "chat.admission.rejected", "requestId", requestID(r.Context()), "provider", provider, "errorCode", fault.KindOf(err), "vision", len(images) > 0)
 		fail(w, 400, err.Error())
 		return
 	}

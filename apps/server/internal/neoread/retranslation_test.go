@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"neoread.local/server/internal/harness"
 )
 
 func completedTranslationFixture(t *testing.T) (*Server, Processing, layoutManifest) {
@@ -124,21 +126,21 @@ func TestRetranslationWaitsForProviderCompletionAndRetainsFailedOutput(t *testin
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			invoked := false
-			stream := &GenerationService{primary: "codex", harness: adapterFunc(func(_ context.Context, _ HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+			stream := &GenerationService{primary: "codex", harness: adapterFunc(func(_ context.Context, _ harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 				invoked = true
 				text := translationLine(m.Blocks[0]) + translationLine(m.Blocks[1])
-				if err := emit(ProviderEvent{Text: text}); err != nil {
-					return GenerateResult{}, err
+				if err := emit(harness.Event{Text: text}); err != nil {
+					return harness.Result{}, err
 				}
 				assertVisibleOldTranslation(t, s)
 				if outcome == "failure" {
-					return GenerateResult{}, errors.New("connection lost")
+					return harness.Result{}, errors.New("connection lost")
 				}
 				if outcome == "cancel" {
 					cancel()
-					return GenerateResult{}, context.Canceled
+					return harness.Result{}, context.Canceled
 				}
-				return GenerateResult{Text: text, FinishReason: "stop"}, nil
+				return harness.Result{Text: text, FinishReason: "stop"}, nil
 			})}
 			attempt, err := s.translationAttempt(ctx, doc, m, batch, stream, func() {})
 			if !invoked {

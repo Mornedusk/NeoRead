@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"neoread.local/server/internal/runtimeenv"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"time"
+
+	"neoread.local/server/internal/fault"
+	"neoread.local/server/internal/runtimeenv"
 )
 
 // Book PDFs are parsed in the background from import on, independent of
@@ -92,7 +94,7 @@ func (s *Store) bookLayoutJobs() (map[string]bookLayoutProgress, error) {
 
 func (s *Server) bookLayoutWorker(ctx context.Context) {
 	if _, err := s.Store.DB.Exec("UPDATE book_layout_jobs SET status='queued' WHERE status IN ('running','failed')"); err != nil {
-		s.diagnosticEvent(slog.LevelWarn, "book.layout.recover_failed", "errorCode", errorKind(err))
+		s.diagnosticEvent(slog.LevelWarn, "book.layout.recover_failed", "errorCode", fault.KindOf(err))
 	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()

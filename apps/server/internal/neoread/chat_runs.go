@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"neoread.local/server/internal/fault"
+	"neoread.local/server/internal/diagnostics"
 )
 
 const maxConcurrentChats = 4
@@ -60,7 +63,7 @@ func (r *chatRun) send(event string, value any) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.terminal != nil || r.settled {
-		return generationError(ErrorProtocol, "运行已结束")
+		return fault.New(fault.ErrorProtocol, "运行已结束")
 	}
 	e := chatRunEvent{event, raw}
 	if event == "fallback" {
@@ -119,7 +122,7 @@ func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, docume
 		fail(w, 429, "最多同时运行 4 个会话，请等待一个会话结束")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), diagnosticRequestKey{}, requestID(r.Context())), time.Hour)
+	ctx, cancel := context.WithTimeout(diagnostics.WithRequestID(context.Background(), requestID(r.Context())), time.Hour)
 	ctx, finish, err := s.beginDocumentTask(ctx, document.ID)
 	if err != nil {
 		cancel()

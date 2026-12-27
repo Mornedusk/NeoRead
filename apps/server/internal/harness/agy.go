@@ -1,27 +1,29 @@
-package neoread
+package harness
 
 import (
 	"context"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"neoread.local/server/internal/fault"
 )
 
 type agyHarness struct{}
 
-func init()                     { RegisterHarness(agyHarness{}) }
+func init()                     { register(agyHarness{}) }
 func (agyHarness) ID() string   { return "agy" }
 func (agyHarness) Name() string { return "Antigravity (agy)" }
-func (agyHarness) Detect(ctx context.Context) HarnessStatus {
+func (agyHarness) Detect(ctx context.Context) Status {
 	return detectCLI(ctx, "agy", filepath.Join(os.Getenv("LOCALAPPDATA"), "agy", "bin", "agy.exe"))
 }
-func (h agyHarness) Models(ctx context.Context) ([]AgentModel, error) {
+func (h agyHarness) Models(ctx context.Context) ([]Model, error) {
 	efforts := []string{"none", "low", "medium", "high", "xhigh", "max"}
-	models := []AgentModel{{Name: "CLI 默认", SupportedEfforts: efforts}}
+	models := []Model{{Name: "CLI 默认", SupportedEfforts: efforts}}
 	err := runCLI(ctx, h.Detect(ctx), "", "", []string{"models"}, func(line []byte) error {
 		id, name, ok := strings.Cut(string(line), "\t")
 		if ok && cliOption.MatchString(id) {
-			models = append(models, AgentModel{ID: id, Name: strings.TrimSpace(name), SupportedEfforts: efforts})
+			models = append(models, Model{ID: id, Name: strings.TrimSpace(name), SupportedEfforts: efforts})
 		}
 		return nil
 	})
@@ -30,15 +32,15 @@ func (h agyHarness) Models(ctx context.Context) ([]AgentModel, error) {
 	}
 	return models, nil
 }
-func (h agyHarness) Stream(ctx context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+func (h agyHarness) Stream(ctx context.Context, r Request, emit func(Event) error) (Result, error) {
 	// -p requires a value. An empty value selects the NDJSON input stream.
 	args := r.flags("--dangerously-skip-permissions", "-p=", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands")
 	args, cleanup, err := r.attachImageDirectory(args)
 	if err != nil {
-		return GenerateResult{}, err
+		return Result{}, err
 	}
 	defer cleanup()
-	input := jsonText(map[string]any{"event": "user", "message": map[string]string{"role": "user", "content": r.prompt()}}) + "\n"
+	input := jsonText(map[string]any{"event": "user", "message": map[string]string{"role": "user", "content": r.FullPrompt()}}) + "\n"
 	return streamCLI(ctx, h, r, args, input, parseAgy, emit)
 }
 func parseAgy(s *cliStream, line []byte) error {
@@ -64,11 +66,11 @@ func parseAgy(s *cliStream, line []byte) error {
 	switch event.Event {
 	case "step_update":
 		if event.Step.Type == "agent_response" {
-			return s.send(ProviderEvent{Text: event.Step.Delta})
+			return s.send(Event{Text: event.Step.Delta})
 		}
 	case "result":
 		if event.Result.Status != "SUCCESS" {
-			return generationError(ErrorUpstream, "Antigravity 未成功完成请求")
+			return fault.New(fault.ErrorUpstream, "Antigravity 未成功完成请求")
 		}
 		u := event.Result.Usage
 		if u.Input+u.Output > 0 {
@@ -77,7 +79,7 @@ func parseAgy(s *cliStream, line []byte) error {
 				input += *u.Cached
 			}
 			tokens := &TokenCounts{InputTokens: input, OutputTokens: u.Output, TotalTokens: input + u.Output, CachedInputTokens: u.Cached, ReasoningOutputTokens: u.Reasoning}
-			if err := s.send(ProviderEvent{Metrics: []ModelTokens{{Tokens: tokens}}}); err != nil {
+			if err := s.send(Event{Metrics: []ModelTokens{{Tokens: tokens}}}); err != nil {
 				return err
 			}
 		}

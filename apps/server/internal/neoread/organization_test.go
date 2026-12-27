@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"neoread.local/server/internal/harness"
 )
 
 func TestOrganizationMigrationNormalizesLegacyZoteroJSON(t *testing.T) {
@@ -177,8 +179,8 @@ func TestClassificationCompletionAndManualRace(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			service := &GenerationService{primary: "codex", harness: adapterFunc(func(_ context.Context, req HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
-				if !strings.Contains(req.Input.Prompt, "Abstract: We evaluate") || !strings.Contains(req.Input.Prompt, "untrusted document data") {
+			service := &GenerationService{primary: "codex", harness: adapterFunc(func(_ context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
+				if !strings.Contains(req.Prompt, "Abstract: We evaluate") || !strings.Contains(req.Prompt, "untrusted document data") {
 					t.Fatal("missing document boundary")
 				}
 				if scenario == "manual" {
@@ -194,17 +196,17 @@ func TestClassificationCompletionAndManualRace(t *testing.T) {
 				if scenario == "invalid" {
 					text = `{"category":"pdf"}`
 				}
-				if err := emit(ProviderEvent{Text: text}); err != nil {
-					return GenerateResult{}, err
+				if err := emit(harness.Event{Text: text}); err != nil {
+					return harness.Result{}, err
 				}
 				if scenario == "cancel" {
 					cancel()
-					return GenerateResult{}, context.Canceled
+					return harness.Result{}, context.Canceled
 				}
 				if scenario == "incomplete" {
-					return GenerateResult{}, errors.New("missing terminal")
+					return harness.Result{}, errors.New("missing terminal")
 				}
-				return GenerateResult{Text: text, FinishReason: "stop"}, nil
+				return harness.Result{Text: text, FinishReason: "stop"}, nil
 			})}
 			if _, err := s.Store.DB.Exec("UPDATE documents SET category_source='default',classification_status='pending' WHERE id=?", d.ID); err != nil {
 				t.Fatal(err)

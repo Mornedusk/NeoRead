@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"neoread.local/server/internal/fault"
 	"neoread.local/server/internal/diagnostics"
 )
 
@@ -116,7 +117,7 @@ func TestLayoutFailureDiagnostics(t *testing.T) {
 	if err == nil {
 		t.Fatal("child failure was lost")
 	}
-	if kind := errorKind(err); kind != ErrorLocalParse {
+	if kind := fault.KindOf(err); kind != fault.ErrorLocalParse {
 		t.Fatalf("a parser failure was classified as %q", kind)
 	}
 	files, _ := filepath.Glob(filepath.Join(directory, "*.jsonl"))
@@ -155,7 +156,7 @@ func TestLayoutRecordsTheSignalThatEndedTheParser(t *testing.T) {
 	t.Setenv("NEOREAD_PROCESSOR", "unused-worker")
 	t.Setenv("NEOREAD_LAYOUT_TEST_CHILD", "killed")
 	err = s.runLayout(context.Background(), Document{ID: "test-document"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{})
-	if kind := errorKind(err); kind != ErrorLocalParse {
+	if kind := fault.KindOf(err); kind != fault.ErrorLocalParse {
 		t.Fatalf("a killed parser was classified as %q (%v)", kind, err)
 	}
 	files, _ := filepath.Glob(filepath.Join(directory, "*.jsonl"))
@@ -200,7 +201,7 @@ func TestLayoutSkipsPagesWhoseRenderingKillsTheParser(t *testing.T) {
 			if c.finishes && err != nil {
 				t.Fatalf("the parse did not recover: %v", err)
 			}
-			if !c.finishes && errorKind(err) != ErrorLocalParse {
+			if !c.finishes && fault.KindOf(err) != fault.ErrorLocalParse {
 				t.Fatalf("an unrecoverable parse returned %v", err)
 			}
 			files, _ := filepath.Glob(filepath.Join(directory, "*.jsonl"))

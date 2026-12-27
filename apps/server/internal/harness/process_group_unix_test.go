@@ -1,6 +1,6 @@
 //go:build !windows
 
-package neoread
+package harness
 
 import "syscall"
 

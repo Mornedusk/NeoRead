@@ -15,12 +15,7 @@ import (
 	"neoread.local/server/internal/diagnostics"
 )
 
-type diagnosticRequestKey struct{}
-
-func requestID(ctx context.Context) string {
-	v, _ := ctx.Value(diagnosticRequestKey{}).(string)
-	return v
-}
+func requestID(ctx context.Context) string                { return diagnostics.RequestID(ctx) }
 func (s *Server) SetDiagnostics(store *diagnostics.Store) { s.Diagnostics = store }
 func (s *Server) diagnosticEvent(level slog.Level, event string, attrs ...any) {
 	if s.Diagnostics != nil {
@@ -52,7 +47,7 @@ func (s *Server) diagnosticHTTP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		rid := id()
-		r = r.WithContext(context.WithValue(r.Context(), diagnosticRequestKey{}, rid))
+		r = r.WithContext(diagnostics.WithRequestID(r.Context(), rid))
 		w.Header().Set("X-NeoRead-Request-ID", rid)
 		out := &diagnosticResponse{ResponseWriter: w, server: s, requestID: rid}
 		s.diagnosticEvent(slog.LevelInfo, "http.start", "requestId", rid, "method", r.Method)

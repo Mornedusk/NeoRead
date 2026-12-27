@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"os"
+
+	"neoread.local/server/internal/fault"
 )
 
 // A document ID is the SHA-256 prefix of the bytes that were imported. After
@@ -20,7 +22,7 @@ func (s *Server) sealOriginal(path string) {
 		return
 	}
 	if err = os.Chmod(path, 0o444); err != nil {
-		s.diagnosticEvent(slog.LevelWarn, "original.seal_failed", "errorCode", errorKind(err))
+		s.diagnosticEvent(slog.LevelWarn, "original.seal_failed", "errorCode", fault.KindOf(err))
 	}
 }
 
@@ -30,7 +32,7 @@ func (s *Server) sealOriginals(ctx context.Context) {
 	rows, err := s.Store.DB.QueryContext(ctx, "SELECT id FROM documents WHERE type='pdf'")
 	if err != nil {
 		if ctx.Err() == nil {
-			s.diagnosticEvent(slog.LevelWarn, "original.seal_failed", "errorCode", errorKind(err))
+			s.diagnosticEvent(slog.LevelWarn, "original.seal_failed", "errorCode", fault.KindOf(err))
 		}
 		return
 	}
@@ -48,7 +50,7 @@ func (s *Server) sealOriginals(ctx context.Context) {
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			s.diagnosticEvent(slog.LevelWarn, "original.seal_failed", "errorCode", errorKind(err))
+			s.diagnosticEvent(slog.LevelWarn, "original.seal_failed", "errorCode", fault.KindOf(err))
 		}
 		return
 	}

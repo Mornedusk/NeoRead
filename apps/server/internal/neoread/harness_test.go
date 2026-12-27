@@ -14,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"neoread.local/server/internal/fault"
+	"neoread.local/server/internal/harness"
 )
 
 type testHarness struct {
@@ -23,47 +26,33 @@ type testHarness struct {
 
 func (h testHarness) ID() string   { return h.key }
 func (h testHarness) Name() string { return "Test " + h.key }
-func (h testHarness) Detect(context.Context) HarnessStatus {
-	return HarnessStatus{Available: true, Binary: "fixture"}
+func (h testHarness) Detect(context.Context) harness.Status {
+	return harness.Status{Available: true, Binary: "fixture"}
 }
-func (h testHarness) Models(context.Context) ([]AgentModel, error) {
-	return []AgentModel{{ID: "test", Name: "Test", SupportedEfforts: []string{"custom"}}}, nil
+func (h testHarness) Models(context.Context) ([]harness.Model, error) {
+	return []harness.Model{{ID: "test", Name: "Test", SupportedEfforts: []string{"custom"}}}, nil
 }
-func (f adapterFunc) ID() string                                   { return "fixture" }
-func (f adapterFunc) Name() string                                 { return "Fixture" }
-func (f adapterFunc) Detect(context.Context) HarnessStatus         { return HarnessStatus{Available: true} }
-func (f adapterFunc) Models(context.Context) ([]AgentModel, error) { return nil, nil }
+func (f adapterFunc) ID() string                                      { return "fixture" }
+func (f adapterFunc) Name() string                                    { return "Fixture" }
+func (f adapterFunc) Detect(context.Context) harness.Status           { return harness.Status{Available: true} }
+func (f adapterFunc) Models(context.Context) ([]harness.Model, error) { return nil, nil }
 
 func installHarness(t *testing.T, key string, f adapterFunc) {
 	t.Helper()
-	registry.Lock()
-	old := append([]Harness(nil), registry.entries...)
-	registry.Unlock()
-	t.Cleanup(func() { registry.Lock(); registry.entries = old; registry.Unlock() })
-	h := testHarness{key, f}
-	registry.Lock()
-	for i, existing := range registry.entries {
-		if existing.ID() == key {
-			registry.entries[i] = h
-			registry.Unlock()
-			return
-		}
-	}
-	registry.Unlock()
-	RegisterHarness(h)
+	t.Cleanup(harness.Default.Install(testHarness{key, f}))
 }
-func harnessReply(emit func(ProviderEvent) error, text string) (GenerateResult, error) {
-	err := emit(ProviderEvent{Text: text})
-	return GenerateResult{Text: text, FinishReason: "stop"}, err
+func harnessReply(emit func(harness.Event) error, text string) (harness.Result, error) {
+	err := emit(harness.Event{Text: text})
+	return harness.Result{Text: text, FinishReason: "stop"}, err
 }
 func fixtureHarness(t *testing.T, s *Server, p, mode string) {
-	installHarness(t, p, func(ctx context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+	installHarness(t, p, func(ctx context.Context, r harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 		if mode == "cancel" {
-			_ = emit(ProviderEvent{Text: "partial"})
+			_ = emit(harness.Event{Text: "partial"})
 			<-ctx.Done()
-			return GenerateResult{}, ctx.Err()
+			return harness.Result{}, ctx.Err()
 		}
-		_ = emit(ProviderEvent{Metrics: []ModelTokens{{Model: "fixture", Tokens: &TokenCounts{InputTokens: 10, OutputTokens: 20, TotalTokens: 30}}}})
+		_ = emit(harness.Event{Metrics: []harness.ModelTokens{{Model: "fixture", Tokens: &harness.TokenCounts{InputTokens: 10, OutputTokens: 20, TotalTokens: 30}}}})
 		return harnessReply(emit, "OK")
 	})
 	if err := s.writeAIConfig(AIConfig{Primary: p}); err != nil {
@@ -83,49 +72,49 @@ func (f apiRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { re
 // Test-only transport for the concurrent/interruptible processing fixtures.
 // Each line carries a text chunk, followed by a separate completion record.
 func configureTestStream(t *testing.T, s *Server, url, imageURL string) {
-	installHarness(t, "codex", func(ctx context.Context, r HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+	installHarness(t, "codex", func(ctx context.Context, r harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 		target := url
-		if len(r.Input.images()) > 0 {
+		if len(r.Images) > 0 {
 			if imageURL == "" {
-				return GenerateResult{}, generationError(ErrorCapability, "测试助手不支持图片")
+				return harness.Result{}, fault.New(fault.ErrorCapability, "测试助手不支持图片")
 			}
 			target = imageURL
 		}
-		body := jsonText(map[string]any{"model": r.Model, "messages": []any{map[string]string{"role": "system", "content": r.Input.systemPrompt()}, map[string]string{"role": "user", "content": r.Input.Prompt}}})
+		body := jsonText(map[string]any{"model": r.Model, "messages": []any{map[string]string{"role": "system", "content": r.SystemPrompt}, map[string]string{"role": "user", "content": r.Prompt}}})
 		request, err := http.NewRequestWithContext(ctx, "POST", target, strings.NewReader(body))
 		if err != nil {
-			return GenerateResult{}, err
+			return harness.Result{}, err
 		}
 		res, err := http.DefaultClient.Do(request)
 		if err != nil {
-			return GenerateResult{}, err
+			return harness.Result{}, err
 		}
 		defer res.Body.Close()
 		switch res.StatusCode {
 		case 401:
-			return GenerateResult{}, generationError(ErrorAuthentication, "未登录")
+			return harness.Result{}, fault.New(fault.ErrorAuthentication, "未登录")
 		case 402:
-			return GenerateResult{}, generationError(ErrorBilling, "额度不足")
+			return harness.Result{}, fault.New(fault.ErrorBilling, "额度不足")
 		case 408, 504:
-			return GenerateResult{}, context.DeadlineExceeded
+			return harness.Result{}, context.DeadlineExceeded
 		}
 		var text strings.Builder
 		scan := bufio.NewScanner(res.Body)
 		scan.Buffer(nil, 8<<20)
 		for scan.Scan() {
 			if scan.Text() == "done" {
-				return GenerateResult{Text: text.String(), FinishReason: "stop"}, nil
+				return harness.Result{Text: text.String(), FinishReason: "stop"}, nil
 			}
 			var chunk string
 			if err := json.Unmarshal(scan.Bytes(), &chunk); err != nil {
-				return GenerateResult{}, err
+				return harness.Result{}, err
 			}
 			text.WriteString(chunk)
-			if err := emit(ProviderEvent{Text: chunk}); err != nil {
-				return GenerateResult{}, err
+			if err := emit(harness.Event{Text: chunk}); err != nil {
+				return harness.Result{}, err
 			}
 		}
-		return GenerateResult{}, errors.New("missing terminal")
+		return harness.Result{}, errors.New("missing terminal")
 	})
 	if err := s.writeAIConfig(AIConfig{Primary: "codex", Models: map[string]string{"codex": "test"}}); err != nil {
 		t.Fatal(err)
@@ -139,12 +128,12 @@ func TestHarnessLive(t *testing.T) {
 	if os.Getenv("NEOREAD_LIVE_HARNESSES") != "1" {
 		t.Skip("requires local CLI accounts")
 	}
-	for _, h := range AllHarnesses() {
+	for _, h := range harness.Default.All() {
 		t.Run(h.ID(), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
 			var text strings.Builder
-			result, err := h.Stream(ctx, HarnessRequest{Input: AIInput{Prompt: "Reply with OK only"}}, func(e ProviderEvent) error { text.WriteString(e.Text); return nil })
+			result, err := h.Stream(ctx, harness.Request{Prompt: "Reply with OK only", SystemPrompt: readerSystemPrompt}, func(e harness.Event) error { text.WriteString(e.Text); return nil })
 			if err != nil {
 				t.Fatal(err)
 			}

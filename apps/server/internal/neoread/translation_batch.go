@@ -15,6 +15,9 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"neoread.local/server/internal/fault"
+	"neoread.local/server/internal/harness"
 )
 
 const translationBatchCharacters = 10000
@@ -304,7 +307,7 @@ func (s *Server) translationAttempt(ctx context.Context, doc Document, m transla
 		return nil
 	})
 	service.usageSink = s.processingUsageSink(doc.ID, "translating", batch.Paragraphs[0].BlockID+"…"+batch.Paragraphs[len(batch.Paragraphs)-1].BlockID)
-	_, a.err = service.Generate(ctx, AIInput{Prompt: translationPrompt(doc, m, batch, service.translationInstructions), SystemPrompt: translationSystemPrompt}, false, func(event ProviderEvent) error {
+	_, a.err = service.Generate(ctx, AIInput{Prompt: translationPrompt(doc, m, batch, service.translationInstructions), SystemPrompt: translationSystemPrompt}, false, func(event harness.Event) error {
 		if event.Text == "" {
 			return nil
 		}
@@ -315,7 +318,7 @@ func (s *Server) translationAttempt(ctx context.Context, doc Document, m transla
 		}
 		return a.decoder.feed(event.Text)
 	})
-	if errorKind(a.err) == ErrorSave {
+	if fault.KindOf(a.err) == fault.ErrorSave {
 		return nil, a.err
 	}
 	// A successful EOF may terminate the final JSONL record without a newline.
@@ -674,8 +677,8 @@ func (e agentBlockedError) Error() string { return e.err.Error() }
 func (e agentBlockedError) Unwrap() error { return e.err }
 
 func agentBlocked(err error) bool {
-	switch errorKind(err) {
-	case ErrorAuthentication, ErrorPermission, ErrorBilling:
+	switch fault.KindOf(err) {
+	case fault.ErrorAuthentication, fault.ErrorPermission, fault.ErrorBilling:
 		return true
 	}
 	return false
@@ -693,7 +696,7 @@ func (s *Server) waitForBlockedAgent(p *Processing, blocked agentBlockedError, w
 	}
 	p.Status = "waiting"
 	p.Detail = "翻译已暂停：" + blocked.Error()
-	p.WaitReason = string(errorKind(blocked))
+	p.WaitReason = string(fault.KindOf(blocked))
 	s.diagnosticEvent(slog.LevelWarn, "translation.agent_blocked", "documentId", p.DocumentID, "errorCode", p.WaitReason)
 	return s.Store.saveProcessing(*p)
 }

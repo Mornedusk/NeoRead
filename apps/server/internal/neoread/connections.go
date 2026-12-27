@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"unicode/utf8"
+
+	"neoread.local/server/internal/harness"
 )
 
 type AIConfig struct {
@@ -26,7 +28,7 @@ func (c AIConfig) translationProvider() string {
 	return c.Primary
 }
 func harnessReady(id string) bool {
-	h := GetHarness(id)
+	h := harness.Default.Get(id)
 	return h != nil && h.Detect(context.Background()).Available
 }
 func (s *Server) aiConfig() AIConfig {
@@ -66,7 +68,7 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, choices := range []map[string]string{c.Models, c.TranslationModels} {
 		for p, m := range choices {
-			if !validAgent(p) || m != "" && !cliOption.MatchString(m) {
+			if !validAgent(p) || m != "" && !harness.ValidOption(m) {
 				fail(w, 400, "无效模型")
 				return
 			}
@@ -75,7 +77,7 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	for _, efforts := range []map[string]map[string]string{c.Efforts, c.TranslationEfforts} {
 		for p, models := range efforts {
 			for m, e := range models {
-				if !validAgent(p) || m != "" && !cliOption.MatchString(m) || e != "" && !cliOption.MatchString(e) {
+				if !validAgent(p) || m != "" && !harness.ValidOption(m) || e != "" && !harness.ValidOption(e) {
 					fail(w, 400, "无效推理强度")
 					return
 				}

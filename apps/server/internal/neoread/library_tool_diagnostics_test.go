@@ -24,7 +24,7 @@ func libraryToolTestLogs(t *testing.T, s *Server) (*diagnostics.Store, context.C
 		t.Fatal(err)
 	}
 	s.SetDiagnostics(logs)
-	return logs, context.WithValue(t.Context(), diagnosticRequestKey{}, "chat-request")
+	return logs, diagnostics.WithRequestID(t.Context(), "chat-request")
 }
 
 func libraryToolExportedEvents(t *testing.T, logs *diagnostics.Store, root string, private ...string) []map[string]any {

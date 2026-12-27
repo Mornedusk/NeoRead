@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"neoread.local/server/internal/fault"
 )
 
 func validLayoutRun(run string) bool {
@@ -61,7 +63,7 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 				code = "save"
 			}
 			if ctx.Err() != nil {
-				level, outcome, code = slog.LevelInfo, "canceled", string(errorKind(ctx.Err()))
+				level, outcome, code = slog.LevelInfo, "canceled", string(fault.KindOf(ctx.Err()))
 			}
 		}
 		s.diagnosticEvent(level, "document.reparse.finish", "documentId", d.ID, "type", d.Type, "runId", options.LayoutRun, "durationMs", time.Since(started).Milliseconds(), "outcome", outcome, "count", units, "phase", phase, "errorCode", code)

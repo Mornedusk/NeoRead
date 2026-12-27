@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"neoread.local/server/internal/harness"
 )
 
 func configureTranslationTest(t *testing.T, s *Server, url string) {
@@ -294,7 +296,7 @@ func TestTranslateBatchUsesBatchDeadline(t *testing.T) {
 	batch := translationBatch{Paragraphs: m.translationParagraphs()}
 	service := s.taskGenerationService(AIConfig{Primary: "codex"}, taskTranslation)
 	var observed time.Duration
-	service.harness = adapterFunc(func(ctx context.Context, _ HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+	service.harness = adapterFunc(func(ctx context.Context, _ harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 		if deadline, ok := ctx.Deadline(); ok {
 			observed = time.Until(deadline)
 		}
@@ -302,11 +304,11 @@ func TestTranslateBatchUsesBatchDeadline(t *testing.T) {
 		for _, paragraph := range batch.Paragraphs {
 			line := translationParagraphLine(paragraph)
 			text.WriteString(line)
-			if err := emit(ProviderEvent{Text: line}); err != nil {
-				return GenerateResult{}, err
+			if err := emit(harness.Event{Text: line}); err != nil {
+				return harness.Result{}, err
 			}
 		}
-		return GenerateResult{Text: text.String(), FinishReason: "stop"}, nil
+		return harness.Result{Text: text.String(), FinishReason: "stop"}, nil
 	})
 	if err := s.translateBatch(t.Context(), Document{ID: "doc"}, m, batch, service, func() {}); err != nil {
 		t.Fatal(err)
@@ -319,7 +321,7 @@ func TestTranslateBatchUsesBatchDeadline(t *testing.T) {
 func TestTranslationDeadlineDoesNotChangeChatDeadline(t *testing.T) {
 	for _, timeout := range []time.Duration{0, translationBatchTimeout} {
 		service := &GenerationService{primary: "codex", timeout: timeout}
-		service.harness = adapterFunc(func(ctx context.Context, _ HarnessRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+		service.harness = adapterFunc(func(ctx context.Context, _ harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 			deadline, ok := ctx.Deadline()
 			want := timeout
 			if want == 0 {
@@ -328,10 +330,10 @@ func TestTranslationDeadlineDoesNotChangeChatDeadline(t *testing.T) {
 			if !ok || time.Until(deadline) > want || time.Until(deadline) < want-time.Second {
 				t.Errorf("unexpected timeout: %v", time.Until(deadline))
 			}
-			if err := emit(ProviderEvent{Text: "ok"}); err != nil {
-				return GenerateResult{}, err
+			if err := emit(harness.Event{Text: "ok"}); err != nil {
+				return harness.Result{}, err
 			}
-			return GenerateResult{Text: "ok", FinishReason: "stop"}, nil
+			return harness.Result{Text: "ok", FinishReason: "stop"}, nil
 		})
 		if _, err := service.Generate(context.Background(), AIInput{}, false, nil); err != nil {
 			t.Fatal(err)

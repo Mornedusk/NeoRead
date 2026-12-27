@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"neoread.local/server/internal/fault"
 )
 
 func writeCorpusPDF(t *testing.T, s *Server, id string, pages ...[]string) {
@@ -115,7 +117,7 @@ func TestDocumentToolsScopeBudgetsAndInvalidation(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(`{}`), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := a.call(t.Context(), "get_outline", json.RawMessage(`{}`)); errorKind(e) != ErrorProtocol {
+	if _, e := a.call(t.Context(), "get_outline", json.RawMessage(`{}`)); fault.KindOf(e) != fault.ErrorProtocol {
 		t.Fatal("stale corpus accepted", e)
 	}
 }

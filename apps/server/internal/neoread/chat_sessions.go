@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"neoread.local/server/internal/fault"
 )
 
 type ChatSession struct {
@@ -291,7 +293,7 @@ func (s *Server) deleteChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err = s.Store.deleteChatSession(v.DocumentID, v.ID); err != nil {
-		s.diagnosticEvent(slog.LevelWarn, "chat.session.delete_failed", "documentId", v.DocumentID, "sessionId", v.ID, "errorCode", errorKind(err))
+		s.diagnosticEvent(slog.LevelWarn, "chat.session.delete_failed", "documentId", v.DocumentID, "sessionId", v.ID, "errorCode", fault.KindOf(err))
 		fail(w, 500, "无法删除会话")
 		return
 	}

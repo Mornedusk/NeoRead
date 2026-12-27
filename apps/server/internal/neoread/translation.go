@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+
+	"neoread.local/server/internal/fault"
 )
 
 type TranslationSentence struct {
@@ -385,7 +387,7 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err = s.queueTranslationBlock(p, items[0]); err != nil {
-			s.diagnosticEvent(slog.LevelError, "translation.block_queue_failed", "documentId", d.ID, "blockId", req.BlockID, "errorCode", ErrorSave)
+			s.diagnosticEvent(slog.LevelError, "translation.block_queue_failed", "documentId", d.ID, "blockId", req.BlockID, "errorCode", fault.ErrorSave)
 			fail(w, 500, "无法保存翻译任务")
 			return
 		}

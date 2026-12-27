@@ -8,12 +8,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"neoread.local/server/internal/fault"
+	"neoread.local/server/internal/harness"
 )
 
 func TestUsageLedgerKeepsConcurrentFailuresSnapshotsAndRetries(t *testing.T) {
 	s, p := processingFixture(t)
 	sink := s.processingUsageSink(p.DocumentID, "settling", "p1-b1")
-	call := UsageCall{ID: "first", Provider: "codex", StartedAt: now(), Status: "running", Models: []ModelTokens{{Model: "actual", Tokens: &TokenCounts{InputTokens: 10, OutputTokens: 5, TotalTokens: 15, CachedInputTokens: tokenCount(7), ReasoningOutputTokens: tokenCount(2)}}}}
+	call := UsageCall{ID: "first", Provider: "codex", StartedAt: now(), Status: "running", Models: []harness.ModelTokens{{Model: "actual", Tokens: &harness.TokenCounts{InputTokens: 10, OutputTokens: 5, TotalTokens: 15, CachedInputTokens: tokenCount(7), ReasoningOutputTokens: tokenCount(2)}}}}
 	if err := sink(call); err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +30,7 @@ func TestUsageLedgerKeepsConcurrentFailuresSnapshotsAndRetries(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			c := UsageCall{ID: fmt.Sprint("retry", i), Provider: "image-api", StartedAt: now(), FinishedAt: now(), Status: "complete", Models: []ModelTokens{{Model: "backup", Tokens: &TokenCounts{InputTokens: 2, OutputTokens: 1, TotalTokens: 3}}}}
+			c := UsageCall{ID: fmt.Sprint("retry", i), Provider: "image-api", StartedAt: now(), FinishedAt: now(), Status: "complete", Models: []harness.ModelTokens{{Model: "backup", Tokens: &harness.TokenCounts{InputTokens: 2, OutputTokens: 1, TotalTokens: 3}}}}
 			if err := sink(c); err != nil {
 				t.Error(err)
 			}
@@ -35,7 +38,7 @@ func TestUsageLedgerKeepsConcurrentFailuresSnapshotsAndRetries(t *testing.T) {
 	}
 	wg.Wait()
 	call.ID = "unknown"
-	call.Models = []ModelTokens{{Model: "", Tokens: nil}}
+	call.Models = []harness.ModelTokens{{Model: "", Tokens: nil}}
 	if err := sink(call); err != nil {
 		t.Fatal(err)
 	}
@@ -47,8 +50,8 @@ func TestUsageLedgerKeepsConcurrentFailuresSnapshotsAndRetries(t *testing.T) {
 		t.Fatalf("%+v", report)
 	}
 	// A repeated snapshot must not count the same model's cumulative tokens twice.
-	models := mergeModelTokens([]ModelTokens{{Model: "actual"}}, []ModelTokens{{Tokens: &TokenCounts{InputTokens: 1, OutputTokens: 2, TotalTokens: 3}}})
-	models = mergeModelTokens(models, []ModelTokens{{Tokens: &TokenCounts{InputTokens: 2, OutputTokens: 4, TotalTokens: 6}}})
+	models := mergeModelTokens([]harness.ModelTokens{{Model: "actual"}}, []harness.ModelTokens{{Tokens: &harness.TokenCounts{InputTokens: 1, OutputTokens: 2, TotalTokens: 3}}})
+	models = mergeModelTokens(models, []harness.ModelTokens{{Tokens: &harness.TokenCounts{InputTokens: 2, OutputTokens: 4, TotalTokens: 6}}})
 	if len(models) != 1 || models[0].Model != "actual" || models[0].Tokens.TotalTokens != 6 {
 		t.Fatal(models)
 	}
@@ -76,7 +79,7 @@ func TestUsageUnknownHistoryAndInterruptedAttempt(t *testing.T) {
 	p.UsageTracked = false
 	s.Store.saveProcessing(p)
 	sink := s.processingUsageSink("doc", "translating", "p1-b1")
-	sink(UsageCall{ID: "open", Provider: "fixture", StartedAt: now(), Status: "running", Models: []ModelTokens{{Model: "fixture", Tokens: nil}}})
+	sink(UsageCall{ID: "open", Provider: "fixture", StartedAt: now(), Status: "running", Models: []harness.ModelTokens{{Model: "fixture", Tokens: nil}}})
 	if err := s.Store.recoverUsage(); err != nil {
 		t.Fatal(err)
 	}
@@ -93,12 +96,12 @@ func TestUsageUnknownHistoryAndInterruptedAttempt(t *testing.T) {
 func TestUsageStorageFailureDoesNotTriggerFallback(t *testing.T) {
 	attempts := 0
 	g := &GenerationService{primary: "codex", usageSink: func(UsageCall) error { return errors.New("storage unavailable") }}
-	g.harness = adapterFunc(func(context.Context, HarnessRequest, func(ProviderEvent) error) (GenerateResult, error) {
+	g.harness = adapterFunc(func(context.Context, harness.Request, func(harness.Event) error) (harness.Result, error) {
 		attempts++
-		return GenerateResult{}, nil
+		return harness.Result{}, nil
 	})
 	_, err := g.Generate(t.Context(), AIInput{}, false, nil)
-	if errorKind(err) != ErrorSave || attempts != 0 {
+	if fault.KindOf(err) != fault.ErrorSave || attempts != 0 {
 		t.Fatal(err, attempts)
 	}
 }
@@ -174,7 +177,7 @@ func TestChatUsageMigrationAndDocumentIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink := s.processingUsageSink(p.DocumentID, "chat", "request")
-	if err = sink(UsageCall{ID: "failed-chat", Status: "failed", StartedAt: stamp, FinishedAt: stamp, Models: []ModelTokens{{Model: "actual", Tokens: &TokenCounts{InputTokens: 2, OutputTokens: 1, TotalTokens: 3}}}}); err != nil {
+	if err = sink(UsageCall{ID: "failed-chat", Status: "failed", StartedAt: stamp, FinishedAt: stamp, Models: []harness.ModelTokens{{Model: "actual", Tokens: &harness.TokenCounts{InputTokens: 2, OutputTokens: 1, TotalTokens: 3}}}}); err != nil {
 		t.Fatal(err)
 	}
 	r, err = s.Store.scopedUsageReport(p.DocumentID, true)
