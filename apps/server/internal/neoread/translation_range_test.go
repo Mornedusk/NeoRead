@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -85,6 +87,24 @@ func TestBookImportWaitsForAChapterRequest(t *testing.T) {
 	}
 }
 
+// Git for Windows installs sh next to its cmd directory, often outside PATH.
+func processorTestShell(t *testing.T) string {
+	t.Helper()
+	if shell, err := exec.LookPath("sh"); err == nil {
+		return shell
+	}
+	if runtime.GOOS == "windows" {
+		if git, err := exec.LookPath("git"); err == nil {
+			shell := filepath.Join(filepath.Dir(git), "..", "bin", "sh.exe")
+			if _, err := os.Stat(shell); err == nil {
+				return shell
+			}
+		}
+	}
+	t.Skip("a POSIX shell is required for the mock PDF processor")
+	return ""
+}
+
 // fakeLayout stands in for the processor: it records the requested pages and
 // writes one 1020-character paragraph per page of an 80-page book.
 func fakeLayout(t *testing.T) (log string) {
@@ -110,7 +130,7 @@ printf '{"pages":80,"model":"fake","parsedPages":[%s],"blocks":[%s],"warnings":[
 	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("NEOREAD_NODE", "/bin/sh")
+	t.Setenv("NEOREAD_NODE", processorTestShell(t))
 	t.Setenv("NEOREAD_PROCESSOR", script)
 	t.Setenv("FAKE_LAYOUT_LOG", log)
 	return log
