@@ -1272,6 +1272,7 @@ it("exports the batch selection through the shared export dialog in pick order",
   expect(button("导出").disabled).toBe(true);
   await act(async () => usePaperUI.getState().setPicked(["b", "a"]));
   await act(async () => button("导出").click());
+  await act(async () => vi.dynamicImportSettled());
   const dialog = document.querySelector('[role="dialog"]')!;
   expect(dialog.textContent).toContain("导出 2 篇文档");
   expect(dialog.textContent).not.toContain("复制 Markdown");
