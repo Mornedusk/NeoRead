@@ -80,8 +80,8 @@ func (s *Server) visibleTranslations(documentID string, m translationInput) ([]T
 }
 
 func (s *Server) translationRecords(documentID string, m translationInput, visible bool, scoped ...bool) ([]TranslationBlock, error) {
-	d, err := s.Store.Document(documentID)
-	if err != nil {
+	var byChapter bool
+	if err := s.Store.DB.QueryRow("SELECT by_chapter FROM documents WHERE id=? AND type='pdf'", documentID).Scan(&byChapter); err != nil {
 		return nil, err
 	}
 	projectHistory := visible || (len(scoped) > 0 && scoped[0])
@@ -167,7 +167,7 @@ SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.bloc
 		_, raw, readErr := readLayoutFile(filepath.Join(s.analysisDir(documentID), "manifest.json"))
 		replaced = readErr == nil && len(raw["retranslationRun"]) > 0
 	}
-	idle := replaced || d.ByChapter
+	idle := replaced || byChapter
 	if layout, ok := m.(layoutManifest); ok {
 		return composeRows(layout.Blocks, saved, translated, replaced, idle), nil
 	}

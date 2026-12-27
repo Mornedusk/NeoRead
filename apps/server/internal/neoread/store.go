@@ -145,6 +145,20 @@ func OpenStore(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// deleted_at is installed by migrateOrganization. The ordering columns keep
+	// both document listing and FIFO claims free of temporary sort tables.
+	if _, err = db.Exec(`
+ CREATE INDEX IF NOT EXISTS documents_recent ON documents(deleted_at,last_opened_at DESC,created_at DESC);
+ CREATE INDEX IF NOT EXISTS annotations_document ON annotations(document_id);
+ CREATE INDEX IF NOT EXISTS translations_document_status ON translations(document_id,status);
+ CREATE INDEX IF NOT EXISTS translations_queue ON translations(status,priority DESC);
+ CREATE INDEX IF NOT EXISTS processing_queue ON document_processing(status,phase);
+ CREATE INDEX IF NOT EXISTS processing_usage_document ON processing_usage(document_id);
+ CREATE INDEX IF NOT EXISTS processing_intervals_document ON processing_intervals(document_id);
+ CREATE INDEX IF NOT EXISTS chat_agent_runs_document ON chat_agent_runs(document_id);`); err != nil {
+		db.Close()
+		return nil, err
+	}
 	// A process restart cannot resume an in-flight provider call. Preserve the
 	// transcript; the UI may explicitly retry the unanswered question.
 	if _, err = db.Exec(`UPDATE chat_runs SET body=json_set(body,'$.status',CASE WHEN EXISTS(SELECT 1 FROM messages m WHERE m.document_id=json_extract(chat_runs.body,'$.documentId') AND json_extract(m.body,'$.sessionId')=chat_runs.session_id AND m.rowid>(SELECT rowid FROM messages WHERE id=json_extract(chat_runs.body,'$.userMessageId')) AND json_extract(m.body,'$.role')='assistant') THEN 'completed' ELSE 'interrupted' END,'$.error','应用已重启，请同步会话记录') WHERE json_extract(body,'$.status')='running'`); err != nil {
@@ -156,9 +170,11 @@ func OpenStore(root string) (*Store, error) {
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 
 const documentColumns = `id,type,title,author,size,created_at,last_opened_at,favorite,COALESCE(progress,''),percentage,category,category_source,classification_status,classification_error,tags,folders,by_chapter,deleted_at,metadata,reading_status,` +
-	`(SELECT count(*) FROM annotations a WHERE a.document_id=documents.id AND json_extract(a.body,'$.kind')='note'),` +
-	`(SELECT count(*) FROM annotations a WHERE a.document_id=documents.id AND json_extract(a.body,'$.kind') IN ('highlight','underline')),` +
-	`(SELECT count(*) FROM annotations a WHERE a.document_id=documents.id AND json_extract(a.body,'$.kind')='question' AND COALESCE(json_extract(a.body,'$.answerId'),'')='' AND NOT COALESCE(json_extract(a.body,'$.resolved'),0)),` +
+	`(SELECT json_array(
+ count(*) FILTER (WHERE json_extract(body,'$.kind')='note'),
+ count(*) FILTER (WHERE json_extract(body,'$.kind') IN ('highlight','underline')),
+ count(*) FILTER (WHERE json_extract(body,'$.kind')='question' AND COALESCE(json_extract(body,'$.answerId'),'')='' AND NOT COALESCE(json_extract(body,'$.resolved'),0))
+ ) FROM annotations WHERE document_id=documents.id),` +
 	`(SELECT json_group_array(CASE WHEN r.a=documents.id THEN r.b ELSE r.a END) FROM document_relations r WHERE r.a=documents.id OR r.b=documents.id),` +
 	`(SELECT count(*) FROM paper_attachments a WHERE a.document_id=documents.id)`
 
@@ -166,8 +182,13 @@ type rowScanner interface{ Scan(...any) error }
 
 func scanDocument(row rowScanner) (Document, error) {
 	var d Document
-	var progress, tags, folders, metadata, related string
-	err := row.Scan(&d.ID, &d.Type, &d.Title, &d.Author, &d.Size, &d.CreatedAt, &d.LastOpenedAt, &d.Favorite, &progress, &d.Percentage, &d.Category, &d.CategorySource, &d.ClassificationStatus, &d.ClassificationError, &tags, &folders, &d.ByChapter, &d.DeletedAt, &metadata, &d.ReadingStatus, &d.NoteCount, &d.HighlightCount, &d.OpenQuestionCount, &related, &d.AttachmentCount)
+	var progress, tags, folders, metadata, related, counts string
+	err := row.Scan(&d.ID, &d.Type, &d.Title, &d.Author, &d.Size, &d.CreatedAt, &d.LastOpenedAt, &d.Favorite, &progress, &d.Percentage, &d.Category, &d.CategorySource, &d.ClassificationStatus, &d.ClassificationError, &tags, &folders, &d.ByChapter, &d.DeletedAt, &metadata, &d.ReadingStatus, &counts, &related, &d.AttachmentCount)
+	if err == nil {
+		var totals [3]int
+		err = json.Unmarshal([]byte(counts), &totals)
+		d.NoteCount, d.HighlightCount, d.OpenQuestionCount = totals[0], totals[1], totals[2]
+	}
 	if err == nil {
 		err = json.Unmarshal([]byte(tags), &d.Tags)
 	}
@@ -185,8 +206,11 @@ func scanDocument(row rowScanner) (Document, error) {
 	}
 	return d, err
 }
+
+const listDocumentsSQL = `SELECT ` + documentColumns + ` FROM documents WHERE type='pdf' AND deleted_at='' ORDER BY last_opened_at DESC,created_at DESC`
+
 func (s *Store) Documents() ([]Document, error) {
-	rows, err := s.DB.Query(`SELECT ` + documentColumns + ` FROM documents WHERE type='pdf' AND deleted_at='' ORDER BY last_opened_at DESC,created_at DESC`)
+	rows, err := s.DB.Query(listDocumentsSQL)
 	if err != nil {
 		return nil, err
 	}

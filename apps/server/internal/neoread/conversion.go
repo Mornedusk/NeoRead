@@ -253,39 +253,42 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.stat
 	return nil
 }
 
+const conversionCandidates = `SELECT t.priority,t.rowid,t.document_id,t.body FROM translations t JOIN documents d ON d.id=t.document_id
+WHERE t.status='pending' AND d.deleted_at='' AND json_extract(t.body,'$.conversion') IN (?,?,?)
+`
+const conversionOrder = " ORDER BY t.priority DESC, t.rowid LIMIT 1"
+
 // Explicit requests take priority. Text translation preferences and provider
 // availability have no bearing on this local queue.
 func (s *Server) claimConversion(ctx context.Context) (string, PDFBlock, TranslationBlock, bool) {
 	s.translationMu.Lock()
 	defer s.translationMu.Unlock()
-	rows, err := s.Store.DB.QueryContext(ctx, `SELECT t.document_id,t.body FROM translations t JOIN documents d ON d.id=t.document_id
-WHERE t.status='pending' AND d.deleted_at='' AND json_extract(t.body,'$.conversion') IN (?,?,?)
-ORDER BY t.priority DESC, t.rowid`, conversionFormula, conversionTable, conversionOCR)
-	if err != nil {
-		return "", PDFBlock{}, TranslationBlock{}, false
-	}
-	type candidate struct {
-		doc string
-		row TranslationBlock
-	}
-	var candidates []candidate
-	for rows.Next() {
-		var c candidate
-		var body string
-		if rows.Scan(&c.doc, &body) == nil && json.Unmarshal([]byte(body), &c.row) == nil {
-			candidates = append(candidates, c)
-		}
-	}
-	rows.Close()
 	layouts := map[string][]PDFBlock{}
-	for _, c := range candidates {
-		blocks, read := layouts[c.doc]
+	// Release the DB connection before reading the layout (which may itself
+	// query OCR rows). Only seek past an entry when it cannot be claimed.
+	var priority, rowID int64
+	for ctx.Err() == nil {
+		query := conversionCandidates
+		args := []any{conversionFormula, conversionTable, conversionOCR}
+		if rowID != 0 {
+			query += " AND (t.priority < ? OR (t.priority = ? AND t.rowid > ?))"
+			args = append(args, priority, priority, rowID)
+		}
+		var doc, raw string
+		if err := s.Store.DB.QueryRowContext(ctx, query+conversionOrder, args...).Scan(&priority, &rowID, &doc, &raw); err != nil {
+			break
+		}
+		var row TranslationBlock
+		if json.Unmarshal([]byte(raw), &row) != nil {
+			continue
+		}
+		blocks, read := layouts[doc]
 		if !read {
 			// A document without a readable layout keeps its rows for later.
-			if m, err := s.readLayout(c.doc); err == nil {
+			if m, err := s.readLayout(doc); err == nil {
 				blocks = m.Blocks
 			}
-			layouts[c.doc] = blocks
+			layouts[doc] = blocks
 		}
 		if blocks == nil {
 			continue
@@ -293,26 +296,29 @@ ORDER BY t.priority DESC, t.rowid`, conversionFormula, conversionTable, conversi
 		var block PDFBlock
 		kind := ""
 		for _, b := range blocks {
-			if k, source, has := conversionWork(b); has && b.ID == c.row.BlockID && translationHash(source) == c.row.SourceHash {
+			if b.ID != row.BlockID {
+				continue
+			}
+			if k, source, has := conversionWork(b); has && translationHash(source) == row.SourceHash {
 				block, kind = b, k
 				break
 			}
 		}
 		if kind == "" {
 			// Reparsed away: retire it instead of retrying it every pass.
-			_, _ = s.Store.DB.Exec("UPDATE translations SET status='idle',body=json_set(body,'$.status','idle') WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'", c.doc, c.row.BlockID, c.row.SourceHash)
+			_, _ = s.Store.DB.Exec("UPDATE translations SET status='idle',body=json_set(body,'$.status','idle') WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'", doc, row.BlockID, row.SourceHash)
 			continue
 		}
-		c.row.Status, c.row.Conversion = "running", kind
-		body, _ := json.Marshal(c.row)
-		result, err := s.Store.DB.Exec("UPDATE translations SET status='running',body=? WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'", string(body), c.doc, c.row.BlockID, c.row.SourceHash)
+		row.Status, row.Conversion = "running", kind
+		body, _ := json.Marshal(row)
+		result, err := s.Store.DB.Exec("UPDATE translations SET status='running',body=? WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'", string(body), doc, row.BlockID, row.SourceHash)
 		if err != nil {
 			continue
 		}
 		if n, _ := result.RowsAffected(); n != 1 {
 			continue
 		}
-		return c.doc, block, c.row, true
+		return doc, block, row, true
 	}
 	return "", PDFBlock{}, TranslationBlock{}, false
 }
