@@ -439,5 +439,6 @@ func (s *Server) mergeLayout(id, work string) error {
 	if err = os.Rename(part, filepath.Join(dir, "manifest.json")); err != nil {
 		return errors.New("无法保存版面索引")
 	}
+	s.manifests.invalidate(id)
 	return os.RemoveAll(work)
 }

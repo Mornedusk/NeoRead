@@ -8,7 +8,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 	"strings"
 )
 
@@ -164,8 +163,8 @@ SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.bloc
 	}
 	replaced := false
 	if projectHistory {
-		_, raw, readErr := readLayoutFile(filepath.Join(s.analysisDir(documentID), "manifest.json"))
-		replaced = readErr == nil && len(raw["retranslationRun"]) > 0
+		layout, readErr := s.cachedLayout(documentID)
+		replaced = readErr == nil && layout.retranslated
 	}
 	idle := replaced || byChapter
 	if layout, ok := m.(layoutManifest); ok {

@@ -62,6 +62,7 @@ type Server struct {
 	processingWakes     atomic.Uint64
 	bookLayout          bookLayoutState
 	layoutCPUOnly       atomic.Bool
+	manifests           manifestCache
 	layoutWorkers       layoutWorkers
 	models              localModels
 	processingControlMu sync.Mutex

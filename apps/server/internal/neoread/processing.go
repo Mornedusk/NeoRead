@@ -92,6 +92,7 @@ type PDFBlock struct {
 	OCRLines []pdfOCRLine `json:"ocrLines,omitempty"`
 }
 type layoutManifest struct {
+	retranslated bool
 	// PDF document information (Title, Author, …) as read by PDF.js.
 	Metadata        map[string]any `json:"metadata"`
 	IncompletePages []int          `json:"incompletePages"`
@@ -321,8 +322,9 @@ func (s *Server) analysisDir(id string) string {
 	return filepath.Join(s.Store.Root, "cache", id, "analysis")
 }
 func (s *Server) readLayout(id string) (layoutManifest, error) {
-	m, err := readValidatedLayout(filepath.Join(s.analysisDir(id), "manifest.json"))
+	m, err := s.cachedLayout(id)
 	if err == nil {
+		m = m.clone()
 		err = s.applyScanText(id, m.Blocks)
 	}
 	return m, err
@@ -336,7 +338,13 @@ func readValidatedLayout(path string) (layoutManifest, error) {
 	if len(b) > 32<<20 {
 		return m, errors.New("版面索引过大")
 	}
-	e = json.Unmarshal(b, &m)
+	var decoded struct {
+		*layoutManifest
+		Run json.RawMessage `json:"retranslationRun"`
+	}
+	decoded.layoutManifest = &m
+	e = json.Unmarshal(b, &decoded)
+	m.retranslated = len(decoded.Run) > 0
 	if e != nil || m.Pages < 1 {
 		return m, errors.New("版面索引无效")
 	}
@@ -595,6 +603,7 @@ func (s *Server) learnPDF(ctx context.Context, p *Processing) error {
 		if e = os.Rename(work, s.analysisDir(d.ID)); e != nil {
 			return errors.New("无法保存解析附件")
 		}
+		s.manifests.invalidate(d.ID)
 		m, e = s.readLayout(d.ID)
 	}
 	if e != nil && d.ByChapter {

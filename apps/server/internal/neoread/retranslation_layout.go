@@ -110,6 +110,7 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 		if err = publishRetranslatedLayout(work, dir, options.LayoutRun, m); err != nil {
 			return err
 		}
+		s.manifests.invalidate(p.DocumentID)
 		m, err = s.readLayout(p.DocumentID)
 	}
 	if err != nil {
