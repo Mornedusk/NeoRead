@@ -62,7 +62,6 @@ vi.mock("./translation/EPUBReadingView", () => ({
 }));
 vi.mock("./chat/AssistantPanel", () => ({ AssistantPanel: () => null }));
 vi.mock("./ModelSelector", () => ({ ModelSelector: () => null }));
-vi.mock("./DocumentOverview", () => ({ DocumentOverviewDialog: () => null }));
 vi.mock("./ProcessingUsage", () => ({ ProcessingUsageDialog: () => null }));
 vi.mock("./PaperNote", () => ({
   PaperNote: ({ active }: { active: boolean }) => (

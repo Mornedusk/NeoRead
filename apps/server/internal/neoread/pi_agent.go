@@ -442,9 +442,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		a.Mode = "agent"
 		a.canViewPages = req.Vision && req.Tools
 		a.usageSink = in.UsageSink
-		if err := a.prepareReading(ctx, in); err != nil {
-			return GenerateResult{}, err
-		}
+		a.prepareReading(in)
 		a.updateContextWindow(window, 0, "pi_model")
 		key := sourceKey("pi-v1\n" + endpoint.Protocol + "\n" + piConnectionIdentity(c) + "\n" + req.Model + "\n" + req.Effort + workspaceKey)
 		missed, err := a.beginConversation(ctx, in, key)

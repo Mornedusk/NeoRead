@@ -59,7 +59,6 @@ async function render(documents: Document[] = []) {
         favorite={() => {}}
 
         onSettings={() => {}}
-        onOverview={() => {}}
         onUsage={() => {}}
       />,
     ),

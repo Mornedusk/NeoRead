@@ -1,6 +1,5 @@
 import {
   ArrowRightLeft,
-  BookOpen,
   ChartColumn,
   FileDown,
   FolderOpen,
@@ -27,7 +26,6 @@ const kits = {
 };
 
 export interface BookMenuActions {
-  overview: (doc: Document) => void;
   usage: (doc: Document) => void;
   move?: (doc: Document, library: LibraryMode) => void;
   export: (doc: Document) => void;
@@ -54,10 +52,6 @@ export function BookMenuItems({
       />
       <ReadingStatusSubmenu kind={kind} docs={[doc]} />
       <K.Separator />
-      <K.Item onClick={() => actions.overview(doc)}>
-        <BookOpen />
-        文档概要
-      </K.Item>
       {kind === "context" && (
         <K.Item onClick={() => actions.usage(doc)}>
           <ChartColumn />

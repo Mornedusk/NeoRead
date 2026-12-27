@@ -91,7 +91,6 @@ import { LibraryDocuments } from "./LibraryDocuments";
 import { BookDetail, saveBookDetailWidth } from "./BookDetail";
 import { DetailSheet } from "./DetailSheet";
 import type { BookMenuActions } from "./BookMenu";
-import { DocumentOverviewDialog } from "./DocumentOverview";
 import { ProcessingUsageDialog } from "./ProcessingUsage";
 import { trashWithUndo } from "./library-actions";
 import { filterDocuments, initialFilters, tagKey } from "./library";
@@ -174,9 +173,6 @@ export function App() {
   // Batch selection belongs to one view.
   useEffect(() => setEditingLibrary(false), [bookView]);
   const pressedEmpty = useRef(false);
-  const [overviewDocument, setOverviewDocument] = useState<Document | null>(
-    null,
-  );
   const [usageDocument, setUsageDocument] = useState<Document | null>(null);
   const [query, setQuery] = useState("");
   const [commandQuery, setCommandQuery] = useState("");
@@ -543,7 +539,6 @@ export function App() {
       ? undefined
       : documents.find((d) => d.id === detailId);
   const bookActions: Omit<BookMenuActions, "export"> = {
-    overview: setOverviewDocument,
     usage: setUsageDocument,
     move: (doc, library) => void moveDocument(doc, library),
     trash: (doc) => void trashWithUndo([doc.id]),
@@ -804,7 +799,6 @@ export function App() {
                           openDocument={openDocument}
                           favorite={favorite}
                           onSettings={() => setSettings(true)}
-                          onOverview={setOverviewDocument}
                           onUsage={setUsageDocument}
                           detailId={detail?.id}
                           onDetail={setDetailId}
@@ -823,7 +817,6 @@ export function App() {
                           favorite={favorite}
                           onMove={moveDocument}
                           onSettings={() => setSettings(true)}
-                          onOverview={setOverviewDocument}
                           onUsage={setUsageDocument}
                           activeId={detail?.id}
                           onActivate={setDetailId}
@@ -925,11 +918,6 @@ export function App() {
             )}
           </div>
         </Activity>
-        <DocumentOverviewDialog
-          key={overviewDocument?.id}
-          document={overviewDocument}
-          onClose={() => setOverviewDocument(null)}
-        />
         <ProcessingUsageDialog
           document={usageDocument}
           job={jobs.find((job) => job.documentId === usageDocument?.id)}

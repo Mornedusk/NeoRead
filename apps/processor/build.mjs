@@ -46,7 +46,6 @@ await build({
     "src/corpus.ts",
     "src/paper-metadata.ts",
     "src/render-pages.ts",
-    "src/endnote-pdf-cli.ts",
   ],
   bundle: true,
   platform: "node",

@@ -326,12 +326,6 @@ export function DocumentTabs({
                     <LibraryIcon library={doc.library} />
                     <span>{doc.title}</span>
                   </TabsTrigger>
-                  {active?.id === doc.id && (
-                    <span
-                      id={`document-tab-tools-${doc.id}`}
-                      className="document-tab-tools"
-                    />
-                  )}
                   <Button
                     className="document-tab-close"
                     variant="ghost"

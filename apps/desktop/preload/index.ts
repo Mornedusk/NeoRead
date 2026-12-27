@@ -83,16 +83,8 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
   ) => ipcRenderer.invoke("neoread:appearance", appearance, palettes),
   setDocumentTabActive: (active: boolean) =>
     ipcRenderer.invoke("neoread:document-tab-active", active),
-  findEndNoteLibraries: (id: string) =>
-    ipcRenderer.invoke("neoread:find-endnote", id),
-  cancelEndNoteSearch: (id: string) =>
-    ipcRenderer.invoke("neoread:cancel-endnote-search", id),
-  chooseEndNoteLibrary: (directory = false) =>
-    ipcRenderer.invoke("neoread:choose-endnote", directory),
   chooseChatWorkDirectory: (): Promise<string | null> =>
     ipcRenderer.invoke("neoread:choose-chat-work-directory"),
-  chooseZoteroDirectory: () =>
-    ipcRenderer.invoke("neoread:choose-zotero-directory"),
   importFiles: (library: "books" | "papers", folder = "") =>
     ipcRenderer.invoke("neoread:import", library, folder),
   importLargePapers: (

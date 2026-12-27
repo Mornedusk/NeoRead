@@ -45,15 +45,8 @@ interface Window {
         systemDarkContrast?: "high" | "soft";
       },
     ) => Promise<void>;
-    /** Resolves with long papers that need the reader's confirmation. */
-    findEndNoteLibraries?: (id: string) => Promise<{
-      candidates: { path: string; name: string }[];
-      timedOut: boolean;
-    }>;
-    cancelEndNoteSearch?: (id: string) => Promise<void>;
-    chooseEndNoteLibrary?: (directory?: boolean) => Promise<string | null>;
     chooseChatWorkDirectory?: () => Promise<string | null>;
-    chooseZoteroDirectory?: () => Promise<string | null>;
+    /** Resolves with long papers that need the reader's confirmation. */
     importFiles: (
       library: "books" | "papers",
       folder?: string,

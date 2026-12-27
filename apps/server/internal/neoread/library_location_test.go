@@ -239,14 +239,10 @@ func TestLibraryDatabaseURI(t *testing.T) {
 	}
 }
 
-func TestCopyLibraryPreservesCorpusOverviewAndReferences(t *testing.T) {
+func TestCopyLibraryPreservesCorpusAndReferences(t *testing.T) {
 	for _, stale := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stale=%t", stale), func(t *testing.T) {
 			s, a := originalDocumentFixture(t)
-			calls, failAt := 0, -1
-			if err := s.compileOverview(t.Context(), overviewTestJob(t, s), overviewTestService(t, &calls, &failAt)); err != nil {
-				t.Fatal(err)
-			}
 			reference := map[string]any{"sourceId": "S1", "corpusRevision": a.corpus.Revision, "text": "Original evidence", "contentHash": sourceKey("Original evidence")}
 			if _, err := s.Store.DB.Exec("INSERT INTO messages VALUES('answer','doc',?,'now')", jsonText(map[string]any{"role": "assistant", "references": []any{reference}})); err != nil {
 				t.Fatal(err)
@@ -273,10 +269,6 @@ func TestCopyLibraryPreservesCorpusOverviewAndReferences(t *testing.T) {
 				defer store.DB.Close()
 				reopened := NewServer(store, "test-secret", "")
 				defer reopened.Close()
-				overview, err := reopened.overviewState(t.Context(), "doc")
-				if err != nil || overview.Stale != stale {
-					t.Fatalf("overview at %s: stale=%t want %t, %v", root, overview.Stale, stale, err)
-				}
 				w := request(t, reopened, "GET", "/api/documents/doc/messages/answer/sources/S1", nil)
 				want := 200
 				if stale {

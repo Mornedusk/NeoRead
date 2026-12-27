@@ -1232,21 +1232,6 @@ export function Settings({
                       }
                     />
                   </label>
-                  <label className="mt-4 flex items-center justify-between gap-4 text-sm">
-                    <span>
-                      导入后生成文档概要
-                      <span className="block text-xs text-muted-foreground">
-                        使用已配置的文字模型生成，已有文档按需生成。
-                      </span>
-                    </span>
-                    <Switch
-                      aria-label="导入后生成文档概要"
-                      checked={theme.autoGenerateOverview ?? false}
-                      onCheckedChange={(checked) =>
-                        setTheme({ autoGenerateOverview: !!checked })
-                      }
-                    />
-                  </label>
                   <AutoTranslationSettings theme={theme} setTheme={setTheme} />
                 </section>
                 <section id="settings-journal-rank" data-settings-block>

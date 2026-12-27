@@ -17,9 +17,7 @@ func TestDocumentContextSources(t *testing.T) {
 		}
 	}
 	_, a := originalDocumentFixture(t)
-	if err := a.prepareReading(t.Context(), AIInput{Prompt: "question"}); err != nil {
-		t.Fatal(err)
-	}
+	a.prepareReading(AIInput{Prompt: "question"})
 	a.updateContextWindow(872000, 0, "pi_models")
 	if a.contextTokens != 872000 || a.sourceTokens < 600000 {
 		t.Fatal("config ignored", a.contextTokens, a.sourceTokens)

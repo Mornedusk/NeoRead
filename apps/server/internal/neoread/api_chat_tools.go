@@ -281,9 +281,7 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 	req.PageImageData = a.pageImageData
 	a.Mode = "agent"
 	a.usageSink = in.UsageSink
-	if err := a.prepareReading(ctx, in); err != nil {
-		return GenerateResult{}, err
-	}
+	a.prepareReading(in)
 	a.updateContextWindow(req.ContextWindow, 0, "api_models")
 	key := "document-api-v3\n" + resolveAPIEndpoint(c).Protocol + "\n" + c.URL + "\n" + c.Key + "\n" + req.Model + "\n" + req.Effort
 	if req.Vision {

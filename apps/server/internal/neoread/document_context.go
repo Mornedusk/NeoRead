@@ -1,10 +1,7 @@
 package neoread
 
 import (
-	"context"
 	"encoding/json"
-	"time"
-	"unicode/utf8"
 )
 
 const defaultDocumentContextTokens = 65536
@@ -37,11 +34,8 @@ func (s *Server) documentContextOverride() int {
 }
 
 // Reserve one quarter for instructions, previous conversation, tool envelopes,
-// and output. Callers subtract their actual prompt/overview estimate as well.
+// and output. Callers subtract their actual prompt estimate as well.
 func documentSourceBudget(contextTokens int) int { return contextTokens * 3 / 4 }
-func validOverviewText(text string, maxRunes int) bool {
-	return utf8.ValidString(text) && utf8.RuneCountInString(text) <= maxRunes
-}
 
 func validContextWindow(n int) int {
 	if n >= 1024 && n <= 32<<20 {
@@ -61,25 +55,4 @@ func resolveDocumentContext(reported, override int, source string) (int, string)
 		return override, "manual"
 	}
 	return defaultDocumentContextTokens, "fallback_estimate"
-}
-func (s *Server) overviewContextWindow(ctx context.Context) (int, string) {
-	config := s.aiConfig()
-	window, source := 0, ""
-	child, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	switch config.Primary {
-	case "api":
-		req, err := s.apiAgentAdapter(config, taskChat).resolve(child, false)
-		if err == nil {
-			window, source = req.ContextWindow, "api_models"
-		}
-	default:
-		if _, ok := config.piConnections[config.Primary]; ok {
-			adapter := piProviderAdapter{s, config.Primary, config, taskChat}
-			if _, req, err := adapter.resolve(child, false); err == nil {
-				window, source = req.ContextWindow, "pi_models"
-			}
-		}
-	}
-	return resolveDocumentContext(window, s.documentContextOverride(), source)
 }

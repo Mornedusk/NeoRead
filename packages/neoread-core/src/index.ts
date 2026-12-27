@@ -421,7 +421,6 @@ export interface ReaderTheme {
   pdfDarkImageMode?: "preserve" | "invert" | "adaptive";
   /** Contrast used for PDF text and paper while the dark reading appearance is active. */
   pdfDarkContrast?: "high" | "soft";
-  autoGenerateOverview?: boolean;
   /** Estimated total document-agent context; output and history reserve is included. */
   documentContextTokens?: number;
   appearance?: Appearance;
@@ -523,7 +522,6 @@ export const defaultTheme: ReaderTheme = {
   autoTranslatePDF: true,
   pdfDarkImageMode: "adaptive",
   pdfDarkContrast: "soft",
-  autoGenerateOverview: false,
   documentContextTokens: 0,
   appearance: "system",
   mode: "light",
@@ -1083,54 +1081,6 @@ export interface EPUBChapters {
   toc: EPUBChapterLink[] | null;
 }
 
-export interface OverviewContent {
-  summary: string;
-  findings: { text: string; blockIds: string[] }[];
-  limitations: { text: string; blockIds: string[] }[];
-  terms: string[];
-}
-export interface OverviewSection {
-  key: string;
-  title: string;
-  firstBlockId: string;
-  lastBlockId: string;
-  location: DocumentLocation;
-  passageCount: number;
-  content: OverviewContent;
-}
-export type OverviewStatus =
-  | "missing"
-  | "queued"
-  | "running"
-  | "waiting"
-  | "complete"
-  | "partial"
-  | "failed"
-  | "canceled"
-  | "stale";
-export interface OverviewJob {
-  documentId: string;
-  status: OverviewStatus;
-  error?: string;
-  compiledPassages: number;
-  totalPassages: number;
-}
-export interface DocumentOverview extends OverviewJob {
-  stale: boolean;
-  sources?: { blockId: string; label: string; location: DocumentLocation }[];
-  corpusRevision: string;
-  compilerVersion: string;
-  content?: OverviewContent;
-  sections: OverviewSection[];
-  coverage: {
-    status: string;
-    totalUnits: number;
-    searchableUnits: number;
-    missingRanges: string[];
-    warnings: string[];
-  };
-  updatedAt: string;
-}
 export type {
   ProxySettings,
   ProxySettingsState,
