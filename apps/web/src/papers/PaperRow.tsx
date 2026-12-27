@@ -77,7 +77,6 @@ export const PaperRow = memo(function PaperRow({
   actions,
   menuSelection,
   expanded,
-  onSettings,
 }: {
   doc: Document;
   job?: Processing;
@@ -94,6 +93,7 @@ export const PaperRow = memo(function PaperRow({
   showBilingualTitles: boolean;
   fillTableSpace: boolean;
   events: {
+    onSettings: () => void;
     dragIds: (id: string) => string[];
     onActivate: (
       doc: Document,
@@ -105,7 +105,6 @@ export const PaperRow = memo(function PaperRow({
   actions: PaperMenuActions;
   menuSelection?: Document[];
   expanded: boolean;
-  onSettings?: () => void;
 }) {
   const colors = paperColors(doc, colorCategories);
   const docs = menuSelection ?? [doc];
@@ -427,8 +426,9 @@ export const PaperRow = memo(function PaperRow({
               title={title}
               translationLine={translationLine}
               authorLine={authorLine}
-              onSettings={onSettings}
-            />{" "}
+              percent={percent}
+              onSettings={events.onSettings}
+            />
           </>
         ) : (
           <>

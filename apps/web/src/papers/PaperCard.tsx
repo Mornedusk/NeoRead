@@ -3,9 +3,9 @@ import type { Document, Processing } from "@neoread/core";
 import { BookCoverImage } from "../book-cover";
 import { CoverProcessing, conversionActive } from "../ProcessingStatus";
 
-import { paperProgress } from "./format";
+import { PaperProcessing } from "./PaperProcessing";
 
-import { PaperProcessing } from "./PaperProcessing"; /** One of the four drawn cover colours, stable for a paper. */
+/** One of the four drawn cover colours, stable for a paper. */
 const coverTone = (id: string) =>
   [...id].reduce((sum, c) => sum + c.charCodeAt(0), 0) % 4;
 
@@ -15,6 +15,7 @@ export function PaperCard({
   title,
   translationLine,
   authorLine,
+  percent,
   onSettings,
 }: {
   doc: Document;
@@ -22,12 +23,11 @@ export function PaperCard({
   title: React.ReactNode;
   translationLine: React.ReactNode;
   authorLine: React.ReactNode;
-  onSettings?: () => void;
+  percent: number;
+  onSettings: () => void;
 }) {
-  const percent = paperProgress(doc.percentage);
   return (
     <>
-      {" "}
       <div className="book-cover-frame paper-cover-frame">
         <div
           className={`book-cover paper-card-cover cover-${coverTone(doc.id)}`}
@@ -48,7 +48,7 @@ export function PaperCard({
               <CoverProcessing
                 job={job}
                 learningName="解析"
-                onSettings={onSettings ?? (() => {})}
+                onSettings={onSettings}
               />
             )}
           </div>

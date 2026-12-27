@@ -194,6 +194,7 @@ export function PaperList({
           ? tagFilter.tags
           : [...tagFilter.tags, tag],
       }),
+    onSettings: () => onSettings?.(),
     dragIds: (id: string) => (picked.has(id) ? [...picked] : [id]),
   });
   const renderRow = (
@@ -209,10 +210,8 @@ export function PaperList({
         showBilingualTitles={showBilingualTitles}
         fillTableSpace={fillTableSpace}
         expanded={expandedAttachments.has(doc.id)}
-
         doc={doc}
         job={jobs.get(doc.id)}
-        onSettings={onSettings}
         selected={
           !picking && (selectedId === doc.id || clickIntent.pending === doc.id)
         }

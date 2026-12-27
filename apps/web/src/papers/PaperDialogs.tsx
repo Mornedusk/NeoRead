@@ -50,7 +50,6 @@ export function PaperDialogs({
   const preview = useAttachments((s) => s.preview);
   return (
     <>
-      {" "}
       {exportDocuments && (
         <ExportDocumentDialog
           key={exportDocuments.map((doc) => doc.id).join()}
