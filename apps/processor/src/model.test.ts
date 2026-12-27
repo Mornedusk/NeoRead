@@ -4,22 +4,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveModel } from "./model";
 
-vi.mock("../model.json", async () => {
+vi.mock("../../server/internal/neoread/local_models.json", async () => {
   const { createHash } = await import("node:crypto");
   return {
     default: {
-      name: "fixture",
-      revision: "pinned",
-      bytes: 7,
-      sha256: createHash("sha256").update("current").digest("hex"),
+      models: {
+        layout: {
+          files: [
+            {
+              name: "fixture",
+              revision: "pinned",
+              bytes: 7,
+              sha256: createHash("sha256").update("current").digest("hex"),
+            },
+          ],
+        },
+      },
     },
   };
 });
 
 it("ships attribution for the exact pinned V4 weights", async () => {
-  const { default: spec } = await vi.importActual<{
-    default: typeof import("../model.json");
-  }>("../model.json");
+  const { default: catalog } = await vi.importActual<{
+    default: typeof import("../../server/internal/neoread/local_models.json");
+  }>("../../server/internal/neoread/local_models.json");
+  const spec = { ...catalog.models.layout, ...catalog.models.layout.files[0] };
   const notice = await readFile(
     new URL("../model-license/NOTICE.md", import.meta.url),
     "utf8",
@@ -43,6 +52,7 @@ async function temporary() {
 }
 afterEach(async () => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
   );
@@ -54,7 +64,8 @@ it("uses a verified local model without downloading or writing to the library", 
   await writeFile(path, "current");
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  await expect(resolveModel(path)).resolves.toBe(path);
+  vi.stubEnv("NEOREAD_LAYOUT_MODEL", path);
+  await expect(resolveModel()).resolves.toBe(path);
   expect(fetch).not.toHaveBeenCalled();
   expect(await readdir(root)).toEqual(["layout.onnx"]);
 });
@@ -78,7 +89,7 @@ it("fails locally when the model is missing", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   await expect(resolveModel(join(root, "missing.onnx"))).rejects.toThrow(
-    "未找到内置版面模型",
+    "未找到版面模型",
   );
   expect(fetch).not.toHaveBeenCalled();
   expect(await readdir(root)).toEqual([]);

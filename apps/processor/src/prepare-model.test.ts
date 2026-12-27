@@ -21,6 +21,7 @@ async function temporary() {
 }
 afterEach(async () => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
   );
@@ -28,6 +29,7 @@ afterEach(async () => {
 
 it("downloads the pinned revision and publishes only a verified model", async () => {
   const root = await temporary();
+  vi.stubEnv("NEOREAD_MODEL_SOURCE", "huggingface");
   const fetch = vi.fn(async () => new Response(contents));
   vi.stubGlobal("fetch", fetch);
   const path = await prepareModel(root, undefined, specification);

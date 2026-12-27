@@ -4,7 +4,8 @@ import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import model from "./model.json" with { type: "json" };
+import catalog from "../server/internal/neoread/local_models.json" with { type: "json" };
+const model = catalog.models.layout;
 
 const root = dirname(fileURLToPath(import.meta.url));
 const temporary = await mkdtemp(join(tmpdir(), "neoread-model-build-"));
