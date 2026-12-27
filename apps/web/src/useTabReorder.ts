@@ -23,9 +23,7 @@ export function useTabReorder(
       event.button !== 0 ||
       !container ||
       stop.current ||
-      (event.target as Element).closest(
-        ".document-tab-close, .document-tab-tool",
-      )
+      (event.target as Element).closest(".document-tab-close")
     )
       return;
     const startX = event.clientX,

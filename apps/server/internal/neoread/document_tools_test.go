@@ -309,3 +309,41 @@ func TestDocumentToolFailureDoesNotAbortValidAttempt(t *testing.T) {
 		t.Fatal("user cancellation was swallowed")
 	}
 }
+
+func TestDocumentRangeReadAndTokenBudget(t *testing.T) {
+	_, a := originalDocumentFixture(t)
+	raw, err := a.call(t.Context(), "read_passage", json.RawMessage(`{"full":true}`))
+	if err != nil || len(a.Evidence) != len(a.corpus.Passages) || strings.Contains(string(raw), `"truncated":true`) {
+		t.Fatal("short document not read in one call", err, string(raw))
+	}
+	_, b := originalDocumentFixture(t)
+	b.prepared = true
+	b.sourceTokens = 2500
+	// Keep fixture source revision; tool selection reads an immutable test snapshot.
+	b.corpus.Passages = nil
+	for i := 0; i < 40; i++ {
+		b.corpus.Passages = append(b.corpus.Passages, documentPassage{ID: strconv.Itoa(i), Section: "chapter", Text: strings.Repeat("fact ", 100), Location: json.RawMessage(`{"type":"pdf","page":3}`)})
+	}
+	raw, err = b.call(t.Context(), "read_passage", json.RawMessage(`{"fromPage":3,"toPage":3}`))
+	if err != nil || strings.Contains(string(raw), `"truncated":true`) || len(b.Evidence) != 40 || b.evidenceTokens <= b.sourceTokens {
+		t.Fatal("range was clipped to the estimated context budget", err, len(b.Evidence))
+	}
+	if _, valid := documentReadIndices(b.corpus, documentReadRequest{Full: true, FromPage: 3, ToPage: 3}); valid {
+		t.Fatal("ambiguous selectors accepted")
+	}
+	if _, valid := documentReadIndices(b.corpus, documentReadRequest{Section: "missing", Cursor: "0"}); valid {
+		t.Fatal("cursor escaped requested range")
+	}
+}
+
+func TestDocumentRepeatingToolWarnsWithoutStopping(t *testing.T) {
+	_, a := originalDocumentFixture(t)
+	for i := 0; i < 3; i++ {
+		if _, err := a.call(t.Context(), "get_outline", json.RawMessage(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a.readingStopped() || a.repeatedCalls != 3 {
+		t.Fatal("identical requests should warn without stopping")
+	}
+}

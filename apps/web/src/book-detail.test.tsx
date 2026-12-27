@@ -67,7 +67,6 @@ const book = (value: Partial<Document> = {}): Document => ({
   ...value,
 });
 const actions = {
-  overview: vi.fn(),
   usage: vi.fn(),
   edit: vi.fn(),
   trash: vi.fn(),

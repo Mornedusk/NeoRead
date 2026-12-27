@@ -296,27 +296,3 @@ export function discardPaperNotes(ids: string[]) {
     notes.delete(id);
   }
 }
-
-/** Imports identify duplicate PDFs on the server, so hold cached editors during import. */
-export async function importWithPaperNotes<T>(
-  run: () => Promise<T>,
-): Promise<T> {
-  const entries = [...notes.values()];
-  const releases = entries.map((entry) => entry.subscribe(() => {}));
-  try {
-    await Promise.all(entries.map((entry) => entry.load()));
-    await Promise.all(entries.map((entry) => entry.flush()));
-    let result!: T;
-    let change = async (): Promise<void> => {
-      result = await run();
-    };
-    for (const entry of entries) {
-      const next = change;
-      change = () => entry.synchronize(next);
-    }
-    await change();
-    return result;
-  } finally {
-    releases.forEach((release) => release());
-  }
-}

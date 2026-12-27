@@ -155,18 +155,6 @@
   color: var(--foreground);
   background: color-mix(in oklab, var(--foreground) 10%, transparent);
 }
-.document-tab-tools {
-  display: flex;
-  flex: none;
-}
-.document-tab-tool {
-  border-radius: 50%;
-  color: var(--muted-foreground);
-}
-.document-tab-tool:hover {
-  color: var(--foreground);
-  background: color-mix(in oklab, var(--foreground) 10%, transparent);
-}
 /* The active reader's controls sit at the tab bar's trailing edge. */
 .document-tabbar-actions {
   -webkit-app-region: no-drag;

@@ -143,11 +143,11 @@ export function UsageDetails({ report }: { report: ProcessingUsage }) {
           </thead>
           <tbody>
             {["settling", "translating", "overview", "chat"]
-              // Image consolidation was removed; keep its row only for past usage.
+              // Show retired stages only when they have historical usage.
               .filter(
                 (stage) =>
-                  stage !== "settling" ||
-                  report.calls.some((call) => call.stage === "settling"),
+                  (stage !== "settling" && stage !== "overview") ||
+                  report.calls.some((call) => call.stage === stage),
               )
               .map((stage) => {
                 const groups = report.groups.filter(

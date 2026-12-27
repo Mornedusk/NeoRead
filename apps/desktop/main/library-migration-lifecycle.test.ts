@@ -293,7 +293,6 @@ beforeEach(async ({ task }) => {
     }),
   }));
   vi.doMock("./clipboard", () => ({ writeClipboardText: vi.fn() }));
-  vi.doMock("./endnote-discovery", () => ({ discoverEndNote: vi.fn() }));
   vi.doMock("./command-line", () => ({
     commandLineStatus: vi.fn(),
     setCommandLine: vi.fn(),

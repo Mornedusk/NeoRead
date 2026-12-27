@@ -27,8 +27,6 @@ import type {
   ChatRun,
   DocumentChatSession,
   Document,
-  DocumentOverview,
-  OverviewJob,
   TagBoard,
   DocumentLocation,
   LibraryResourceRef,
@@ -200,8 +198,6 @@ function annotationRequest<T>(path: string, init: RequestInit): Promise<T> {
   );
   return operation;
 }
-export type ZoteroScan = components["schemas"]["ZoteroScan"];
-export type ZoteroImportResult = components["schemas"]["ZoteroImportResult"];
 export type PaperAttachment = components["schemas"]["PaperAttachment"];
 export type PaperRefreshProgress =
   components["schemas"]["PaperRefreshProgress"];
@@ -379,43 +375,6 @@ export const api = {
     request<{ available: boolean; sourceUrl?: string }>(
       `/api/documents/${encodeURIComponent(id)}/snapshot`,
     ),
-  scanEndNote: (directory: string) =>
-    request<ZoteroScan>("/api/import/endnote/scan", {
-      method: "POST",
-      body: JSON.stringify({ directory }),
-    }),
-  importEndNote: (
-    scanId: string,
-    entryId: string,
-    options?: {
-      library?: LibraryMode;
-      allowLarge?: boolean;
-      autoTranslate?: boolean;
-    },
-  ) =>
-    request<ZoteroImportResult>("/api/import/endnote", {
-      method: "POST",
-      body: JSON.stringify({ scanId, entryId, ...options }),
-    }),
-  zoteroDefaults: () => request<{ directory: string }>("/api/import/zotero"),
-  scanZotero: (directory: string, linkedBase = "") =>
-    request<ZoteroScan>("/api/import/zotero/scan", {
-      method: "POST",
-      body: JSON.stringify({ directory, linkedBase }),
-    }),
-  importZotero: (
-    scanId: string,
-    entryId: string,
-    options?: {
-      library?: LibraryMode;
-      allowLarge?: boolean;
-      autoTranslate?: boolean;
-    },
-  ) =>
-    request<ZoteroImportResult>("/api/import/zotero", {
-      method: "POST",
-      body: JSON.stringify({ scanId, entryId, ...options }),
-    }),
   chatUsage: (id: string) =>
     request<ProcessingUsage>(
       `/api/documents/${encodeURIComponent(id)}/chat-usage`,
@@ -616,20 +575,6 @@ export const api = {
     request<Processing>(`/api/documents/${id}/assistance`, {
       method: "POST",
       body: JSON.stringify({ action }),
-    }),
-  overviewJobs: () => request<OverviewJob[]>("/api/overviews"),
-  documentOverview: (id: string) =>
-    request<DocumentOverview>(
-      `/api/documents/${encodeURIComponent(id)}/overview`,
-    ),
-  generateOverview: (id: string, regenerate = false) =>
-    request<DocumentOverview>(
-      `/api/documents/${encodeURIComponent(id)}/overview`,
-      { method: "POST", body: JSON.stringify({ regenerate }) },
-    ),
-  cancelOverview: (id: string) =>
-    request<void>(`/api/documents/${encodeURIComponent(id)}/overview/job`, {
-      method: "DELETE",
     }),
   processing: (signal?: AbortSignal) =>
     request<Processing[]>("/api/processing", { signal }),

@@ -62,7 +62,6 @@ export function TagBoards({
   openDocument,
   favorite,
   onSettings,
-  onOverview,
   onUsage,
   detailId,
   onDetail,
@@ -74,7 +73,6 @@ export function TagBoards({
   openDocument: (doc: Document) => void;
   favorite: (doc: Document) => void;
   onSettings: () => void;
-  onOverview: (doc: Document) => void;
   onUsage: (doc: Document) => void;
   detailId?: string | null;
   onDetail?: (id: string | null) => void;
@@ -467,7 +465,6 @@ export function TagBoards({
             openDocument={openDocument}
             favorite={favorite}
             onSettings={onSettings}
-            onOverview={onOverview}
             onUsage={onUsage}
             activeId={detailId}
             onActivate={onDetail}

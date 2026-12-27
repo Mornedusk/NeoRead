@@ -198,7 +198,7 @@ export const settingsDestinations: SettingsDestination[] = [
     id: "settings-import",
     tab: "papers",
     title: "导入设置",
-    keywords: "import 导入 自动翻译 概要 overview 补全",
+    keywords: "import 导入 自动翻译 补全",
   },
   {
     id: "settings-journal-rank",

@@ -167,8 +167,6 @@ export function diagnosticRoute(path: string): string {
     "tags",
     "folders",
     "import",
-    "zotero",
-    "scan",
     "connector",
     "status",
     "revision",

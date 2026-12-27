@@ -12,20 +12,19 @@ import (
 // One logical conversation per document and provider. Pi entries hold the continuation.
 // The UI transcript and per-turn protocol events remain in messages/agent_runs.
 type documentConversation struct {
-	PiEntries       json.RawMessage         `json:"piEntries,omitempty"`
-	SeenSources     map[string]bool         `json:"seenSources,omitempty"`
-	ID              string                  `json:"id"`
-	ConnectionKey   string                  `json:"connectionKey"`
-	LastMessageID   string                  `json:"lastMessageId"`
-	Revision        string                  `json:"corpusRevision"`
-	PassageCount    int                     `json:"passageCount"`
-	SourceOffset    int                     `json:"sourceOffset"`
-	ReadBlocks      []string                `json:"readBlocks,omitempty"`
-	SearchedBlocks  []string                `json:"searchedBlocks,omitempty"`
-	ReadPages       []documentPageImage     `json:"readPages,omitempty"`
-	OverviewVersion string                  `json:"overviewVersion,omitempty"`
-	Messages        []toolCompletionMessage `json:"messages,omitempty"`
-	Compactions     int                     `json:"compactions"`
+	PiEntries      json.RawMessage         `json:"piEntries,omitempty"`
+	SeenSources    map[string]bool         `json:"seenSources,omitempty"`
+	ID             string                  `json:"id"`
+	ConnectionKey  string                  `json:"connectionKey"`
+	LastMessageID  string                  `json:"lastMessageId"`
+	Revision       string                  `json:"corpusRevision"`
+	PassageCount   int                     `json:"passageCount"`
+	SourceOffset   int                     `json:"sourceOffset"`
+	ReadBlocks     []string                `json:"readBlocks,omitempty"`
+	SearchedBlocks []string                `json:"searchedBlocks,omitempty"`
+	ReadPages      []documentPageImage     `json:"readPages,omitempty"`
+	Messages       []toolCompletionMessage `json:"messages,omitempty"`
+	Compactions    int                     `json:"compactions"`
 }
 
 // Only the database representation includes Gemini's opaque continuation parts.
@@ -124,7 +123,7 @@ func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key s
 	}
 	a.turnRead = map[string]bool{}
 	a.continuous = true
-	a.reservedTokens = estimateDocumentTokens(in.Chat.Question+in.Chat.CurrentText) + estimateDocumentTokens(jsonText(a.overviewContext())) + 2048
+	a.reservedTokens = estimateDocumentTokens(in.Chat.Question+in.Chat.CurrentText) + 2048
 	a.sourceTokens = max(0, documentSourceBudget(a.contextTokens)-a.reservedTokens)
 	// Reconcile mirror messages not yet present in this provider's conversation,
 	// including intervening exchanges with another provider. No fixed tail cut.
@@ -251,18 +250,10 @@ func (a *documentAgent) conversationInput(in AIInput, initial bool) string {
 	if initial {
 		b.WriteString("文档：" + in.Chat.Title + "\n")
 	}
-	version := ""
-	if a.overview != nil {
-		version = a.overview.Revision + ":" + a.overview.Version + ":" + a.overview.UpdatedAt
-	}
-	if initial || a.documentChanged || c.OverviewVersion != version {
+	if initial || a.documentChanged {
 		b.WriteString("当前文档版本：" + a.corpus.Revision + "。旧版本引用只能作为线索，需要核对当前原文。\n")
-		b.WriteString("文档概览（派生资料）：\n" + jsonText(a.overviewContext()) + "\n")
-		c.OverviewVersion = version
 	}
-	// A compiled overview already supplies the document background. Use the
-	// metadata abstract only when that overview is unavailable.
-	if a.overview == nil && in.Chat.Summary != "" {
+	if in.Chat.Summary != "" {
 		key := sourceKey("metadata-summary\n" + in.Chat.Summary)
 		if !c.SeenSources[key] {
 			b.WriteString("文章摘要（派生资料，不等于原文）：\n" + in.Chat.Summary + "\n")

@@ -83,25 +83,15 @@ func (a *documentAgent) finishDocumentAnswer(ctx context.Context, result Generat
 		}
 	}
 	partial := a.corpus.Coverage.Status != "ready"
-	overviewOnly := len(a.Evidence) == 0 && a.overview != nil
-	providedSources := a.providedSources
 	a.mu.Unlock()
-	if reason == "" && !overviewOnly && !partial {
+	if reason == "" && !partial {
 		return result, nil
 	}
 	notice := fmt.Sprintf("\n\n阅读范围：本次依据 %d 段已读原文作答，可检索原文共 %d 段。", read, total)
 	if reason != "" {
 		notice += "本轮因" + reason + "结束阅读。"
 	}
-	if overviewOnly {
-		notice = "\n\n依据已保存的文档概要作答，本轮未逐段核对原文。"
-		if providedSources {
-			notice = "\n\n本轮提供了文档概要和原文摘录，未通过工具补读原文。"
-		}
-		if reason != "" {
-			notice += "本轮因" + reason + "结束阅读。"
-		}
-	} else if read < total {
+	if read < total {
 		notice += "尚未覆盖全部可检索原文。"
 	}
 	if partial {
@@ -119,21 +109,14 @@ func (a *documentAgent) finishDocumentAnswer(ctx context.Context, result Generat
 	return result, nil
 }
 
-func (a *documentAgent) prepareReading(ctx context.Context, in AIInput) error {
-	overview, err := a.server.currentOverview(ctx, a.corpus)
-	if err != nil {
-		return err
-	}
+func (a *documentAgent) prepareReading(in AIInput) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.overview = overview
-	a.providedSources = in.Chat != nil && in.Chat.CurrentText != ""
 	a.contextOverride = a.server.documentContextOverride()
 	a.contextTokens, a.contextSource = resolveDocumentContext(0, a.contextOverride, "")
-	a.reservedTokens = estimateDocumentTokens(in.Prompt) + estimateDocumentTokens(jsonText(a.overviewContext())) + 2048
+	a.reservedTokens = estimateDocumentTokens(in.Prompt) + 2048
 	a.sourceTokens = max(0, documentSourceBudget(a.contextTokens)-a.reservedTokens)
 	a.prepared = true
-	return nil
 }
 func (a *documentAgent) sourceTokenLimit() int {
 	if a.prepared {
@@ -147,19 +130,6 @@ func (a *documentAgent) inputTokenLimit() int {
 	}
 	return documentSourceBudget(defaultDocumentContextTokens)
 }
-func (a *documentAgent) overviewContext() any {
-	if a.overview == nil {
-		return nil
-	}
-	return map[string]any{"kind": "generated_overview", "corpusRevision": a.overview.Revision, "content": a.overview.Content, "coverage": a.overview.Coverage, "compiledPassages": a.overview.CompiledPassages, "totalPassages": a.overview.TotalPassages}
-}
-func (a *documentAgent) overviewCoverage() any {
-	if a.overview == nil {
-		return nil
-	}
-	return map[string]any{"status": a.overview.Status, "compiledPassages": a.overview.CompiledPassages, "totalPassages": a.overview.TotalPassages, "sourceCoverage": a.overview.Coverage.Status}
-}
-
 func (a *documentAgent) updateContextWindow(window, used int, source string) {
 	if validContextWindow(window) == 0 {
 		return

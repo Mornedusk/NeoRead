@@ -43,17 +43,12 @@ type Server struct {
 	connectorReason        string
 	connectorRevision      atomic.Int64
 	cite                   citeBroker
-	zoteroMu               sync.Mutex
-	zoteroScans            map[string]*zoteroScan
-	endnoteScans           map[string]*endnoteScan
 	annotationCheckLocks   sync.Map
 	annotationMu           sync.Mutex
 	annotationRevisions    map[string]string
 	annotationSubscribers  map[string]map[chan struct{}]struct{}
 	annotationHistory      []annotationChange
 	corpusMu               sync.Mutex
-	overviewMu             sync.Mutex
-	overviewActive         map[string]context.CancelFunc
 	Store                  *Store
 	Token                  string
 	Web                    string
@@ -156,7 +151,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tag-boards", s.saveTagBoard)
 	mux.HandleFunc("PUT /api/tag-boards/{id}", s.saveTagBoard)
 	mux.HandleFunc("DELETE /api/tag-boards/{id}", s.deleteTagBoard)
-	mux.HandleFunc("GET /api/import/zotero", s.zoteroDefaults)
 	mux.HandleFunc("GET /api/connector/status", s.connectorStatus)
 	mux.HandleFunc("GET /api/journal-ranks/config", s.getJournalRankConfig)
 	mux.HandleFunc("PUT /api/journal-ranks/config", s.putJournalRankConfig)
@@ -166,10 +160,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/cite/transactions/{id}/call", s.citeCall)
 	mux.HandleFunc("POST /api/cite/transactions/{id}/complete", s.citeComplete)
 	mux.HandleFunc("GET /api/documents/{id}/snapshot", s.connectorSnapshotStatus)
-	mux.HandleFunc("POST /api/import/zotero/scan", s.scanZotero)
-	mux.HandleFunc("POST /api/import/endnote/scan", s.scanEndNote)
-	mux.HandleFunc("POST /api/import/endnote", s.importEndNote)
-	mux.HandleFunc("POST /api/import/zotero", s.importZotero)
 	mux.HandleFunc("POST /api/documents", s.importDocument)
 	mux.HandleFunc("POST /api/documents/{id}/reparse", s.reparseDocument)
 	mux.HandleFunc("POST /api/documents/resolve", s.resolveDocument)
@@ -189,10 +179,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/libraries/papers/title-translations", s.backfillPaperTitles)
 	mux.HandleFunc("GET /api/processing", s.processingList)
 	mux.HandleFunc("POST /api/translate-selection", s.translateSelection)
-	mux.HandleFunc("GET /api/overviews", s.listOverviewStatuses)
-	mux.HandleFunc("GET /api/documents/{id}/overview", s.getDocumentOverview)
-	mux.HandleFunc("POST /api/documents/{id}/overview", s.requestDocumentOverview)
-	mux.HandleFunc("DELETE /api/documents/{id}/overview/job", s.cancelDocumentOverview)
 	mux.HandleFunc("POST /api/documents/{id}/processing", s.retryProcessing)
 	mux.HandleFunc("GET /api/documents/{id}/assistance", s.getAssistance)
 	mux.HandleFunc("POST /api/documents/{id}/assistance", s.setAssistance)
@@ -296,12 +282,6 @@ func (s *Server) Handler() http.Handler {
 			n, ok := value.(float64)
 			if !ok || (n != 0 && n < 8192) || n > 1048576 || n != float64(int(n)) {
 				fail(w, 400, "文档上下文上限须为 0（自动）或 8192—1048576 的整数")
-				return
-			}
-		}
-		if value, exists := v["autoGenerateOverview"]; exists {
-			if _, ok := value.(bool); !ok {
-				fail(w, 400, "自动概要设置必须为布尔值")
 				return
 			}
 		}
@@ -683,10 +663,6 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 		p := initialDocumentProcessing(d, settings)
 		b, _ := json.Marshal(p)
 		_, err = tx.Exec("INSERT INTO document_processing(document_id,phase,status,body) VALUES(?,?,?,?)", d.ID, p.Phase, p.Status, b)
-		if err == nil {
-			persistReason = "overview_job_write_failed"
-			err = queueImportedOverview(tx, d.ID, settings)
-		}
 	}
 	if err == nil {
 		persistReason = "corpus_job_write_failed"

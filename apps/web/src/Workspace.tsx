@@ -101,7 +101,6 @@ import {
   TooltipContent,
 } from "@neoread/ui/components/tooltip";
 import { toast } from "sonner";
-import { DocumentOverviewDialog } from "./DocumentOverview";
 import { ModelSelector } from "./ModelSelector";
 import { LiveSourceReferences, SourceReferences } from "./SourceReferences";
 import { ChatSession } from "./chat/chat-session";
@@ -375,7 +374,6 @@ export function Workspace({
     leftPanel,
     rightPanel,
   ]);
-  const [overviewOpen, setOverviewOpen] = useState(false);
   const [rightTab, setRightTab] = useState("ai");
   const [leftTab, setLeftTab] = useState("toc");
   const [query, setQuery] = useState("");
@@ -1347,7 +1345,6 @@ export function Workspace({
   const [tabHosts, setTabHosts] = useState<{
     actions: HTMLElement;
     nav: HTMLElement;
-    tab: HTMLElement;
   } | null>(null);
   useLayoutEffect(() => {
     const actions =
@@ -1355,17 +1352,13 @@ export function Workspace({
         ? document.getElementById("document-tabbar-actions")
         : null;
     const nav = actions && document.getElementById("document-tabbar-nav");
-    const tab = actions
-      ? document.getElementById(`document-tab-tools-${doc.id}`)
-      : null;
-    setTabHosts(actions && nav && tab ? { actions, nav, tab } : null);
-  }, [active, tabsShown, doc.id]);
+    setTabHosts(actions && nav ? { actions, nav } : null);
+  }, [active, tabsShown]);
   const back = () => {
     void flushProgress()
       .then(onBack)
       .catch((e) => toast.error(e.message));
   };
-  const overviewLabel = "文档概要";
   const actions = (
     <div className="toolbar-actions">
       {returnLocation && (
@@ -1435,20 +1428,6 @@ export function Workspace({
           )}
           {tabHosts &&
             createPortal(
-              <Button
-                className="document-tab-tool"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={overviewLabel}
-                title={overviewLabel}
-                onClick={() => setOverviewOpen(true)}
-              >
-                <BookOpen className="size-3" />
-              </Button>,
-              tabHosts.tab,
-            )}
-          {tabHosts &&
-            createPortal(
               <IconButton
                 label="目录与搜索"
                 active={left}
@@ -1473,12 +1452,6 @@ export function Workspace({
               onClick={() => setLeft(!left)}
             >
               <PanelLeft />
-            </IconButton>
-            <IconButton
-              label={overviewLabel}
-              onClick={() => setOverviewOpen(true)}
-            >
-              <BookOpen />
             </IconButton>
             <span className="toolbar-divider" />
             <span className="neoread-title" title={doc.title}>
@@ -2200,14 +2173,6 @@ export function Workspace({
           onClose={() => setExportingNotes(false)}
         />
       )}
-      <DocumentOverviewDialog
-        key={doc.id}
-        document={active && overviewOpen ? doc : null}
-        onClose={() => setOverviewOpen(false)}
-        onNavigate={async (location) => {
-          await adapter?.goTo(location);
-        }}
-      />
     </div>
   );
 }

@@ -171,15 +171,16 @@ func TestConversationContextDeltaAndRevision(t *testing.T) {
 	if err := saveDocumentConversation(t.Context(), s.Store.DB, "doc", "api", state); err != nil {
 		t.Fatal(err)
 	}
-	input := AIInput{Prompt: "question", Chat: &chatInput{Question: "question", CurrentText: "unchanged source", Agent: a}}
-	if err := a.prepareReading(t.Context(), input); err != nil {
-		t.Fatal(err)
-	}
+	input := AIInput{Prompt: "question", Chat: &chatInput{Question: "question", Summary: "article abstract", CurrentText: "unchanged source", Agent: a}}
+	a.prepareReading(input)
 	if _, err := a.beginConversation(t.Context(), input, "key"); err != nil {
 		t.Fatal(err)
 	}
 	first := a.conversationInput(input, false)
 	next := a.conversationInput(input, false)
+	if !strings.Contains(first, "article abstract") || strings.Contains(next, "article abstract") {
+		t.Fatal("missing or repeated article abstract", first, next)
+	}
 	if !strings.Contains(first, "unchanged source") || strings.Contains(next, "unchanged source") {
 		t.Fatal("same source resent every question", next)
 	}

@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { FileUp, Loader2 } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import { Input } from "@neoread/ui/components/input";
-import { Separator } from "@neoread/ui/components/separator";
 import {
   Select,
   SelectContent,
@@ -23,7 +22,6 @@ import { importReference } from "./actions";
 import { paperCategories } from "./model";
 import { usePaperUI } from "./state";
 import { useReaderStore } from "../store";
-import { ZoteroImportDialog } from "./ZoteroImportDialog";
 
 export function ImportPaperDialog({
   open,
@@ -34,7 +32,6 @@ export function ImportPaperDialog({
   onOpenChange: (open: boolean) => void;
   onChooseFiles: (folder: string) => void;
 }) {
-  const [migration, setMigration] = useState<"zotero" | "endnote" | null>(null);
   const [ref, setRef] = useState("");
   const [busy, setBusy] = useState(false);
   const [folder, setFolder] = useState("");
@@ -77,24 +74,13 @@ export function ImportPaperDialog({
       setBusy(false);
     }
   };
-  if (migration)
-    return (
-      <ZoteroImportDialog
-        source={migration}
-        open={open}
-        onOpenChange={(next) => {
-          if (!next) setMigration(null);
-          onOpenChange(next);
-        }}
-      />
-    );
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent data-tour="import-dialog" className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>导入论文</DialogTitle>
           <DialogDescription className="sr-only">
-            选择 PDF、输入论文链接，或从 Zotero、EndNote 迁移
+            选择 PDF 文件，或输入论文标识、链接或标题
           </DialogDescription>
         </DialogHeader>
         <section className="grid gap-3">
@@ -170,28 +156,6 @@ export function ImportPaperDialog({
                 ))}
               </SelectContent>
             </Select>
-          </div>
-        </section>
-        <Separator />
-        <section className="grid gap-2">
-          <h3 className="text-xs font-medium text-muted-foreground">
-            从其他软件迁移
-          </h3>
-          <div className="grid grid-cols-2 gap-2">
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => setMigration("zotero")}
-            >
-              从 Zotero 导入
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => setMigration("endnote")}
-            >
-              从 EndNote 导入
-            </Button>
           </div>
         </section>
       </DialogContent>

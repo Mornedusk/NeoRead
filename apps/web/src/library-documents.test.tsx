@@ -51,8 +51,7 @@ const docs: Document[] = ["Alpha", "Beta"].map((title, i) => ({
 let root: Root, host: HTMLDivElement;
 const openMany = vi.fn();
 const open = vi.fn(),
-  edit = vi.fn(),
-  overview = vi.fn();
+  usage = vi.fn();
 let withDetail = false;
 function Harness() {
   const documents = useReaderStore((s) => s.documents);
@@ -66,10 +65,8 @@ function Harness() {
       openDocument={open}
       openDocuments={openMany}
       favorite={() => {}}
-
       onSettings={() => {}}
-      onOverview={overview}
-      onUsage={() => {}}
+      onUsage={usage}
       {...(withDetail ? { activeId: active, onActivate: setActive } : {})}
     />
   );
@@ -237,10 +234,10 @@ it("opens the context menu on the targeted document without a legacy editor", as
   expect(items.some((el) => el.textContent?.includes("编辑文档信息"))).toBe(
     false,
   );
-  const overviewItem = items.find((el) => el.textContent?.includes("文档概要"));
-  expect(overviewItem).toBeDefined();
-  await act(async () => overviewItem!.click());
-  expect(overview).toHaveBeenCalledExactlyOnceWith(
+  const usageItem = items.find((el) => el.textContent?.includes("用量统计"));
+  expect(usageItem).toBeDefined();
+  await act(async () => usageItem!.click());
+  expect(usage).toHaveBeenCalledExactlyOnceWith(
     useReaderStore.getState().documents[1],
   );
   expect(open).not.toHaveBeenCalled();

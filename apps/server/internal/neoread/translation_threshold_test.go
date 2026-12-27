@@ -142,34 +142,6 @@ func TestPaperSizeConfirmationBoundary(t *testing.T) {
 	}
 }
 
-func TestZoteroLargePaperConfirmation(t *testing.T) {
-	lowerLargePaperBytes(t)
-	for _, library := range []string{"papers", "books"} {
-		t.Run(library, func(t *testing.T) {
-			dir, _ := zoteroFixture(t)
-			if err := os.WriteFile(filepath.Join(dir, "storage", "PDF00001", "paper.pdf"), testPDF(160), 0600); err != nil {
-				t.Fatal(err)
-			}
-			entry := mustScanZotero(t, dir).Entries[0]
-			s := testServer(t)
-			if _, err := s.importZoteroEntryTo(context.Background(), entry, "papers", false, false); err == nil {
-				t.Fatal("large Zotero PDF imported without confirmation")
-			}
-			if docs, _ := s.Store.Documents(); len(docs) != 0 {
-				t.Fatal("unconfirmed migration persisted")
-			}
-			result, err := s.importZoteroEntryTo(context.Background(), entry, library, true, false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			d, err := s.Store.Document(result.DocumentID)
-			if err != nil || d.Library != library {
-				t.Fatalf("destination: %+v %v", d, err)
-			}
-		})
-	}
-}
-
 func TestSharedImportFileSizeLimit(t *testing.T) {
 	if maxImportBytes != 512<<20 {
 		t.Fatal("both libraries must use a 512 MB limit")

@@ -19,7 +19,6 @@ import {
   ContextMenuContent,
   ContextMenuItem,
 } from "@neoread/ui/components/context-menu";
-import { CoverOverview, useOverviewJobs } from "./DocumentOverview";
 import { CoverProcessing } from "./ProcessingStatus";
 import { toggleDocumentSelection, trashWithUndo } from "./library-actions";
 import { BookCoverImage } from "./book-cover";
@@ -50,7 +49,6 @@ export function LibraryDocuments({
   favorite,
   onMove,
   onSettings,
-  onOverview,
   onUsage,
   editing,
   onEditingChange,
@@ -66,7 +64,6 @@ export function LibraryDocuments({
   favorite: (doc: Document) => void;
   onMove?: (doc: Document, library: LibraryMode) => void;
   onSettings: () => void;
-  onOverview: (doc: Document) => void;
   onUsage: (doc: Document) => void;
   editing?: boolean;
   onEditingChange?: (editing: boolean) => void;
@@ -81,7 +78,6 @@ export function LibraryDocuments({
   const showBilingualTitles = useReaderStore(
     (state) => state.libraryPreferences.showBilingualTitles === true,
   );
-  const overviewJobs = useOverviewJobs();
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState(false);
   const [exportDocument, setExportDocument] = useState<Document | null>(null);
@@ -344,31 +340,7 @@ export function LibraryDocuments({
                   </div>
                   <div className="cover-decoration" />
                 </Button>
-                {overviewJobs.some(
-                  (o) =>
-                    o.documentId === doc.id &&
-                    (!["complete", "canceled"].includes(o.status) ||
-                      !jobs.some(
-                        (j) =>
-                          j.documentId === doc.id &&
-                          (j.incomplete ||
-                            j.status === "failed" ||
-                            j.status === "waiting"),
-                      )),
-                ) &&
-                !jobs.some(
-                  (j) =>
-                    j.documentId === doc.id &&
-                    (j.status === "running" ||
-                      j.status === "queued" ||
-                      (!!j.bookLayout && j.bookLayout.status !== "complete")),
-                ) ? (
-                  <CoverOverview
-                    job={overviewJobs.find((o) => o.documentId === doc.id)!}
-                    onOpen={() => onOverview(doc)}
-                  />
-                ) : (
-                  doc.type === "pdf" &&
+                {doc.type === "pdf" &&
                   (jobs.find((job) => job.documentId === doc.id) ? (
                     <CoverProcessing
                       job={jobs.find((job) => job.documentId === doc.id)!}
@@ -389,8 +361,7 @@ export function LibraryDocuments({
                     >
                       分析文档
                     </Button>
-                  ))
-                )}
+                  ))}
               </div>
               <div className="book-meta">
                 <Button
@@ -435,7 +406,6 @@ export function LibraryDocuments({
                 kind="context"
                 doc={doc}
                 actions={{
-                  overview: onOverview,
                   usage: onUsage,
                   move: onMove,
                   export: setExportDocument,
