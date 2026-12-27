@@ -72,9 +72,8 @@ export function ReaderOverlays({
   const { previewImage, renderPreviewImage, setPreviewImage } = chatComposer;
   return (
     <>
-      {" "}
       <SelectionTranslation
-        key={doc.id}
+        key={`selection-${doc.id}`}
         selection={
           active && !sourceReflow && !nativeLanguage
             ? translationSelection
@@ -127,7 +126,7 @@ export function ReaderOverlays({
         }}
       />
       <LinkPreviewPanel
-        key={doc.id}
+        key={`preview-${doc.id}`}
         preview={active ? linkPreview : null}
         onDismiss={() => setLinkPreview(null)}
         onNavigate={(location) =>

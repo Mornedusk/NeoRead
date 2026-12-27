@@ -56,95 +56,92 @@ export function ReaderSidebar({
     searchedQuery,
   } = readerSearch;
   return (
-    <>
-      {" "}
-      <aside className="neoread-sidebar" data-open={left} inert={!left}>
-        <Tabs
-          value={leftTab}
-          onValueChange={(value) => setLeftTab(String(value))}
-          className="h-full gap-0"
+    <aside className="neoread-sidebar" data-open={left} inert={!left}>
+      <Tabs
+        value={leftTab}
+        onValueChange={(value) => setLeftTab(String(value))}
+        className="h-full gap-0"
+      >
+        <TabsList className="panel-tabs">
+          <TabsTrigger value="toc">
+            <ListTree className="size-3.5" />
+            目录
+          </TabsTrigger>
+          <TabsTrigger value="search">
+            <Search className="size-3.5" />
+            搜索
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="toc" className="min-h-0 flex-1">
+          <NavigationTree
+            key={doc.id}
+            documentId={doc.id}
+            outline={toc}
+            blocks={blocks}
+            annotations={annotations}
+            deleting={deleting}
+            onDeleteBookmark={removeAnnotation}
+            location={location}
+            go={move}
+            visible={active && left && leftTab === "toc"}
+          />
+        </TabsContent>
+        <TabsContent
+          value="search"
+          className="sidebar-search-panel relative flex min-h-0 flex-1 flex-col gap-3 p-3"
         >
-          <TabsList className="panel-tabs">
-            <TabsTrigger value="toc">
-              <ListTree className="size-3.5" />
-              目录
-            </TabsTrigger>
-            <TabsTrigger value="search">
-              <Search className="size-3.5" />
-              搜索
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="toc" className="min-h-0 flex-1">
-            <NavigationTree
-              key={doc.id}
-              documentId={doc.id}
-              outline={toc}
-              blocks={blocks}
-              annotations={annotations}
-              deleting={deleting}
-              onDeleteBookmark={removeAnnotation}
-              location={location}
-              go={move}
-              visible={active && left && leftTab === "toc"}
-            />
-          </TabsContent>
-          <TabsContent
-            value="search"
-            className="sidebar-search-panel relative flex min-h-0 flex-1 flex-col gap-3 p-3"
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!searching) void search();
+            }}
+            className="shrink-0"
           >
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!searching) void search();
-              }}
-              className="shrink-0"
-            >
-              <SearchInput
-                icon
-                aria-label="搜索文档"
-                ref={searchInput}
-                placeholder="搜索文档内容"
-                value={query}
-                onChange={(e) => updateSearchQuery(e.target.value)}
-                onClear={() => updateSearchQuery("")}
-              />
-            </form>
-            <ScrollArea className="min-h-0 flex-1">
-              <div className="sidebar-search-results pb-12">
-                {results.map((result) => (
-                  <Button
-                    key={result.id}
-                    variant="ghost"
-                    className="search-result"
-                    onClick={() => openSearchResult(result)}
-                  >
-                    <small>
-                      {locationLabel(result.location)}
-                      {result.side === "translation"
-                        ? " · 译文"
-                        : result.side === "source"
-                          ? " · 原文"
-                          : ""}
-                    </small>
-                    <span>
-                      <SearchResultText
-                        text={result.excerpt}
-                        query={searchedQuery}
-                      />
-                    </span>
-                  </Button>
-                ))}
-              </div>
-            </ScrollArea>
-            <p
-              role="status"
-              className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-border bg-popover px-3 py-1 text-xs whitespace-nowrap text-muted-foreground shadow-sm"
-            >
-              {searching ? "正在搜索…" : `${results.length} 个结果`}
-            </p>
-          </TabsContent>
-        </Tabs>
-      </aside>
-    </>
+            <SearchInput
+              icon
+              aria-label="搜索文档"
+              ref={searchInput}
+              placeholder="搜索文档内容"
+              value={query}
+              onChange={(e) => updateSearchQuery(e.target.value)}
+              onClear={() => updateSearchQuery("")}
+            />
+          </form>
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="sidebar-search-results pb-12">
+              {results.map((result) => (
+                <Button
+                  key={result.id}
+                  variant="ghost"
+                  className="search-result"
+                  onClick={() => openSearchResult(result)}
+                >
+                  <small>
+                    {locationLabel(result.location)}
+                    {result.side === "translation"
+                      ? " · 译文"
+                      : result.side === "source"
+                        ? " · 原文"
+                        : ""}
+                  </small>
+                  <span>
+                    <SearchResultText
+                      text={result.excerpt}
+                      query={searchedQuery}
+                    />
+                  </span>
+                </Button>
+              ))}
+            </div>
+          </ScrollArea>
+          <p
+            role="status"
+            className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-border bg-popover px-3 py-1 text-xs whitespace-nowrap text-muted-foreground shadow-sm"
+          >
+            {searching ? "正在搜索…" : `${results.length} 个结果`}
+          </p>
+        </TabsContent>
+      </Tabs>
+    </aside>
   );
 }

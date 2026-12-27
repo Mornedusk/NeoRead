@@ -62,7 +62,6 @@ export function SelectionTools({
   const { send, addQuote } = chatComposer;
   return (
     <>
-      {" "}
       {!selection && annotationTarget && selectedAnnotation && (
         <AnnotationToolbar
           annotation={selectedAnnotation}

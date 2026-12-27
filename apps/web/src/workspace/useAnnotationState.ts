@@ -21,6 +21,9 @@ import { useSelectionClipboard } from "../useSelectionClipboard";
 
 import { useReaderStore } from "../store";
 
+// Empty snapshots are common on initial load. Preserve identity so an
+// empty revision cannot invalidate the PDF annotation layer.
+const emptyAnnotations: Annotation[] = [];
 export function useAnnotationState({
   blocks,
   theme,
@@ -36,7 +39,7 @@ export function useAnnotationState({
   const [translationSelection, setTranslationSelection] =
     useState<ReaderSelection | null>(null);
   const [selection, setSelection] = useState<ReaderSelection | null>(null);
-  const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const [annotations, setAnnotations] = useState(emptyAnnotations);
   const notedFigures = useMemo(
     () => figureImages(annotations, blocks),
     [annotations, blocks],
@@ -92,11 +95,11 @@ export function useAnnotationState({
   useAnnotationUpdates(
     doc.id,
     (items) => {
-      setAnnotations(items);
+      setAnnotations(items.length ? items : emptyAnnotations);
       setAnnotationsLoaded(true);
     },
     () => {
-      setAnnotations([]);
+      setAnnotations(emptyAnnotations);
       setAnnotationsLoaded(false);
     },
     active,

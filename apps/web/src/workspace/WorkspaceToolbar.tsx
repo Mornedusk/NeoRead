@@ -128,54 +128,49 @@ export function WorkspaceToolbar({
       </IconButton>
     </div>
   );
-  return (
+  return tabsShown ? (
     <>
-      {" "}
-      {tabsShown ? (
-        <>
-          {/* Background readers keep their controls mounted but out of layout,
+      {/* Background readers keep their controls mounted but out of layout,
               so the reading views keep a toolbar host. */}
-          {tabHosts ? (
-            createPortal(actions, tabHosts.actions)
-          ) : (
-            <div hidden>{actions}</div>
-          )}
-          {tabHosts &&
-            createPortal(
-              <IconButton
-                label="目录与搜索"
-                active={left}
-                expanded={left}
-                onClick={() => setLeft(!left)}
-              >
-                <PanelLeft />
-              </IconButton>,
-              tabHosts.nav,
-            )}
-        </>
+      {tabHosts ? (
+        createPortal(actions, tabHosts.actions)
       ) : (
-        <header className="neoread-toolbar">
-          <div className="neoread-title-group">
-            <IconButton label="返回文献库" onClick={back}>
-              <ArrowLeft />
-            </IconButton>
-            <IconButton
-              label="目录与搜索"
-              active={left}
-              expanded={left}
-              onClick={() => setLeft(!left)}
-            >
-              <PanelLeft />
-            </IconButton>
-            <span className="toolbar-divider" />
-            <span className="neoread-title" title={doc.title}>
-              {doc.title}
-            </span>
-            <Badge variant="secondary">{doc.type.toUpperCase()}</Badge>
-          </div>
-          {actions}
-        </header>
+        <div hidden>{actions}</div>
       )}
+      {tabHosts &&
+        createPortal(
+          <IconButton
+            label="目录与搜索"
+            active={left}
+            expanded={left}
+            onClick={() => setLeft(!left)}
+          >
+            <PanelLeft />
+          </IconButton>,
+          tabHosts.nav,
+        )}
     </>
+  ) : (
+    <header className="neoread-toolbar">
+      <div className="neoread-title-group">
+        <IconButton label="返回文献库" onClick={back}>
+          <ArrowLeft />
+        </IconButton>
+        <IconButton
+          label="目录与搜索"
+          active={left}
+          expanded={left}
+          onClick={() => setLeft(!left)}
+        >
+          <PanelLeft />
+        </IconButton>
+        <span className="toolbar-divider" />
+        <span className="neoread-title" title={doc.title}>
+          {doc.title}
+        </span>
+        <Badge variant="secondary">{doc.type.toUpperCase()}</Badge>
+      </div>
+      {actions}
+    </header>
   );
 }
