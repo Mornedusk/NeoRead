@@ -35,7 +35,6 @@ vi.mock("./appearance", async (importOriginal) => ({
 }));
 vi.mock("./Settings", () => ({ Settings: () => null }));
 vi.mock("./Workspace", () => ({ Workspace: () => null }));
-vi.mock("./guide/GuideHost", () => ({ GuideHost: () => null }));
 vi.mock("./papers/PaperLibrary", () => ({ PaperLibrary: () => null }));
 vi.mock("./LibrarySidebar", () => ({ LibrarySidebar: () => null }));
 vi.mock("./papers/ImportPaperDialog", () => ({

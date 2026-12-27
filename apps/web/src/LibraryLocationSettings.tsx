@@ -84,7 +84,7 @@ export function LibraryLocationSettings({
         文件夹，复制整个书库并重启。原目录保留，已有文件不会被覆盖。
       </p>
       <p className="mt-3 text-xs leading-5 text-muted-foreground">
-        导入书库：选择包含 neoread.sqlite 或 reader.sqlite 的 library
+        导入书库：选择包含 neoread.sqlite 的 library
         文件夹，直接打开已有书库，不合并数据。
       </p>
       {error && (

@@ -152,7 +152,9 @@ func TestCopyLibraryRejectsLinksAndCleansPartialCopy(t *testing.T) {
 		t.Skip(err)
 	}
 	target := filepath.Join(t.TempDir(), "target")
-	assertInstallerFailure(t, CopyLibrary(source, target), "copy", "unsafe_location")
+	if err := CopyLibrary(source, target); err == nil || !strings.Contains(err.Error(), "链接或特殊文件") {
+		t.Fatalf("expected link rejection, got %v", err)
+	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("left partial target: %v", err)
 	}
@@ -164,14 +166,14 @@ func TestCopyLibraryRejectsMissingOrInvalidDatabase(t *testing.T) {
 	for _, data := range []string{"", "not sqlite"} {
 		source := t.TempDir()
 		target := filepath.Join(t.TempDir(), "target")
-		stage := "preflight"
 		if data != "" {
-			stage = "verify"
 			if err := os.WriteFile(filepath.Join(source, "neoread.sqlite"), []byte(data), 0600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		assertInstallerFailure(t, CopyLibrary(source, target), stage, "invalid_library")
+		if err := CopyLibrary(source, target); err == nil {
+			t.Fatal("accepted missing or invalid database")
+		}
 		if _, err := os.Stat(target); !os.IsNotExist(err) {
 			t.Fatalf("left target: %v", err)
 		}
@@ -337,59 +339,37 @@ func TestValidateLibraryPreservesDataAndRejectsInvalidLibraries(t *testing.T) {
 	}
 }
 
-func TestValidateLegacyLibraryWithoutRenamingDatabase(t *testing.T) {
-	root := migrationSource(t)
-	if err := os.Rename(filepath.Join(root, "neoread.sqlite"), filepath.Join(root, "reader.sqlite")); err != nil {
-		t.Fatal(err)
-	}
-	if err := ValidateLibrary(root); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "neoread.sqlite")); !os.IsNotExist(err) {
-		t.Fatal("validation renamed legacy database")
-	}
-}
-
 func TestValidateLibraryRejectsDanglingForeignKeys(t *testing.T) {
-	for _, filename := range []string{"neoread.sqlite", "reader.sqlite"} {
-		t.Run(filename, func(t *testing.T) {
-			root := migrationSource(t)
-			database := filepath.Join(root, filename)
-			if filename != "neoread.sqlite" {
-				if err := os.Rename(filepath.Join(root, "neoread.sqlite"), database); err != nil {
-					t.Fatal(err)
-				}
-			}
-			db, err := sql.Open("sqlite", libraryDatabaseURI(database))
-			if err != nil {
-				t.Fatal(err)
-			}
-			db.SetMaxOpenConns(1)
-			defer db.Close()
-			if _, err := db.Exec("PRAGMA foreign_keys=OFF"); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := db.Exec(`INSERT INTO annotations VALUES('orphan','missing-document','{}')`); err != nil {
-				t.Fatal(err)
-			}
-			var result string
-			if err := db.QueryRow("PRAGMA quick_check").Scan(&result); err != nil || result != "ok" {
-				t.Fatalf("fixture must pass quick_check: %s, %v", result, err)
-			}
-			if err := db.Close(); err != nil {
-				t.Fatal(err)
-			}
-			before, err := os.ReadFile(database)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := ValidateLibrary(root); err == nil || !strings.Contains(err.Error(), "外键") {
-				t.Fatalf("expected foreign-key validation error, got %v", err)
-			}
-			after, err := os.ReadFile(database)
-			if err != nil || string(before) != string(after) {
-				t.Fatal("validation changed database", err)
-			}
-		})
+	root := migrationSource(t)
+	database := filepath.Join(root, "neoread.sqlite")
+	db, err := sql.Open("sqlite", libraryDatabaseURI(database))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+	if _, err := db.Exec("PRAGMA foreign_keys=OFF"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO annotations VALUES('orphan','missing-document','{}')`); err != nil {
+		t.Fatal(err)
+	}
+	var result string
+	if err := db.QueryRow("PRAGMA quick_check").Scan(&result); err != nil || result != "ok" {
+		t.Fatalf("fixture must pass quick_check: %s, %v", result, err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateLibrary(root); err == nil || !strings.Contains(err.Error(), "外键") {
+		t.Fatalf("expected foreign-key validation error, got %v", err)
+	}
+	after, err := os.ReadFile(database)
+	if err != nil || string(before) != string(after) {
+		t.Fatal("validation changed database", err)
 	}
 }

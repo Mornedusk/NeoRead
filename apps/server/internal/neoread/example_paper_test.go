@@ -3,7 +3,6 @@ package neoread
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,62 +89,6 @@ func TestNewLibraryExample(t *testing.T) {
 			t.Fatal("emptied library triggered onboarding again")
 		}
 		s.DB.Close()
-	}
-}
-
-func TestExampleAfterReaderMigration(t *testing.T) {
-	for _, external := range []bool{false, true} {
-		for _, empty := range []bool{false, true} {
-			name := fmt.Sprintf("external=%t/empty=%t", external, empty)
-			t.Run(name, func(t *testing.T) {
-				old, current, lib := legacyFixture(t, external)
-				if empty {
-					original, err := OpenStore(lib)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if _, err = original.DB.Exec("DELETE FROM documents"); err != nil {
-						t.Fatal(err)
-					}
-					original.DB.Close()
-					if err = os.Rename(filepath.Join(lib, "neoread.sqlite"), filepath.Join(lib, "reader.sqlite")); err != nil {
-						t.Fatal(err)
-					}
-				}
-				migrated, err := MigrateReaderData(old, current)
-				if err != nil {
-					t.Fatal(err)
-				}
-				s, err := OpenLibrary(migrated.Library)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer s.DB.Close()
-				var title string
-				if err = s.DB.QueryRow("SELECT title FROM documents").Scan(&title); err != nil {
-					t.Fatal(err)
-				}
-				want := "Paper"
-				if empty {
-					want = "Attention Is All You Need"
-				}
-				if title != want {
-					t.Fatalf("got %s, want %s", title, want)
-				}
-				var count int
-				s.DB.QueryRow("SELECT count(*) FROM documents").Scan(&count)
-				if count != 1 {
-					t.Fatalf("documents: %d", count)
-				}
-				var onboarded bool
-				if err = s.DB.QueryRow("SELECT json_extract(value,'$.onboarded') FROM settings WHERE key='preferences:guide'").Scan(&onboarded); err != nil {
-					t.Fatal(err)
-				}
-				if onboarded == empty {
-					t.Fatalf("onboarded=%t for empty=%t", onboarded, empty)
-				}
-			})
-		}
 	}
 }
 

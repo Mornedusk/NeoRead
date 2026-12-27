@@ -23,7 +23,7 @@ vi.mock("@neoread/ui/components/dialog", () => ({
   DialogTitle: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
-it("centres a focused guide target without selecting the provider", async () => {
+it("centres a focused card without selecting the provider", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   useReaderStore.getState().setTheme({ reducedMotion: true });
   const host = document.createElement("div");
@@ -36,7 +36,6 @@ it("centres a focused guide target without selecting the provider", async () => 
     title: id,
     icon: null,
     status: "ready",
-    tour: "agent-card",
   }));
   try {
     await act(async () =>
@@ -58,12 +57,12 @@ it("centres a focused guide target without selecting the provider", async () => 
       ),
     );
     const target = host.querySelector<HTMLElement>(
-      '[data-tour="agent-deck"] [data-agent="api"] [data-slot="agent-select"]',
+      '.agent-deck-window [data-agent="api"] [data-slot="agent-select"]',
     )!;
     await act(async () => target.focus());
     expect(
       host
-        .querySelector('[data-tour="agent-deck"] [data-center="true"]')
+        .querySelector('.agent-deck-window [data-center="true"]')
         ?.getAttribute("data-agent"),
     ).toBe("api");
     expect(pick).not.toHaveBeenCalled();
@@ -71,7 +70,7 @@ it("centres a focused guide target without selecting the provider", async () => 
     expect(pick).toHaveBeenCalledWith("api");
     expect(openChange).toHaveBeenCalledWith(false);
     const dismiss = host.querySelector<HTMLElement>(
-      '[data-tour="agent-deck-dismiss"]',
+      '[data-slot="agent-deck-backdrop"]',
     )!;
     await act(async () => dismiss.click());
     expect(openChange).toHaveBeenCalledWith(false);
@@ -100,7 +99,6 @@ it("allows clicking a disconnected card to start login without selecting it", as
               title: "Claude",
               icon: null,
               status: "missing",
-              tour: "agent-card",
             },
           ]}
           front="claude"
@@ -151,7 +149,6 @@ it.each([true, false])(
       icon: null,
       status: id === "api" && !ready ? "missing" : "ready",
       selected: id === "codex",
-      tour: "agent-card",
     }));
     try {
       await act(async () =>
@@ -214,7 +211,6 @@ it("keeps the selected agent when the saved front card is stale", async () => {
     icon: null,
     status: "ready",
     selected: id === "codex",
-    tour: "agent-card",
   }));
   try {
     await act(async () =>
@@ -259,7 +255,6 @@ it("does not open the deck while the agent configuration is loading", async () =
       title: "Codex",
       icon: null,
       status: "ready",
-      tour: "agent-card",
     },
   ];
   try {
@@ -311,7 +306,6 @@ it("follows a refreshed selection before the user navigates", async () => {
           icon: null,
           status: "ready" as const,
           selected: id === selected,
-          tour: "agent-card" as const,
         }))}
         front="codex"
         open
@@ -371,7 +365,6 @@ async function scrollDeck(
     title: String(i),
     icon: null,
     status: "ready",
-    tour: "agent-card",
   }));
   const tick = async (count: number) => {
     for (let i = 0; i < count; i++) {
@@ -386,7 +379,7 @@ async function scrollDeck(
   };
   const distance = () => {
     const card = host.querySelector<HTMLElement>(
-      '[data-tour="agent-deck"] [data-agent="0"]',
+      '.agent-deck-window [data-agent="0"]',
     )!;
     return -Number(card.style.transform.match(/-50% \+ ([\d.e+-]+)px/)![1]);
   };
@@ -434,7 +427,7 @@ async function scrollDeck(
     const during = distance();
     // CSS must not interpolate either wheel updates or loop-edge jumps.
     for (const card of host.querySelectorAll<HTMLElement>(
-      '[data-tour="agent-deck"] .agent-deck-card',
+      '.agent-deck-window .agent-deck-card',
     ))
       expect(card.style.transition).toBe("box-shadow 200ms");
     if (reverse) await wheel(-delta);
@@ -450,7 +443,7 @@ async function scrollDeck(
     const settled = distance();
     expect(frames.size).toBe(0);
     const centered = host.querySelector(
-      '[data-tour="agent-deck"] [data-center="true"]',
+      '.agent-deck-window [data-center="true"]',
     );
     expect(centered).not.toBeNull();
     if (ready)

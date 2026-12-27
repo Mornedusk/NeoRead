@@ -1,4 +1,4 @@
-// Startup page shown before migration, PATH probing and the Go server.
+// Startup page shown before PATH probing and the Go server.
 // Everything is inline: no network, preload, IPC or file reads. The markup is
 // readable without JavaScript or the font; the script only adds transform and
 // opacity animations through the Web Animations API.

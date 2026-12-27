@@ -1306,9 +1306,6 @@ it("offers exactly four controlled modes with bilingual content only in reflow",
     "重排",
     "译文",
   ]);
-  expect(host.querySelector('[data-tour="parallel-mode"]')?.textContent).toBe(
-    "对照",
-  );
   await click("重排");
   expect(
     host.querySelector('[role="tab"][aria-selected="true"]')?.textContent,

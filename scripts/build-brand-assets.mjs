@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const assets = join(root, "assets");
-const website = join(root, "website/assets");
 
 const ivory = "#F7F6F2";
 const ink = "#1F1E1D";
@@ -42,10 +41,6 @@ const macos = (width) =>
     `<defs><filter id="s" x="-10%" y="-10%" width="120%" height="125%"><feGaussianBlur in="SourceAlpha" stdDeviation="14"/><feOffset dy="12"/><feComponentTransfer><feFuncA type="linear" slope="0.28"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><rect x="100" y="100" width="824" height="824" rx="185" fill="${ivory}" filter="url(#s)"/><g transform="translate(100 100) scale(8.24)">${mark(ink, width)}</g>`,
     ' width="1024" height="1024"',
   );
-const favicon = svg(
-  "0 0 100 100",
-  `<style>@media (prefers-color-scheme: dark){.t{fill:${ink}}.i{stroke:${ivory}}}</style><rect class="t" width="100" height="100" rx="22.5" fill="${ivory}"/>${mark(ink, weight.small, ' class="i"')}`,
-);
 
 function run(command, args) {
   const result = spawnSync(command, args, { stdio: "inherit" });
@@ -82,7 +77,6 @@ try {
       join(assets, "logo/neoread-logo-dark.svg"),
       logo({ tile: ink, stroke: ivory }),
     ),
-    square: await write(join(tmp, "square.svg"), logo({ rx: 0 })),
     macos: await write(
       join(assets, "icons/macos/icon.svg"),
       macos(weight.large),
@@ -153,18 +147,6 @@ try {
     frames.push(frame);
   }
   run("magick", [...frames, join(assets, "icons/windows/icon.ico")]);
-
-  // Website favicons. Pages deploys only website/, so these are copies, not links.
-  await write(join(website, "favicon.svg"), favicon);
-  const ico = [];
-  for (const size of [16, 32, 48]) {
-    const frame = join(tmp, `fav-${size}.png`);
-    png(size <= 32 ? source.small : source.medium, frame, size);
-    ico.push(frame);
-  }
-  run("magick", [...ico, join(website, "favicon.ico")]);
-  // iOS masks its own corners, so the touch icon is a plain square.
-  png(source.square, join(website, "apple-touch-icon.png"), 180);
 } finally {
   await rm(tmp, { recursive: true, force: true });
 }

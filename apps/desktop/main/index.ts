@@ -1,6 +1,5 @@
 import { renderMarkdownPDF, cancelMarkdownPDF } from "./markdown-pdf";
 import { saveExportFile } from "./export-file";
-import { confirmReaderMigration } from "./migration-confirmation";
 import { startupAppearanceArgument } from "../startup-appearance";
 import { saveStartupAppearance } from "./startup-appearance-cache";
 import {
@@ -48,14 +47,6 @@ import {
 import { startUpdateService } from "./update-service";
 import { devIsolation } from "./dev-isolation";
 import { documentArguments, documentFile } from "./open-files";
-import {
-  migrateReaderData,
-  detectReaderMigration,
-  declineReaderMigration,
-  ReaderMigrationError,
-  promptLegacyCleanup,
-  type ReaderMigration,
-} from "./legacy-data";
 import { startDiagnosticService } from "./diagnostic-service";
 import { serverSpawnDiagnostics } from "./server-spawn-diagnostics";
 import { discoverEndNote } from "./endnote-discovery";
@@ -80,8 +71,6 @@ if (isolation.userDataDirectory)
   );
 let updateService: Awaited<ReturnType<typeof startUpdateService>> | undefined;
 let diagnostics: ReturnType<typeof startDiagnosticService> | undefined;
-const migrationController = new AbortController();
-let pendingReaderMigration: Promise<ReaderMigration> | undefined;
 let child: ChildProcess | undefined;
 let serverStop: Promise<void> | undefined;
 let pendingServerShutdown: Promise<void> | undefined;
@@ -488,7 +477,6 @@ app
     diagnostics = startDiagnosticService(
       () => window,
       () => activeLibrary,
-      app.isPackaged,
     );
     startupWindow ??= createStartupWindow(() => app.quit());
     await startupWindow.load();
@@ -500,58 +488,6 @@ app
       });
     startupStage("startup.loading_visible");
     if (quitting) return;
-    let migration: ReaderMigration | undefined;
-    if (app.isPackaged) {
-      const detection = await detectReaderMigration(
-        app.getPath("appData"),
-        app.getPath("userData"),
-      );
-      diagnostics.logs.record("desktop", {
-        level: "info",
-        event: "migration.detected",
-        status: detection,
-      });
-      if (quitting) return;
-      let shouldMigrate = detection === "none";
-      if (detection === "required" || detection === "resume") {
-        const confirmed = await confirmReaderMigration(
-          join(process.resourcesPath, "web"),
-          join(__dirname, "migration-preload.cjs"),
-          detection === "resume",
-          migrationController.signal,
-          startupWindow.nativeWindow,
-        );
-        diagnostics.record(
-          confirmed ? "migration.confirmed" : "migration.declined",
-        );
-        if (quitting) return;
-        if (!confirmed) {
-          try {
-            await declineReaderMigration(app.getPath("userData"));
-          } catch (error) {
-            diagnostics.record("migration.decline_save_failed", error);
-          }
-        }
-        shouldMigrate = confirmed;
-      }
-      if (shouldMigrate) {
-        pendingReaderMigration = migrateReaderData(
-          serverBinary(),
-          app.getPath("appData"),
-          app.getPath("userData"),
-          diagnostics,
-          migrationController.signal,
-        );
-        try {
-          migration = await pendingReaderMigration;
-        } finally {
-          pendingReaderMigration = undefined;
-        }
-      }
-    }
-    if (quitting) return;
-    diagnostics.finishMigration();
-    startupStage("startup.migration_ready");
     ipcMain.on("neoread:diagnostic-event", (event, value) =>
       diagnostics!.receive(event, value),
     );
@@ -1583,14 +1519,6 @@ app
         preload: join(__dirname, "preload.cjs"),
         record: (event) => diagnostics?.record(event),
       });
-    if (migration && !recoveryServer)
-      await promptLegacyCleanup(
-        window!,
-        serverBinary(),
-        app.getPath("appData"),
-        app.getPath("userData"),
-        migration,
-      );
     if (!recoveryServer) await flushFiles();
     ipcMain.handle("neoread:check-updates", (event) => {
       if (
@@ -1606,11 +1534,8 @@ app
     diagnostics?.record("desktop.start_failed", error);
     if (diagnostics)
       await diagnostics.failure(
-        error instanceof ReaderMigrationError
-          ? "Reader 数据迁移未完成"
-          : "无法打开 NeoRead",
-        (error instanceof ReaderMigrationError ? `${error.message}\n\n` : "") +
-          "可导出启动日志供开发者排查，然后退出重试。",
+        "无法打开 NeoRead",
+        "可导出启动日志供开发者排查，然后退出重试。",
       );
     else dialog.showErrorBox("无法打开 NeoRead", String(error));
     flushed = true;
@@ -1641,14 +1566,6 @@ app.on("before-quit", (event) => {
   runtimeController.abort();
   startupWindow?.dispose();
   startupWindow = undefined;
-  if (pendingReaderMigration) {
-    event.preventDefault();
-    if (!migrationController.signal.aborted) {
-      migrationController.abort();
-      void pendingReaderMigration.catch(() => {}).then(() => app.quit());
-    }
-    return;
-  }
   if (child) {
     const server = child;
     event.preventDefault();

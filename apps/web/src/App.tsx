@@ -16,7 +16,6 @@ import {
   X,
   CirclePlus,
   Info,
-  BookOpenText,
 } from "lucide-react";
 import { version } from "../../desktop/package.json";
 import { api, RequestError } from "@neoread/api";
@@ -97,7 +96,6 @@ import { DocumentOverviewDialog } from "./DocumentOverview";
 import { ProcessingUsageDialog } from "./ProcessingUsage";
 import { trashWithUndo } from "./library-actions";
 import { filterDocuments, initialFilters, tagKey } from "./library";
-import { GuideHost } from "./guide/GuideHost";
 import { SearchInput } from "./SearchInput";
 import { openExternalLink } from "./reading-links";
 // Scan detection may finish without changing processing rows, so every poll
@@ -146,7 +144,6 @@ export function App() {
   }, [ocrSettingsRequest]);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [about, setAbout] = useState(false);
-  const [guide, setGuide] = useState(false);
   const {
     view: bookView,
     setView: setBookView,
@@ -657,7 +654,6 @@ export function App() {
               />
               <div className="sidebar-bottom">
                 <Button
-                  data-tour="import"
                   className="mb-2 h-10 w-full gap-2 rounded-full"
                   onClick={
                     papers ? () => setImportingPaper(true) : () => chooseFiles()
@@ -674,22 +670,12 @@ export function App() {
                   </span>
                 </Button>
                 <Button
-                  data-tour="open-settings"
                   variant="ghost"
                   className="nav-item"
                   onClick={() => setSettings(true)}
                 >
                   <Settings2 />
                   设置
-                </Button>
-                <Button
-                  data-tour="guide"
-                  variant="ghost"
-                  className="nav-item"
-                  onClick={() => setGuide(true)}
-                >
-                  <BookOpenText className="size-4" />
-                  指南
                 </Button>
                 <Button
                   variant="ghost"
@@ -983,20 +969,6 @@ export function App() {
           open={importingPaper}
           onOpenChange={setImportingPaper}
           onChooseFiles={(folder) => chooseFiles(folder)}
-        />
-        <GuideHost
-          ready={
-            !loading && !error && settingsHydrated && !!theme.primaryLanguage
-          }
-          version={version}
-          hasDocuments={allDocuments.length > 0}
-          open={guide}
-          onOpenChange={setGuide}
-          onAction={(action) => {
-            if (action === "settings") setSettings(true);
-            else if (currentMode() === "papers") setImportingPaper(true);
-            else chooseFiles();
-          }}
         />
         <Dialog open={about} onOpenChange={setAbout}>
           <DialogContent className="sm:max-w-sm">

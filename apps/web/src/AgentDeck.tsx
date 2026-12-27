@@ -40,8 +40,6 @@ export interface DeckItem {
   /** Every check passed: the row folds into one check after a pause. */
   passed?: boolean;
   quota?: { label: string; value: string; percent?: number; hint?: string };
-  /** `agent-card` for agents, read by the guided tour. */
-  tour: "agent-card";
   /** A control placed beside the detail arrow in the open deck. */
   extra?: ReactNode;
 }
@@ -168,7 +166,6 @@ function DeckDetail({
   return (
     <div
       className="agent-deck-detail relative flex max-h-[80vh] w-[min(560px,calc(100%-3rem))] flex-col rounded-2xl border bg-popover text-popover-foreground shadow-lg"
-      data-tour="agent-detail"
     >
       <div className="flex items-center gap-3 border-b p-4">
         <Button
@@ -503,7 +500,6 @@ export function AgentDeck({
         ref={stackRef}
         className="agent-stack relative h-[124px]"
         style={{ visibility: mounted ? "hidden" : undefined }}
-        data-tour="agent-cards"
       >
         {items.map((item, i) => {
           const depth = (i - frontIndex + n) % n;
@@ -520,9 +516,8 @@ export function AgentDeck({
                 opacity: depth > visible ? 0 : 1,
               }}
               data-depth={Math.min(depth, visible + 1)}
-              data-tour={open ? undefined : item.tour}
-              data-agent={item.tour === "agent-card" ? item.id : undefined}
-              data-status={item.tour === "agent-card" ? item.status : undefined}
+              data-agent={open ? undefined : item.id}
+              data-status={item.status}
               data-selected={item.selected || undefined}
               aria-hidden={depth > 0 || undefined}
               inert={depth > 0}
@@ -536,7 +531,6 @@ export function AgentDeck({
           className="absolute inset-0 z-20 h-auto rounded-2xl p-0 hover:bg-transparent dark:hover:bg-transparent"
           aria-label="展开 Agent 卡片"
           disabled={disabled}
-          data-tour="agent-stack"
           onClick={() => {
             sound.unlock();
             onOpenChange(true);
@@ -609,14 +603,9 @@ export function AgentDeck({
             className="absolute inset-0 bg-black/10 backdrop-blur-md transition-opacity duration-[420ms] motion-reduce:transition-none dark:bg-black/30"
             style={{ opacity: spread ? 1 : 0 }}
             aria-hidden="true"
-            data-tour="agent-deck-backdrop"
+            data-slot="agent-deck-backdrop"
             onClick={close}
-          >
-            <span
-              data-tour="agent-deck-dismiss"
-              className="absolute right-6 bottom-6 size-24"
-            />
-          </div>
+          />
           <div
             className="absolute top-4 right-4 z-30 flex gap-1"
             style={{ opacity: spread ? 1 : 0 }}
@@ -635,7 +624,6 @@ export function AgentDeck({
               variant="secondary"
               size="icon-sm"
               aria-label="收起"
-              data-tour="agent-deck-close"
               onClick={close}
             >
               <X />
@@ -662,7 +650,6 @@ export function AgentDeck({
             <div
               role="radiogroup"
               aria-label="Agent"
-              data-tour="agent-deck"
               className="agent-deck-window pointer-events-none absolute inset-y-0 left-1/2 w-[min(560px,calc(100%-3rem))] -translate-x-1/2"
               data-spread={(spread && !panel) || undefined}
               style={{
@@ -709,13 +696,8 @@ export function AgentDeck({
                             : 0,
                       zIndex: spread ? 10 - Math.abs(d) : n - depth,
                     }}
-                    data-tour={item.tour}
-                    data-agent={
-                      item.tour === "agent-card" ? item.id : undefined
-                    }
-                    data-status={
-                      item.tour === "agent-card" ? item.status : undefined
-                    }
+                    data-agent={item.id}
+                    data-status={item.status}
                     data-selected={item.selected || undefined}
                     data-center={d === 0 || undefined}
                     aria-hidden={hidden || undefined}

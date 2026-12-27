@@ -23,13 +23,5 @@ func LockLibrary(root string) (func(), error) {
 	if !ok {
 		return nil, errLibraryBusy
 	}
-	legacyUnlock := func() {}
-	if pathExists(filepath.Join(root, "reader.sqlite")) {
-		legacyUnlock, err = lockOldLibrary(root)
-		if err != nil {
-			_ = lock.Unlock()
-			return nil, err
-		}
-	}
-	return func() { legacyUnlock(); _ = lock.Unlock() }, nil
+	return func() { _ = lock.Unlock() }, nil
 }

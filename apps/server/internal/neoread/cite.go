@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,8 @@ const (
 
 // citeWaitInterval is a variable so tests can shorten it.
 var citeWaitInterval = 20 * time.Second
+
+var readerCitationValue = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 var citeCommands = map[string]bool{
 	"addEditCitation":     true,

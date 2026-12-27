@@ -9,96 +9,71 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
 // CopyLibrary runs after the desktop server exits. The source remains a backup;
 // the caller switches its saved location only after this succeeds.
-func CopyLibrary(source, destination string) error {
-	return copyLibrary(source, destination, nil)
-}
-
-// activate is installer-only. Keep both libraries locked until it commits.
-func copyLibrary(source, destination string, activate func(string) error) (err error) {
+func CopyLibrary(source, destination string) (err error) {
 	// Fingerprints use the paths passed to the running Store. Keep their spelling
 	// even when symlinks are resolved below for overlap checks and safe copying.
 	sourceRoot, err := filepath.Abs(source)
 	if err != nil {
-		return installerFailureAt(installPreflight, installUnsafeLocation, err)
+		return err
 	}
 	destinationRoot, err := filepath.Abs(destination)
 	if err != nil {
-		return installerFailureAt(installPreflight, installUnsafeLocation, err)
+		return err
 	}
 	// OpenStore treats ? as the start of SQLite DSN parameters on restart.
 	if strings.Contains(destinationRoot, "?") {
-		return installerFailureAt(installPreflight, installUnsafeLocation, fmt.Errorf("书库路径不能包含 ?，请选择其他位置。"))
+		return fmt.Errorf("书库路径不能包含 ?，请选择其他位置。")
 	}
 	source, err = filepath.EvalSymlinks(source)
 	if err != nil {
-		return installerFailureAt(installPreflight, installInvalidLibrary, err)
+		return err
 	}
 	source, err = filepath.Abs(source)
 	if err != nil {
-		return installerFailureAt(installPreflight, installUnsafeLocation, err)
+		return err
 	}
 	parent, err := filepath.EvalSymlinks(filepath.Dir(destination))
 	if err != nil {
-		return installerFailureAt(installPreflight, installUnsafeLocation, err)
+		return err
 	}
 	parent, err = filepath.Abs(parent)
 	if err != nil {
-		return installerFailureAt(installPreflight, installUnsafeLocation, err)
+		return err
 	}
 	destination = filepath.Join(parent, filepath.Base(destination))
 	if containsPath(source, destination) || containsPath(destination, source) {
-		return installerFailureAt(installPreflight, installUnsafeLocation, fmt.Errorf("新书库不能与当前书库重叠"))
+		return fmt.Errorf("新书库不能与当前书库重叠")
 	}
 	database := filepath.Join(source, "neoread.sqlite")
 	info, err := os.Lstat(database)
-	legacy := activate != nil && errors.Is(err, os.ErrNotExist)
-	if legacy {
-		database = filepath.Join(source, "reader.sqlite")
-		info, err = os.Lstat(database)
-	}
-	if errors.Is(err, os.ErrNotExist) {
-		return installerFailureAt(installPreflight, installInvalidLibrary, err)
-	}
 	if err != nil {
-		return installerFailureAt(installPreflight, installCopyFailed, err)
+		return err
 	}
 	if !info.Mode().IsRegular() {
-		return installerFailureAt(installPreflight, installInvalidLibrary, fmt.Errorf("书库数据库不是普通文件"))
-	}
-	if activate != nil {
-		for _, name := range []string{"neoread.lock", "reader.lock"} {
-			if err := checkInstallRegularFile(filepath.Join(source, name)); err != nil {
-				return installerFailureAt(installSourceLock, installUnsafeLocation, err)
-			}
-		}
+		return fmt.Errorf("书库数据库不是普通文件")
 	}
 	unlock, err := LockLibrary(source)
 	if err != nil {
-		return installerFailureAt(installSourceLock, installCopyFailed, err)
+		return err
 	}
 	defer unlock()
 	// Never merge with or overwrite a directory the user already owns.
 	if err = os.Mkdir(destination, 0700); err != nil {
-		reason := installCopyFailed
-		if errors.Is(err, os.ErrExist) {
-			reason = installDestinationExists
-		}
-		return installerFailureAt(installDestinationCreate, reason, fmt.Errorf("无法创建新书库，请选择不含 NeoRead Library 的文件夹：%w", err))
+		return fmt.Errorf("无法创建新书库，请选择不含 NeoRead Library 的文件夹：%w", err)
 	}
 	createdDir, err := os.Open(destination)
 	if err != nil {
-		return installerFailureAt(installDestinationCreate, installCopyFailed, err)
+		return err
 	}
 	created, err := createdDir.Stat()
 	if err != nil {
 		createdDir.Close()
-		return installerFailureAt(installDestinationCreate, installCopyFailed, err)
+		return err
 	}
 	unlockTarget, err := LockLibrary(destination)
 	if err != nil {
@@ -107,7 +82,7 @@ func copyLibrary(source, destination string, activate func(string) error) (err e
 		if current, statErr := os.Lstat(destination); statErr == nil && os.SameFile(created, current) {
 			_ = os.Remove(destination)
 		}
-		return installerFailureAt(installDestinationLock, installCopyFailed, err)
+		return err
 	}
 	defer func() {
 		unlockTarget()
@@ -126,24 +101,11 @@ func copyLibrary(source, destination string, activate func(string) error) (err e
 		if err != nil || relative == "." {
 			return err
 		}
-		if activate != nil {
-			normalized := relative
-			if runtime.GOOS == "windows" {
-				normalized = strings.ToLower(normalized)
-			}
-			if libraryRuntimeFile(normalized) {
-				if entry.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-		} else {
-			if relative == "ai-work" {
-				return filepath.SkipDir
-			}
-			if relative == "neoread.lock" || relative == "server.json" {
-				return nil
-			}
+		if relative == "ai-work" {
+			return filepath.SkipDir
+		}
+		if relative == "neoread.lock" || relative == "server.json" {
+			return nil
 		}
 		target := filepath.Join(destination, relative)
 		if entry.IsDir() {
@@ -154,38 +116,21 @@ func copyLibrary(source, destination string, activate func(string) error) (err e
 			return err
 		}
 		if !info.Mode().IsRegular() {
-			return installerFailureAt(installCopy, installUnsafeLocation, fmt.Errorf("书库包含链接或特殊文件，无法安全迁移：%s", relative))
+			return fmt.Errorf("书库包含链接或特殊文件，无法安全迁移：%s", relative)
 		}
 		return copyLibraryFile(path, target)
 	})
 	if err != nil {
-		return installerFailureAt(installCopy, installCopyFailed, err)
+		return err
 	}
 	// Validate the copy and rebind its corpus paths without opening the source
-	// database. Only the installer also converts the legacy database filename.
-	if legacy {
-		if err = convertLegacyDatabase(destination, sourceRoot, destinationRoot); err != nil {
-			return installerFailureAt(installVerify, installCopyFailed, err)
-		}
-	} else if err = checkLibraryDatabase(sourceRoot, destinationRoot); err != nil {
-		return installerFailureAt(installVerify, installCopyFailed, err)
-	}
-	if activate != nil {
-		currentDir, err := os.Open(destination)
-		if err != nil {
-			return installerFailureAt(installActivate, installUnsafeLocation, err)
-		}
-		current, statErr := currentDir.Stat()
-		currentDir.Close()
-		if statErr != nil {
-			return installerFailureAt(installActivate, installUnsafeLocation, statErr)
-		}
-		if !current.IsDir() || !os.SameFile(created, current) {
-			return installerFailureAt(installActivate, installUnsafeLocation, fmt.Errorf("新书库目录已更换，未启用：%s", destination))
-		}
-		return installerFailureAt(installActivate, installSettingsWrite, activate(destinationRoot))
-	}
-	return nil
+	// database.
+	return checkLibraryDatabase(sourceRoot, destinationRoot)
+}
+
+func containsPath(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && !filepath.IsAbs(rel)
 }
 
 func removeCreatedLibrary(path string, created os.FileInfo) error {
@@ -242,14 +187,14 @@ func checkLibraryDatabase(source, destination string) error {
 		return fmt.Errorf("新书库数据库校验失败：%w", err)
 	}
 	if result != "ok" {
-		return installerFailureAt(installVerify, installInvalidLibrary, fmt.Errorf("新书库数据库校验失败"))
+		return fmt.Errorf("新书库数据库校验失败")
 	}
 	var tables int
 	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='documents'").Scan(&tables); err != nil {
-		return installerFailureWithMessage(installVerify, installCopyFailed, err, "新目录不是有效的 NeoRead 书库")
+		return fmt.Errorf("新目录不是有效的 NeoRead 书库：%w", err)
 	}
 	if tables != 1 {
-		return installerFailureAt(installVerify, installInvalidLibrary, fmt.Errorf("新目录不是有效的 NeoRead 书库"))
+		return fmt.Errorf("新目录不是有效的 NeoRead 书库")
 	}
 	return relocateCorpusFingerprints(db, source, destination)
 }
@@ -257,17 +202,13 @@ func checkLibraryDatabase(source, destination string) error {
 // Only rebind indexes that matched the source before relocation. Already stale
 // indexes remain stale; content revisions, passages and citations never change.
 func relocateCorpusFingerprints(db *sql.DB, source, destination string) error {
-	return relocateCorpusFingerprintsAt(db, source, destination, destination)
-}
-
-func relocateCorpusFingerprintsAt(db *sql.DB, source, physical, destination string) error {
 	var tables int
 	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='document_corpora'").Scan(&tables); err != nil {
 		return err
 	}
 	if tables == 0 {
 		return nil
-	} // Earlier Reader releases did not have corpus indexes.
+	} // Older libraries may not have corpus indexes.
 	rows, err := db.Query(`SELECT c.document_id,d.type,c.fingerprint FROM document_corpora c JOIN documents d ON d.id=c.document_id`)
 	if err != nil {
 		return err
@@ -291,7 +232,7 @@ func relocateCorpusFingerprintsAt(db *sql.DB, source, physical, destination stri
 		return err
 	}
 	original := &Server{Store: &Store{Root: source}}
-	moved := &Server{Store: &Store{Root: physical}}
+	moved := &Server{Store: &Store{Root: destination}}
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -317,10 +258,6 @@ func relocateCorpusFingerprintsAt(db *sql.DB, source, physical, destination stri
 func ValidateLibrary(directory string) error {
 	database := filepath.Join(directory, "neoread.sqlite")
 	info, err := os.Stat(database)
-	if os.IsNotExist(err) {
-		database = filepath.Join(directory, "reader.sqlite")
-		info, err = os.Stat(database)
-	}
 	if err != nil {
 		return err
 	}

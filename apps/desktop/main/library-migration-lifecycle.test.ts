@@ -34,9 +34,6 @@ let stop: ReturnType<typeof vi.fn>;
 let serverSpawn: ReturnType<typeof vi.fn>;
 let libraryDirectory: ReturnType<typeof vi.fn>;
 let openProxy: ReturnType<typeof vi.fn>;
-let detectMigration: ReturnType<typeof vi.fn>;
-let confirmMigration: ReturnType<typeof vi.fn>;
-let legacyMigrate: ReturnType<typeof vi.fn>;
 let diagnosticLog: ReturnType<typeof vi.fn>;
 let diagnostics: {
   record: ReturnType<typeof vi.fn>;
@@ -251,19 +248,6 @@ beforeEach(async ({ task }) => {
     migrateLibrary: migrate,
     stopLibraryServer: stop,
   }));
-  detectMigration = vi.fn().mockResolvedValue("none");
-  confirmMigration = vi.fn().mockResolvedValue(true);
-  vi.doMock("./migration-confirmation", () => ({
-    confirmReaderMigration: confirmMigration,
-  }));
-  legacyMigrate = vi.fn().mockResolvedValue({ status: "not-needed" });
-  vi.doMock("./legacy-data", () => ({
-    migrateReaderData: legacyMigrate,
-    detectReaderMigration: detectMigration,
-    declineReaderMigration: vi.fn(async () => {}),
-    ReaderMigrationError: class extends Error {},
-    promptLegacyCleanup: async () => {},
-  }));
   openProxy = vi.fn().mockResolvedValue({
     activeEnvironment: {},
     activeSettings: {},
@@ -288,7 +272,6 @@ beforeEach(async ({ task }) => {
       directory: "/logs",
       logs: { secrets: [], sessionId: "test", record: diagnosticLog },
       ...diagnostics,
-      finishMigration() {},
       setSettings() {},
     }),
   }));
@@ -507,52 +490,6 @@ it.each(["/destination?question", "/parent?question/destination"])(
   },
 );
 
-it("offers diagnostic export when legacy migration fails before opening the library", async () => {
-  vi.resetModules();
-  diagnostics.record.mockClear();
-  diagnostics.failure.mockClear();
-  const error = new Error("migration failed");
-  legacyMigrate.mockRejectedValueOnce(error);
-  const request = vi.mocked(fetch);
-  request.mockClear();
-  await import("./index");
-  await vi.waitFor(() => expect(diagnostics.failure).toHaveBeenCalledOnce());
-  expect(diagnostics.record).toHaveBeenCalledWith(
-    "desktop.start_failed",
-    error,
-  );
-  expect(request).not.toHaveBeenCalled();
-});
-
-it("waits for Reader migration before choosing or opening the library", async () => {
-  vi.resetModules();
-  handlers.clear();
-  serverSpawn.mockClear();
-  libraryDirectory.mockClear();
-  legacyMigrate.mockClear();
-  let finish!: (state: { status: string }) => void;
-  legacyMigrate.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  await import("./index");
-  await vi.waitFor(() => expect(legacyMigrate).toHaveBeenCalledOnce());
-  expect(diagnosticLog).toHaveBeenCalledWith(
-    "desktop",
-    expect.objectContaining({ event: "startup.loading_visible" }),
-  );
-  expect(libraryDirectory).not.toHaveBeenCalled();
-  expect(serverSpawn).not.toHaveBeenCalled();
-  libraryDirectory.mockResolvedValue("/migrated/library");
-  finish({ status: "completed" });
-  await vi.waitFor(() => expect(serverSpawn).toHaveBeenCalledOnce());
-  expect(serverSpawn.mock.calls[0][1]).toEqual(
-    expect.arrayContaining(["--data", "/migrated/library"]),
-  );
-});
-
 const importLibrary = () => handlers.get("neoread:import-library")!(event());
 
 it.each([
@@ -651,49 +588,6 @@ it("can select a replacement when the active library directory has disappeared",
   expect(validate).toHaveBeenCalledWith("/destination", expect.any(String));
   expect(saveLocation).not.toHaveBeenCalled();
 });
-
-it.each(["cancelled", "completed"])(
-  "waits for a %s Reader migration child before quitting without opening a library",
-  async (outcome) => {
-    vi.resetModules();
-    app.removeAllListeners("before-quit");
-    serverSpawn.mockClear();
-    libraryDirectory.mockClear();
-    diagnostics.failure.mockClear();
-    diagnostics.record.mockClear();
-    legacyMigrate.mockClear();
-    let finish!: (value: { status: string }) => void;
-    let fail!: (error: Error) => void;
-    legacyMigrate.mockImplementationOnce(
-      () =>
-        new Promise((resolve, reject) => {
-          finish = resolve;
-          fail = reject;
-        }),
-    );
-    await import("./index");
-    await vi.waitFor(() => expect(legacyMigrate).toHaveBeenCalledOnce());
-    const signal = legacyMigrate.mock.calls[0][4] as AbortSignal;
-    expect(signal).toBeInstanceOf(AbortSignal);
-    const quit = vi.spyOn(app, "quit");
-    const preventDefault = vi.fn();
-    app.emit("before-quit", { preventDefault });
-    app.emit("before-quit", { preventDefault });
-    expect(preventDefault).toHaveBeenCalledTimes(2);
-    expect(signal.aborted).toBe(true);
-    expect(quit).not.toHaveBeenCalled();
-    if (outcome === "cancelled") fail(new Error("cancelled"));
-    else finish({ status: "completed" });
-    await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
-    expect(libraryDirectory).not.toHaveBeenCalled();
-    expect(serverSpawn).not.toHaveBeenCalled();
-    expect(diagnostics.failure).not.toHaveBeenCalled();
-    expect(diagnostics.record).not.toHaveBeenCalledWith(
-      "desktop.start_failed",
-      expect.anything(),
-    );
-  },
-);
 
 it("does not create an idle citation renderer at startup", async () => {
   const { createCitationWindow } = await import("./citation-window");
@@ -828,62 +722,6 @@ it("macOS: updating follows the explicit quit path even before app before-quit",
   expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
   await vi.waitFor(() => expect(citationStop).toHaveBeenCalledOnce());
 });
-
-it.each(["required", "resume"])(
-  "holds all library work until confirmation for %s",
-  async (status) => {
-    vi.resetModules();
-    handlers.clear();
-    legacyMigrate.mockClear();
-    libraryDirectory.mockClear();
-    serverSpawn.mockClear();
-    detectMigration.mockResolvedValue(status);
-    let decide!: (value: boolean) => void;
-    confirmMigration.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          decide = resolve;
-        }),
-    );
-    await import("./index");
-    await vi.waitFor(() => expect(confirmMigration).toHaveBeenCalledOnce());
-    expect(confirmMigration.mock.calls[0][2]).toBe(status === "resume");
-    expect(legacyMigrate).not.toHaveBeenCalled();
-    expect(libraryDirectory).not.toHaveBeenCalled();
-    expect(serverSpawn).not.toHaveBeenCalled();
-    decide(true);
-    await vi.waitFor(() => expect(serverSpawn).toHaveBeenCalledOnce());
-    expect(legacyMigrate).toHaveBeenCalledOnce();
-  },
-);
-it.each(["required", "resume", "declined"])(
-  "skipping %s migration continues startup without migrating",
-  async (status) => {
-    vi.resetModules();
-    handlers.clear();
-    legacyMigrate.mockClear();
-    libraryDirectory.mockClear();
-    serverSpawn.mockClear();
-    detectMigration.mockResolvedValue(status);
-    confirmMigration.mockResolvedValue(false);
-    const quit = vi.spyOn(app, "quit").mockImplementation(() => {});
-    await import("./index");
-    await vi.waitFor(() =>
-      expect(handlers.has("neoread:check-updates")).toBe(true),
-    );
-    expect(quit).not.toHaveBeenCalled();
-    expect(legacyMigrate).not.toHaveBeenCalled();
-    const { declineReaderMigration } = await import("./legacy-data");
-    if (status === "declined") {
-      expect(confirmMigration).not.toHaveBeenCalled();
-      expect(declineReaderMigration).not.toHaveBeenCalled();
-    } else expect(declineReaderMigration).toHaveBeenCalledWith("/userdata");
-    expect(libraryDirectory).toHaveBeenCalledOnce();
-    expect(serverSpawn).toHaveBeenCalledOnce();
-    expect(handlers.has("neoread:import-library")).toBe(true);
-    expect(handlers.has("neoread:move-library")).toBe(true);
-  },
-);
 
 it("keeps loading feedback on top when activated during the minimum display interval", async () => {
   await vi.waitFor(() => expect(minimumDisplay).toHaveBeenCalledOnce());
@@ -1045,22 +883,6 @@ it("returns to reading after cancelling quit while preparing startup exit", asyn
   await vi.waitFor(() => expect(handlers.has("neoread:check-updates")).toBe(true));
   expect(exitAnimation).toHaveBeenCalledWith(true);
   expect(diagnostics.failure).not.toHaveBeenCalled();
-});
-
-it("continues startup if the refusal marker cannot be saved", async () => {
-  vi.resetModules();
-  handlers.clear();
-  legacyMigrate.mockClear();
-  serverSpawn.mockClear();
-  detectMigration.mockResolvedValue("resume");
-  confirmMigration.mockResolvedValue(false);
-  const { declineReaderMigration } = await import("./legacy-data");
-  vi.mocked(declineReaderMigration).mockRejectedValueOnce(new Error("disk full"));
-  await import("./index");
-  await vi.waitFor(() => expect(handlers.has("neoread:check-updates")).toBe(true));
-  expect(legacyMigrate).not.toHaveBeenCalled();
-  expect(serverSpawn).toHaveBeenCalledOnce();
-  expect(diagnostics.record).toHaveBeenCalledWith("migration.decline_save_failed", expect.any(Error));
 });
 
 it("acknowledges a discarded note warning and continues closing without a retry choice", async () => {

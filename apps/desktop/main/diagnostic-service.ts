@@ -24,11 +24,9 @@ export function startDiagnosticService(
   getWindow: () => BrowserWindow | undefined,
   getLibrary: () => string | undefined = () =>
     join(app.getPath("userData"), "library"),
-  migrating = false,
 ) {
   const directory = join(app.getPath("userData"), "logs");
-  const migrationDirectory = join(app.getPath("userData"), ".migration-logs");
-  const logs = new DiagnosticLogs(migrating ? migrationDirectory : directory);
+  const logs = new DiagnosticLogs(directory);
   let settings: Record<string, unknown> = {};
   let exporting: Promise<boolean> | undefined;
   let failurePromise: Promise<void> | undefined;
@@ -81,7 +79,6 @@ export function startDiagnosticService(
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           },
           settings,
-          [directory, migrationDirectory],
         );
         await rename(output, selected.filePath);
         record("diagnostics.export_finish");
@@ -198,9 +195,6 @@ export function startDiagnosticService(
     logs,
     get directory() {
       return logs.directory;
-    },
-    finishMigration() {
-      logs.directory = directory;
     },
     export: exportBundle,
     record,

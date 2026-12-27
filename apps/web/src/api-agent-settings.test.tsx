@@ -103,14 +103,14 @@ const click = async (selector: string) =>
   act(async () => (host.querySelector(selector) as HTMLButtonElement).click());
 // Agent controls live in the deck, which opens from the stacked cards.
 const expand = async () => {
-  if (!host.querySelector('[data-tour="agent-deck"]'))
+  if (!host.querySelector('.agent-deck-window'))
     await click('[aria-label="展开 Agent 卡片"]');
 };
 const openAPI = async () => {
   await expand();
   await click('[aria-label="配置 API Key"]');
 };
-const apiCard = '[data-tour="agent-card"][data-agent="api"]';
+const apiCard = '[data-agent="api"]';
 const selectAPI = async () => {
   await expand();
   await click(`${apiCard} [role="radio"]`);

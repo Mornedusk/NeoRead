@@ -1,22 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { cp, mkdir, readFile, readdir, rename, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPackageWithOptions, listPackage } from "@electron/asar";
-import { dedupeOnnxLibraries } from "./dedupe-onnx.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const desktop = join(root, "apps/desktop");
 const staging = join(desktop, "staging");
 const processor = join(staging, "processor");
-if (!["darwin", "win32"].includes(process.platform))
-  throw new Error(
-    "Installers must be built on a native macOS or Windows runner.",
-  );
-if (
-  !["arm64", "x64"].includes(process.arch) ||
-  (process.platform === "win32" && process.arch !== "x64")
-)
+if (process.platform !== "win32" || process.arch !== "x64")
   throw new Error(
     `Unsupported native target: ${process.platform}/${process.arch}`,
   );
@@ -127,12 +119,6 @@ for (const platform of await readdir(nativeRoot)) {
         await rm(join(nativeRoot, platform, arch), { recursive: true });
     }
 }
-if (process.platform === "darwin") {
-  const savedBytes = await dedupeOnnxLibraries(
-    join(nativeRoot, process.platform, process.arch),
-  );
-  console.log(`ONNX library deduplication saved ${savedBytes} bytes.`);
-}
 run(
   process.execPath,
   [
@@ -148,25 +134,4 @@ run(
   ],
   desktop,
 );
-if (process.platform === "darwin" && !process.argv.includes("--dir")) {
-  // LZMA needs macOS 10.15, below Electron's minimum; it is about a quarter
-  // smaller than the builder's zlib or bzip2 images.
-  const dmg = join(
-    root,
-    "release",
-    `NeoRead-${app.version}-mac-${process.arch === "x64" ? "intel-x64" : process.arch}.dmg`,
-  );
-  const compressed = `${dmg}.ulmo.dmg`;
-  await rm(compressed, { force: true });
-  run("hdiutil", [
-    "convert",
-    dmg,
-    "-format",
-    "ULMO",
-    "-quiet",
-    "-o",
-    compressed,
-  ]);
-  await rename(compressed, dmg);
-}
 run(process.execPath, [join(root, "scripts/package-smoke.mjs")]);

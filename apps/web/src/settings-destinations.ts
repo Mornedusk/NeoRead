@@ -111,6 +111,12 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "列 column 表格 table",
   },
   {
+    id: "settings-shortcuts",
+    tab: "display",
+    title: "快捷键",
+    keywords: "keyboard shortcut 热键",
+  },
+  {
     id: "settings-primary-language",
     tab: "reading",
     title: "首语言",

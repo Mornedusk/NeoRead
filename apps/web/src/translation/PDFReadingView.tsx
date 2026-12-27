@@ -1348,7 +1348,7 @@ export function PDFReadingView({
         <TabsList>
           <TabsTrigger value="source">原文</TabsTrigger>
           {!nativeLanguage && (
-            <TabsTrigger value="parallel" data-tour="parallel-mode">
+            <TabsTrigger value="parallel">
               对照
             </TabsTrigger>
           )}

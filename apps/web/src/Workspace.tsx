@@ -1380,7 +1380,7 @@ export function Workspace({
           返回阅读位置
         </Button>
       )}
-      <div ref={setReadingToolbar} data-tour="reading-modes" />
+      <div ref={setReadingToolbar} />
       <IconButton label="添加书签" onClick={() => void annotate("bookmark")}>
         <BookmarkPlus />
       </IconButton>
@@ -1798,7 +1798,6 @@ export function Workspace({
         >
           <aside
             className="assistant-sidebar"
-            data-tour="assistant"
             data-open={right}
             inert={!right}
           >
@@ -1997,7 +1996,6 @@ export function Workspace({
                 />
                 <div
                   className="chat-compose"
-                  data-tour="compose"
                   data-mode={workMode ? "work" : undefined}
                 >
                   {quotes.length > 0 && (

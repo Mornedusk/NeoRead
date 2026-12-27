@@ -32,6 +32,7 @@ import { DiagnosticExport } from "./DiagnosticExport";
 import { PaperRefreshSettings } from "./PaperRefreshSettings";
 import { PaperTitleTranslationSettings } from "./PaperTitleTranslationSettings";
 import { LibraryLocationSettings } from "./LibraryLocationSettings";
+import { ShortcutPanel } from "./shortcuts/ShortcutPanel";
 import { CommandLineSettings } from "./CommandLineSettings";
 import { PrimaryLanguagePicker } from "./PrimaryLanguagePicker";
 import { choosePrimaryLanguage } from "./neoread-settings";
@@ -673,7 +674,6 @@ export function Settings({
     if (!installed) return "请先连接";
     return "";
   };
-  // Read by the first-run tour to point at an agent that works.
   const agentStatus = (name: string) => {
     const installed = providers.find((p) => p.id === name)?.installed;
     if (name === "api") {
@@ -830,7 +830,6 @@ export function Settings({
           ready && (name === "codex" || name === "claude")
             ? providerQuota(name, localQuota[name])
             : undefined,
-        tour: "agent-card",
         extra: (
           <Button
             variant="ghost"
@@ -851,10 +850,7 @@ export function Settings({
   ];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        data-tour="settings"
-        className="settings-dialog p-6 sm:max-w-3xl"
-      >
+      <DialogContent className="settings-dialog p-6 sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>设置</DialogTitle>
           <DialogDescription className="sr-only">
@@ -863,7 +859,7 @@ export function Settings({
         </DialogHeader>
         <Tabs value={tab} onValueChange={setTab} className="settings-tabs">
           <TabsList aria-label="设置分类" className="settings-nav">
-            <TabsTrigger value="agent" data-tour="settings-agent-tab">
+            <TabsTrigger value="agent">
               <Bot />
               Agent
             </TabsTrigger>
@@ -1093,6 +1089,9 @@ export function Settings({
                 </div>
               </fieldset>
             </section>
+            <div id="settings-shortcuts" data-settings-block>
+              {tab === "display" && <ShortcutPanel />}
+            </div>
           </TabsContent>
           <TabsContent value="reading" className="settings-panel" keepMounted>
             <section id="settings-primary-language" data-settings-block>
@@ -1390,12 +1389,8 @@ export function Settings({
             )}
           </TabsContent>
           <TabsContent value="agent" className="settings-panel" keepMounted>
-            <section
-              data-tour="agent-section"
-              data-deck-open={deckOpen}
-              data-detecting={!probed || loading || testing.size > 0}
-            >
-              <div id="settings-agent-connection" data-tour="agent-connection">
+            <section>
+              <div id="settings-agent-connection">
                 <div className="mb-3 flex items-center justify-between">
                   <h3 className="text-sm font-medium">Agent 连接</h3>
                   <Button
@@ -1403,7 +1398,6 @@ export function Settings({
                     size="icon-sm"
                     aria-label="重新检测 Agent"
                     title="重新检测 Agent"
-                    data-tour="agent-refresh"
                     disabled={loading || testing.size > 0}
                     onClick={() => void refresh(true)}
                   >
@@ -1432,18 +1426,17 @@ export function Settings({
                         }}
                       />
                     ) : apiDetails ? (
-                      <div className="p-5" data-tour="api-panel">
+                      <div className="p-5">
                         <Button
                           variant="ghost"
                           aria-label="返回 Agent 设置"
-                          data-tour="api-back"
                           onClick={() => setAPIDetails(false)}
                         >
                           <ChevronLeft />
                           API 配置
                         </Button>
-                        <div className="settings-panel" data-tour="api-details">
-                          <section data-tour="api-form">
+                        <div className="settings-panel">
+                          <section>
                             {config && (
                               <APIProfilesForm
                                 config={config}
@@ -1636,7 +1629,7 @@ export function Settings({
               </div>
               {config && (
                 <div className="mt-4 flex flex-col gap-2">
-                  <div id="settings-task-models" data-tour="task-models">
+                  <div id="settings-task-models">
                     <TaskModels
                       disabled={saving || testing.size > 0}
                       refreshKey={modelRefresh}

@@ -9,6 +9,7 @@ const ids = (query: string) =>
   searchSettingsDestinations(query).map((destination) => destination.id);
 
 it("finds a block by its name and by an English term only settings use", () => {
+  expect(ids("快捷键")).toEqual(["settings-shortcuts"]);
   expect(ids("诊断")).toContain("settings-logs");
   expect(ids("easyscholar")).toEqual(["settings-journal-rank"]);
   expect(ids("agent")[0]).toBe("settings-agent-connection");

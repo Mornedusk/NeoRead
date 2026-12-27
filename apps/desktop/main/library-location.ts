@@ -30,7 +30,7 @@ export async function libraryDirectory(userData: string): Promise<string> {
     throw new Error("保存的书库位置无效，请检查 library-location.json。");
   try {
     await access(directory, constants.R_OK | constants.W_OK);
-    const database = await existingDatabase(directory);
+    const database = join(directory, "neoread.sqlite");
     await access(database, constants.R_OK | constants.W_OK);
     if (!(await stat(database)).isFile()) throw new Error();
   } catch (cause) {
@@ -119,7 +119,7 @@ export async function resetLibraryDirectory(userData: string) {
 
 export async function hasLibraryDatabase(directory: string) {
   try {
-    return (await stat(await existingDatabase(directory))).isFile();
+    return (await stat(join(directory, "neoread.sqlite"))).isFile();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw error;
@@ -134,7 +134,7 @@ export async function validateLibraryDirectory(
     throw new Error("请选择有效的绝对路径，书库路径不能包含 ?。");
   await access(directory, constants.R_OK | constants.W_OK);
   await access(
-    await existingDatabase(directory),
+    join(directory, "neoread.sqlite"),
     constants.R_OK | constants.W_OK,
   );
   try {
@@ -146,15 +146,4 @@ export async function validateLibraryDirectory(
     const failure = error as Error & { stderr?: string };
     throw new Error(failure.stderr?.trim() || failure.message);
   }
-}
-
-async function existingDatabase(directory: string) {
-  const current = join(directory, "neoread.sqlite");
-  try {
-    await stat(current);
-    return current;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  return join(directory, "reader.sqlite");
 }

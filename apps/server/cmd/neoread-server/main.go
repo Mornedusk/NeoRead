@@ -38,57 +38,13 @@ func main() {
 	logs := flag.String("logs", "", "diagnostic log directory")
 	session := flag.String("session", "", "diagnostic session ID")
 	migrateLibrary := flag.String("migrate-library", "", "copy a stopped library to a new directory and exit")
-	installLibrary := flag.String("install-library-to", "", "copy and activate a stopped library before a Windows installer upgrade")
-	installUserData := flag.String("install-user-data", "", "desktop profile in which to save the installer library location")
-	legacySource := flag.String("migrate-reader-data", "", "migrate Reader application data once and exit")
-	legacyCleanup := flag.String("cleanup-reader-data", "", "keep or delete the migrated Reader application data")
-	legacyDirectory := flag.String("reader-data", "", "legacy application data directory for cleanup")
-	retryLegacyCleanup := flag.Bool("retry-reader-cleanup", false, "explicitly retry a failed Reader data cleanup")
 	shutdownOnStdin := flag.Bool("shutdown-on-stdin", false, "shut down when the desktop closes stdin")
 	checkLibrary := flag.Bool("check-library", false, "validate an existing library and exit")
 	desktopRuntime := flag.Bool("desktop-runtime", false, "receive desktop environment after local service readiness")
 	flag.Parse()
-	installerMode := false
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "install-library-to" || f.Name == "install-user-data" {
-			installerMode = true
-		}
-	})
-	if installerMode {
-		os.Exit(runInstallerMigration(*data, *installLibrary, *installUserData, flag.Args(), os.Stdout))
-	}
-	if *retryLegacyCleanup && (*legacyCleanup != "delete" || *legacySource != "") {
-		fmt.Fprintln(os.Stderr, "--retry-reader-cleanup requires --cleanup-reader-data delete")
-		os.Exit(2)
-	}
 	if *checkLibrary {
 		if err := neoread.ValidateLibrary(*data); err != nil {
 			log.Fatal(err)
-		}
-		return
-	}
-	if *legacySource != "" || *legacyCleanup != "" {
-		if *logs == "" {
-			*logs = filepath.Join(*data, ".migration-logs")
-		}
-		recorder, _ := diagnostics.New(*logs, *session)
-		slog.SetDefault(recorder.Logger())
-		var state *neoread.ReaderMigration
-		var err error
-		if *legacySource != "" {
-			state, err = neoread.MigrateReaderData(*legacySource, *data)
-		} else if *retryLegacyCleanup {
-			state, err = neoread.RetryReaderCleanup(*legacyDirectory, *data)
-		} else {
-			state, err = neoread.CleanupReaderData(*legacyDirectory, *data, *legacyCleanup)
-		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		if err = json.NewEncoder(os.Stdout).Encode(state); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
 		}
 		return
 	}

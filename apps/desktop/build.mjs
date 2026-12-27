@@ -59,12 +59,3 @@ await copyFile(
   new URL("../../assets/fonts/caveat/OFL.txt", import.meta.url),
   "dist/LICENSE-Caveat.txt",
 );
-
-await build({
-  entryPoints: ["preload/migration.ts"],
-  bundle: true,
-  platform: "node",
-  format: "cjs",
-  outfile: "dist/migration-preload.cjs",
-  external: ["electron"],
-});

@@ -56,7 +56,7 @@ it("recovers from a deleted saved library by returning to the default location",
   expect(await libraryDirectory(directory)).toBe(fallback);
   expect(await hasLibraryDatabase(fallback)).toBe(false);
   await mkdir(fallback);
-  await writeFile(join(fallback, "reader.sqlite"), "db");
+  await writeFile(join(fallback, "neoread.sqlite"), "db");
   expect(await hasLibraryDatabase(fallback)).toBe(true);
 });
 it("waits for shutdown and copies before switching the saved path", async () => {

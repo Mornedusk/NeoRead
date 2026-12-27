@@ -4,7 +4,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { api } from "@neoread/api";
 import { DetailSheet } from "../DetailSheet";
-import { GuideDialog } from "../guide/GuideDialog";
 import { ShortcutPanel } from "./ShortcutPanel";
 import {
   bindingError,
@@ -197,39 +196,6 @@ it("searches actions by name", async () => {
   });
   expect(host.textContent).toContain("阅读模式－右侧栏");
   expect(host.textContent).not.toContain("主界面－左侧栏");
-});
-
-it("pins the shortcuts tab and cancels recording without closing the guide", async () => {
-  const close = vi.fn();
-  await act(async () =>
-    root.render(
-      <GuideDialog
-        open
-        topic="shortcuts"
-        onTopicChange={() => {}}
-        onOpenChange={close}
-        onAction={() => {}}
-      />,
-    ),
-  );
-  expect(document.querySelector('[role="tab"]')?.textContent).toContain(
-    "快捷键",
-  );
-  const edit = document.querySelector<HTMLButtonElement>(
-    '[aria-label="修改阅读模式－左侧栏快捷键"]',
-  )!;
-  await act(async () => edit.click());
-  await act(async () =>
-    edit.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        bubbles: true,
-        cancelable: true,
-      }),
-    ),
-  );
-  expect(close).not.toHaveBeenCalled();
-  expect(edit.getAttribute("aria-pressed")).toBe("false");
 });
 
 it("allows reading shortcuts beside a pinned preview but not from its controls", async () => {
