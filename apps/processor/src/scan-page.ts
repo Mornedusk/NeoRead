@@ -8,6 +8,7 @@ const body = [
   "abstract",
   "vertical_text",
   "reference_content",
+  "reference",
 ];
 
 // Neither an empty text layer (blank page, photograph) nor an image (logo,
@@ -71,44 +72,10 @@ export function hasScanImage(
   return false;
 }
 
-// Match an entire OCR line, not a substring: a selectable page number or
-// fragment can overlap a longer scanned line whose remaining prose is needed.
-export function addScanText(native: TextSpan[], ocr: TextSpan[]) {
-  if (!ocr.length) return { spans: native, ocrSpans: undefined };
-  if (!native.length) return { spans: ocr, ocrSpans: new Set(ocr) };
-
-  const nativeLines = native
-    .map((span) => ({
-      bounds: span.bounds,
-      text: span.text.normalize("NFKC").replace(/\s/g, ""),
-      area: span.bounds.width * span.bounds.height,
-    }))
-    .sort((a, b) => a.bounds.x - b.bounds.x);
-  const ocrSpans = new Set<TextSpan>();
-  let spans = native;
-  for (const line of ocr) {
-    const text = line.text.normalize("NFKC").replace(/\s/g, "");
-    if (!text) continue;
-    const area = line.bounds.width * line.bounds.height;
-    let joined = "";
-    let duplicate = false;
-    for (const span of nativeLines) {
-      if (span.bounds.x >= line.bounds.x + line.bounds.width) break;
-      if (
-        intersection(span.bounds, line.bounds) <= 0.5 * Math.min(span.area, area)
-      )
-        continue;
-      // PDF.js may split the native header across multiple text items.
-      if (span.text === text) {
-        duplicate = true;
-        break;
-      }
-      joined += span.text;
-    }
-    if (duplicate || joined === text) continue;
-    if (!ocrSpans.size) spans = native.slice();
-    spans.push(line);
-    ocrSpans.add(line);
-  }
-  return { spans, ocrSpans: ocrSpans.size ? ocrSpans : undefined };
+export function needsScanCrop(block: { label: string; text: string }) {
+  return (
+    !block.text.trim() &&
+    (body.includes(block.label) ||
+      ["doc_title", "paragraph_title", "footnote"].includes(block.label))
+  );
 }

@@ -17,7 +17,7 @@ func isImageAsset(b PDFBlock) bool {
 	case "algorithm", "table", "chart", "image", "display_formula", "inline_formula":
 		return true
 	}
-	return b.Image != ""
+	return !b.OCR && b.Image != ""
 }
 
 // The conversion response is already formula-only Markdown.
@@ -213,6 +213,14 @@ func equationNumberCrop(img image.Image) []byte {
 }
 
 func (s *Server) recognizeCrop(ctx context.Context, b PDFBlock, crop []byte, ready func()) (string, error) {
+	if b.OCR && !isImageAsset(b) {
+		raw, err := s.recognize(ctx, "OCR:", crop, ready)
+		text := unfenceOCR(raw)
+		if err == nil && text == "" {
+			err = errors.New("未返回完整的扫描文字")
+		}
+		return text, err
+	}
 	var original image.Image
 	prompt := formulaTask
 	if isTable(b) {

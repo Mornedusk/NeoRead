@@ -287,7 +287,7 @@ func TestLayoutNativeSourceTrace(t *testing.T) {
 }
 
 func TestLayoutFallsBackToCPUWhenGPUStageFails(t *testing.T) {
-	for _, stage := range []string{"session_create", "page_inference", "page_ocr", "page_output"} {
+	for _, stage := range []string{"session_create", "page_inference", "page_output"} {
 		t.Run(stage, func(t *testing.T) {
 			s := testServer(t)
 			directory := filepath.Join(s.Store.Root, "logs")

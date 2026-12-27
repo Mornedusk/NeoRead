@@ -18,11 +18,14 @@ import (
 const (
 	conversionFormula = "formula"
 	conversionTable   = "table"
+	conversionOCR     = "ocr"
 )
 
 // conversionWork names a block's image work and the source its row is keyed by.
 func conversionWork(b PDFBlock) (kind, source string, ok bool) {
 	switch {
+	case b.OCR && b.Image != "" && !isImageAsset(b):
+		return conversionOCR, "ocr-image:v1:" + b.Image, true
 	case isFormula(b) && b.Image != "":
 		return conversionFormula, "formula-image:v1:" + b.Image + ":" + b.Text, true
 	case isTable(b):
@@ -45,8 +48,12 @@ func conversionItem(b PDFBlock) (TranslationBlock, bool) {
 // captioned table's caption and conversion never collide.
 func composeBlock(block PDFBlock, item TranslationBlock, rows map[string]TranslationBlock) TranslationBlock {
 	out := item
-	if kind, source, ok := conversionWork(block); ok && kind == conversionTable {
+	if kind, source, ok := conversionWork(block); ok && (kind == conversionTable || kind == conversionOCR) {
 		if row, found := rows[translationHash(source)]; found && row.Conversion != "" {
+			if kind == conversionOCR {
+				out.OCRText, out.OCRStatus = row.OCRText, row.Status
+				return out
+			}
 			table := &TableConversion{Source: source, Status: row.Status, Error: row.Error, Markdown: row.TableMarkdown}
 			if translationSource(block) == "" {
 				// A captionless table's record is only its conversion.
@@ -88,6 +95,9 @@ func newBlockComposer(m translationInput, snapshot []TranslationBlock) *blockCom
 			continue
 		}
 		c.texts[item.BlockID] = item
+		if has && kind == conversionOCR && item.OCRStatus != "" {
+			c.row(TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: item.OCRStatus, OCRText: item.OCRText, Conversion: kind})
+		}
 		if has && table != nil {
 			c.row(TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: table.Status, Error: table.Error, TableMarkdown: table.Markdown, Conversion: kind})
 		}
@@ -139,6 +149,8 @@ func conversionProgress(items []TranslationBlock) (done, failed, total int) {
 	for _, item := range items {
 		status := ""
 		switch {
+		case item.OCRStatus != "":
+			status = item.OCRStatus
 		case item.Conversion != "":
 			status = item.Status
 		case item.Table != nil:
@@ -224,6 +236,12 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.stat
 		return err
 	}
 	if t.Status == "complete" {
+		if t.Conversion == conversionOCR {
+			// The manifest is immutable, so its timestamp cannot invalidate an earlier text index.
+			if _, err = tx.Exec("DELETE FROM document_corpora WHERE document_id=?", documentID); err != nil {
+				return err
+			}
+		}
 		if _, err = tx.Exec("DELETE FROM translation_previous WHERE document_id=? AND block_id=? AND source_hash=?", documentID, t.BlockID, t.SourceHash); err != nil {
 			return err
 		}
@@ -241,8 +259,8 @@ func (s *Server) claimConversion(ctx context.Context) (string, PDFBlock, Transla
 	s.translationMu.Lock()
 	defer s.translationMu.Unlock()
 	rows, err := s.Store.DB.QueryContext(ctx, `SELECT t.document_id,t.body FROM translations t JOIN documents d ON d.id=t.document_id
-WHERE t.status='pending' AND d.deleted_at='' AND json_extract(t.body,'$.conversion') IN (?,?)
-ORDER BY t.priority DESC, t.rowid`, conversionFormula, conversionTable)
+WHERE t.status='pending' AND d.deleted_at='' AND json_extract(t.body,'$.conversion') IN (?,?,?)
+ORDER BY t.priority DESC, t.rowid`, conversionFormula, conversionTable, conversionOCR)
 	if err != nil {
 		return "", PDFBlock{}, TranslationBlock{}, false
 	}
@@ -341,7 +359,7 @@ func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock
 			s.processingMu.Lock()
 			defer s.processingMu.Unlock()
 			if p, err := s.Store.processing(documentID); err == nil && (p.Converting == nil || p.Converting.Status != "running") {
-				p.Converting = &ProcessingStage{Status: "running", Detail: "本地识别公式与表格"}
+				p.Converting = &ProcessingStage{Status: "running", Detail: "本地识别文字、公式与表格"}
 				p.convertingUpdate = true
 				_ = s.Store.saveProcessing(p)
 			}
@@ -361,9 +379,12 @@ func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock
 	}
 	row.Status, row.Error, row.FormulaMarkdown, row.TableMarkdown = status, message, "", ""
 	if status == "complete" {
-		if row.Conversion == conversionTable {
+		switch row.Conversion {
+		case conversionOCR:
+			row.OCRText = markdown
+		case conversionTable:
 			row.TableMarkdown = markdown
-		} else {
+		default:
 			row.FormulaMarkdown = markdown
 		}
 	}
@@ -377,12 +398,16 @@ func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock
 	s.diagnosticEvent(level, "paddle_vl.recognition_finish", "documentId", documentID, "blockId", b.ID, "phase", row.Conversion, "durationMs", time.Since(started).Milliseconds(), "status", status, "reasonCode", reason)
 	if ctx.Err() == nil {
 		if m, err := s.readLayout(documentID); err == nil {
-			s.refreshConversions(documentID, m)
+			s.updateConversionProgress(documentID, m, status == "complete" && row.Conversion == conversionOCR)
 		}
 	}
 }
 
 func (s *Server) refreshConversions(documentID string, m layoutManifest) {
+	s.updateConversionProgress(documentID, m, false)
+}
+
+func (s *Server) updateConversionProgress(documentID string, m layoutManifest, scanChanged bool) {
 	s.processingMu.Lock()
 	defer s.processingMu.Unlock()
 	p, err := s.Store.processing(documentID)
@@ -391,7 +416,11 @@ func (s *Server) refreshConversions(documentID string, m layoutManifest) {
 	}
 	if err == nil {
 		p.convertingUpdate = true
+		p.scanTextChanged = scanChanged
 		err = s.Store.saveProcessing(p)
+		if err == nil && p.Converting != nil && p.Converting.Status == "complete" && hasScanText(m) {
+			err = s.Store.queueDocumentCorpus(documentID)
+		}
 	}
 	if err != nil {
 		s.diagnosticEvent(slog.LevelError, "paddle_vl.progress_failed", "documentId", documentID)
@@ -413,7 +442,7 @@ func (s *Server) conversionProgress(p *Processing, m layoutManifest) error {
 			p.Converting = &ProcessingStage{Status: "queued", Detail: "等待本地识别"}
 		}
 	case failed > 0:
-		p.Converting = &ProcessingStage{Status: "complete", Detail: "部分公式或表格识别失败"}
+		p.Converting = &ProcessingStage{Status: "complete", Detail: "部分内容识别失败"}
 	default:
 		p.Converting = &ProcessingStage{Status: "complete", Detail: "本地识别完成"}
 	}
@@ -424,7 +453,7 @@ func (s *Server) conversionProgress(p *Processing, m layoutManifest) error {
 func (s *Server) recoverConversions() {
 	s.translationMu.Lock()
 	defer s.translationMu.Unlock()
-	rows, err := s.Store.DB.Query("SELECT document_id, body FROM translations WHERE status='running' AND json_extract(body,'$.conversion') IN (?,?)", conversionFormula, conversionTable)
+	rows, err := s.Store.DB.Query("SELECT document_id, body FROM translations WHERE status='running' AND json_extract(body,'$.conversion') IN (?,?,?)", conversionFormula, conversionTable, conversionOCR)
 	if err != nil {
 		return
 	}
@@ -495,4 +524,50 @@ func (s *Server) requestConversions(w http.ResponseWriter, r *http.Request) {
 	s.refreshConversions(d.ID, m)
 	s.diagnosticEvent(slog.LevelInfo, "translation.conversion_queued", "documentId", d.ID, "blockId", block.ID)
 	respond(w, 202, map[string]bool{"queued": true})
+}
+
+func hasScanText(m layoutManifest) bool {
+	for _, b := range m.Blocks {
+		if b.OCR && b.Text != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// The conversion row is the single durable copy. Project it onto the matching
+// immutable crop when reading, without rewriting a book manifest per block.
+func (s *Server) applyScanText(doc string, blocks []PDFBlock) error {
+	var scans map[string]*PDFBlock
+	for i := range blocks {
+		b := &blocks[i]
+		if !b.OCR || b.Image == "" {
+			continue
+		}
+		if kind, source, ok := conversionWork(*b); ok && kind == conversionOCR {
+			if scans == nil {
+				scans = make(map[string]*PDFBlock)
+			}
+			scans[translationHash(source)] = b
+		}
+	}
+	if len(scans) == 0 {
+		return nil
+	}
+	rows, err := s.Store.DB.Query("SELECT source_hash,json_extract(body,'$.ocrText') FROM translations WHERE document_id=? AND status='complete' AND json_extract(body,'$.conversion')=?", doc, conversionOCR)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var hash, text string
+		if err = rows.Scan(&hash, &text); err != nil {
+			return err
+		}
+		if b := scans[hash]; b != nil {
+			b.Text = text
+			b.OCRLines = []pdfOCRLine{{Text: text, Bounds: b.Bounds}}
+		}
+	}
+	return rows.Err()
 }

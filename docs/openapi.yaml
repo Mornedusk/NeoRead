@@ -2297,48 +2297,128 @@
                 },
             },
         },
-      "/api/ocr":
-        {
-          "get":
-            {
-              "description": "Read the local OCR engine, model installation progress, and pending scan notices without starting a download.",
-              "responses":
-                {
-                  "200":
-                    {
-                      "description": "OCR status",
-                      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OCRStatus" } } },
-                    },
-                  "default":
-                    {
-                      "description": "Error",
-                      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } },
-                    },
-                },
+      "/api/local-models": {
+        "get": {
+          "responses": {
+            "200": {
+              "description": "Local model status",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LocalModels"
+                  }
+                }
+              }
             },
-          "post":
-            {
-              "description": "Install the pinned OCR model or select a ready engine. A download does not switch the macOS default. Dismiss requires a documentId and permanently acknowledges that document's notice.",
-              "requestBody":
-                {
-                  "required": true,
-                  "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OCRAction" } } },
-                },
-              "responses":
-                {
-                  "200":
-                    {
-                      "description": "Updated OCR status",
-                      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OCRStatus" } } },
-                    },
-                  "default":
-                    {
-                      "description": "Error",
-                      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } },
-                    },
-                },
-            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
         },
+        "put": {
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalModelUpdate"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Local model status",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LocalModels"
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/local-models/{id}/download": {
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LocalModelID"
+            }
+          }
+        ],
+        "post": {
+          "description": "Start a background download.",
+          "responses": {
+            "200": {
+              "description": "Local model status",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LocalModels"
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "delete": {
+          "description": "Cancel the download.",
+          "responses": {
+            "200": {
+              "description": "Local model status",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LocalModels"
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "/api/settings":
         {
           "get":
@@ -2992,7 +3072,7 @@
     {
       "post":
         {
-          "description": "Queue one block's image conversion immediately, independent of any translation run. Only formulas and tables have conversions; text rows are untouched.",
+          "description": "Queue one block's image conversion immediately, independent of any translation run. Formulas, tables and scanned text have conversions; text rows are untouched.",
           "parameters":
             [
               {
@@ -5644,39 +5724,126 @@
                 "detail"
               ]
             },
-          "OCRStatus":
-            {
-              "type": "object",
-              "required": ["systemAvailable", "engine", "modelState", "downloadedBytes", "totalBytes", "notices"],
-              "properties":
-                {
-                  "systemAvailable": { "type": "boolean" },
-                  "engine": { "type": "string", "enum": ["system", "paddle", "none"] },
-                  "modelState": { "type": "string", "enum": ["missing", "downloading", "ready", "failed"] },
-                  "downloadedBytes": { "type": "integer", "minimum": 0 },
-                  "totalBytes": { "type": "integer", "minimum": 0 },
-                  "notices":
-                    {
-                      "type": "array",
-                      "items":
-                        {
-                          "type": "object",
-                          "required": ["documentId", "title"],
-                          "properties": { "documentId": { "type": "string" }, "title": { "type": "string" } },
-                        },
-                    },
-                },
-            },
-          "OCRAction":
-            {
-              "type": "object",
-              "required": ["action"],
-              "properties":
-                {
-                  "action": { "type": "string", "enum": ["download", "use-system", "use-paddle", "dismiss"] },
-                  "documentId": { "type": "string", "description": "Required for dismiss." },
-                },
-            },
+          "LocalModelSource": {
+            "type": "string",
+            "enum": [
+              "modelscope",
+              "huggingface",
+              "hf-mirror"
+            ]
+          },
+          "LocalModelID": {
+            "type": "string",
+            "enum": [
+              "layout",
+              "vision"
+            ]
+          },
+          "LocalModelStatus": {
+            "type": "object",
+            "required": [
+              "state",
+              "origin",
+              "path",
+              "customPath",
+              "downloadedBytes",
+              "totalBytes",
+              "error"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "ready",
+                  "missing",
+                  "downloading",
+                  "failed"
+                ]
+              },
+              "origin": {
+                "type": "string",
+                "enum": [
+                  "custom",
+                  "env",
+                  "downloaded",
+                  "bundled",
+                  "missing"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "customPath": {
+                "type": "string"
+              },
+              "downloadedBytes": {
+                "type": "integer"
+              },
+              "totalBytes": {
+                "type": "integer"
+              },
+              "error": {
+                "type": "string"
+              }
+            }
+          },
+          "LocalModels": {
+            "type": "object",
+            "required": [
+              "source",
+              "sources",
+              "layout",
+              "vision"
+            ],
+            "properties": {
+              "source": {
+                "$ref": "#/components/schemas/LocalModelSource"
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LocalModelSource"
+                }
+              },
+              "layout": {
+                "$ref": "#/components/schemas/LocalModelStatus"
+              },
+              "vision": {
+                "$ref": "#/components/schemas/LocalModelStatus"
+              }
+            }
+          },
+          "LocalModelUpdate": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "source"
+                ],
+                "properties": {
+                  "source": {
+                    "$ref": "#/components/schemas/LocalModelSource"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "customPath"
+                ],
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/LocalModelID"
+                  },
+                  "customPath": {
+                    "type": "string",
+                    "description": "Empty restores automatic resolution."
+                  }
+                }
+              }
+            ]
+          },
           "Settings": { "type": "object", "additionalProperties": true },
           "ChatStreamEvent":
             {
@@ -6146,6 +6313,8 @@
                       "items":
                         { "$ref": "#/components/schemas/TranslationSentence" },
                     },
+                  "ocrText": { "type": "string" },
+                  "ocrStatus": { "type": "string" },
                   "formulaMarkdown":
                     {
                       "type": "string",

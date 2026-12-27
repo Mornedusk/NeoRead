@@ -40,6 +40,7 @@ type Processing struct {
 	// convertingUpdate marks a save from the image queue: only these replace
 	// the conversion stage, so text lane saves never overwrite its progress.
 	convertingUpdate  bool
+	scanTextChanged   bool
 	lane              string
 	resetStages       bool
 	wakeStages        bool
@@ -92,9 +93,8 @@ type PDFBlock struct {
 }
 type layoutManifest struct {
 	// PDF document information (Title, Author, …) as read by PDF.js.
-	Metadata             map[string]any `json:"metadata"`
-	ScanDetectionVersion int            `json:"scanDetectionVersion,omitempty"`
-	IncompletePages      []int          `json:"incompletePages"`
+	Metadata        map[string]any `json:"metadata"`
+	IncompletePages []int          `json:"incompletePages"`
 	// ParsedPages lists the pages of a book parsed so far; empty means all.
 	ParsedPages []int      `json:"parsedPages,omitempty"`
 	Pages       int        `json:"pages"`
@@ -305,11 +305,12 @@ func (s *Server) documentBlocks(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, []PDFBlock{})
 		return
 	}
-	if from := cachedScanCandidate(manifest); from > 0 {
-		s.probeCachedScan(d, from)
-	}
 	blocks := []PDFBlock{}
 	for _, b := range manifest.Blocks {
+		// A scan crop is inference input only. The reader renders its recognized prose.
+		if b.OCR && !isImageAsset(b) && b.Text != "" {
+			b.Image = ""
+		}
 		if b.Image != "" || strings.TrimSpace(b.Text) != "" {
 			blocks = append(blocks, b)
 		}
@@ -320,7 +321,11 @@ func (s *Server) analysisDir(id string) string {
 	return filepath.Join(s.Store.Root, "cache", id, "analysis")
 }
 func (s *Server) readLayout(id string) (layoutManifest, error) {
-	return readValidatedLayout(filepath.Join(s.analysisDir(id), "manifest.json"))
+	m, err := readValidatedLayout(filepath.Join(s.analysisDir(id), "manifest.json"))
+	if err == nil {
+		err = s.applyScanText(id, m.Blocks)
+	}
+	return m, err
 }
 func readValidatedLayout(path string) (layoutManifest, error) {
 	var m layoutManifest

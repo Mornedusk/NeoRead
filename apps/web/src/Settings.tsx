@@ -8,7 +8,7 @@ import { TranslationPromptSettings } from "./TranslationPromptSettings";
 import { CustomPromptSettings } from "./CustomPromptSettings";
 import { useEffect, useLayoutEffect, useState } from "react";
 import type { SettingsTarget } from "./settings-destinations";
-import { OCRSettings } from "./OCRSettings";
+import { LocalModelSettings } from "./LocalModelSettings";
 import { LayoutSettings } from "./LayoutSettings";
 import { FormulaSettings } from "./FormulaSettings";
 import {
@@ -137,7 +137,7 @@ export function Settings({
     const frame = requestAnimationFrame(() => {
       const element = document.getElementById(target.anchor!);
       if (!element) return;
-      // Blocks other than OCR are not focus targets; the keyboard lands here.
+      // Blocks other than local models are not focus targets; the keyboard lands here.
       element.tabIndex = -1;
       element.focus({ preventScroll: true });
       element.scrollIntoView({ block: "start" });
@@ -534,7 +534,7 @@ export function Settings({
                 />
               </div>
             </section>
-            <OCRSettings open={open} />
+            <LocalModelSettings open={open} />
             <div id="settings-layout" data-settings-block>
               <LayoutSettings theme={theme} setTheme={setTheme} />
             </div>

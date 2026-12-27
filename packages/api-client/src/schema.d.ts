@@ -2129,14 +2129,13 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/ocr": {
+    "/api/local-models": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** @description Read the local OCR engine, model installation progress, and pending scan notices without starting a download. */
         get: {
             parameters: {
                 query?: never;
@@ -2146,13 +2145,13 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OCR status */
+                /** @description Local model status */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["OCRStatus"];
+                        "application/json": components["schemas"]["LocalModels"];
                     };
                 };
                 /** @description Error */
@@ -2166,9 +2165,7 @@ export interface paths {
                 };
             };
         };
-        put?: never;
-        /** @description Install the pinned OCR model or select a ready engine. A download does not switch the macOS default. Dismiss requires a documentId and permanently acknowledges that document's notice. */
-        post: {
+        put: {
             parameters: {
                 query?: never;
                 header?: never;
@@ -2177,17 +2174,17 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": components["schemas"]["OCRAction"];
+                    "application/json": components["schemas"]["LocalModelUpdate"];
                 };
             };
             responses: {
-                /** @description Updated OCR status */
+                /** @description Local model status */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["OCRStatus"];
+                        "application/json": components["schemas"]["LocalModels"];
                     };
                 };
                 /** @description Error */
@@ -2201,7 +2198,88 @@ export interface paths {
                 };
             };
         };
+        post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/local-models/{id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["LocalModelID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start a background download. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["schemas"]["LocalModelID"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Local model status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LocalModels"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /** @description Cancel the download. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["schemas"]["LocalModelID"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Local model status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LocalModels"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -2824,7 +2902,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Queue one block's image conversion immediately, independent of any translation run. Only formulas and tables have conversions; text rows are untouched. */
+        /** @description Queue one block's image conversion immediately, independent of any translation run. Formulas, tables and scanned text have conversions; text rows are untouched. */
         post: {
             parameters: {
                 query?: never;
@@ -4841,24 +4919,33 @@ export interface components {
             binary: string;
             detail: string;
         };
-        OCRStatus: {
-            systemAvailable: boolean;
+        /** @enum {string} */
+        LocalModelSource: "modelscope" | "huggingface" | "hf-mirror";
+        /** @enum {string} */
+        LocalModelID: "layout" | "vision";
+        LocalModelStatus: {
             /** @enum {string} */
-            engine: "system" | "paddle" | "none";
+            state: "ready" | "missing" | "downloading" | "failed";
             /** @enum {string} */
-            modelState: "missing" | "downloading" | "ready" | "failed";
+            origin: "custom" | "env" | "downloaded" | "bundled" | "missing";
+            path: string;
+            customPath: string;
             downloadedBytes: number;
             totalBytes: number;
-            notices: {
-                documentId: string;
-                title: string;
-            }[];
+            error: string;
         };
-        OCRAction: {
-            /** @enum {string} */
-            action: "download" | "use-system" | "use-paddle" | "dismiss";
-            /** @description Required for dismiss. */
-            documentId?: string;
+        LocalModels: {
+            source: components["schemas"]["LocalModelSource"];
+            sources: components["schemas"]["LocalModelSource"][];
+            layout: components["schemas"]["LocalModelStatus"];
+            vision: components["schemas"]["LocalModelStatus"];
+        };
+        LocalModelUpdate: {
+            source: components["schemas"]["LocalModelSource"];
+        } | {
+            id: components["schemas"]["LocalModelID"];
+            /** @description Empty restores automatic resolution. */
+            customPath: string;
         };
         Settings: {
             [key: string]: unknown;
@@ -5052,6 +5139,8 @@ export interface components {
              */
             status: "idle" | "pending" | "running" | "complete" | "failed";
             sentences: components["schemas"]["TranslationSentence"][];
+            ocrText?: string;
+            ocrStatus?: string;
             /** @description Formula-only Markdown converted asynchronously from the original image during translation. */
             formulaMarkdown?: string;
             /** @description PDF table image converted to GitHub Flavored Markdown during translation. A captioned table's record status tracks its caption translation, so the conversion keeps its own status and error; a captionless table uses the record's. An empty status means the conversion has not been requested. */

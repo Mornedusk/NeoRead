@@ -3,6 +3,7 @@ package neoread
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -33,7 +34,7 @@ func testLayoutJobs(run func([]string)) {
 
 func TestResidentLayoutLifecycle(t *testing.T) {
 	s := testServer(t)
-	setOCRChild(t, "resident")
+	setLayoutChild(t, "resident")
 	run := func() {
 		t.Helper()
 		if err := s.runLayout(t.Context(), Document{ID: "doc"}, filepath.Join(s.Store.Root, "work"), 0, 0, nil); err != nil {
@@ -75,7 +76,7 @@ func TestResidentLayoutRejectsMissingOrWrongResult(t *testing.T) {
 	for _, mode := range []string{"wrong-id", "early-exit"} {
 		t.Run(mode, func(t *testing.T) {
 			s := testServer(t)
-			setOCRChild(t, mode)
+			setLayoutChild(t, mode)
 			if err := s.runLayout(t.Context(), Document{ID: "doc"}, filepath.Join(s.Store.Root, "work"), 0, 0, nil); err == nil || s.layoutWorkers.idle != nil {
 				t.Fatal("accepted incomplete job")
 			}
@@ -85,13 +86,13 @@ func TestResidentLayoutRejectsMissingOrWrongResult(t *testing.T) {
 
 func TestResidentLayoutShutdownInterruptsActiveJob(t *testing.T) {
 	s := testServer(t)
-	setOCRChild(t, "heartbeat")
+	setLayoutChild(t, "heartbeat")
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	started := make(chan struct{}, 1)
 	done := make(chan error, 1)
 	go func() {
-		config := layoutConfig{node: os.Getenv("NEOREAD_NODE"), worker: os.Getenv("NEOREAD_PROCESSOR"), provider: "auto", engine: "none"}
+		config := layoutConfig{node: os.Getenv("NEOREAD_NODE"), worker: os.Getenv("NEOREAD_PROCESSOR"), provider: "auto"}
 		_, _, err := s.layoutJob(ctx, config, "run", "doc", []string{}, &layoutStderr{}, func(event layoutDiagnostic) error {
 			select {
 			case started <- struct{}{}:
@@ -114,5 +115,61 @@ func TestResidentLayoutShutdownInterruptsActiveJob(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("job did not stop")
+	}
+}
+
+func init() {
+	if os.Getenv("NEOREAD_LAYOUT_CHILD") == "" {
+		return
+	}
+	testLayoutJobs(func(args []string) {
+		switch os.Getenv("NEOREAD_LAYOUT_CHILD") {
+		case "resident":
+			return
+		case "wrong-id":
+			fmt.Println(`{"event":"result","id":"wrong"}`)
+			return
+		case "early-exit":
+			os.Exit(0)
+		case "heartbeat":
+			for page := 1; page <= 7; page++ {
+				fmt.Printf("{\"event\":\"page\",\"page\":%d,\"total\":7}\n", page)
+				time.Sleep(200 * time.Millisecond)
+			}
+			return
+		case "stall":
+			time.Sleep(4 * time.Second)
+		}
+	})
+}
+
+func setLayoutChild(t *testing.T, mode string) {
+	t.Helper()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NEOREAD_NODE", bin)
+	t.Setenv("NEOREAD_PROCESSOR", filepath.Join(t.TempDir(), "test-worker"))
+	t.Setenv("NEOREAD_LAYOUT_CHILD", mode)
+}
+
+func TestLayoutTimeoutTracksInactivity(t *testing.T) {
+	for _, test := range []struct {
+		mode string
+		want error
+	}{{"heartbeat", nil}, {"stall", errLayoutIdle}} {
+		t.Run(test.mode, func(t *testing.T) {
+			s, _ := processingFixture(t)
+			setLayoutChild(t, test.mode)
+			d, err := s.Store.Document("doc")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = s.runLayoutWithIdleTimeout(context.Background(), d, filepath.Join(s.Store.Root, "work"), 0, 0, nil, time.Second)
+			if !errors.Is(err, test.want) {
+				t.Fatalf("got %v, want %v", err, test.want)
+			}
+		})
 	}
 }

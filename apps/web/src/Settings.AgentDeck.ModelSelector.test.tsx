@@ -5,11 +5,10 @@ import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import type { AIConfig } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Settings } from "./Settings";
-import { readEmptyOCRStatus } from "./ocr-test-fixture";
+vi.mock("./LocalModelSettings", () => ({ LocalModelSettings: () => null }));
 
 vi.mock("@neoread/api", () => ({
   api: {
-    ocr: () => readEmptyOCRStatus(),
     connectorStatus: vi.fn(async () => ({ available: true })),
     journalRankConfig: vi.fn(async () => ({
       enabled: true,

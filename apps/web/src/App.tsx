@@ -47,7 +47,6 @@ import { ImportPaperDialog } from "./papers/ImportPaperDialog";
 import { Settings } from "./Settings";
 import { PrimaryLanguageDialog } from "./PrimaryLanguageDialog";
 import {
-  sectionTarget,
   searchSettingsDestinations,
   settingsTabLabels,
   type SettingsTarget,
@@ -56,15 +55,10 @@ import { DocumentTabs, ReadingWorkspaces } from "./DocumentTabs";
 import { flushProgress } from "./progress";
 import { useProcessing } from "./ProcessingStatus";
 import { observeReparsedLayouts } from "./reparse-document";
-import { OCRHost } from "./OCRHost";
-import { refreshOCR, useOCRStore } from "./ocr";
 import { applyDocumentTheme, useResolvedTheme } from "./appearance";
 import { filterPapers } from "./papers/model";
 import { SearchInput } from "./SearchInput";
 import { openExternalLink } from "./reading-links";
-// Scan detection may finish without changing processing rows, so every poll
-// re-reads OCR notices; refreshOCR coalesces the requests.
-const pollOCR = () => void refreshOCR();
 export function App() {
   const {
     documents,
@@ -77,7 +71,7 @@ export function App() {
     trash,
   } = useReaderStore();
   const resolvedTheme = useResolvedTheme(theme);
-  const { jobs } = useProcessing(pollOCR);
+  const { jobs } = useProcessing();
   useEffect(() => observeReparsedLayouts(jobs), [jobs]);
   const jobsById = useMemo(
     () => new Map(jobs.map((job) => [job.documentId, job])),
@@ -90,10 +84,6 @@ export function App() {
     setSettings(true);
   };
   useAgentWaitNotice(jobs, () => setSettings(true));
-  const ocrSettingsRequest = useOCRStore((s) => s.settingsRequest);
-  useEffect(() => {
-    if (ocrSettingsRequest) openSettings(sectionTarget("ocr"));
-  }, [ocrSettingsRequest]);
   const [about, setAbout] = useState(false);
   const [commandQuery, setCommandQuery] = useState("");
   const [busy, setBusy] = useState(false);
@@ -400,7 +390,6 @@ export function App() {
             if (!open) setSettingsTarget(undefined);
           }}
         />
-        <OCRHost />
         <ImportPaperDialog
           open={importingPaper}
           onOpenChange={setImportingPaper}

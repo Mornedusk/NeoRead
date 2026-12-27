@@ -63,6 +63,7 @@ func TestPaddleVLGPU(t *testing.T) {
 	for _, tc := range []struct{ file, label string }{
 		{filepath.Join("example-paper", "analysis", "assets", "p4-b6.png"), "display_formula"},
 		{os.Getenv("NEOREAD_NUMBERED_FORMULA"), "display_formula"},
+		{os.Getenv("NEOREAD_SCAN_CROP"), "text"},
 		{filepath.Join("example-paper", "analysis", "assets", "p6-b1.png"), "table"},
 	} {
 		if tc.file == "" {
@@ -74,7 +75,7 @@ func TestPaddleVLGPU(t *testing.T) {
 		}
 		start := time.Now()
 		var ready time.Time
-		got, err := s.recognizeCrop(t.Context(), PDFBlock{Label: tc.label, Image: tc.file}, data, func() { ready = time.Now() })
+		got, err := s.recognizeCrop(t.Context(), PDFBlock{Label: tc.label, Image: tc.file, OCR: tc.label == "text"}, data, func() { ready = time.Now() })
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,6 +1,8 @@
+import { download, modelURL } from "../apps/processor/src/model-download.ts";
+import catalog from "../apps/server/internal/neoread/local_models.json" with { type: "json" };
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream } from "node:fs";
 import { mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -10,8 +12,7 @@ export const paddleDir = resolve(
   process.env.NEOREAD_PADDLE_VL_DIR ||
     fileURLToPath(new URL("../.cache/paddle-vl", import.meta.url)),
 );
-const model = "PaddleOCR-VL-1.8-GGUF";
-const source = `https://huggingface.co/PaddlePaddle/${model}/resolve/160d75aebaf1c56c6bd3b8b195e14d2a2b9b52a2`;
+const model = catalog.models.vision;
 
 async function verified(name, url, size, digest) {
   const path = join(paddleDir, name);
@@ -26,9 +27,7 @@ async function verified(name, url, size, digest) {
     console.log("Downloading", name);
     const temp = path + "." + process.pid + ".part";
     try {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
-      await pipeline(response.body, createWriteStream(temp));
+      await download(url, temp, size);
       if (!(await valid(temp)))
         throw new Error(`${name}: size or SHA-256 mismatch`);
       await rename(temp, path);
@@ -91,21 +90,12 @@ export async function preparePaddleVL() {
   await mkdir(paddleDir, { recursive: true });
   const files = await runtime();
   console.log("Verified llama-server Vulkan b13731");
-  await Promise.all([
-    verified(
-      model + ".gguf",
-      source + "/" + model + ".gguf",
-      935768736,
-      "01583c92c074f87c87b6b79f40097848fdc79c752eb312dd77dfed4af61414ac",
+  await Promise.all(
+    model.files.map(({ file, bytes, sha256 }) =>
+      verified(file, modelURL(model, file), bytes, sha256),
     ),
-    verified(
-      model + "-mmproj.gguf",
-      source + "/" + model + "-mmproj.gguf",
-      881770560,
-      "7562bdda11508e21e988791409a01b2e65a7e7dd97d8ecd5baec475ec76ab567",
-    ),
-  ]);
-  return [...files, model + ".gguf", model + "-mmproj.gguf"];
+  );
+  return [...files, ...model.files.map((f) => f.file)];
 }
 
 if (resolve(process.argv[1]) === fileURLToPath(import.meta.url))

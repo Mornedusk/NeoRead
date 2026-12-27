@@ -1,5 +1,7 @@
+import { createCanvas, loadImage } from "@napi-rs/canvas";
+import { cropPNG } from "./crop";
 import { expect, it } from "vitest";
-import { addScanText, hasScanImage, missingScanText } from "./scan-page";
+import { needsScanCrop, hasScanImage, missingScanText } from "./scan-page";
 import { readingRegions, type Region } from "./layout";
 
 const paragraph: Region = {
@@ -24,40 +26,23 @@ it("considers scanned prose even with a selectable footer, but not a photograph 
   expect(missingScanText([paragraph], [{ ...line, text: "供" }])).toBe(false);
 });
 
-it("keeps OCR prose even if a native token overlaps, and suppresses whole native lines", () => {
-  const nativeToken = {
-    text: "供给",
-    bounds: { ...line.bounds, width: 0.1 },
-  };
-  const headerLeft = {
-    text: "Book",
-    bounds: { x: 0.2, y: 0.04, width: 0.1, height: 0.02 },
-  };
-  const headerRight = {
-    text: "Title",
-    bounds: { x: 0.33, y: 0.04, width: 0.1, height: 0.02 },
-  };
-  const header = {
-    text: "Book Title",
-    bounds: { ...headerLeft.bounds, width: 0.25 },
-  };
-  const bodyNumber = { ...number, bounds: { ...number.bounds, y: 0.3 } };
-  const footer = { ...paragraph, label: "footer", bounds: number.bounds };
-  const { spans, ocrSpans } = addScanText(
-    [headerRight, nativeToken, number, headerLeft],
-    [bodyNumber, header, line, { ...number }],
-  );
-  const { blocks, unmatched } = readingRegions(
-    [paragraph, footer],
-    spans,
-    ocrSpans,
-  );
-  expect(blocks[0].ocrLines).toEqual([line, bodyNumber]);
-  expect(blocks[1]).toMatchObject({ text: number.text });
-  expect(blocks[1]).not.toHaveProperty("ocrLines");
-  expect(unmatched).toBe(header.text);
+it("crops only empty scan text regions, preserving native titles and assets", async () => {
+  const canvas = createCanvas(100, 100);
+  const { blocks } = readingRegions([paragraph], []);
+  expect(needsScanCrop(blocks[0])).toBe(true);
+  const image = await loadImage(cropPNG(canvas, blocks[0].bounds));
+  expect([image.width, image.height]).toEqual([86, 36]);
+  for (const label of [
+    "doc_title",
+    "abstract",
+    "paragraph_title",
+    "reference_content",
+  ]) {
+    expect(needsScanCrop({ label, text: "" })).toBe(true);
+    expect(needsScanCrop({ label, text: "native" })).toBe(false);
+  }
+  expect(needsScanCrop({ label: "table", text: "" })).toBe(false);
 });
-
 it("distinguishes a full-page image in a rotated form from a small logo", () => {
   const ops = {
     save: 1,

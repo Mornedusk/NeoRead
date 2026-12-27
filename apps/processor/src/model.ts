@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import specification from "../model.json";
+import catalog from "../../server/internal/neoread/local_models.json";
+const { files, ...specification } = catalog.models.layout;
 
-export const model = specification;
+export const model = { ...specification, ...files[0] };
 export const modelFilename = `${model.name}-${model.revision}.onnx`;
 export const bundledModelPath = fileURLToPath(
   new URL(`./models/${modelFilename}`, import.meta.url),
@@ -26,12 +27,14 @@ export async function verifyModel(path: string, expected = model) {
 
 // Resolve relative to the worker, independent of cwd and the user's library.
 // A broken installation must fail locally, never download a replacement.
-export async function resolveModel(path = bundledModelPath) {
+export async function resolveModel(
+  path = process.env.NEOREAD_LAYOUT_MODEL || bundledModelPath,
+) {
   try {
     await verifyModel(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      throw new Error("未找到内置版面模型，请重新构建或安装 NeoRead");
+      throw new Error("未找到版面模型，请检查本地模型设置");
     throw error;
   }
   return path;

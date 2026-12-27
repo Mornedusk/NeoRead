@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { processPagePipeline } from "./page-pipeline";
 
 it("prepares exactly one page ahead during inference and emits in order", async () => {
@@ -10,7 +10,6 @@ it("prepares exactly one page ahead during inference and emits in order", async 
   await processPagePipeline(
     1,
     3,
-    1,
     async (n) => {
       calls.push("prepare " + n);
       if (n === 2) release();
@@ -30,7 +29,6 @@ it("prepares exactly one page ahead during inference and emits in order", async 
       expect(result).toBe(n);
       calls.push("output " + n);
     },
-    false,
   );
   expect(calls).toEqual([
     "prepare 1",
@@ -57,7 +55,6 @@ it.each(["prepare", "infer", "output"])(
       processPagePipeline(
         1,
         4,
-        1,
         async (n) => {
           if (n === 2 && stage === "prepare") throw Error(stage);
           return {
@@ -74,26 +71,9 @@ it.each(["prepare", "infer", "output"])(
         async () => {
           throw Error("output");
         },
-        false,
       ),
     ).rejects.toThrow(stage);
     expect(finished).toBe(true);
     expect(disposed).toEqual(stage === "prepare" ? [1] : [1, 2]);
   },
 );
-
-it("stops a scan probe without rendering another page", async () => {
-  const dispose = vi.fn();
-  const prepare = vi.fn(async (n: number) => ({ dispose, n }));
-  await processPagePipeline(
-    3,
-    15,
-    4,
-    prepare,
-    async (p) => p.n,
-    async (_, n) => n === 7,
-    true,
-  );
-  expect(prepare.mock.calls.map(([n]) => n)).toEqual([3, 7]);
-  expect(dispose).toHaveBeenCalledTimes(2);
-});
