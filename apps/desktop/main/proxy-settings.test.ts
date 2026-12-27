@@ -40,51 +40,38 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-it.each(["win32", "darwin"] as const)(
-  "persists manual proxy on %s and applies it only after reopening",
-  async (platform) => {
-    const inherited = {
-      PATH: "/bin",
-      HTTP_PROXY: "http://old:80",
-      All_Proxy: "socks5://old:80",
-      NO_PROXY: "*",
-    };
-    const service = await ProxySettingsService.open(
-      directory,
-      inherited,
-      platform,
-    );
-    const settings = { mode: "manual", host: " [::1] ", port: 7890 };
-    const next = await service.save(settings);
-    expect(next.settings).toEqual({ mode: "manual", host: "::1", port: 7890 });
-    expect(next.restartRequired).toBe(true);
-    expect(service.activeEnvironment).toEqual(inherited);
-    const reopened = await ProxySettingsService.open(
-      directory,
-      inherited,
-      platform,
-    );
-    expect((await reopened.state()).restartRequired).toBe(false);
-    expect(reopened.activeEnvironment).toEqual({
-      PATH: "/bin",
-      HTTP_PROXY: "http://[::1]:7890",
-      http_proxy: "http://[::1]:7890",
-      HTTPS_PROXY: "http://[::1]:7890",
-      https_proxy: "http://[::1]:7890",
-      NO_PROXY: "localhost,127.0.0.1,::1",
-      no_proxy: "localhost,127.0.0.1,::1",
-    });
-    expect(await readdir(directory)).toEqual(["proxy-settings.json"]);
-    expect(
-      JSON.parse(
-        await readFile(join(directory, "proxy-settings.json"), "utf8"),
-      ),
-    ).toEqual(next.settings);
-  },
-);
+it("persists manual proxy and applies it only after reopening", async () => {
+  const inherited = {
+    PATH: "/bin",
+    HTTP_PROXY: "http://old:80",
+    All_Proxy: "socks5://old:80",
+    NO_PROXY: "*",
+  };
+  const service = await ProxySettingsService.open(directory, inherited);
+  const settings = { mode: "manual", host: " [::1] ", port: 7890 };
+  const next = await service.save(settings);
+  expect(next.settings).toEqual({ mode: "manual", host: "::1", port: 7890 });
+  expect(next.restartRequired).toBe(true);
+  expect(service.activeEnvironment).toEqual(inherited);
+  const reopened = await ProxySettingsService.open(directory, inherited);
+  expect((await reopened.state()).restartRequired).toBe(false);
+  expect(reopened.activeEnvironment).toEqual({
+    PATH: "/bin",
+    HTTP_PROXY: "http://[::1]:7890",
+    http_proxy: "http://[::1]:7890",
+    HTTPS_PROXY: "http://[::1]:7890",
+    https_proxy: "http://[::1]:7890",
+    NO_PROXY: "localhost,127.0.0.1,::1",
+    no_proxy: "localhost,127.0.0.1,::1",
+  });
+  expect(await readdir(directory)).toEqual(["proxy-settings.json"]);
+  expect(
+    JSON.parse(await readFile(join(directory, "proxy-settings.json"), "utf8")),
+  ).toEqual(next.settings);
+});
 
 it("retains the previous state when validation or atomic replacement fails", async () => {
-  const service = await ProxySettingsService.open(directory, {}, "linux");
+  const service = await ProxySettingsService.open(directory, {});
   await expect(
     service.save({ mode: "manual", host: "http://secret@host", port: 0 }),
   ).rejects.toThrow();
@@ -96,7 +83,7 @@ it("retains the previous state when validation or atomic replacement fails", asy
 });
 
 it("serializes saves and allows saving the active setting to cancel a pending restart", async () => {
-  const service = await ProxySettingsService.open(directory, {}, "linux");
+  const service = await ProxySettingsService.open(directory, {});
   await Promise.all([
     service.save({ mode: "direct" }),
     service.save({ mode: "system" }),
@@ -108,7 +95,7 @@ it("serializes saves and allows saving the active setting to cancel a pending re
 });
 
 it("waits for pending saves when another settings session reads state", async () => {
-  const service = await ProxySettingsService.open(directory, {}, "linux");
+  const service = await ProxySettingsService.open(directory, {});
   const saving = service.save({
     mode: "manual",
     host: "127.0.0.1",
@@ -131,7 +118,7 @@ it("tests the active system environment even after OS settings change", async ()
     NO_PROXY: "localhost",
   };
   resolveSystem.mockResolvedValueOnce({ env: original });
-  const service = await ProxySettingsService.open(directory, {}, "darwin");
+  const service = await ProxySettingsService.open(directory, {});
   resolveSystem.mockResolvedValue({
     env: { HTTPS_PROXY: "http://127.0.0.1:7897" },
   });
@@ -147,60 +134,56 @@ it("tests the active system environment even after OS settings change", async ()
 
 it("falls back from corrupt config and reports system-reading failure inside settings", async () => {
   await writeFile(join(directory, "proxy-settings.json"), "{broken");
-  let service = await ProxySettingsService.open(directory, {}, "win32");
+  let service = await ProxySettingsService.open(directory, {});
   expect((await service.state()).warning).toContain("无法读取");
   await service.save({ mode: "system" });
   resolveSystem.mockResolvedValue({ env: {}, warning: "无法读取系统代理" });
-  service = await ProxySettingsService.open(directory, {}, "win32");
+  service = await ProxySettingsService.open(directory, {});
   expect((await service.state()).warning).toBe("无法读取系统代理");
 });
 
-it.each(["win32", "darwin"] as const)(
-  "probes the unsaved draft in a hidden bounded child on %s",
-  async (platform) => {
-    const service = await ProxySettingsService.open(
-      directory,
-      { PATH: "/bin", NO_PROXY: "*" },
-      platform,
-    );
-    execute.mockResolvedValue({
-      stdout: JSON.stringify({
-        connected: true,
-        route: "proxy",
-        status: 403,
-        elapsedMs: 20,
-      }),
-    });
-    const result = await service.check(
-      { mode: "manual", host: "127.0.0.1", port: 7890 },
-      "/bin/neoread-server",
-    );
-    expect(result).toMatchObject({
+it("probes the unsaved draft in a hidden bounded child", async () => {
+  const service = await ProxySettingsService.open(directory, {
+    PATH: "/bin",
+    NO_PROXY: "*",
+  });
+  execute.mockResolvedValue({
+    stdout: JSON.stringify({
       connected: true,
       route: "proxy",
       status: 403,
-    });
-    expect(execute).toHaveBeenCalledWith(
-      "/bin/neoread-server",
-      ["--probe-network"],
-      expect.objectContaining({
-        cwd: directory,
-        windowsHide: true,
-        timeout: 15000,
-        maxBuffer: 16384,
-        env: expect.objectContaining({
-          HTTPS_PROXY: "http://127.0.0.1:7890",
-          NO_PROXY: "localhost,127.0.0.1,::1",
-        }),
+      elapsedMs: 20,
+    }),
+  });
+  const result = await service.check(
+    { mode: "manual", host: "127.0.0.1", port: 7890 },
+    "/bin/neoread-server",
+  );
+  expect(result).toMatchObject({
+    connected: true,
+    route: "proxy",
+    status: 403,
+  });
+  expect(execute).toHaveBeenCalledWith(
+    "/bin/neoread-server",
+    ["--probe-network"],
+    expect.objectContaining({
+      cwd: directory,
+      windowsHide: true,
+      timeout: 15000,
+      maxBuffer: 16384,
+      env: expect.objectContaining({
+        HTTPS_PROXY: "http://127.0.0.1:7890",
+        NO_PROXY: "localhost,127.0.0.1,::1",
       }),
-    );
-    expect((await service.state()).settings).toEqual({ mode: "system" });
-    expect(await readdir(directory)).toEqual([]);
-  },
-);
+    }),
+  );
+  expect((await service.state()).settings).toEqual({ mode: "system" });
+  expect(await readdir(directory)).toEqual([]);
+});
 
 it("bounds concurrent checks, aborts on quit, and sanitizes native failures", async () => {
-  const service = await ProxySettingsService.open(directory, {}, "linux");
+  const service = await ProxySettingsService.open(directory, {});
   execute.mockImplementation(
     (_binary, _args, { signal }) =>
       new Promise((_accept, reject) =>
@@ -230,7 +213,7 @@ it("bounds concurrent checks, aborts on quit, and sanitizes native failures", as
 });
 
 it("keeps failure routing and elapsed time reported by the Go probe", async () => {
-  const service = await ProxySettingsService.open(directory, {}, "linux");
+  const service = await ProxySettingsService.open(directory, {});
   execute.mockResolvedValue({
     stdout:
       '{"connected":false,"route":"proxy","elapsedMs":12001,"message":"连接超时"}',
@@ -256,11 +239,7 @@ it("direct mode clears inherited proxies and Electron keeps loopback direct", as
     http_proxy: "http://old:80",
     NO_PROXY: "*",
   };
-  const { env } = await resolveProxyEnvironment(
-    { mode: "direct" },
-    inherited,
-    "win32",
-  );
+  const { env } = await resolveProxyEnvironment({ mode: "direct" }, inherited);
   expect(env).toEqual({
     PATH: "/bin",
     NO_PROXY: "localhost,127.0.0.1,::1",

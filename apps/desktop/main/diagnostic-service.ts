@@ -131,9 +131,6 @@ export function startDiagnosticService(
   } else
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([
-        ...(process.platform === "darwin"
-          ? [{ role: "appMenu" as const }]
-          : []),
         { role: "editMenu" },
         { role: "viewMenu" },
         { role: "windowMenu" },

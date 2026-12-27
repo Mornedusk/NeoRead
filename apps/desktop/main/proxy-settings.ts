@@ -44,10 +44,9 @@ export function validateProxySettings(value: unknown): ProxySettings {
 export async function resolveProxyEnvironment(
   settings: ProxySettings,
   inherited: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform,
 ) {
   if (settings.mode === "system")
-    return resolveSystemProxyEnvironment(inherited, platform);
+    return resolveSystemProxyEnvironment(inherited);
   return {
     env: systemProxyEnvironment(
       inherited,
@@ -88,7 +87,6 @@ export class ProxySettingsService {
   private constructor(
     private readonly directory: string,
     private readonly inherited: NodeJS.ProcessEnv,
-    private readonly platform: NodeJS.Platform,
     readonly activeSettings: ProxySettings,
     readonly activeEnvironment: NodeJS.ProcessEnv,
     private readonly warning?: string,
@@ -96,11 +94,7 @@ export class ProxySettingsService {
     this.saved = activeSettings;
   }
 
-  static async open(
-    directory: string,
-    inherited: NodeJS.ProcessEnv,
-    platform: NodeJS.Platform = process.platform,
-  ) {
+  static async open(directory: string, inherited: NodeJS.ProcessEnv) {
     let settings: ProxySettings = { mode: "system" };
     let warning: string | undefined;
     try {
@@ -113,15 +107,10 @@ export class ProxySettingsService {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT")
         warning = "保存的代理设置无法读取，本次使用系统代理。";
     }
-    const resolved = await resolveProxyEnvironment(
-      settings,
-      inherited,
-      platform,
-    );
+    const resolved = await resolveProxyEnvironment(settings, inherited);
     return new ProxySettingsService(
       directory,
       { ...inherited },
-      platform,
       settings,
       resolved.env,
       warning ?? resolved.warning,
@@ -182,11 +171,7 @@ export class ProxySettingsService {
       const resolved =
         settings.mode === "system" && this.activeSettings.mode === "system"
           ? { env: this.activeEnvironment, warning: this.warning }
-          : await resolveProxyEnvironment(
-              settings,
-              this.inherited,
-              this.platform,
-            );
+          : await resolveProxyEnvironment(settings, this.inherited);
       warning = resolved.warning;
       // A fresh Go process uses the draft env without changing ongoing API/CLI
       // requests or opening a database. Hide Windows console and bound its life.

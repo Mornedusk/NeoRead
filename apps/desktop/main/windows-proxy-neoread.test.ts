@@ -6,7 +6,7 @@ vi.mock("node:child_process", async () => {
   const execFile = Object.assign(() => {}, { [promisify.custom]: execute });
   return { execFile };
 });
-import { childProxyEnvironment } from "./proxy";
+import { resolveSystemProxyEnvironment } from "./proxy";
 
 beforeEach(() => {
   execute.mockReset();
@@ -18,10 +18,10 @@ it("reads Windows settings with hidden, bounded PowerShell and passes them to th
     stdout: '\uFEFF{"proxy":"127.0.0.1:7890","bypass":null}',
     stderr: "",
   });
-  const result = await childProxyEnvironment(
-    { SystemRoot: "D:\\Windows", Http_Proxy: "http://old:80" },
-    "win32",
-  );
+  const { env: result } = await resolveSystemProxyEnvironment({
+    SystemRoot: "D:\\Windows",
+    Http_Proxy: "http://old:80",
+  });
   expect(result.HTTPS_PROXY).toBe("http://127.0.0.1:7890");
   expect(result.Http_Proxy).toBeUndefined();
   const [file, args, options] = execute.mock.calls[0];
@@ -38,31 +38,21 @@ it("reads Windows settings with hidden, bounded PowerShell and passes them to th
   expect(source).toContain("GlobalFree");
 });
 
-it("does not launch a proxy reader on unsupported platforms", async () => {
-  expect(
-    await childProxyEnvironment({ HTTP_PROXY: "http://existing:80" }, "linux"),
-  ).toEqual({ HTTP_PROXY: "http://existing:80" });
-  expect(execute).not.toHaveBeenCalled();
+it("keeps startup usable when system proxy reading fails", async () => {
+  execute.mockRejectedValue(new Error("private native command output"));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const parent = {
+    PATH: "/bin",
+    HTTPS_PROXY: "http://inherited:7890",
+    NO_PROXY: "localhost,127.0.0.1",
+  };
+  const { env: result } = await resolveSystemProxyEnvironment(parent);
+  expect(result).toEqual(parent);
+  expect(result).not.toBe(parent);
+  expect(warn).toHaveBeenCalledExactlyOnceWith(
+    "无法读取系统代理设置，请改用手动代理。",
+  );
 });
-
-it.each(["win32", "darwin"] as const)(
-  "keeps startup usable when %s proxy reading fails",
-  async (platform) => {
-    execute.mockRejectedValue(new Error("private native command output"));
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const parent = {
-      PATH: "/bin",
-      HTTPS_PROXY: "http://inherited:7890",
-      NO_PROXY: "localhost,127.0.0.1",
-    };
-    const result = await childProxyEnvironment(parent, platform);
-    expect(result).toEqual(parent);
-    expect(result).not.toBe(parent);
-    expect(warn).toHaveBeenCalledExactlyOnceWith(
-      "无法读取系统代理设置，请改用手动代理。",
-    );
-  },
-);
 
 it.each([
   "not JSON",
@@ -74,7 +64,7 @@ it.each([
     execute.mockResolvedValue({ stdout, stderr: "" });
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const parent = { HTTPS_PROXY: "http://inherited:7890" };
-    expect(await childProxyEnvironment(parent, "win32")).toEqual(parent);
+    expect((await resolveSystemProxyEnvironment(parent)).env).toEqual(parent);
   },
 );
 
@@ -84,7 +74,7 @@ it("tolerates unsupported bypass rules and applies the proxy", async () => {
     stderr: "",
   });
   const parent = { HTTPS_PROXY: "http://inherited:7890" };
-  const result = await childProxyEnvironment(parent, "win32");
+  const { env: result } = await resolveSystemProxyEnvironment(parent);
   expect(result.HTTP_PROXY).toBe("http://localhost:7890");
   expect(result.HTTPS_PROXY).toBe("http://localhost:7890");
   expect(result.NO_PROXY).toBe("localhost,127.0.0.1,::1");

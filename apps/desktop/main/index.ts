@@ -151,7 +151,6 @@ function installationDirectory(): string | undefined {
   );
 }
 const commandLineHost = () => ({
-  platform: process.platform,
   packaged: app.isPackaged,
   binary: bundledBinary("neoread"),
   env: process.env,

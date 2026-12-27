@@ -61,7 +61,6 @@ describe.runIf(process.platform === "win32")(
     it("adds and removes the bundled bin directory", async () => {
       const bin = join(directory, "resources", "bin");
       const host = {
-        platform: "win32" as const,
         packaged: true,
         binary: join(bin, "neoread.exe"),
         env: process.env,

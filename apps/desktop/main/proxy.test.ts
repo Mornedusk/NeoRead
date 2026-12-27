@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { systemProxyEnvironment, childProxyEnvironment } from "./proxy";
+import { systemProxyEnvironment } from "./proxy";
 
 describe("system proxy environment", () => {
   it("passes manual proxies to children without mutating the parent", () => {
@@ -128,11 +128,6 @@ describe("system proxy environment", () => {
     );
     expect(env.HTTP_PROXY).toBe("http://localhost:7890");
     expect(env.NO_PROXY).toBe("localhost,127.0.0.1,::1,.local,example.com");
-  });
-
-  it("preserves other platforms' environment", async () => {
-    const parent = { HTTPS_PROXY: "http://existing:7890" };
-    expect(await childProxyEnvironment(parent, "linux")).toEqual(parent);
   });
 
   it("passes resolved proxies through the server process to its CLI child", () => {

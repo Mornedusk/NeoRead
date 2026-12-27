@@ -36,12 +36,7 @@ export function createStartupWindow(
     title: "NeoRead",
     backgroundColor: dark ? "#211e21" : "#ffffff",
     skipTaskbar: false,
-    ...(process.platform === "darwin"
-      ? {
-          titleBarStyle: "hidden" as const,
-          trafficLightPosition: { x: 20, y: 14 },
-        }
-      : { autoHideMenuBar: true }),
+    autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,

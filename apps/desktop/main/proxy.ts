@@ -1,12 +1,4 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { readWindowsProxySettings } from "./windows-proxy";
-
-const execFileAsync = promisify(execFile);
-// Use the native dictionary, not scutil's human-readable output. This does not
-// send Apple Events to other applications or read shell/credential files.
-const proxyScript = `ObjC.import("SystemConfiguration");
-JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.SCDynamicStoreCopyProxies(null))));`;
 
 export function systemProxyEnvironment(
   inherited: NodeJS.ProcessEnv,
@@ -71,33 +63,16 @@ export function systemProxyEnvironment(
   return env;
 }
 
-export async function childProxyEnvironment(
-  inherited: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform,
-): Promise<NodeJS.ProcessEnv> {
-  return (await resolveSystemProxyEnvironment(inherited, platform)).env;
-}
-
 export async function resolveSystemProxyEnvironment(
   inherited: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform,
 ): Promise<{ env: NodeJS.ProcessEnv; warning?: string }> {
-  if (platform !== "win32" && platform !== "darwin")
-    return { env: { ...inherited } };
   try {
-    if (platform === "win32")
-      return {
-        env: systemProxyEnvironment(
-          inherited,
-          await readWindowsProxySettings(inherited),
-        ),
-      };
-    const { stdout } = await execFileAsync(
-      "/usr/bin/osascript",
-      ["-l", "JavaScript", "-e", proxyScript],
-      { timeout: 5000, maxBuffer: 256 * 1024 },
-    );
-    return { env: systemProxyEnvironment(inherited, JSON.parse(stdout)) };
+    return {
+      env: systemProxyEnvironment(
+        inherited,
+        await readWindowsProxySettings(inherited),
+      ),
+    };
   } catch {
     // Proxy conversion is optional at startup. Native command failures may
     // contain private configuration, so keep the diagnostic free of raw output.
