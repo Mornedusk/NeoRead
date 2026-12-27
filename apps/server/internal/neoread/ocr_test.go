@@ -225,38 +225,50 @@ func TestOCRDownloadOnlyStartsOnceAndJoinsOnClose(t *testing.T) {
 // Re-exec the test binary as a portable subprocess with a strictly small
 // mock of the layout worker's stdout protocol. No PDF text is logged.
 func init() {
-	switch os.Getenv("NEOREAD_OCR_TEST_CHILD") {
-	case "layout":
-		if os.Getenv("NEOREAD_OCR_ENGINE") != "none" || os.Getenv("NEOREAD_OCR_MODEL_DIR") != "" {
-			os.Exit(2)
-		}
-		fmt.Println(`{"event":"scan","page":2,"total":10}`)
-		for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-			if _, err := os.Stat(os.Getenv("NEOREAD_OCR_TEST_EXIT")); err == nil {
-				os.Exit(0)
+	if os.Getenv("NEOREAD_OCR_TEST_CHILD") == "" {
+		return
+	}
+	testLayoutJobs(func(args []string) {
+		switch os.Getenv("NEOREAD_OCR_TEST_CHILD") {
+		case "resident":
+			return
+		case "wrong-id":
+			fmt.Println(`{"event":"result","id":"wrong"}`)
+			return
+		case "early-exit":
+			os.Exit(0)
+		case "layout":
+			if os.Getenv("NEOREAD_OCR_ENGINE") != "none" || os.Getenv("NEOREAD_OCR_MODEL_DIR") != "" {
+				os.Exit(2)
 			}
-		}
-		os.Exit(3)
-	case "heartbeat":
-		for page := 1; page <= 7; page++ {
-			fmt.Printf("{\"event\":\"page\",\"page\":%d,\"total\":7}\n", page)
-			time.Sleep(200 * time.Millisecond)
-		}
-		os.Exit(0)
-	case "stall":
-		time.Sleep(4 * time.Second)
-		os.Exit(0)
-	case "probe":
-		for i, arg := range os.Args {
-			if arg == "--scan-only" && i+2 < len(os.Args) && os.Args[i+1] == "--from-page" {
-				if page, err := strconv.Atoi(os.Args[i+2]); err == nil && page == 6 {
-					fmt.Println(`{"event":"scan","page":6,"total":12}`)
-					os.Exit(0)
+			fmt.Println(`{"event":"scan","page":2,"total":10}`)
+			for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+				if _, err := os.Stat(os.Getenv("NEOREAD_OCR_TEST_EXIT")); err == nil {
+					return
 				}
 			}
+			os.Exit(3)
+		case "heartbeat":
+			for page := 1; page <= 7; page++ {
+				fmt.Printf("{\"event\":\"page\",\"page\":%d,\"total\":7}\n", page)
+				time.Sleep(200 * time.Millisecond)
+			}
+			return
+		case "stall":
+			time.Sleep(4 * time.Second)
+			return
+		case "probe":
+			for i, arg := range args {
+				if arg == "--scan-only" && i+2 < len(args) && args[i+1] == "--from-page" {
+					if page, err := strconv.Atoi(args[i+2]); err == nil && page == 6 {
+						fmt.Println(`{"event":"scan","page":6,"total":12}`)
+						return
+					}
+				}
+			}
+			os.Exit(4)
 		}
-		os.Exit(4)
-	}
+	})
 }
 
 func setOCRChild(t *testing.T, mode string) {

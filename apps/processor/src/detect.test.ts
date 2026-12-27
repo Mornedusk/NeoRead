@@ -1,7 +1,7 @@
 import { createCanvas } from "@napi-rs/canvas";
 import * as ort from "onnxruntime-node";
 import { expect, it } from "vitest";
-import { detectRegions } from "./detect";
+import { detectRegions, layoutInput } from "./detect";
 import { digest, model } from "./model";
 
 it("stretches a tall page to planar RGB and requests only the four V4 detection and order outputs", async () => {
@@ -40,7 +40,7 @@ it("stretches a tall page to planar RGB and requests only the four V4 detection 
       };
     },
   } as unknown as ort.InferenceSession;
-  const [region] = await detectRegions(session, page);
+  const [region] = await detectRegions(session, layoutInput(page));
   expect(region.label).toBe("text");
   expect(region.bounds.x).toBeCloseTo(0.1);
   expect(region.bounds.height).toBeCloseTo(0.6);
@@ -89,8 +89,8 @@ it.skipIf(!path)(
       260,
       1260,
     );
-    const regions = await detectRegions(session, page).finally(() =>
-      session.release(),
+    const regions = await detectRegions(session, layoutInput(page)).finally(
+      () => session.release(),
     );
     const chart = regions.find(
       (r) => r.label === "chart" || r.label === "image",

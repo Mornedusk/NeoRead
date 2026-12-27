@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -91,29 +93,65 @@ func fakeLayout(t *testing.T) (log string) {
 	t.Helper()
 	dir := t.TempDir()
 	log = filepath.Join(dir, "calls.log")
-	script := filepath.Join(dir, "layout.sh")
-	body := `while [ $# -gt 0 ]; do case "$1" in --output) out="$2"; shift;; --from-page) from="$2"; shift;; --to-page) to="$2"; shift;; esac; shift; done
-echo "$from-$to" >> "$FAKE_LAYOUT_LOG"
-[ "$from" = "$FAKE_LAYOUT_FAIL_FROM" ] && exit 1
-mkdir -p "$out/assets"
-text=""; i=0; while [ $i -lt 60 ]; do text="${text}Sentence number. "; i=$((i+1)); done
-blocks=""; pages=""; p=$from
-while [ $p -le $to ]; do
-  [ -n "$blocks" ] && blocks="$blocks," && pages="$pages,"
-  blocks="$blocks{\"id\":\"p$p-b1\",\"page\":$p,\"label\":\"text\",\"bounds\":{\"x\":0.1,\"y\":0.1,\"width\":0.5,\"height\":0.3},\"text\":\"$text\"}"
-  pages="$pages$p"
-  echo "{\"event\":\"page\",\"page\":$p,\"total\":80}"
-  p=$((p+1))
-done
-printf '{"pages":80,"model":"fake","parsedPages":[%s],"blocks":[%s],"warnings":[],"incompletePages":[]}' "$pages" "$blocks" > "$out/manifest.json"
-`
-	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
+	executable, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("NEOREAD_NODE", "/bin/sh")
-	t.Setenv("NEOREAD_PROCESSOR", script)
+	t.Setenv("NEOREAD_NODE", executable)
+	t.Setenv("NEOREAD_PROCESSOR", "fake-book-layout")
 	t.Setenv("FAKE_LAYOUT_LOG", log)
 	return log
+}
+
+func init() {
+	log := os.Getenv("FAKE_LAYOUT_LOG")
+	if log == "" {
+		return
+	}
+	arg := func(args []string, key string) string {
+		if i := slices.Index(args, key); i >= 0 && i+1 < len(args) {
+			return args[i+1]
+		}
+		return ""
+	}
+	if slices.Contains(os.Args, "--outline") {
+		if outline := os.Getenv("FAKE_OUTLINE"); outline != "" {
+			if err := os.WriteFile(arg(os.Args, "--output"), []byte(`{"totalPages":80,"pages":[],"outline":`+outline+"}"), 0600); err == nil {
+				os.Exit(0)
+			}
+		}
+		fmt.Fprintln(os.Stderr, "PRIVATE")
+		os.Exit(3)
+	}
+	testLayoutJobs(func(args []string) {
+		out := arg(args, "--output")
+		from, _ := strconv.Atoi(arg(args, "--from-page"))
+		to, _ := strconv.Atoi(arg(args, "--to-page"))
+		f, err := os.OpenFile(log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			os.Exit(1)
+		}
+		fmt.Fprintf(f, "%d-%d\n", from, to)
+		_ = f.Close()
+		if strconv.Itoa(from) == os.Getenv("FAKE_LAYOUT_FAIL_FROM") {
+			os.Exit(1)
+		}
+		_ = os.MkdirAll(filepath.Join(out, "assets"), 0700)
+		m := struct {
+			layoutManifest
+			Model string `json:"model"`
+		}{layoutManifest{Pages: 80}, "fake"}
+		for page := from; page <= to; page++ {
+			b := PDFBlock{ID: fmt.Sprintf("p%d-b1", page), Page: page, Label: "text", Text: strings.Repeat("Sentence number. ", 60)}
+			b.Bounds.X, b.Bounds.Y, b.Bounds.Width, b.Bounds.Height = .1, .1, .5, .3
+			m.Blocks = append(m.Blocks, b)
+			m.ParsedPages = append(m.ParsedPages, page)
+			fmt.Printf(`{"event":"page","page":%d,"total":80}`+"\n", page)
+		}
+		if err := os.WriteFile(filepath.Join(out, "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+			os.Exit(2)
+		}
+	})
 }
 
 func TestBookChapterParsesOnlyItsPagesThenTranslates(t *testing.T) {

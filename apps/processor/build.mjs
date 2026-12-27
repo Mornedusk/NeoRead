@@ -41,6 +41,7 @@ await build({
   entryPoints: [
     "src/apple-ocr.ts",
     "src/main.ts",
+    "src/inference.ts",
     "src/repair-text.ts",
     "src/model.ts",
     "src/corpus.ts",

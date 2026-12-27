@@ -4,12 +4,21 @@ import { freemem, totalmem } from "node:os";
 
 let currentStage = "bootstrap";
 let currentPage = 0;
-const started = performance.now();
+let started = performance.now();
 
-export function stage(value: string, page = 0, onnxVersion = "") {
+export function startJob() {
+  started = performance.now();
+}
+
+export function stage(
+  value: string,
+  page = 0,
+  onnxVersion = "",
+  executionProvider = "",
+) {
   currentStage = value;
   currentPage = page;
-  emit({ status: "start", onnxVersion });
+  emit({ status: "start", onnxVersion, executionProvider });
 }
 
 export function safeError(error: unknown) {

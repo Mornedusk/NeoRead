@@ -15,59 +15,70 @@ import (
 
 // Run the actual subprocess boundary without a platform-specific shell or DLL.
 func init() {
-	if os.Getenv("NEOREAD_LAYOUT_TEST_CHILD") == "telemetry" {
-		if os.Getenv("ORT_DISABLE_TELEMETRY") != "1" {
-			os.Exit(24)
-		}
-		os.Exit(0)
+	if os.Getenv("NEOREAD_LAYOUT_TEST_CHILD") == "" && os.Getenv("NEOREAD_LAYOUT_TEST_RENDER_CRASH") == "" && os.Getenv("NEOREAD_LAYOUT_TEST_GPU_FAIL_STAGE") == "" {
+		return
 	}
-	if os.Getenv("NEOREAD_LAYOUT_TEST_CHILD") == "1" {
-		fmt.Println(`{"event":"diagnostic","stage":"onnx_load","status":"start"}`)
-		fmt.Println(`{"event":"diagnostic","stage":"onnx_load","status":"failed","errorCode":"ERR_DLOPEN_FAILED","errorType":"Error","errorFingerprint":"0123456789abcdef"}`)
-		fmt.Println(`{"event":"diagnostic","stage":"PRIVATE_PDF_TEXT","status":"failed"}`)
-		fmt.Fprintln(os.Stderr, "[crashpad_client_win.cc:868] not connected")
-		fmt.Fprintln(os.Stderr, "C:\\Users\\PRIVATE\\secret.pdf PRIVATE_PDF_TEXT")
-		os.Exit(23)
-	}
-	if os.Getenv("NEOREAD_LAYOUT_TEST_CHILD") == "killed" {
-		fmt.Println(`{"event":"diagnostic","stage":"page_inference","status":"start","page":2}`)
-		if process, err := os.FindProcess(os.Getpid()); err == nil {
-			_ = process.Kill()
-		}
-		select {}
-	}
-	// The parser dies drawing the first of these pages it was not told to skip.
-	if bad := os.Getenv("NEOREAD_LAYOUT_TEST_RENDER_CRASH"); bad != "" {
-		skipped := ""
-		if i := slices.Index(os.Args, "--skip-render"); i >= 0 && i+1 < len(os.Args) {
-			skipped = os.Args[i+1]
-		}
-		for _, page := range strings.Split(bad, ",") {
-			if slices.Contains(strings.Split(skipped, ","), page) {
-				continue
+	testLayoutJobs(func(args []string) {
+		if os.Getenv("NEOREAD_LAYOUT_TEST_CHILD") == "telemetry" {
+			if os.Getenv("ORT_DISABLE_TELEMETRY") != "1" {
+				os.Exit(24)
 			}
-			fmt.Printf(`{"event":"diagnostic","stage":"page_render","status":"start","page":%s}`+"\n", page)
+			return
+		}
+		if os.Getenv("NEOREAD_LAYOUT_TEST_CHILD") == "1" {
+			fmt.Println(`{"event":"diagnostic","stage":"onnx_load","status":"start"}`)
+			fmt.Println(`{"event":"diagnostic","stage":"onnx_load","status":"failed","errorCode":"ERR_DLOPEN_FAILED","errorType":"Error","errorFingerprint":"0123456789abcdef"}`)
+			fmt.Println(`{"event":"diagnostic","stage":"PRIVATE_PDF_TEXT","status":"failed"}`)
+			fmt.Fprintln(os.Stderr, "[crashpad_client_win.cc:868] not connected")
+			fmt.Fprintln(os.Stderr, "C:\\Users\\PRIVATE\\secret.pdf PRIVATE_PDF_TEXT")
+			os.Exit(23)
+		}
+		if os.Getenv("NEOREAD_LAYOUT_TEST_CHILD") == "killed" {
+			fmt.Println(`{"event":"diagnostic","stage":"page_inference","status":"start","page":2}`)
 			if process, err := os.FindProcess(os.Getpid()); err == nil {
 				_ = process.Kill()
 			}
 			select {}
 		}
-		os.Exit(0)
-	}
-	if stage := os.Getenv("NEOREAD_LAYOUT_TEST_GPU_FAIL_STAGE"); stage != "" {
-		if calls := os.Getenv("NEOREAD_LAYOUT_TEST_GPU_CALLS"); calls != "" {
-			f, err := os.OpenFile(calls, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-			if err == nil {
-				fmt.Fprintln(f, os.Getenv("NEOREAD_ORT_EP"))
-				_ = f.Close()
+		// The parser dies drawing the first of these pages it was not told to skip.
+		if bad := os.Getenv("NEOREAD_LAYOUT_TEST_RENDER_CRASH"); bad != "" {
+			skipped := ""
+			if i := slices.Index(args, "--skip-render"); i >= 0 && i+1 < len(args) {
+				skipped = args[i+1]
 			}
+			for _, page := range strings.Split(bad, ",") {
+				if slices.Contains(strings.Split(skipped, ","), page) {
+					continue
+				}
+				fmt.Printf(`{"event":"diagnostic","stage":"page_render","status":"start","page":%s}`+"\n", page)
+				if runtime.GOOS == "windows" {
+					os.Exit(-1073741819) // STATUS_ACCESS_VIOLATION
+				}
+				if process, err := os.FindProcess(os.Getpid()); err == nil {
+					_ = process.Kill()
+				}
+				select {}
+			}
+			return
 		}
-		fmt.Printf(`{"event":"diagnostic","stage":%q,"status":"start","page":1}`+"\n", stage)
-		if os.Getenv("NEOREAD_ORT_EP") != "cpu" {
-			os.Exit(139)
+		if stage := os.Getenv("NEOREAD_LAYOUT_TEST_GPU_FAIL_STAGE"); stage != "" {
+			if calls := os.Getenv("NEOREAD_LAYOUT_TEST_GPU_CALLS"); calls != "" {
+				f, err := os.OpenFile(calls, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+				if err == nil {
+					fmt.Fprintln(f, os.Getenv("NEOREAD_ORT_EP"))
+					_ = f.Close()
+				}
+			}
+			fmt.Printf(`{"event":"diagnostic","stage":%q,"status":"start","page":1}`+"\n", stage)
+			if os.Getenv("NEOREAD_ORT_EP") != "cpu" {
+				if stage == "page_output" {
+					fmt.Fprintln(os.Stderr, "FATAL ERROR: Allocation failed - JavaScript heap out of memory")
+				}
+				os.Exit(139)
+			}
+			return
 		}
-		os.Exit(0)
-	}
+	})
 }
 
 func TestLayoutDisablesTelemetry(t *testing.T) {
@@ -161,9 +172,6 @@ func TestLayoutRecordsTheSignalThatEndedTheParser(t *testing.T) {
 }
 
 func TestLayoutSkipsPagesWhoseRenderingKillsTheParser(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the test child dies by signal")
-	}
 	for _, c := range []struct {
 		name, bad string
 		runs      int
@@ -249,6 +257,11 @@ func TestLayoutRuntimeFieldsRejectPrivateText(t *testing.T) {
 	if !e.valid() {
 		t.Fatal("valid runtime fields rejected")
 	}
+	e.ExecutionProvider = "PRIVATE_PATH"
+	if e.valid() {
+		t.Fatal("arbitrary provider accepted")
+	}
+	e.ExecutionProvider = "webgpu"
 	e.OnnxVersion = "PRIVATE_PATH"
 	if e.valid() {
 		t.Fatal("arbitrary runtime text accepted")
@@ -274,7 +287,7 @@ func TestLayoutNativeSourceTrace(t *testing.T) {
 }
 
 func TestLayoutFallsBackToCPUWhenGPUStageFails(t *testing.T) {
-	for _, stage := range []string{"session_create", "page_inference", "page_ocr"} {
+	for _, stage := range []string{"session_create", "page_inference", "page_ocr", "page_output"} {
 		t.Run(stage, func(t *testing.T) {
 			s := testServer(t)
 			directory := filepath.Join(s.Store.Root, "logs")

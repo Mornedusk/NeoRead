@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,19 +20,12 @@ func TestPaperParsingRunsTwoDocumentsConcurrently(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Each parse waits up to 3 s for a peer; serial workers never see one.
-	script := filepath.Join(dir, "layout.sh")
-	body := `touch "$FAKE_RUNNING/$$"
-i=0; while [ $i -lt 30 ]; do
-  [ $(ls "$FAKE_RUNNING" | wc -l) -ge 2 ] && echo "$$" >> "$FAKE_OVERLAP" && break
-  sleep 0.1; i=$((i+1))
-done
-sleep 0.3; rm -f "$FAKE_RUNNING/$$"; exit 1
-`
-	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
+	executable, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("NEOREAD_NODE", "/bin/sh")
-	t.Setenv("NEOREAD_PROCESSOR", script)
+	t.Setenv("NEOREAD_NODE", executable)
+	t.Setenv("NEOREAD_PROCESSOR", "fake-batch-layout")
 	t.Setenv("FAKE_RUNNING", running)
 	t.Setenv("FAKE_OVERLAP", overlap)
 	s := testServer(t)
@@ -60,4 +54,25 @@ sleep 0.3; rm -f "$FAKE_RUNNING/$$"; exit 1
 	if raw, _ := os.ReadFile(overlap); len(raw) == 0 {
 		t.Fatal("papers parsed one at a time")
 	}
+}
+
+func init() {
+	running := os.Getenv("FAKE_RUNNING")
+	if running == "" {
+		return
+	}
+	testLayoutJobs(func([]string) {
+		path := filepath.Join(running, fmt.Sprint(os.Getpid()))
+		_ = os.WriteFile(path, nil, 0600)
+		for range 30 {
+			if files, _ := os.ReadDir(running); len(files) >= 2 {
+				_ = os.WriteFile(os.Getenv("FAKE_OVERLAP"), []byte("overlap"), 0600)
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		time.Sleep(300 * time.Millisecond)
+		_ = os.Remove(path)
+		os.Exit(1)
+	})
 }

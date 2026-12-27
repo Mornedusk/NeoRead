@@ -6,6 +6,7 @@ import { BlockActions } from "../BlockActions";
 import { paragraphTools, preservedLabels } from "./paragraph-tools";
 import {
   lazy,
+  memo,
   Suspense,
   useEffect,
   useRef,
@@ -94,7 +95,7 @@ function BlockImage({
   );
 }
 
-export function TranslationText({
+export const TranslationText = memo(function TranslationText({
   inlineTools = true,
   ...props
 }: TranslationTextProps & {
@@ -136,7 +137,7 @@ export function TranslationText({
       <TranslationContent {...props} />
     </ErrorBoundary>
   );
-}
+});
 type TranslationTextProps = Parameters<typeof TranslationContent>[0];
 type DisplayBlock = Pick<
   PDFBlock,
@@ -284,17 +285,17 @@ function TranslationContent({
     !!block.image ||
     ["algorithm", "table", "chart", "image"].includes(block.label);
   const image = block.image ? (
-      <BlockImage
-        key={`${block.id}:${block.image}:${imageTheme ?? ""}`}
-        src={imageURL ?? blockImageURL(documentId, block.id, block.image)}
-        alt={block.caption || block.text || block.label}
-        render={
-          imageURL || !renderImage
-            ? undefined
-            : (width) => renderImage(block.id, width)
-        }
-      />
-    ) : null;
+    <BlockImage
+      key={`${block.id}:${block.image}:${imageTheme ?? ""}`}
+      src={imageURL ?? blockImageURL(documentId, block.id, block.image)}
+      alt={block.caption || block.text || block.label}
+      render={
+        imageURL || !renderImage
+          ? undefined
+          : (width) => renderImage(block.id, width)
+      }
+    />
+  ) : null;
   // PDF tables convert to Markdown during translation. A captioned table's
   // record status belongs to its caption, so the conversion has its own.
   // Showing the original image leaves the conversion and its status unseen.

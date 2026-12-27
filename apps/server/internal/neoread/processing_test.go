@@ -24,6 +24,7 @@ func processingFixture(t *testing.T) (*Server, Processing) {
 		t.Fatal(e)
 	}
 	s := NewServer(store, "test", "")
+	t.Cleanup(s.Close)
 	d, _ := store.Document("doc")
 	if e = store.enqueueDocument(d); e != nil {
 		t.Fatal(e)
