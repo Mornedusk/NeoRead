@@ -78,7 +78,21 @@ function formulaGroups(items: NumberCandidate[], spans: TextSpan[]) {
   };
   const claimed = new Set<NumberCandidate>();
   const groups = new Map<NumberCandidate, NumberCandidate[]>();
+  function crossesColumn(f: NumberCandidate, bounds: Box) {
+    return formulas.some(
+      (other) =>
+        other !== f &&
+        intersection(bounds, other.bounds) >
+          intersection(f.bounds, other.bounds) + 1e-10,
+    );
+  }
   function claim(number: NumberCandidate, formula: NumberCandidate) {
+    const crop = union([
+      formula.bounds,
+      ...(groups.get(formula) ?? []).map((n) => n.bounds),
+      number.bounds,
+    ]);
+    if (crossesColumn(formula, crop)) return;
     claimed.add(number);
     groups.set(formula, [...(groups.get(formula) ?? []), number]);
   }
@@ -121,46 +135,58 @@ function formulaGroups(items: NumberCandidate[], spans: TextSpan[]) {
   }
   const heights = spans.map((s) => s.bounds.height).sort((a, b) => a - b);
   const line = heights[Math.floor(heights.length / 2)] ?? 0;
-  // Every formula looks below as well: a short condition such as (i = 1, 2)
-  // on its row must not stop it finding a number wrapped onto the next line.
-  for (const f of formulas) {
-    const fb = f.bounds,
-      centre = fb.x + fb.width / 2;
-    const below = items.filter((c) => {
-      const gap = relation(fb, c.bounds).below;
-      return (
-        c !== f && !claimed.has(c) && gap >= -line * 0.3 && gap <= line * 1.5
-      );
-    });
-    // Another formula or prose directly below: the number is not wrapped.
-    if (
-      below.some((c) => !numberLike(c) && horizontalOverlap(c.bounds, fb) > 0)
-    )
-      continue;
-    const number = below
-      .filter(
-        (c) =>
-          numberLike(c) &&
-          c.bounds.x + c.bounds.width / 2 > centre &&
-          // Blocks left of a right-column number may be the other column.
-          !items.some(
-            (r) =>
-              r !== c &&
-              r !== f &&
-              r.bounds.x + r.bounds.width > fb.x &&
-              r.bounds.x + r.bounds.width <= c.bounds.x + 0.005 &&
-              rowOverlap(r.bounds, c.bounds),
-          ),
-      )
-      .sort((a, b) => a.bounds.y - b.bounds.y)[0];
-    if (number) claim(number, f);
+  // Rank possible owners for each wrapped number, independent of region
+  // traversal order. A crop must stay within its own column.
+  const wrapped = items.filter((c) => numberLike(c) && !claimed.has(c));
+  const occupied = new Set<NumberCandidate>();
+  for (const number of wrapped.sort((a, b) => a.bounds.y - b.bounds.y)) {
+    const b = number.bounds,
+      x = b.x + b.width / 2;
+    const candidates = formulas
+      .flatMap((f) => {
+        const fb = f.bounds,
+          gap = relation(fb, b).below;
+        if (
+          occupied.has(f) ||
+          gap < -line * 0.3 ||
+          gap > line * 1.5 ||
+          x <= fb.x + fb.width / 2 ||
+          crossesColumn(f, union([fb, b]))
+        )
+          return [];
+        if (
+          items.some((r) => {
+            if (r === number || r === f) return false;
+            const dy = relation(fb, r.bounds).below;
+            if (
+              !numberLike(r) &&
+              dy >= -line * 0.3 &&
+              dy <= line * 1.5 &&
+              horizontalOverlap(r.bounds, fb) > 0
+            )
+              return true;
+            const end = r.bounds.x + r.bounds.width;
+            return end > fb.x && end <= b.x + 0.005 && rowOverlap(r.bounds, b);
+          })
+        )
+          return [];
+        return [
+          { f, distance: Math.hypot(Math.max(0, x - fb.x - fb.width), gap) },
+        ];
+      })
+      .sort((a, b) => a.distance - b.distance);
+    const best = candidates[0];
+    if (best && best.distance !== candidates[1]?.distance) {
+      claim(number, best.f);
+      if (claimed.has(number)) occupied.add(best.f);
+    }
   }
   const separators = items.filter(
     (r) => isProse(r.label) || r.label === "figure_title",
   );
   return [...groups].flatMap(([formula, members]) => {
     const bounds = mergeBounds([formula, ...members], separators);
-    return bounds && formula.region
+    return bounds && formula.region && !crossesColumn(formula, bounds)
       ? [{ formula: formula.region, members, bounds }]
       : [];
   });

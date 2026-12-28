@@ -7,7 +7,12 @@ import {
   type Region,
   type TextSpan,
 } from "./layout-regions";
-import { cleanTextSpans, fixedText, readingBlocks } from "./layout-text";
+import {
+  cleanTextSpans,
+  fixedText,
+  readingBlocks,
+  readingLines,
+} from "./layout-text";
 
 export { intersection, type Box } from "@neoread/core/pdf";
 export {
@@ -50,38 +55,58 @@ function splitFormula(region: Region, group: TextSpan[]): Region[] {
     end = Math.max(end, r.x + r.width);
   });
   if (gap < Math.max(b.width * 0.16, b.height * 2)) return [region];
+  // A relation alone can introduce a condition. Only matching consecutive
+  // exercise labels give positive evidence of independent work.
   const sides = [sorted.slice(0, cut), sorted.slice(cut)];
-  for (const side of sides) {
-    const text = side
+  const exercises = sides.map((side) => {
+    const lines = readingLines(side);
+    if (lines.length !== 1) return;
+    const text = lines[0]
       .map((s) => s.text)
       .join("")
-      .replace(/\s/g, "");
-    const first = side[0].bounds;
-    const width =
-      Math.max(...side.map((s) => s.bounds.x + s.bounds.width)) - first.x;
-    if (
-      width < b.width * 0.15 ||
-      !/(?:.+[=<>≤≥≈].+|^(?:\d+[.)]|\(\d+\)).+[+\-−×÷∫∑^].+)/u.test(text) ||
-      /^[=<>+×÷]|[=<>+×÷−-]$/u.test(text) ||
-      /[⎛-⎭{}]/u.test(text)
-    )
-      return [region];
+      .trim();
+    const match = /^(\()?(\d{1,4})([.)])\s*(.+)$/u.exec(text);
+    if (!match || (match[1] && match[3] !== ")") || /[{}⎛-⎭]/u.test(text))
+      return;
+    const body = match[4];
+    if (!/[=<>≤≥≈+\-−×÷∫∑^]/u.test(body) || /[=<>+×÷−-]$/u.test(body)) return;
     const stack: string[] = [];
-    for (const ch of text) {
+    for (const ch of body) {
       if (ch === "(" || ch === "[") stack.push(ch);
       if (
         (ch === ")" && stack.pop() !== "(") ||
         (ch === "]" && stack.pop() !== "[")
       )
-        return [region];
+        return;
     }
-    if (stack.length) return [region];
-  }
-  const row = sorted.filter((s) => s.bounds.height >= b.height * 0.35);
+    if (stack.length) return;
+    const main = side.reduce((a, c) =>
+      a.bounds.height >= c.bounds.height ? a : c,
+    );
+    const width =
+      Math.max(...side.map((s) => s.bounds.x + s.bounds.width)) -
+      side[0].bounds.x;
+    if (width < b.width * 0.15) return;
+    return {
+      main,
+      style: (match[1] ?? "") + match[3],
+      index: Number(match[2]),
+    };
+  });
+  const [left, right] = exercises;
   if (
-    !row.length ||
-    Math.max(...row.map((s) => s.bounds.y)) >=
-      Math.min(...row.map((s) => s.bounds.y + s.bounds.height))
+    !left ||
+    !right ||
+    left.style !== right.style ||
+    left.index + 1 !== right.index
+  )
+    return [region];
+  const a = left.main.bounds,
+    c = right.main.bounds;
+  const overlap = Math.min(a.y + a.height, c.y + c.height) - Math.max(a.y, c.y);
+  if (
+    overlap < 0.6 * Math.min(a.height, c.height) ||
+    readingLines([left.main, right.main]).length !== 1
   )
     return [region];
   return [

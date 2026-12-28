@@ -26,3 +26,53 @@ it("keeps numbers, matrices and spanning expressions whole", () => {
     expect(readingRegions([formula], spans).blocks).toHaveLength(1);
   }
 });
+
+it("requires same-row exercise labels and rejects systems", () => {
+  const left = span("1. x=1", 0.07),
+    right = span("2. y=2", 0.65);
+  for (const pair of [
+    [span("f(x)=x", 0.07), span("x>0", 0.65)],
+    [span("x=1", 0.07), span("y=2", 0.65)],
+    [span("1. \\begin{cases}x=1", 0.07), span("2. y=2\\end{cases}", 0.65)],
+    [
+      { ...left, bounds: { ...left.bounds, y: 0.2 } },
+      { ...right, bounds: { ...right.bounds, y: 0.235, height: 0.014 } },
+    ],
+    [
+      left,
+      right,
+      {
+        ...span("z=3", 0.07),
+        bounds: { x: 0.07, y: 0.235, height: 0.014, width: 0.24 },
+      },
+    ],
+    [span("1. [x=1", 0.07), span("2. y=2]", 0.65)],
+  ])
+    expect(readingRegions([formula], pair).blocks).toHaveLength(1);
+});
+it("keeps the wrapped number in its own column", () => {
+  const number = {
+    text: "(2.1)",
+    bounds: { x: 0.88, y: 0.26, width: 0.055, height: 0.02 },
+  };
+  const { blocks } = readingRegions(
+    [
+      formula,
+      { ...formula, label: "formula_number", order: 1, bounds: number.bounds },
+    ],
+    [
+      { ...span("1. x=1", 0.07), mathText: "1. x²=1" },
+      { ...span("2. y=2", 0.65), mathText: "2. y²=2" },
+      number,
+    ],
+  );
+  expect(blocks).toHaveLength(2);
+  const [left, right] = blocks;
+  expect(left.bounds.x + left.bounds.width).toBeLessThanOrEqual(right.bounds.x);
+  expect(left.text).toBe("1. x=1");
+  expect(left.mathText).toBe("1. x²=1");
+  expect(right.text).toContain("2. y=2");
+  expect(right.text).toContain("(2.1)");
+  expect(right.mathText).toContain("2. y²=2");
+  expect(right.mathText).not.toContain("x");
+});
