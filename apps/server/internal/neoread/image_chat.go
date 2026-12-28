@@ -13,7 +13,9 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
+	"weak"
 
 	"neoread.local/server/internal/fault"
 )
@@ -25,6 +27,55 @@ type ImageAttachment struct {
 	Caption string `json:"caption,omitempty"`
 }
 
+// LayoutRevision identifies a run, but partial publications within a run
+// also replace the immutable block slice. Key on that exact revision and
+// avoid retaining evicted manifests or sharing paths across libraries.
+type imageRevision struct {
+	document string
+	first    weak.Pointer[PDFBlock]
+}
+
+var imageIndexes = struct {
+	sync.Mutex
+	entries map[imageRevision]func() map[string]int
+}{entries: make(map[imageRevision]func() map[string]int)}
+
+func imagePositions(document string, blocks []PDFBlock) map[string]int {
+	if len(blocks) == 0 {
+		return nil
+	}
+	key := imageRevision{document, weak.Make(&blocks[0])}
+	imageIndexes.Lock()
+	load := imageIndexes.entries[key]
+	if load == nil {
+		if len(imageIndexes.entries) >= manifestCapacity {
+			for k := range imageIndexes.entries {
+				if k.first.Value() == nil || k.document == document {
+					delete(imageIndexes.entries, k)
+				}
+			}
+			if len(imageIndexes.entries) >= manifestCapacity {
+				for k := range imageIndexes.entries {
+					delete(imageIndexes.entries, k)
+					break
+				}
+			}
+		}
+		load = sync.OnceValue(func() map[string]int {
+			positions := make(map[string]int)
+			for i, b := range blocks {
+				if b.Image != "" {
+					positions[b.ID] = i
+				}
+			}
+			return positions
+		})
+		imageIndexes.entries[key] = load
+	}
+	imageIndexes.Unlock()
+	return load()
+}
+
 func (s *documentAccess) readBlockImage(documentID, blockID string) (PDFBlock, []byte, error) {
 	if !blockIDPattern.MatchString(blockID) {
 		return PDFBlock{}, nil, errors.New("图片编号无效")
@@ -33,31 +84,30 @@ func (s *documentAccess) readBlockImage(documentID, blockID string) (PDFBlock, [
 	if err != nil {
 		return PDFBlock{}, nil, errors.New("图片索引不可用")
 	}
-	for _, block := range layout.Blocks {
-		if block.ID != blockID || block.Image == "" {
-			continue
-		}
-		root, err := os.OpenRoot(s.analysisDir(documentID))
-		if err != nil {
-			return block, nil, err
-		}
-		defer root.Close()
-		file, err := root.Open(block.Image)
-		if err != nil {
-			return block, nil, errors.New("图片附件不可读")
-		}
-		defer file.Close()
-		data, err := io.ReadAll(io.LimitReader(file, (16<<20)+1))
-		if err != nil || len(data) > 16<<20 {
-			return block, nil, errors.New("图片附件过大或不可读")
-		}
-		config, err := png.DecodeConfig(bytes.NewReader(data))
-		if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 32_000_000 {
-			return block, nil, errors.New("图片附件格式无效")
-		}
-		return block, data, nil
+	i, ok := imagePositions(documentID, layout.Blocks)[blockID]
+	if !ok {
+		return PDFBlock{}, nil, errors.New("这份文档中没有此图片")
 	}
-	return PDFBlock{}, nil, errors.New("这份文档中没有此图片")
+	block := layout.Blocks[i]
+	root, err := os.OpenRoot(s.analysisDir(documentID))
+	if err != nil {
+		return block, nil, err
+	}
+	defer root.Close()
+	file, err := root.Open(block.Image)
+	if err != nil {
+		return block, nil, errors.New("图片附件不可读")
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, (16<<20)+1))
+	if err != nil || len(data) > 16<<20 {
+		return block, nil, errors.New("图片附件过大或不可读")
+	}
+	config, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 32_000_000 {
+		return block, nil, errors.New("图片附件格式无效")
+	}
+	return block, data, nil
 }
 func (s *libraryService) blockImage(w http.ResponseWriter, r *http.Request, documentID, blockID string) {
 	block, data, err := s.readBlockImage(documentID, blockID)

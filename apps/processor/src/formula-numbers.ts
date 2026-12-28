@@ -51,11 +51,30 @@ function numberCandidates(regions: Region[], assigned: TextPartition) {
     (s) => !isPDFDelimiterAssembly(s.text),
   );
   for (const line of readingLines(loose)) {
-    items.push({
-      label: "text",
-      bounds: union(line.map((s) => s.bounds)),
-      text: spanText(line),
-    });
+    // A visual line can span several columns. Preserve each contiguous
+    // run so a pair of loose labels cannot become one page-wide box.
+    let run: TextSpan[] = [];
+    let end = -Infinity;
+    const emit = () =>
+      items.push({
+        label: "text",
+        bounds: union(run.map((s) => s.bounds)),
+        text: spanText(run),
+      });
+    for (const span of line) {
+      const b = span.bounds;
+      if (
+        run.length &&
+        b.x - end > 2 * Math.max(b.height, run[run.length - 1].bounds.height)
+      ) {
+        emit();
+        run = [];
+        end = -Infinity;
+      }
+      run.push(span);
+      end = Math.max(end, b.x + b.width);
+    }
+    if (run.length) emit();
   }
   return items;
 }
@@ -76,91 +95,97 @@ function formulaGroups(items: NumberCandidate[], spans: TextSpan[]) {
       !paragraphEdges.some((x) => Math.abs(x - c.bounds.x) < 0.005)
     );
   };
-  const claimed = new Set<NumberCandidate>();
+
   const groups = new Map<NumberCandidate, NumberCandidate[]>();
-  function claim(number: NumberCandidate, formula: NumberCandidate) {
-    claimed.add(number);
-    groups.set(formula, [...(groups.get(formula) ?? []), number]);
-  }
-  // Same row first, so a number beside one line of a split formula is not
-  // taken by the line above it: the nearest block to its left must be a formula.
-  for (const c of items.filter(numberLike)) {
-    const b = c.bounds;
-    const inside = formulas.find(
-      (f) => intersection(f.bounds, b) >= b.width * b.height * 0.5,
+  function crossesColumn(f: NumberCandidate, bounds: Box) {
+    return formulas.some(
+      (other) =>
+        other !== f &&
+        intersection(bounds, other.bounds) >
+          intersection(f.bounds, other.bounds) + 1e-10,
     );
-    if (inside) {
-      claim(c, inside);
-      continue;
-    }
-    const left = items
-      .filter(
-        (r) =>
-          r !== c &&
-          r.bounds.x + r.bounds.width <= b.x + 0.005 &&
-          rowOverlap(r.bounds, b),
-      )
-      .sort(
-        (a, z) => z.bounds.x + z.bounds.width - (a.bounds.x + a.bounds.width),
-      )[0];
-    if (left?.label !== "display_formula") continue;
-    // A formula just above the number and wholly right of the left formula
-    // puts that formula in the other column: the number wrapped instead.
-    const leftEdge = left.bounds.x + left.bounds.width;
-    if (
-      formulas.some(
-        (f) =>
-          f.bounds.x >= leftEdge - 0.005 &&
-          f.bounds.x < b.x + b.width &&
-          f.bounds.y < b.y &&
-          relation(f.bounds, b).below < b.height,
-      )
-    )
-      continue;
-    claim(c, left);
   }
   const heights = spans.map((s) => s.bounds.height).sort((a, b) => a - b);
   const line = heights[Math.floor(heights.length / 2)] ?? 0;
-  // Every formula looks below as well: a short condition such as (i = 1, 2)
-  // on its row must not stop it finding a number wrapped onto the next line.
-  for (const f of formulas) {
-    const fb = f.bounds,
-      centre = fb.x + fb.width / 2;
-    const below = items.filter((c) => {
-      const gap = relation(fb, c.bounds).below;
-      return (
-        c !== f && !claimed.has(c) && gap >= -line * 0.3 && gap <= line * 1.5
-      );
-    });
-    // Another formula or prose directly below: the number is not wrapped.
-    if (
-      below.some((c) => !numberLike(c) && horizontalOverlap(c.bounds, fb) > 0)
-    )
-      continue;
-    const number = below
-      .filter(
-        (c) =>
-          numberLike(c) &&
-          c.bounds.x + c.bounds.width / 2 > centre &&
-          // Blocks left of a right-column number may be the other column.
-          !items.some(
-            (r) =>
-              r !== c &&
-              r !== f &&
-              r.bounds.x + r.bounds.width > fb.x &&
-              r.bounds.x + r.bounds.width <= c.bounds.x + 0.005 &&
-              rowOverlap(r.bounds, c.bounds),
-          ),
-      )
-      .sort((a, b) => a.bounds.y - b.bounds.y)[0];
-    if (number) claim(number, f);
+  // Compare all eligible owners for each number. A lower formula in
+  // the same column blocks wrapping from above, while a formula in the
+  // neighbouring column cannot block or take a closer wrapped label.
+  for (const number of items.filter(numberLike)) {
+    const b = number.bounds,
+      x = b.x + b.width / 2;
+    const wrapDistance = 2 * Math.max(line, b.height);
+    const candidates = formulas
+      .flatMap((f) => {
+        const fb = f.bounds,
+          right = fb.x + fb.width;
+        const gap = relation(fb, b).below;
+        const covered = intersection(fb, b) / (b.width * b.height);
+        // A same-row label cannot jump half a page or a neighbouring
+        // column whose formula ends just above this line.
+        const same = rowOverlap(fb, b) && right <= b.x + 0.005;
+        const wrapped =
+          gap >= -line * 0.3 && gap <= wrapDistance && x > fb.x + fb.width / 2;
+        if (covered < 0.5 && !same && !wrapped) return [];
+        if (
+          b.x - right > 0.5 ||
+          formulas.some(
+            (other) =>
+              other !== f &&
+              other.bounds.x >= right &&
+              other.bounds.x < x &&
+              other.bounds.y <= b.y &&
+              relation(other.bounds, b).below <= wrapDistance,
+          )
+        )
+          return [];
+        const crop = union([
+          fb,
+          ...(groups.get(f) ?? []).map((n) => n.bounds),
+          b,
+        ]);
+        if (crossesColumn(f, crop)) return [];
+        if (covered >= 0.5) return [{ f, distance: -covered }];
+        if (
+          items.some((r) => {
+            if (r === number || r === f) return false;
+            const end = r.bounds.x + r.bounds.width;
+            if (
+              rowOverlap(r.bounds, b) &&
+              end <= b.x + 0.005 &&
+              end > (same ? right : fb.x)
+            )
+              return true;
+            if (same || numberLike(r)) return false;
+            const dy = relation(fb, r.bounds).below;
+            return (
+              dy >= -line * 0.3 &&
+              dy <= line * 1.5 &&
+              horizontalOverlap(r.bounds, fb) > 0
+            );
+          })
+        )
+          return [];
+        return [
+          {
+            f,
+            distance: Math.hypot(
+              Math.max(0, b.x - right),
+              same ? 0 : Math.max(0, gap),
+            ),
+          },
+        ];
+      })
+      .sort((a, b) => a.distance - b.distance);
+    const best = candidates[0];
+    if (best && best.distance !== candidates[1]?.distance)
+      groups.set(best.f, [...(groups.get(best.f) ?? []), number]);
   }
   const separators = items.filter(
     (r) => isProse(r.label) || r.label === "figure_title",
   );
   return [...groups].flatMap(([formula, members]) => {
     const bounds = mergeBounds([formula, ...members], separators);
-    return bounds && formula.region
+    return bounds && formula.region && !crossesColumn(formula, bounds)
       ? [{ formula: formula.region, members, bounds }]
       : [];
   });

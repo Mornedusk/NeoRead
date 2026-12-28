@@ -17,8 +17,8 @@ import (
 	"neoread.local/server/internal/vision/internal/llama"
 )
 
-const formulaTask = "Formula Recognition:"
-const tableTask = "Table Recognition:"
+const formulaTask = llama.FormulaPrompt
+const tableTask = llama.TablePrompt
 
 // Weights identifies the verified model and projection in the local catalog.
 type Weights struct{ Directory, Model, Projection string }
@@ -26,16 +26,18 @@ type Weights struct{ Directory, Model, Projection string }
 // llama-server has a single inference slot. The lock covers startup and the
 // whole request, so idle eviction cannot race a crop still being decoded.
 type paddleVL struct {
-	mu       sync.Mutex
-	weights  string
-	resolve  func() (Weights, error)
-	lifetime context.Context
-	cancel   context.CancelFunc
-	idle     *time.Timer
-	cmd      *exec.Cmd
-	exited   chan struct{}
-	client   *llama.Client
-	log      func(slog.Level, string, ...any)
+	mu        sync.Mutex
+	weights   string
+	resolve   func() (Weights, error)
+	lifetime  context.Context
+	cancel    context.CancelFunc
+	idle      *time.Timer
+	cmd       *exec.Cmd
+	exited    chan struct{}
+	killGroup func()
+	stopping  bool
+	client    *llama.Client
+	log       func(slog.Level, string, ...any)
 }
 
 func New(resolve func() (Weights, error), log func(slog.Level, string, ...any)) *Recognizer {
@@ -72,7 +74,11 @@ func (r *Recognizer) Close() {
 	p.stop()
 }
 
-func (p *paddleVL) stop() {
+func (p *paddleVL) stop() { p.stopWithin(5 * time.Second) }
+
+// Keep ownership until Wait confirms exit. The process group is shared
+// with the waiter and must be released exactly once, including on crashes.
+func (p *paddleVL) stopWithin(timeout time.Duration) {
 	if p.idle != nil {
 		p.idle.Stop()
 		p.idle = nil
@@ -80,12 +86,20 @@ func (p *paddleVL) stop() {
 	if p.cmd == nil {
 		return
 	}
-	_ = p.cmd.Process.Kill()
-	<-p.exited
-	p.client.Close()
-	p.client = nil
-	p.log(slog.LevelInfo, "paddle_vl.stopped", "exitCode", p.cmd.ProcessState.ExitCode())
-	p.cmd = nil
+	p.stopping = true
+	p.killGroup()
+	if err := p.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		p.log(slog.LevelError, "paddle_vl.kill_failed", "pid", p.cmd.Process.Pid)
+	}
+	select {
+	case <-p.exited:
+		p.client.Close()
+		p.log(slog.LevelInfo, "paddle_vl.stopped", "exitCode", p.cmd.ProcessState.ExitCode())
+		p.client, p.cmd, p.exited, p.killGroup = nil, nil, nil, nil
+		p.stopping = false
+	case <-time.After(timeout):
+		p.log(slog.LevelError, "paddle_vl.stop_timeout", "pid", p.cmd.Process.Pid)
+	}
 }
 
 func paddleCommand(dir string, weights Weights, port, token string) *exec.Cmd {
@@ -93,7 +107,7 @@ func paddleCommand(dir string, weights Weights, port, token string) *exec.Cmd {
 		"--model", filepath.Join(weights.Directory, weights.Model),
 		"--mmproj", filepath.Join(weights.Directory, weights.Projection),
 		"--alias", llama.Model, "--n-gpu-layers", "99", "--host", "127.0.0.1", "--port", port,
-		"--ctx-size", "8192", "--temp", "0", "--parallel", "1", "--api-key", token, "--no-webui")
+		"--ctx-size", "8192", "--no-context-shift", "--temp", "0", "--parallel", "1", "--api-key", token, "--no-webui")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "NEOREAD_TOKEN=")
 	return cmd
@@ -134,9 +148,11 @@ func (p *paddleVL) start(ctx context.Context) error {
 	p.cmd = cmd
 	exited := make(chan struct{})
 	p.exited = exited
+	killGroup := sync.OnceFunc(group.Kill)
+	p.killGroup = killGroup
 	go func() {
 		_ = cmd.Wait()
-		group.Kill()
+		killGroup()
 		close(exited)
 	}()
 	startup, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -166,7 +182,7 @@ func (p *paddleVL) recognize(ctx context.Context, prompt string, image []byte, r
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	detach := context.AfterFunc(p.lifetime, cancel)
 	defer detach()
@@ -175,6 +191,9 @@ func (p *paddleVL) recognize(ctx context.Context, prompt string, image []byte, r
 		case <-p.exited:
 			p.stop()
 		default:
+			if p.stopping {
+				return "", &Failure{Code: "engine_stopping", Message: "上一次本地识别进程尚未退出"}
+			}
 		}
 	}
 	if p.cmd == nil {
@@ -182,6 +201,9 @@ func (p *paddleVL) recognize(ctx context.Context, prompt string, image []byte, r
 		p.log(slog.LevelInfo, "paddle_vl.start", "model", llama.Model)
 		if err := p.start(ctx); err != nil {
 			p.stop()
+			if errors.Is(err, context.DeadlineExceeded) {
+				err = &Failure{Code: "timeout", Message: "本地识别引擎启动超时"}
+			}
 			p.log(slog.LevelError, "paddle_vl.start_failed", "durationMs", time.Since(started).Milliseconds())
 			return "", err
 		}
@@ -194,10 +216,24 @@ func (p *paddleVL) recognize(ctx context.Context, prompt string, image []byte, r
 	if ready != nil {
 		ready()
 	}
-	result, err := p.client.Complete(ctx, prompt, image)
+	metrics, _ := ctx.Value(metricsKey{}).(*Metrics)
+	if metrics == nil {
+		metrics = &Metrics{}
+	}
+	limit, timeout := budget(prompt, metrics.Number)
+	metrics.MaxTokens = limit
+	infer, stop := context.WithTimeout(ctx, timeout)
+	defer stop()
+	result, err := p.client.Complete(infer, prompt, image, &metrics.Stats)
 	if ctx.Err() != nil {
 		p.stop()
 		return "", ctx.Err()
+	}
+	// Without acknowledgement the server may still own the only slot.
+	// Retire it under the slot lock before accepting more work.
+	if err != nil && metrics.FinishReason == "" {
+		p.stop()
+		return "", err
 	}
 	var timer *time.Timer
 	timer = time.AfterFunc(5*time.Minute, func() {
@@ -209,4 +245,52 @@ func (p *paddleVL) recognize(ctx context.Context, prompt string, image []byte, r
 	})
 	p.idle = timer
 	return result, err
+}
+
+type Failure = llama.Failure
+type Metrics struct {
+	llama.Stats
+	Number              bool
+	DocumentID, BlockID string
+	Attempt             int
+}
+
+// Diagnostic keys containing "token" are reserved for secrets. Keep the
+// unit explicit and publish only numeric counts from the engine.
+func (m Metrics) Usage() map[string]any {
+	return map[string]any{"unit": "tokens", "limit": m.MaxTokens, "input": m.PromptTokens, "output": m.CompletionTokens}
+}
+
+type metricsKey struct{}
+
+func WithMetrics(ctx context.Context, m *Metrics) context.Context {
+	return context.WithValue(ctx, metricsKey{}, m)
+}
+func ErrorCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	if f, ok := errors.AsType[*Failure](err); ok {
+		return f.Code
+	}
+	return "local_inference"
+}
+func Retryable(err error) bool {
+	f, ok := errors.AsType[*Failure](err)
+	return ok && f.Retry
+}
+
+// Reserve at least half the slot for the multimodal prompt. The server
+// enforces the actual remaining capacity after image tokenization without shifting.
+func budget(prompt string, number bool) (int, time.Duration) {
+	switch {
+	case number:
+		return 64, 10 * time.Second
+	case prompt == formulaTask:
+		return 1024, 30 * time.Second
+	case prompt == tableTask:
+		return 4096, 90 * time.Second
+	default:
+		return 2048, 60 * time.Second
+	}
 }

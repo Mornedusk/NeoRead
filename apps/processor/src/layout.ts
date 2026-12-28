@@ -1,3 +1,4 @@
+import { isPDFDelimiterAssembly } from "@neoread/core/pdf";
 import { attachFormulaNumbers } from "./formula-numbers";
 import { groupFigures } from "./layout-figures";
 import {
@@ -6,7 +7,12 @@ import {
   type Region,
   type TextSpan,
 } from "./layout-regions";
-import { cleanTextSpans, fixedText, readingBlocks } from "./layout-text";
+import {
+  cleanTextSpans,
+  fixedText,
+  readingBlocks,
+  readingLines,
+} from "./layout-text";
 
 export { intersection, type Box } from "@neoread/core/pdf";
 export {
@@ -22,6 +28,79 @@ export {
 export function assignText(regions: Region[], spans: TextSpan[]) {
   const { fields, unmatched } = fixedText(regions, spans);
   return { texts: fields.map((f) => f.text), unmatched };
+}
+
+// Require two self-contained expressions on a common row. Project every
+// span onto x so even a single spanning glyph closes the candidate gutter.
+function splitFormula(region: Region, group: TextSpan[]): Region[] {
+  const b = region.bounds;
+  if (
+    region.label !== "display_formula" ||
+    b.width < 0.4 ||
+    group.length < 2 ||
+    group.some((s) => isPDFDelimiterAssembly(s.text))
+  )
+    return [region];
+  const lines = readingLines(group);
+  if (lines.length !== 1) return [region];
+  const sorted = lines[0];
+  let end = b.x,
+    gap = 0,
+    cut = 0,
+    middle = 0;
+  sorted.forEach(({ bounds: r }, i) => {
+    if (i && r.x - end > gap) {
+      gap = r.x - end;
+      middle = end + gap / 2;
+      cut = i;
+    }
+    end = Math.max(end, r.x + r.width);
+  });
+  if (gap < Math.max(b.width * 0.16, b.height * 2)) return [region];
+  // A relation alone can introduce a condition. Only matching consecutive
+  // exercise labels give positive evidence of independent work.
+  const sides = [sorted.slice(0, cut), sorted.slice(cut)];
+  const exercises = sides.map((side) => {
+    const text = side
+      .map((s) => s.text)
+      .join("")
+      .trim();
+    const match = /^(\()?(\d{1,4})([.)])\s+(.+)$/u.exec(text);
+    if (!match || (match[1] && match[3] !== ")") || /[{}⎛-⎭]/u.test(text))
+      return;
+    const body = match[4];
+    if (!/[=<>≤≥≈+\-−×÷∫∑^]/u.test(body) || /[=<>+×÷−-]$/u.test(body)) return;
+    const stack: string[] = [];
+    for (const ch of body) {
+      if (ch === "(" || ch === "[") stack.push(ch);
+      if (
+        (ch === ")" && stack.pop() !== "(") ||
+        (ch === "]" && stack.pop() !== "[")
+      )
+        return;
+    }
+    if (stack.length) return;
+    const width =
+      Math.max(...side.map((s) => s.bounds.x + s.bounds.width)) -
+      side[0].bounds.x;
+    if (width < b.width * 0.15) return;
+    return {
+      style: (match[1] ?? "") + match[3],
+      index: Number(match[2]),
+    };
+  });
+  const [left, right] = exercises;
+  if (
+    !left ||
+    !right ||
+    left.style !== right.style ||
+    left.index + 1 !== right.index
+  )
+    return [region];
+  return [
+    { ...region, bounds: { ...b, width: middle - b.x } },
+    { ...region, bounds: { ...b, x: middle, width: b.x + b.width - middle } },
+  ];
 }
 
 export function readingRegions(raw: Region[], input: TextSpan[]) {
@@ -50,9 +129,12 @@ export function readingRegions(raw: Region[], input: TextSpan[]) {
         nests: initial.nests.size ? bibliographies(grouped) : initial.nests,
       }
     : partitionText(grouped, spans);
-  const composed = attachFormulaNumbers(grouped, assigned, spans);
+  const split = grouped.flatMap((r, i) => splitFormula(r, assigned.groups[i]));
+  const boxes = split.length === grouped.length ? grouped : split;
+  const ownership = boxes === grouped ? assigned : partitionText(boxes, spans);
+  const composed = attachFormulaNumbers(boxes, ownership, spans);
   return readingBlocks(
     composed,
-    composed === grouped ? assigned : partitionText(composed, spans),
+    composed === boxes ? ownership : partitionText(composed, spans),
   );
 }

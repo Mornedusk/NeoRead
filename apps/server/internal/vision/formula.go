@@ -2,19 +2,14 @@ package vision
 
 import (
 	"bytes"
-	"errors"
 	"image"
 	"image/draw"
 	"image/png"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
-
-// The conversion response is already formula-only Markdown.
-var completeFormula = regexp.MustCompile(`(?s)^\$\$[^$]*[^\s$][^$]*\$\$(?:\s*\$\$[^$]*[^\s$][^$]*\$\$)*$`)
-
-// \tag{…} or \tag*{…}, optionally wrapping \text{…}; braces may be escaped.
-var formulaTag = regexp.MustCompile(`\\tag(\*?)\s*\{\s*(?:\\text\s*\{((?:\\[{}]|[^{}])*)\}|((?:\\[{}]|[^{}])*))\s*\}`)
 
 // Equation numbers: (7.1) (B5) (A.2) (3-12) (IV) [iii] (2.1b) (1') {4} （5） (∗).
 var formulaNumberBody = regexp.MustCompile(`^(?:(?:[A-Za-z]{0,2}\d+[a-z]?|[A-Z]|[IVXLCDM]+|[ivxlcdm]+)(?:[.\-–](?:\d+[a-z]?|[A-Z]|[IVXLCDM]+|[ivxlcdm]+))*|[∗*†‡§★])['′″]*$`)
@@ -29,72 +24,355 @@ func ValidFormulaNumber(n string) bool {
 	return formulaNumberBody.MatchString(string(r[1 : len(r)-1]))
 }
 
-// The formula crop may include its equation number and neighbouring text. Keep
-// at most one validated number as a trailing \tag*{…}; drop every other tag.
-func formulaMarkdown(response string) (string, error) {
-	number := ""
-	content := strings.TrimSpace(formulaTag.ReplaceAllStringFunc(response, func(tag string) string {
-		g := formulaTag.FindStringSubmatch(tag)
-		n := strings.NewReplacer(`\{`, "{", `\}`, "}").Replace(strings.TrimSpace(g[2] + g[3]))
-		if g[1] == "" && !ValidFormulaNumber(n) {
-			n = "(" + n + ")"
-		}
-		if number == "" && ValidFormulaNumber(n) {
-			number = n
-		}
-		return ""
-	}))
-	if !completeFormula.MatchString(content) || strings.Contains(content, "```") || strings.Contains(content, "~~~") {
-		return "", errors.New("公式转换未返回完整的 $$ LaTeX 数学块，请重试")
-	}
-	if number != "" {
-		escaped := strings.NewReplacer("{", `\{`, "}", `\}`).Replace(number)
-		content = strings.TrimRight(strings.TrimSuffix(content, "$$"), " \t\n") + "\n\\tag*{" + escaped + "}\n$$"
-	}
-	return content + "\n", nil
+// Tokens are anchored at the cursor. Commands, escapes and environment
+// boundaries are indivisible, including when they occur inside text macros.
+var texToken = regexp.MustCompile(`(?s)^(?:\\(?:begin|end)\{[A-Za-z*]+\}|\\[A-Za-z]+\*?|\\.|[\pL]+|[0-9]+|\s+|.)`)
+var exercisePrefix = regexp.MustCompile(`^(?:[0-9]{1,4}[.)]|\([0-9]{1,4}\))$`)
+var unbalanced = &Failure{Code: "unbalanced_delimiter", Message: "公式定界符未闭合"}
+var prose = &Failure{Code: "prose_output", Message: "识别结果包含非公式文本"}
+
+type texAtom struct {
+	raw     string
+	depth   int
+	command string // opaque, balanced text or tag argument
+}
+type texScanner struct{ rest string }
+
+func (s *texScanner) next() string {
+	token := texToken.FindString(s.rest)
+	s.rest = s.rest[len(token):]
+	return token
 }
 
-// A separated label may follow the math delimiters, or sit just inside
-// them. Never treat a function argument f(1) or a TeX group as a label.
-var trailingEquation = regexp.MustCompile(`(?:^|\s+|\\q?quad\s*|\\\]|\\\)|\$\$)([（(【〔\[][^()（）\[\]【】〔〕]{1,14}[）)】〕\]])\s*$`)
+func (s *texScanner) scope(close string, depth int, atoms *[]texAtom) error {
+	if depth > 128 {
+		return unbalanced
+	}
+	for s.rest != "" {
+		before := s.rest
+		t := s.next()
+		if t == "$" && close != "$" && strings.HasPrefix(s.rest, "$") {
+			t = "$$"
+			s.rest = s.rest[1:]
+		}
+		if t == close {
+			return nil
+		}
+		a := texAtom{raw: t, depth: depth}
+		end := ""
+		switch t {
+		case "{":
+			end = "}"
+		case "$", "$$":
+			end = t
+		case `\[`:
+			end = `\]`
+		case `\(`:
+			end = `\)`
+		case "}", `\]`, `\)`, `\begin`, `\end`, `\`:
+			return unbalanced
+		case `\text`, `\textrm`, `\textnormal`, `\textbf`, `\textit`, `\mbox`, `\operatorname`, `\tag`, `\tag*`:
+			s.rest = strings.TrimLeft(s.rest, " \t\r\n")
+			if !strings.HasPrefix(s.rest, "{") {
+				return unbalanced
+			}
+			s.rest = s.rest[1:]
+			if err := s.scope("}", depth+1, nil); err != nil {
+				return err
+			}
+			a.raw = before[:len(before)-len(s.rest)]
+			a.command = t
+		default:
+			if strings.HasPrefix(t, `\end{`) {
+				return unbalanced
+			}
+			if strings.HasPrefix(t, `\begin{`) {
+				end = `\end` + t[6:]
+			}
+		}
+		if atoms != nil {
+			*atoms = append(*atoms, a)
+		}
+		if end != "" {
+			if err := s.scope(end, depth+1, atoms); err != nil {
+				return err
+			}
+			if atoms != nil {
+				*atoms = append(*atoms, texAtom{raw: end, depth: depth})
+			}
+		}
+	}
+	if close != "" {
+		return unbalanced
+	}
+	return nil
+}
 
-func takeEquationNumber(text string) (string, string) {
-	loc := trailingEquation.FindStringSubmatchIndex(text)
-	if loc == nil {
-		return text, ""
+func scanTeX(text string) ([]texAtom, error) {
+	var atoms []texAtom
+	s := texScanner{text}
+	err := s.scope("", 0, &atoms)
+	return atoms, err
+}
+
+type equation struct {
+	body, number    string
+	standaloneLabel bool
+}
+
+func (a texAtom) tag() string {
+	_, arg, _ := strings.Cut(a.raw, "{")
+	arg = strings.TrimSpace(strings.TrimSuffix(arg, "}"))
+	if strings.HasPrefix(arg, `\text{`) && strings.HasSuffix(arg, "}") {
+		arg = strings.TrimSpace(arg[6 : len(arg)-1])
 	}
-	n := strings.Join(strings.Fields(text[loc[2]:loc[3]]), "")
-	if !ValidFormulaNumber(n) {
-		return text, ""
+	n := strings.NewReplacer(`\{`, "{", `\}`, "}").Replace(arg)
+	if a.command == `\tag` && !ValidFormulaNumber(n) {
+		n = "(" + n + ")"
 	}
-	body := strings.TrimSpace(text[:loc[2]])
-	for _, space := range []string{`\qquad`, `\quad`} {
-		body = strings.TrimSpace(strings.TrimSuffix(body, space))
+	if ValidFormulaNumber(n) {
+		return n
 	}
-	if strings.HasSuffix(body, "=") || strings.HasSuffix(body, "+") || strings.HasSuffix(body, "-") {
-		return text, ""
+	return ""
+}
+func (a texAtom) spacing() bool {
+	switch a.raw {
+	case `\quad`, `\qquad`, `\,`, `\;`, `\:`, `\!`:
+		return true
 	}
-	return body, n
+	return strings.TrimSpace(a.raw) == ""
+}
+func atomText(atoms []texAtom) string {
+	var b strings.Builder
+	for _, a := range atoms {
+		b.WriteString(a.raw)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// A free-standing label outside math belongs to the preceding segment.
+// Inside math whitespace alone is ambiguous (f (1), x = g (2)). Require
+// explicit TeX spacing or a completed numeric right-hand side.
+func splitLabel(atoms []texAtom) ([]texAtom, string) {
+	for i := len(atoms) - 1; i >= 0; i-- {
+		a := atoms[i]
+		if a.depth != 0 || formulaNumberBrackets[a.raw] == "" || a.raw == "{" {
+			continue
+		}
+		n := strings.Join(strings.Fields(atomText(atoms[i:])), "")
+		if !ValidFormulaNumber(n) {
+			return atoms, ""
+		}
+		j := i
+		explicit := false
+		for j > 0 && atoms[j-1].spacing() {
+			j--
+			explicit = explicit || atoms[j].raw == `\quad` || atoms[j].raw == `\qquad`
+		}
+		if j == 0 {
+			return nil, n
+		}
+		if j == i {
+			return atoms, ""
+		}
+		prev := atoms[j-1].raw
+		if explicit || ('0' <= prev[0] && prev[0] <= '9' && hasRelation(atoms[:j])) {
+			return atoms[:j], n
+		}
+		return atoms, ""
+	}
+	return atoms, ""
+}
+func hasRelation(atoms []texAtom) bool {
+	for _, a := range atoms {
+		if a.depth == 0 && strings.Contains("=<>≤≥≈≠", a.raw) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseEquation(atoms []texAtom, outside bool) (equation, error) {
+	var e equation
+	body := atoms[:0]
+	for _, a := range atoms {
+		if a.depth == 0 && (a.command == `\tag` || a.command == `\tag*`) {
+			if e.number == "" {
+				e.number = a.tag()
+			}
+			continue
+		}
+		body = append(body, a)
+	}
+	if rest, n := splitLabel(body); n != "" && (outside || len(rest) > 0) {
+		body = rest
+		if e.number == "" {
+			e.number = n
+			e.standaloneLabel = len(rest) == 0
+		}
+	}
+	if outside {
+		for len(body) > 0 && (body[0].spacing() || strings.Contains(",;，；", body[0].raw)) {
+			body = body[1:]
+		}
+		for len(body) > 0 && body[len(body)-1].spacing() {
+			body = body[:len(body)-1]
+		}
+		e.body = atomText(body)
+		if e.body != "" && !exercisePrefix.MatchString(e.body) {
+			return e, prose
+		}
+		return e, nil
+	}
+	e.body = atomText(body)
+	// A word may form a math identifier in an argument or an expression.
+	// Only adjacent words in the same scope form a phrase. A word followed
+	// by a colon introduces prose before any sign on the following value.
+	var word, hasWord, math, content, textMacro bool
+	for _, a := range body {
+		if a.spacing() {
+			continue
+		}
+		t := a.raw
+		previousWord := word
+		word = false
+		if a.command != "" {
+			textMacro = true
+			continue
+		}
+		if strings.HasPrefix(t, `\begin{`) || strings.HasPrefix(t, `\end{`) || strings.Contains("{}&$", t) {
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(t)
+		switch {
+		case previousWord && (r == ':' || r == '：'):
+			return e, prose
+		case unicode.IsLetter(r):
+			word = size < len(t)
+			hasWord = hasWord || word
+			if unicode.Is(unicode.Han, r) || word && previousWord {
+				return e, prose
+			}
+			content = true
+			math = math || !word
+		case unicode.IsDigit(r):
+			content = true
+		case strings.HasPrefix(t, `\`):
+			math = true
+			content = true
+		case unicode.Is(unicode.Sm, r) || strings.ContainsRune("+-*/^_−", r):
+			// A unary sign supplies no evidence that a preceding word is math.
+			math = math || content
+		}
+	}
+	if !content {
+		if textMacro {
+			return e, prose
+		}
+		return e, &Failure{Code: "empty_formula", Message: "公式内容为空"}
+	}
+	if hasWord && !math {
+		return e, prose
+	}
+	return e, nil
 }
 
 func normalizeFormula(raw, source string) (string, error) {
-	text, number := takeEquationNumber(unfenceOCR(raw))
-	for _, pair := range [][2]string{{`\(`, `\)`}, {`\[`, `\]`}, {"$$", "$$"}} {
-		if len(text) >= 4 && strings.HasPrefix(text, pair[0]) && strings.HasSuffix(text, pair[1]) {
-			text = strings.TrimSpace(text[2 : len(text)-2])
-			break
+	text := unfenceOCR(raw)
+	if strings.Contains(text, "~~~") || strings.Contains(text, "```") {
+		return "", unbalanced
+	}
+	atoms, err := scanTeX(text)
+	if err != nil {
+		return "", err
+	}
+	var parts []equation
+	start := 0
+	inside := false
+	prefix := ""
+	previousPrefixed := false
+	gap := func(tokens []texAtom, beforeFormula bool) error {
+		extra, err := parseEquation(tokens, true)
+		if err != nil {
+			return err
+		}
+		// A series of leading exercise labels continues only before another
+		// expression. Explicit tags and trailing labels stay with the previous one.
+		if beforeFormula && (len(parts) == 0 || previousPrefixed) && extra.standaloneLabel && exercisePrefix.MatchString(extra.number) {
+			prefix = extra.number
+			return nil
+		}
+		if extra.number != "" {
+			if len(parts) == 0 {
+				return prose
+			}
+			last := &parts[len(parts)-1]
+			if last.number == "" {
+				last.number = extra.number
+			}
+		}
+		prefix = extra.body
+		return nil
+	}
+	for i, a := range atoms {
+		if a.depth != 0 {
+			continue
+		}
+		switch a.raw {
+		case "$", "$$", `\]`, `\[`, `\(`, `\)`:
+		default:
+			continue
+		}
+		if !inside {
+			if err := gap(atoms[start:i], true); err != nil {
+				return "", err
+			}
+		} else {
+			segment := atoms[start:i]
+			for j := range segment {
+				segment[j].depth--
+			}
+			e, err := parseEquation(segment, false)
+			if err != nil {
+				return "", err
+			}
+			previousPrefixed = prefix != ""
+			if previousPrefixed {
+				e.body = prefix + " " + e.body
+				prefix = ""
+			}
+			parts = append(parts, e)
+		}
+		inside = !inside
+		start = i + 1
+	}
+	if len(parts) == 0 {
+		e, err := parseEquation(atoms, false)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, e)
+	} else if err := gap(atoms[start:], false); err != nil || prefix != "" {
+		return "", prose
+	}
+	if len(parts) == 1 && parts[0].number == "" {
+		if src, err := scanTeX(source); err == nil {
+			_, parts[0].number = splitLabel(src)
 		}
 	}
-	if body, n := takeEquationNumber(text); n != "" && body != "" {
-		text, number = body, n
+	var out strings.Builder
+	for i, e := range parts {
+		if i > 0 {
+			out.WriteByte('\n')
+		}
+		out.WriteString("$$\n" + e.body + "\n")
+		if e.number != "" {
+			escaped := strings.NewReplacer("{", `\{`, "}", `\}`).Replace(e.number)
+			out.WriteString(`\tag*{` + escaped + "}\n")
+		}
+		out.WriteString("$$\n")
 	}
-	if number == "" {
-		_, number = takeEquationNumber(source)
-	}
-	if number != "" {
-		text += "\n" + `\tag*{` + number + "}"
-	}
-	return formulaMarkdown("$$\n" + text + "\n$$")
+	return out.String(), nil
 }
 
 func formulaInk(img image.Image, x, y int) bool {

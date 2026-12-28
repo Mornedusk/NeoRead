@@ -101,3 +101,19 @@ func TestImageParagraphsUseReadingOrderWithoutCaptionClassification(t *testing.T
 		t.Fatal("incorrect end boundary", got)
 	}
 }
+
+func TestImagePositionsReuseOnlySamePublication(t *testing.T) {
+	blocks := make([]PDFBlock, 5000)
+	blocks[4999] = PDFBlock{ID: "p1-b1", Image: "old.png"}
+	index := imagePositions("doc", blocks)
+	if index["p1-b1"] != 4999 || len(index) != 1 {
+		t.Fatal(index)
+	}
+	if allocs := testing.AllocsPerRun(100, func() { _ = imagePositions("doc", blocks)["missing"] }); allocs != 0 {
+		t.Fatal(allocs)
+	}
+	next := []PDFBlock{{ID: "p1-b1", Image: "new.png"}}
+	if i, ok := imagePositions("doc", next)["p1-b1"]; !ok || i != 0 {
+		t.Fatal(i)
+	}
+}
