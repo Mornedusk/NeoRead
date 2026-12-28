@@ -34,8 +34,13 @@ export default function MathFormula({
     );
   if (html === undefined)
     return (
-      <span {...props} ref={ref} aria-busy="true">
-        {pending ?? "\u2002"}
+      <span
+        {...props}
+        ref={ref}
+        aria-busy="true"
+        style={pending == null ? { color: "transparent" } : undefined}
+      >
+        {pending ?? "\ufffc"}
       </span>
     );
   return (

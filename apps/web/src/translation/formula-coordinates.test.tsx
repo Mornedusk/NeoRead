@@ -35,15 +35,21 @@ it("restores the selected suffix through a delayed worker commit and a failed re
     blockId: "a",
     sourceHash: "h",
     status: "complete",
-    sentences: [{ source: "a", target: "A $x^2$ B" }],
+    sentences: [
+      { source: "a", target: "A " },
+      { source: "x", target: "$x^2$" },
+      { source: "b", target: " B" },
+    ],
   };
   const mount = (value: string) =>
     act(async () =>
       root.render(
         <div data-translation-block="a">
-          <span data-sentence="0">
-            A <MathFormula value={value} display={false} /> B
+          <span data-sentence="0">A </span>
+          <span data-sentence="1">
+            <MathFormula value={value} display={false} />
           </span>
+          <span data-sentence="2"> B</span>
         </div>,
       ),
     );
@@ -51,10 +57,23 @@ it("restores the selected suffix through a delayed worker commit and a failed re
     await mount("x^2");
     expect(host.querySelector("[aria-busy]")).toBeTruthy();
     const range = document.createRange();
-    const tail = host.querySelector("[data-sentence]")!.lastChild!;
+    const tail = host.querySelector('[data-sentence="2"]')!.lastChild!;
+    Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+    range.selectNodeContents(host.querySelector("[data-tex]")!);
+    expect(range.toString().trim()).toBeTruthy();
+    const select = () =>
+      translatedSelection(host, range, [block], [translation])!.selection
+        .location;
+    const atom = select();
+    expect(atom.translation).toMatchObject({
+      sentenceIndexes: [1],
+      start: 2,
+      end: 7,
+    });
+    range.selectNodeContents(host.firstChild!);
+    expect(select().translation?.sentenceIndexes).toEqual([0, 1, 2]);
     range.setStart(tail, 1);
     range.setEnd(tail, 2);
-    Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
     const { location } = translatedSelection(
       host,
       range,
@@ -69,6 +88,13 @@ it("restores the selected suffix through a delayed worker commit and a failed re
       [translation],
     );
     expect(mark.range.toString()).toBe("B");
+    expect(
+      translatedAnnotationRanges(
+        host,
+        [{ location: atom } as Annotation],
+        [translation],
+      )[0].range.toString(),
+    ).toContain("x");
     await mount("invalid");
     await act(async () => reply(null));
     expect(host.querySelector("[data-tex]")?.getAttribute("data-tex")).toBe(
