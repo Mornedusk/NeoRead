@@ -109,8 +109,18 @@ it("recovers flattened citations without replacing a model's KaTeX or changing i
   ]);
 });
 
-it("keeps sentence breaks within code and multi-line math out of reflow segmentation", () => {
+it("projects only prose scripts, keeping literal code and math in the extracted text", () => {
+  const text = "Use `a_{b}` and $x^{2}$ with f RMF.";
+  const display = "Use `a_{b}` and $x^{2}$ with f_{RMF}.";
+  expect(reflowSourceParts(text, undefined, display)).toEqual([
+    { text, display },
+  ]);
+});
+
+it("keeps sentence breaks inside scripts, code and math out of reflow segmentation", () => {
   for (const text of [
+    "a_{One. Two} end.",
+    "a^{甲。乙} end.",
     "```text\n^{1}\n_{x}\n```",
     "`a_{b}. Next.`",
     "$x^{2}. Next.$",

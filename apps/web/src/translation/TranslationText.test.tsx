@@ -631,8 +631,8 @@ it("anchors even an inserted citation number to its original PDF range", async (
 });
 
 it("preserves source and translated UTF-16 selections before and after typesetting scripts", async () => {
-  const text = "📚 repeated f RMF probe, 13 repeated.";
-  const marked = "📚 repeated f_{RMF} probe,^{13} repeated.";
+  const text = "📚 repeated b ˜ ⊥ and f RMF probe, 13 repeated.";
+  const marked = "📚 repeated b ˜_{⊥} and f_{RMF} probe,^{13} repeated.";
   const block = { ...paragraph, text, mathText: marked };
   const translation = {
     ...complete,
@@ -670,8 +670,8 @@ it("preserves source and translated UTF-16 selections before and after typesetti
     range.setEnd(source.querySelector("sup a")!.firstChild!, 2);
     Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
     const selection = reflowSourceSelection(host, range, [block])!;
-    expect(selection.text).toBe("RMF probe,13");
-    expect(selection.location.quote).toBe("RMF probe, 13");
+    expect(selection.text).toBe("⊥ and fRMF probe,13");
+    expect(selection.location.quote).toBe("⊥ and f RMF probe, 13");
     const replay = (location: Annotation["location"]) =>
       pdfSourceMarkRanges(
         host,
@@ -734,11 +734,11 @@ it("preserves source and translated UTF-16 selections before and after typesetti
     expect(
       translated({
         ...old,
-        start: marked.indexOf("f_"),
+        start: marked.indexOf("˜_"),
         end: marked.indexOf(" repeated."),
-        quote: "f_{RMF} probe,^{13}",
+        quote: "˜_{⊥} and f_{RMF} probe,^{13}",
       }).toString(),
-    ).toBe("fRMF probe,13");
+    ).toBe("˜⊥ and fRMF probe,13");
   }
 });
 

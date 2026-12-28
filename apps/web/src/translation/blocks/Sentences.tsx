@@ -7,6 +7,7 @@ import {
   ReadingLinkNavigation,
 } from "../../reading-links";
 import { LazyMessageMarkdown } from "../../chat/LazyMessageMarkdown";
+import { markdownSource } from "../../chat/markdown-syntax";
 import type { DisplayBlock } from "./presentation";
 import type { RendererProps } from "./registry";
 
@@ -32,8 +33,6 @@ export function ReadingMarkdown({
   );
 }
 
-// Route potential formulas and layout scripts to the shared Markdown parser.
-export const markdownSource = /\$|\\[([]|[_^]\{/;
 function sourceText(
   text: string,
   blockId: string,

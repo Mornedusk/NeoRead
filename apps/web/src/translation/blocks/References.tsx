@@ -1,7 +1,8 @@
 import type { PDFBlock } from "@neoread/core";
 import type { RendererProps } from "./registry";
 import { referenceEntries } from "../../readers/reference-entries";
-import { ReadingMarkdown, markdownSource } from "./Sentences";
+import { markdownSource } from "../../chat/markdown-syntax";
+import { ReadingMarkdown } from "./Sentences";
 
 // A merged bibliography is one scroll row. Measure only on a citation
 // click, and never guess between duplicate numbers (e.g. different chapters).

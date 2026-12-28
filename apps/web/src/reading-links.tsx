@@ -1,8 +1,7 @@
 import { figureReferences } from "./readers/figure-references";
-import { layoutScript } from "./layout-scripts";
 import { createContext } from "react";
 import { toast } from "sonner";
-import type { Link, PhrasingContent, Root, Text } from "mdast";
+import type { Link, Nodes, PhrasingContent, Root, Text } from "mdast";
 import { SKIP, visit } from "unist-util-visit";
 
 export const ReadingLinkNavigation = createContext<
@@ -29,14 +28,26 @@ const citationNumbers = new RegExp("^" + numbers.source + "$");
 // Longer spans are more likely years or misreads than citation runs.
 const maxExpandedRange = 20;
 
-// Script typography applies everywhere. Only a reading block can turn a
-// superscript into a citation. Code, links and math stay untouched.
+// Only a reading block can turn a superscript into a citation.
 export function remarkReadingCitations({ blockId }: { blockId?: string }) {
   return (tree: Root) => {
+    if (!blockId) return;
     visit(tree, (node, index, parent) => {
       if (node.type === "link" || node.type === "linkReference") return SKIP;
-      if (node.type !== "text" || !parent || index === undefined) return;
-      const parts = readingParts(node.value, blockId);
+      if (!parent || index === undefined) return;
+      if (node.type === "layoutScript") {
+        const body = node.children[0];
+        if (
+          node.data.hName === "sup" &&
+          body.type === "text" &&
+          citationNumbers.test(body.value) &&
+          !powerBase(parent.children[index - 1])
+        )
+          node.children = citationList(body.value, blockId);
+        return SKIP;
+      }
+      if (node.type !== "text") return;
+      const parts = linkedParts(node.value, blockId);
       if (!parts) return;
       // Text only lives in phrasing parents.
       (parent.children as PhrasingContent[]).splice(index, 1, ...parts);
@@ -48,43 +59,19 @@ export function remarkReadingCitations({ blockId }: { blockId?: string }) {
 // Match the whole symbol so words such as "plasma" can still carry citations.
 const unit =
   /^(?:[YZEPTGMkhdcmunpfazyµμ]?(?:m|g|s|A|K|mol|cd|Hz|N|Pa|J|W|C|V|F|Ω|S|Wb|T|H|L|eV|rad|sr)|min|atm|bar)$/;
-function powerBase(value: string, at: number) {
-  const before = value.slice(Math.max(0, at - 8), at);
+function powerBase(node: Nodes | undefined) {
+  // A preceding script closes a group, even when its body is a word (f_{RMF}).
+  while (node && "children" in node) {
+    if (node.type === "layoutScript") return true;
+    node = node.children.at(-1);
+  }
+  if (node?.type !== "text") return false;
+  const before = node.value.slice(-8);
   if (/[\p{N})\]}]$/u.test(before)) return true;
   const symbol = /[A-Za-zµ\p{Script=Greek}]+$/u.exec(before)?.[0];
   return !!symbol && (symbol.length === 1 || unit.test(symbol));
 }
 
-function readingParts(value: string, blockId?: string) {
-  const parts: PhrasingContent[] = [];
-  const prose = (s: string) => (blockId ? linkedParts(s, blockId) : undefined);
-  let start = 0;
-  for (const match of value.matchAll(layoutScript)) {
-    const [raw, sign, body] = match;
-    const before = value.slice(start, match.index);
-    if (before) parts.push(...(prose(before) ?? [text(before)]));
-    const sup = sign === "^";
-    parts.push({
-      type: "emphasis",
-      data: {
-        hName: sup ? "sup" : "sub",
-        hProperties: { "data-script": raw },
-      },
-      children:
-        sup &&
-        blockId &&
-        citationNumbers.test(body) &&
-        !powerBase(value, match.index)
-          ? citationList(body, blockId)
-          : [text(body)],
-    });
-    start = match.index + raw.length;
-  }
-  if (!start) return prose(value);
-  const rest = value.slice(start);
-  if (rest) parts.push(...(prose(rest) ?? [text(rest)]));
-  return parts;
-}
 function linkedParts(value: string, blockId: string) {
   const figures = figureReferences(value);
   if (!figures.length) return citationParts(value, blockId);
@@ -92,7 +79,9 @@ function linkedParts(value: string, blockId: string) {
   let start = 0;
   for (const figure of figures) {
     const before = value.slice(start, figure.index);
-    parts.push(...(citationParts(before, blockId) ?? [text(before)]), {
+    if (before)
+      parts.push(...(citationParts(before, blockId) ?? [text(before)]));
+    parts.push({
       type: "link",
       url: citationHref(blockId, `figure:${figure.label}`),
       children: [text(figure.text)],
@@ -100,7 +89,7 @@ function linkedParts(value: string, blockId: string) {
     start = figure.index + figure.text.length;
   }
   const after = value.slice(start);
-  parts.push(...(citationParts(after, blockId) ?? [text(after)]));
+  if (after) parts.push(...(citationParts(after, blockId) ?? [text(after)]));
   return parts;
 }
 function citationParts(value: string, blockId: string) {

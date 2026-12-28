@@ -73,6 +73,84 @@ it("recognizes Codex math without interpreting code, literal brackets or escaped
   );
 });
 
+it.each([false, true])(
+  "keeps the FIG. 10 caption out of emphasis (animated=%s)",
+  async (generating) => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const content =
+      "FIG. 10. Two-dimensional profiles of b ˜_{⊥} components of RMF with (a) f_{RMF} = 0.7 MHz ( I_{RMF} = 55 A_{pp} )";
+    await act(async () =>
+      root.render(
+        <MessageMarkdown content={content} generating={generating} />,
+      ),
+    );
+    expect(host.querySelector(`[data-animated="${generating}"]`)).toBeTruthy();
+    expect(host.querySelector("em")).toBeNull();
+    expect(host.textContent).toBe(
+      "FIG. 10. Two-dimensional profiles of b ˜⊥ components of RMF with (a) fRMF = 0.7 MHz ( IRMF = 55 App )",
+    );
+    expect(
+      Array.from(host.querySelectorAll("sub"), (n) => [
+        n.textContent,
+        n.getAttribute("data-script"),
+      ]),
+    ).toEqual([
+      ["⊥", "_{⊥}"],
+      ["RMF", "_{RMF}"],
+      ["RMF", "_{RMF}"],
+      ["pp", "_{pp}"],
+    ]);
+  },
+);
+
+it.each([
+  ["~_{⊥} ... f_{RMF}", ["⊥", "RMF"], []],
+  ["_{a} ... _{b}", ["a", "b"], []],
+  ["a_{1} and b_{2}, x_{a} + y_{b}", ["1", "2", "a", "b"], []],
+  ["_italic_ and f_{RMF} and _more_", ["RMF"], ["italic", "more"]],
+  ["f_{RMF} and _italic_", ["RMF"], ["italic"]],
+])("distinguishes scripts from emphasis in %s", async (content, subs, em) => {
+  await render(content);
+  expect(
+    Array.from(host.querySelectorAll("sub"), (n) => n.textContent),
+  ).toEqual(subs);
+  expect(Array.from(host.querySelectorAll("em"), (n) => n.textContent)).toEqual(
+    em,
+  );
+});
+
+it("leaves script-like text in math, code, link labels and destinations alone", async () => {
+  const formula = String.raw`W_i^Q \in \mathbb{R}^{d_{\text{model}} \times d_k}`;
+  await render(
+    `$${formula}$ $a_1 + b_2$ \\(x_{a}\\) \`f_{RMF}\` [a_{b}](https://example.com/p_{q})\n\n$$\ny^{2}\n$$`,
+  );
+  expect(
+    Array.from(host.querySelectorAll("[data-math]"), (n) => n.textContent),
+  ).toEqual([formula, "a_1 + b_2", "x_{a}", "y^{2}"]);
+  expect(host.querySelector("code")?.textContent).toBe("f_{RMF}");
+  expect(host.querySelector("a")?.textContent).toBe("a_{b}");
+  expect(decodeURI(host.querySelector("a")!.href)).toBe(
+    "https://example.com/p_{q}",
+  );
+  expect(host.querySelector("sub, sup")).toBeNull();
+});
+
+it("only consumes complete single-line scripts up to 128 characters", async () => {
+  const limit = "z".repeat(128);
+  await render(
+    `a_b_c ^{} _{x{y}} ^{a\nb} _{${limit}z} \\_{escaped} ^{${limit}} _{abc`,
+  );
+  expect(
+    Array.from(host.querySelectorAll("[data-script]"), (n) => n.textContent),
+  ).toEqual([limit]);
+  expect(host.textContent).toContain("a_b_c ^{} _{x{y}} ^{a\nb}");
+  expect(host.textContent).toContain("_{abc");
+});
+
 it.each([true, false])(
   "typesets only complete scripts in prose (streaming=%s)",
   async (generating) => {
@@ -178,7 +256,7 @@ it.each(["【S64】", "［S64］", "（S64、S65）", "(S64, S65)", "[S64; S65]"
           value={{ sourceIds: ["S64"], navigate }}
         >
           <MessageMarkdown
-            content={`依据原文 ${label}，代码保留原样：\`${label}\``}
+            content={`依据原文 ${label}，代码保留原样：\`${label}\`，角标 f_{${label}}`}
           />
         </ChatCitationNavigation.Provider>,
       ),
@@ -190,6 +268,7 @@ it.each(["【S64】", "［S64］", "（S64、S65）", "(S64, S65)", "[S64; S65]"
     links[0].click();
     expect(navigate).toHaveBeenCalledExactlyOnceWith("S64");
     expect(host.querySelector("code")?.textContent).toBe(label);
+    expect(host.querySelector("sub")?.textContent).toBe(label);
   },
 );
 

@@ -2,8 +2,11 @@ import { sentenceDOM } from "./sentence-dom";
 import type { TranslationBlock, TranslationSentence } from "@neoread/core";
 import { sentenceAnchor } from "@neoread/core";
 import { lcsMatches } from "../text-align";
-import { layoutScript, scriptText } from "../layout-scripts";
-import { protectedSpans } from "../chat/markdown-syntax";
+import {
+  layoutText,
+  markdownSource,
+  protectedSpans,
+} from "../chat/markdown-syntax";
 
 /** One reflowed source sentence. */
 export interface ReflowPart {
@@ -45,8 +48,8 @@ function showsRepair(sentence: TranslationSentence) {
 // Compatibility forms fold math italic letters into plain ones.
 const repairChars = (text: string) =>
   Array.from(
-    scriptText(text)
-      .normalize("NFKC")
+    layoutText(text)
+      .plain.normalize("NFKC")
       .toLowerCase()
       .replace(/[\s\u00ad]/g, ""),
   );
@@ -56,20 +59,21 @@ const repairChars = (text: string) =>
 function layoutParts(plain: ReflowPart[], mathText?: string): ReflowPart[] {
   if (!mathText) return plain;
   const dense = (s: string) => s.replace(/\s/g, "");
-  if (dense(scriptText(mathText)) !== plain.map((p) => dense(p.text)).join(""))
+  const layout = layoutText(mathText);
+  if (dense(layout.plain) !== plain.map((p) => dense(p.text)).join(""))
     return plain;
-  const scripts = mathText.matchAll(layoutScript);
-  let next = scripts.next().value;
+  let scriptIndex = 0;
   let at = 0;
   const parts: ReflowPart[] = [];
   for (const part of plain) {
     const start = at;
     let count = dense(part.text).length;
     while (count > 0 && at < mathText.length) {
-      if (next && next.index === at) {
-        count -= dense(next[2]).length;
-        at += next[0].length;
-        next = scripts.next().value;
+      const next = layout.scripts[scriptIndex];
+      if (next?.start === at) {
+        count -= dense(next.body).length;
+        at = next.end;
+        scriptIndex++;
       } else if (!/\s/.test(mathText[at++])) count--;
     }
     if (count !== 0) return plain;
@@ -157,7 +161,8 @@ export function segmentSentences(text: string): TranslationSentence[] {
   const segments = new Intl.Segmenter(undefined, {
     granularity: "sentence",
   }).segment(text);
-  const spans = /[$`]|~~~|\\[([]/.test(text) ? protectedSpans(text) : [];
+  const spans =
+    markdownSource.test(text) || /`|~~~/.test(text) ? protectedSpans(text) : [];
   const sentences: TranslationSentence[] = [];
   let i = 0;
   for (const { segment, index } of segments) {
