@@ -1,5 +1,5 @@
 import { readingTone, tone, type Tone } from "./tone";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   CheckCircle2,
@@ -79,19 +79,14 @@ import {
   categoryColors,
   categoryLeaf,
   categoryParent,
-  categoryTree,
-  duplicateGroups,
+  busy,
   flattenCategories,
   managedViews,
-  matchesView,
   moveCategory,
-  paperCategories,
-  recentPapers,
   removeSmartCategory,
   MAX_COLOR_CATEGORIES,
   setCategoryColor,
   setHidden,
-  siblingPosition,
   togglePinned,
   viewLabel,
   withinCategory,
@@ -103,11 +98,12 @@ import {
 import { usePaperUI } from "./papers/state";
 import { exportCitations } from "./papers/CitationMenu";
 
-/** Drag payload for documents moved onto sidebar targets. */
-export const DOCUMENT_DRAG_TYPE = "application/x-neoread-papers";
-
-const categoryDragType = "application/x-neoread-category";
-
+import {
+  DOCUMENT_DRAG_TYPE,
+  categoryDragType,
+  droppedIds,
+} from "./papers/drag";
+import { useLibraryIndex } from "./papers/library-index";
 function categoryPlacement(
   event: React.DragEvent<HTMLElement>,
 ): CategoryPlacement {
@@ -147,15 +143,6 @@ function useAltKey() {
     };
   }, []);
   return down;
-}
-
-function droppedIds(e: React.DragEvent) {
-  try {
-    const ids: unknown = JSON.parse(e.dataTransfer.getData(DOCUMENT_DRAG_TYPE));
-    return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
-  } catch {
-    return [];
-  }
 }
 
 function SidebarRow({
@@ -208,7 +195,7 @@ function SidebarRow({
       onDrop={
         onDrop
           ? (e) => {
-              const ids = droppedIds(e);
+              const ids = droppedIds(e.dataTransfer);
               setOver(false);
               if (!ids.length) return;
               e.preventDefault();
@@ -266,13 +253,11 @@ function SectionToggle({
 }
 
 export function LibrarySidebar({
-  documents,
   jobs,
   trashCount,
   openDocument,
   onNewCategory,
 }: {
-  documents: Document[];
   jobs: Map<string, Processing>;
   trashCount: number;
   openDocument: (doc: Document) => void;
@@ -281,8 +266,9 @@ export function LibrarySidebar({
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
   const save = (change: (p: typeof prefs) => typeof prefs) =>
     savePaperPreferences(change);
-  const paperUI = usePaperUI();
-  const { view, select, selectedId, setNaming } = paperUI;
+  const view = usePaperUI((s) => s.view);
+  const selectedId = usePaperUI((s) => s.selectedId);
+  const { select, setNaming, setView } = usePaperUI.getState();
   const draggedCategory = useRef<string | null>(null);
   const movingCategory = useRef(false);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -309,26 +295,25 @@ export function LibrarySidebar({
   const alt = useAltKey();
   const pinned = prefs.pinned || [];
   const hidden = prefs.hidden || [];
-  const subcategoryItems = prefs.subcategoryItems !== false;
-  const categories = paperCategories(prefs, documents);
-  const duplicates = duplicateGroups(documents, prefs.notDuplicates).flat()
-    .length;
-  const smart = prefs.smartCategories || [];
-  const context = { subcategories: subcategoryItems, smart };
+  const index = useLibraryIndex();
+  const {
+    folders: { categories, positions },
+    duplicates,
+    byId,
+    recent,
+  } = index;
+  const smart = prefs.smartCategories ?? [];
   const noun = "篇文献";
-  const count = (v: PaperView, subcategories = subcategoryItems) =>
-    v === "duplicates"
-      ? duplicates
-      : documents.filter((d) =>
-          matchesView(d, v, jobs, { subcategories, smart }),
-        ).length;
-  const byId = new Map(documents.map((d) => [d.id, d]));
+  let processing = 0;
+  for (const [id, job] of jobs) if (byId.has(id) && busy(job)) processing++;
+  const count = (view: PaperView, subcategories?: boolean) =>
+    view === "processing" ? processing : index.count(view, subcategories);
   // Holding ⌥ marks every category that holds the selected document.
   const marked = alt && selectedId ? byId.get(selectedId) : undefined;
   const docsFor = (ids: string[]) =>
     ids.map((id) => byId.get(id)).filter((d): d is Document => !!d);
   const choose = (next: PaperView) => {
-    paperUI.setView(next);
+    setView(next);
     select(null);
   };
   const pinItem = (key: string) => (
@@ -388,11 +373,18 @@ export function LibrarySidebar({
       };
     });
   const open = (name: string) => !collapsed.has(name.toLowerCase());
-  const isHidden = (name: string) =>
-    hidden.some(
-      (key) => key.startsWith("folder:") && withinCategory(name, key.slice(7)),
+  const tree = useMemo(() => {
+    const hiddenFolders = new Set(
+      prefs.hidden
+        ?.filter((key) => key.startsWith("folder:"))
+        .map((key) => key.slice(7).toLowerCase()),
     );
-  const tree = categoryTree(categories.filter((name) => !isHidden(name)));
+    const shown = (nodes: CategoryNode[]): CategoryNode[] =>
+      nodes
+        .filter((node) => !hiddenFolders.has(node.name.toLowerCase()))
+        .map((node) => ({ ...node, children: shown(node.children) }));
+    return shown(index.folders.tree);
+  }, [index.folders, prefs.hidden]);
   const categoryRow = (
     node: Pick<CategoryNode, "name" | "label" | "depth" | "children">,
     isPinned = false,
@@ -441,7 +433,7 @@ export function LibrarySidebar({
           />
         </form>
       );
-    const position = siblingPosition(categories, name);
+    const position = positions.get(name)!;
     const hasChildren = node.children.length > 0;
     const colored = prefs.colorCategories || [];
     const colorIndex = colored.findIndex((item) => item.name === name);
@@ -535,7 +527,7 @@ export function LibrarySidebar({
             </ContextMenuSub>
             {hasChildren && (
               <ContextMenuCheckboxItem
-                checked={subcategoryItems}
+                checked={prefs.subcategoryItems !== false}
                 onCheckedChange={(checked) =>
                   void save((p) => ({ ...p, subcategoryItems: checked }))
                 }
@@ -546,10 +538,7 @@ export function LibrarySidebar({
             <ContextMenuSeparator />
             <ContextMenuItem
               onClick={() =>
-                exportCitations(
-                  documents.filter((d) => matchesView(d, key, jobs, context)),
-                  categoryLeaf(name),
-                )
+                exportCitations(index.members(key) ?? [], categoryLeaf(name))
               }
             >
               <FileDown />
@@ -699,10 +688,7 @@ export function LibrarySidebar({
             <ContextMenuSeparator />
             <ContextMenuItem
               onClick={() =>
-                exportCitations(
-                  documents.filter((d) => matchesView(d, key, jobs, context)),
-                  item.name,
-                )
+                exportCitations(index.members(key) ?? [], item.name)
               }
             >
               <FileDown />
@@ -751,7 +737,7 @@ export function LibrarySidebar({
       }
       if (key.startsWith("folder:")) {
         const name = key.slice(7);
-        return categories.includes(name)
+        return positions.has(name)
           ? categoryRow(
               { name, label: categoryLeaf(name), depth: 0, children: [] },
               true,
@@ -762,10 +748,10 @@ export function LibrarySidebar({
       return managedViews.includes(v) ? viewRow(v, true) : null;
     })
     .filter(Boolean);
-  const recent = recentPapers(documents, pinned, 10);
+
   const hiddenLabel = (key: string) =>
     key.startsWith("folder:")
-      ? categories.includes(key.slice(7))
+      ? positions.has(key.slice(7))
         ? key.slice(7).replaceAll("/", " / ")
         : ""
       : key.startsWith("smart:")

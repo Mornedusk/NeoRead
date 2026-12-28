@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { LibraryIndex } from "./library-index";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -15,6 +16,7 @@ import { savePaperPreferences } from "./actions";
 import { showColumn } from "./columns";
 import { useAttachments } from "./attachments";
 import * as attachments from "./attachments";
+import * as model from "./model";
 import { paper } from "./fixtures";
 import { LibrarySidebarResizer } from "../LibrarySidebarResizer";
 vi.mock("@neoread/api", () => ({
@@ -72,15 +74,18 @@ const docs: Document[] = [
 let root: Root, host: HTMLDivElement;
 const open = vi.fn();
 let jobs = new Map<string, Processing>();
-const openMany = vi.fn();
+const openMany = vi.fn(async (items: Document[]) => ({
+  status: "opened" as const,
+  opened: items.map((item) => item.id),
+  skipped: [] as string[],
+}));
 function Harness({ navOpen = true }: { navOpen?: boolean } = {}) {
   const documents = useReaderStore((s) => s.documents);
   const trash = useReaderStore((s) => s.trash);
   return (
-    <>
+    <LibraryIndex documents={documents}>
       {navOpen && (
         <LibrarySidebar
-          documents={documents}
           jobs={jobs}
           trashCount={0}
           openDocument={open}
@@ -97,7 +102,7 @@ function Harness({ navOpen = true }: { navOpen?: boolean } = {}) {
         navOpen={navOpen}
         onToggleNav={() => {}}
       />
-    </>
+    </LibraryIndex>
   );
 }
 beforeEach(async () => {
@@ -3181,4 +3186,48 @@ it("deletes a category and its tree in one folder request", async () => {
     expect.objectContaining({ categories: ["AI"] }),
   );
   expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
+});
+
+it("keeps skipped papers selected after opening a mixed batch", async () => {
+  const [first, second] = docs;
+  await act(async () =>
+    usePaperUI.getState().startPicking([first.id, second.id]),
+  );
+  openMany.mockResolvedValueOnce({
+    status: "opened",
+    opened: [first.id],
+    skipped: [second.id],
+  });
+  await act(async () => button("在标签页中打开").click());
+  expect([...usePaperUI.getState().picked]).toEqual([second.id]);
+  expect(usePaperUI.getState().picking).toBe(true);
+});
+
+it("groups once, excludes only visible pairs and disables actions on a lone match", async () => {
+  const spy = vi.spyOn(model, "duplicateGroups");
+  try {
+    const papers = ["left match", "right match", "hidden"].map((title, i) =>
+      paper({ id: String(i), title, metadata: { doi: "10.1/test" } }),
+    );
+    await act(async () => useReaderStore.getState().setDocuments(papers));
+    await act(async () => navButton("重复的文献").click());
+    const ui = usePaperUI.getState();
+    await act(async () => ui.setQuery("left"));
+    expect(button("不是重复").disabled).toBe(true);
+    expect(button("合并…").disabled).toBe(true);
+    await act(async () => ui.setQuery("match"));
+    await act(async () => ui.startPicking(["0"]));
+    await act(async () => ui.stopPicking());
+    jobs = new Map();
+    await act(async () => root.render(<Harness />));
+    expect(spy).toHaveBeenCalledOnce();
+    await act(async () => button("不是重复").click());
+    expect(prefs().notDuplicates).toEqual(["0:1"]);
+    await act(async () => ui.setQuery(""));
+    expect(host.querySelectorAll("[data-paper-id]")).toHaveLength(2);
+    expect(host.querySelector('[data-paper-id="1"]')).toBeNull();
+    expect(host.querySelector('[data-paper-id="2"]')).not.toBeNull();
+  } finally {
+    spy.mockRestore();
+  }
 });

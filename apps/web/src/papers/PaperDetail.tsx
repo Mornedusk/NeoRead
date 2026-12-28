@@ -1,3 +1,4 @@
+import { useLibraryIndex } from "./library-index";
 import { tone } from "../tone";
 import { useState } from "react";
 import {
@@ -60,13 +61,7 @@ import {
   relativeTime,
   wasOpened,
 } from "./format";
-import {
-  categoryLeaf,
-  categoryTree,
-  flattenCategories,
-  paperCategories,
-  togglePinned,
-} from "./model";
+import { categoryLeaf, togglePinned } from "./model";
 import { usePaperUI } from "./state";
 import { PaperMenuItems, type PaperMenuActions } from "./PaperMenu";
 import { CitationMenuItems } from "./CitationMenu";
@@ -165,7 +160,6 @@ export function PaperDetail({
   doc: Document;
   actions: PaperMenuActions;
 }) {
-  const all = useReaderStore((s) => s.documents);
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
   const showBilingualTitles = useReaderStore(
     (s) => s.libraryPreferences.showBilingualTitles === true,
@@ -173,8 +167,7 @@ export function PaperDetail({
   const translated = showBilingualTitles
     ? displayTitleTranslation(doc)
     : undefined;
-  const papers = all;
-  const categories = paperCategories(prefs, papers);
+
   const [abstractOpen, setAbstractOpen] = useState(false);
   const [editingAbstract, setEditingAbstract] = useState(false);
   const [lookingUp, setLookingUp] = useState(false);
@@ -309,11 +302,7 @@ export function PaperDetail({
           </dd>
           <dt>分类</dt>
           <dd>
-            <FolderChips
-              doc={doc}
-              categories={categories}
-              onNew={() => actions.newCategory([doc])}
-            />
+            <FolderChips doc={doc} onNew={() => actions.newCategory([doc])} />
           </dd>
           <dt>标签</dt>
           <dd>
@@ -570,16 +559,9 @@ function Chip({
 }
 
 /** The categories (folders) a paper is filed in; click one to open it. */
-function FolderChips({
-  doc,
-  categories,
-  onNew,
-}: {
-  doc: Document;
-  categories: string[];
-  onNew: () => void;
-}) {
+function FolderChips({ doc, onNew }: { doc: Document; onNew: () => void }) {
   const setView = usePaperUI((s) => s.setView);
+  const { nodes } = useLibraryIndex().folders;
   const inside = (name: string) =>
     doc.folders.some((f) => f.toLowerCase() === name.toLowerCase());
   return (
@@ -608,7 +590,7 @@ function FolderChips({
           <Plus />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="max-h-80 w-48">
-          {flattenCategories(categoryTree(categories))
+          {nodes
             .filter((node) => !inside(node.name))
             .map((node) => (
               <DropdownMenuItem
@@ -623,9 +605,7 @@ function FolderChips({
                 </span>
               </DropdownMenuItem>
             ))}
-          {categories.some((name) => !inside(name)) && (
-            <DropdownMenuSeparator />
-          )}
+          {nodes.some(({ name }) => !inside(name)) && <DropdownMenuSeparator />}
           <DropdownMenuItem onClick={onNew}>
             <FolderPlus />
             新建分类…

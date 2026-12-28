@@ -1,3 +1,4 @@
+import { categoryIndex } from "./library-index";
 import { showColumn } from "./columns";
 import { expect, it } from "vitest";
 import type { Document, Processing } from "@neoread/core";
@@ -34,7 +35,7 @@ import {
   removeCategoryPreferences,
   renameCategoryPreferences,
   setHidden,
-  siblingPosition,
+  visibleDuplicateGroups,
   togglePinned,
   validCategory,
 } from "./model";
@@ -265,7 +266,10 @@ it("moves, renames and removes a category with its subcategories", () => {
     "B/z",
   ]);
   expect(moveCategory(categories, "A/x", -1)).toEqual(categories);
-  expect(siblingPosition(categories, "A/y")).toEqual({ index: 1, count: 2 });
+  expect(categoryIndex([], categories).positions.get("A/y")).toEqual({
+    index: 1,
+    count: 2,
+  });
   const prefs = {
     pinned: ["folder:A/x", "folder:AB"],
     hidden: ["folder:A"],
@@ -586,9 +590,12 @@ it("applies temporary tags after finding duplicate groups", () => {
     paper({ id: "c", title: "Different study", tags: ["RAG"] }),
   ];
   expect(
-    filterPapers(docs, "duplicates", "", "title", new Map(), {
-      tagFilter: { tags: ["rag"], match: "all" },
-    }).map((d) => d.id),
+    visibleDuplicateGroups(duplicateGroups(docs), "", {
+      tags: ["rag"],
+      match: "all",
+    })
+      .flat()
+      .map((d) => d.id),
   ).toEqual(["a"]);
 });
 
@@ -617,4 +624,23 @@ it("restores the tag column to its default position after hiding and showing it"
     "remark",
   ]);
   expect(showColumn(hidden, "tags", true).columns).toEqual(defaultColumns);
+});
+
+it("respects exclusions across transitive edges independently of input order", () => {
+  const docs = ["a", "b", "c"].map((id) =>
+    paper({ id, metadata: { doi: "10.1/test" } }),
+  );
+  for (const input of [docs, [...docs].reverse()]) {
+    const groups = duplicateGroups(input, ["a:b"]);
+    expect(groups.map((group) => group.map((doc) => doc.id))).toEqual([
+      ["a", "c"],
+    ]);
+  }
+});
+it("counts a paper once across multiple descendant folders", () => {
+  const doc = paper({ folders: ["ML/a", "ml/B", "ML/a"] });
+  const index = categoryIndex([doc]);
+  expect(index.members("ML", true)).toEqual([doc]);
+  expect(index.members("ML", false)).toEqual([]);
+  expect(index.members("ml/a", false)).toEqual([doc]);
 });

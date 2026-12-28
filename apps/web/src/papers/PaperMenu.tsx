@@ -1,3 +1,4 @@
+import { useLibraryIndex } from "./library-index";
 import {
   BookOpen,
   ExternalLink,
@@ -48,15 +49,7 @@ import {
 import { paperLink } from "./format";
 import { reparseDocument } from "../reparse-document";
 import { CitationMenuItems } from "./CitationMenu";
-import {
-  categoryTree,
-  flattenCategories,
-  hasTag,
-  paperCategories,
-  paperTags,
-  statusLabels,
-  togglePinned,
-} from "./model";
+import { hasTag, statusLabels, togglePinned } from "./model";
 
 const kits = {
   context: {
@@ -101,14 +94,12 @@ export function CategorySubmenu({
   onNew: () => void;
 }) {
   const K = kits[kind];
-  const all = useReaderStore((s) => s.documents);
-  const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
-  const categories = paperCategories(prefs, all);
+  const { nodes } = useLibraryIndex().folders;
   return (
     <K.Sub>
       <K.SubTrigger>分类</K.SubTrigger>
       <K.SubContent className="max-h-80 min-w-44">
-        {flattenCategories(categoryTree(categories)).map((node) => {
+        {nodes.map((node) => {
           const { name } = node;
           const inside = docs.every((d) =>
             d.folders.some((f) => f.toLowerCase() === name.toLowerCase()),
@@ -132,7 +123,7 @@ export function CategorySubmenu({
             </K.Checkbox>
           );
         })}
-        {categories.length > 0 && <K.Separator />}
+        {nodes.length > 0 && <K.Separator />}
         <K.Item onClick={onNew}>
           <FolderPlus />
           新建分类并放入…
@@ -188,9 +179,8 @@ export function PaperMenuItems({
   inPanel?: boolean;
 }) {
   const K = kits[kind];
-  const all = useReaderStore((s) => s.documents);
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
-  const tags = paperTags(all);
+  const { tags } = useLibraryIndex();
   const one = docs.length === 1 ? docs[0] : undefined;
   const starred = docs.every((d) => d.favorite);
   const pinKey = one ? `doc:${one.id}` : "";

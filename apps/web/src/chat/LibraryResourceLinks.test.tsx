@@ -90,11 +90,14 @@ it("opens a verified passage from either the Work card or the model reply", asyn
     expect(citation).not.toBeNull();
     await act(async () => citation!.click());
     expect(openLinkTarget).toHaveBeenCalledTimes(2);
-    expect(openLinkTarget).toHaveBeenLastCalledWith({
-      id: passage.documentId,
-      annotation: undefined,
-      location,
-    });
+    expect(openLinkTarget).toHaveBeenLastCalledWith(
+      {
+        id: passage.documentId,
+        annotation: undefined,
+        location,
+      },
+      expect.any(Function),
+    );
     expect(
       host.querySelector('button[aria-label="打开文献库资源 R999"]'),
     ).toBeNull();
@@ -103,11 +106,14 @@ it("opens a verified passage from either the Work card or the model reply", asyn
         .find((node) => node.textContent?.includes("R2参考 PDF"))!
         .click(),
     );
-    expect(openLinkTarget).toHaveBeenLastCalledWith({
-      id: annotation.documentId,
-      annotation: "mark-1",
-      location: undefined,
-    });
+    expect(openLinkTarget).toHaveBeenLastCalledWith(
+      {
+        id: annotation.documentId,
+        annotation: "mark-1",
+        location: undefined,
+      },
+      expect.any(Function),
+    );
     expect(api.resolveLibraryPassage).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => root.unmount());
@@ -130,11 +136,14 @@ it("opens the document without a stale position and explains the fallback", asyn
         .find((node) => node.textContent?.includes("R1参考 PDF"))!
         .click(),
     );
-    expect(openLinkTarget).toHaveBeenCalledExactlyOnceWith({
-      id: passage.documentId,
-      annotation: undefined,
-      location: undefined,
-    });
+    expect(openLinkTarget).toHaveBeenCalledExactlyOnceWith(
+      {
+        id: passage.documentId,
+        annotation: undefined,
+        location: undefined,
+      },
+      expect.any(Function),
+    );
     expect(toast.info).toHaveBeenCalledExactlyOnceWith(
       "原文位置已失效，已打开文档",
     );
@@ -176,11 +185,14 @@ it("lets a later answer open a resource returned in an earlier turn", async () =
           )!
           .click(),
       );
-      expect(openLinkTarget).toHaveBeenLastCalledWith({
-        id: annotation.documentId,
-        annotation: annotationId,
-        location: undefined,
-      });
+      expect(openLinkTarget).toHaveBeenLastCalledWith(
+        {
+          id: annotation.documentId,
+          annotation: annotationId,
+          location: undefined,
+        },
+        expect.any(Function),
+      );
     }
   } finally {
     await act(async () => root.unmount());

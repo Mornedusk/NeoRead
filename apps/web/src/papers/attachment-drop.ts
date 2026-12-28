@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Document } from "@neoread/core";
 import { uploadAttachments, useAttachments } from "./attachments";
-import { DOCUMENT_DRAG_TYPE } from "../LibrarySidebar";
+import { DOCUMENT_DRAG_TYPE } from "./drag";
 
 export const attachmentDwellMs = 700;
 const movementTolerance = 8;

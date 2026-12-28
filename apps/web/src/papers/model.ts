@@ -141,7 +141,7 @@ export const descendingSorts: ReadonlySet<PaperSort> = new Set([
   "size",
   "notes",
 ]);
-const busy = (job?: Processing) =>
+export const busy = (job?: Processing) =>
   !!job &&
   job.enabled !== false &&
   !["complete", "failed", "paused"].includes(job.status);
@@ -296,40 +296,44 @@ export function sortPapers(docs: Document[], sort: PaperSort, reverse = false) {
   );
 }
 
-/**
- * Every whitespace-separated term must appear somewhere in the paper. The
- * duplicates view keeps each group together instead of sorting.
- */
-export function filterPapers(
-  docs: Document[],
-  view: PaperView,
-  query: string,
-  sort: PaperSort,
-  jobs: Map<string, Processing>,
-  options: ViewContext & {
-    notDuplicates?: string[];
-    reverse?: boolean;
-    tagFilter?: TagFilter;
-  } = {},
-) {
+/** Every whitespace-separated term must appear somewhere in the paper. */
+function searchPredicate(query: string) {
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const found = (doc: Document) => {
+  return (doc: Document) => {
     if (!terms.length) return true;
     const text = searchText(doc);
     return terms.every((term) => text.includes(term));
   };
-  const matching =
-    view === "duplicates"
-      ? duplicateGroups(docs, options.notDuplicates).flat().filter(found)
-      : docs.filter(
-          (doc) => matchesView(doc, view, jobs, options) && found(doc),
-        );
-  const tagged = options.tagFilter
-    ? filterByTags(matching, options.tagFilter)
-    : matching;
-  return view === "duplicates"
-    ? tagged
-    : sortPapers(tagged, sort, options.reverse);
+}
+export function filterPapers(
+  docs: Document[],
+  view: Exclude<PaperView, "duplicates">,
+  query: string,
+  sort: PaperSort,
+  jobs: Map<string, Processing>,
+  options: ViewContext & { reverse?: boolean; tagFilter?: TagFilter } = {},
+) {
+  const found = searchPredicate(query);
+  const matching = docs.filter(
+    (doc) => matchesView(doc, view, jobs, options) && found(doc),
+  );
+  return sortPapers(
+    options.tagFilter ? filterByTags(matching, options.tagFilter) : matching,
+    sort,
+    options.reverse,
+  );
+}
+
+/** A duplicate group is always formed before search or temporary tags are applied. */
+export function visibleDuplicateGroups(
+  groups: readonly Document[][],
+  query: string,
+  tags: TagFilter,
+) {
+  const found = searchPredicate(query);
+  return groups
+    .map((group) => filterByTags(group.filter(found), tags))
+    .filter((group) => group.length > 0);
 }
 
 const comparableTitle = (title: string) =>
@@ -353,7 +357,21 @@ export function duplicateGroups(
   docs: Document[],
   notDuplicates: string[] = [],
 ) {
-  const distinct = new Set(notDuplicates);
+  // Stable edge order matters when a third record could join either side
+  // of an exclusion. Prefer identifier edges over inferred title edges.
+  if (notDuplicates.length)
+    docs = [...docs].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const indices = new Map(docs.map((d, i) => [d.id, i]));
+  const excluded = docs.map(() => new Set<number>());
+  for (const pair of notDuplicates) {
+    const [left, right] = pair.split(":");
+    const a = indices.get(left),
+      b = indices.get(right);
+    if (a === undefined || b === undefined) continue;
+    excluded[a].add(b);
+    excluded[b].add(a);
+  }
+  const size = docs.map(() => 1);
   const parent = docs.map((_, i) => i);
   const find = (i: number): number =>
     parent[i] === i ? i : (parent[i] = find(parent[i]));
@@ -378,19 +396,38 @@ export function duplicateGroups(
     const yearB = Number(paperYear(b.metadata));
     return !yearA || !yearB || Math.abs(yearA - yearB) <= 1;
   };
-  for (const [key, list] of buckets)
+  for (const [key, list] of [...buckets].sort(
+    ([a], [b]) =>
+      Number(a.startsWith("title:")) - Number(b.startsWith("title:")),
+  ))
     for (let x = 0; x < list.length; x++)
       for (let y = x + 1; y < list.length; y++) {
         const a = docs[list[x]];
         const b = docs[list[y]];
-        if (distinct.has(pairKey(a.id, b.id))) continue;
+        let left = find(list[x]),
+          right = find(list[y]);
+        if (left === right) continue;
         if (key.startsWith("title:") && !compatible(a, b)) continue;
-        parent[find(list[x])] = find(list[y]);
+        // Each root owns the union of its members’ exclusion edges.
+        if (size[left] < size[right]) [left, right] = [right, left];
+        let conflict = false;
+        for (const other of excluded[right])
+          if (find(other) === left) {
+            conflict = true;
+            break;
+          }
+        if (conflict) continue;
+        parent[right] = left;
+        size[left] += size[right];
+        for (const other of excluded[right]) excluded[left].add(other);
+        excluded[right].clear();
       }
   const groups = new Map<number, Document[]>();
   docs.forEach((doc, i) => {
     const root = find(i);
-    groups.set(root, [...(groups.get(root) || []), doc]);
+    const group = groups.get(root);
+    if (group) group.push(doc);
+    else groups.set(root, [doc]);
   });
   return [...groups.values()]
     .filter((group) => group.length > 1)
@@ -629,15 +666,6 @@ export function moveCategory(categories: string[], name: string, by: -1 | 1) {
   return flattenCategories(reorder(categoryTree(categories))).map(
     (node) => node.name,
   );
-}
-
-/** Index among siblings and their count, for enabling move up/down. */
-export function siblingPosition(categories: string[], name: string) {
-  const parent = categoryParent(name).toLowerCase();
-  const siblings = categories.filter(
-    (item) => categoryParent(item).toLowerCase() === parent,
-  );
-  return { index: siblings.indexOf(name), count: siblings.length };
 }
 
 export function togglePinned<T extends LibrarySidebarPreferences>(

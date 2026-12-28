@@ -3,6 +3,7 @@ import { api } from "@neoread/api";
 import type { Processing } from "@neoread/core";
 import {
   openLibraryDocument,
+  openLibraryDocuments,
   openLinkTarget,
   openWhenParsed,
   useReaderStore,
@@ -12,6 +13,7 @@ import { paper } from "./papers/fixtures";
 vi.mock("@neoread/api", () => ({
   api: {
     processing: vi.fn(),
+    documents: vi.fn(),
     saveLibraryPreferences: vi.fn(async (value) => value),
   },
 }));
@@ -33,6 +35,7 @@ beforeEach(() => {
   useReaderStore.getState().open(null);
   useReaderStore.setState({
     documents: [doc],
+    tabIds: [],
     linkTarget: null,
     libraryPreferences: {},
   });
@@ -83,6 +86,7 @@ it("guards links without switching library or saving the blocked target", async 
 });
 it("keeps books available without a processing request", async () => {
   const book = paper({ byChapter: true });
+  useReaderStore.getState().setDocuments([book]);
   expect(await openLibraryDocument(book)).toBe(true);
   expect(api.processing).not.toHaveBeenCalled();
 });
@@ -100,9 +104,10 @@ it("does not replace a newer navigation with a late response", async () => {
   );
   const pending = openLibraryDocument(doc);
   const book = paper({ id: "book", byChapter: true });
+  useReaderStore.getState().setDocuments([doc, book]);
   await openLibraryDocument(book);
   resolve([job({ phase: "ready" })]);
-  expect(await pending).toBe(false);
+  expect(await pending).toBeUndefined();
   expect(useReaderStore.getState().active).toEqual(book);
 });
 it("opens a paper from Open With once parsing finishes", async () => {
@@ -118,6 +123,7 @@ it("opens a paper from Open With once parsing finishes", async () => {
     expect(onWaiting).toHaveBeenCalledOnce();
     expect(useReaderStore.getState().active).toBeNull();
     await vi.advanceTimersByTimeAsync(2400);
+    expect(api.processing).toHaveBeenCalledTimes(3);
     expect(await opened).toBe(true);
     expect(onWaiting).toHaveBeenCalledOnce();
     expect(useReaderStore.getState().active).toEqual(doc);
@@ -150,8 +156,75 @@ it("replaces an earlier Open With wait", async () => {
       job({ phase: "ready", status: "complete" }),
     ]);
     await vi.advanceTimersByTimeAsync(1200);
-    expect(await first).toBe(true);
+    expect(await first).toBeUndefined();
     expect(useReaderStore.getState().active).toEqual(book);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("opens only ready items from a single batch snapshot, including books", async () => {
+  const ready = paper({ id: "ready" }),
+    book = paper({ id: "book", byChapter: true });
+  const docs = [doc, book, ready];
+  useReaderStore.getState().setDocuments(docs);
+  vi.mocked(api.processing).mockResolvedValue([
+    job(),
+    job({ documentId: ready.id, phase: "ready" }),
+  ]);
+  expect(await openLibraryDocuments(docs)).toEqual({
+    status: "opened",
+    opened: ["book", "ready"],
+    skipped: [doc.id],
+  });
+  expect(api.processing).toHaveBeenCalledOnce();
+  expect(useReaderStore.getState().tabIds).toEqual(["book", "ready"]);
+  expect(useReaderStore.getState().active).toBe(book);
+});
+it("leaves tabs intact when no paper can open or processing fails", async () => {
+  vi.mocked(api.processing)
+    .mockResolvedValueOnce([])
+    .mockRejectedValueOnce(new Error("offline"));
+  expect(await openLibraryDocuments([doc])).toMatchObject({
+    status: "blocked",
+    skipped: [doc.id],
+  });
+  await expect(openLibraryDocuments([doc])).rejects.toThrow("offline");
+  expect(useReaderStore.getState().tabIds).toEqual([]);
+});
+it("supersedes system queries and late link lookups with manual navigation", async () => {
+  const book = paper({ id: "book", byChapter: true });
+  const store = useReaderStore.getState();
+  store.setDocuments([doc, book]);
+  vi.mocked(api.processing).mockResolvedValue([job({ phase: "ready" })]);
+  const first = openWhenParsed(doc.id, vi.fn());
+  store.open(book);
+  expect(await first).toBeUndefined();
+  vi.mocked(api.documents).mockResolvedValue([
+    paper({ id: "late", byChapter: true }),
+  ]);
+  const link = openLinkTarget({ id: "late", page: 2 });
+  await openLibraryDocument(book);
+  expect(await link).toBeUndefined();
+  expect(useReaderStore.getState().active).toBe(book);
+  expect(useReaderStore.getState().linkTarget).toBeNull();
+});
+it("stops on deletion between polls and never waits for a missing job", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.mocked(api.processing)
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([job()]);
+    await expect(openWhenParsed(doc.id, vi.fn())).rejects.toThrow(
+      "找不到论文解析任务",
+    );
+    const pending = openWhenParsed(doc.id, vi.fn());
+    await vi.advanceTimersByTimeAsync(0);
+    useReaderStore.getState().setDocuments([]);
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(await pending).toBe(false);
+    expect(api.processing).toHaveBeenCalledTimes(2);
+    expect(useReaderStore.getState().active).toBeNull();
   } finally {
     vi.useRealTimers();
   }

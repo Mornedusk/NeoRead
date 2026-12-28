@@ -1,3 +1,6 @@
+import type { OpenBatch } from "../paper-open";
+import { useLibraryIndex } from "./library-index";
+import { filterByTags } from "../library";
 import { useStableHandlers } from "../translation/useStableHandlers";
 import { PaperToolbar } from "./PaperToolbar";
 import { PaperBatchBar } from "./PaperBatchBar";
@@ -28,8 +31,7 @@ import {
 
 import {
   filterPapers,
-  paperCategories,
-  paperTags,
+  visibleDuplicateGroups,
   viewLabels,
   type BuiltinView,
 } from "./model";
@@ -52,7 +54,7 @@ export interface PaperLibraryProps {
   jobs: Map<string, Processing>;
   loading: boolean;
   openDocument: (doc: Document) => void;
-  openDocuments?: (docs: Document[]) => void;
+  openDocuments?: OpenBatch;
   navOpen: boolean;
   onToggleNav: () => void;
   onSettings?: () => void;
@@ -86,30 +88,30 @@ export function PaperLibrary({
     if (selectedAttachment && selectedAttachment.documentId !== selectedId)
       useAttachments.setState({ selected: null });
   }, [selectedId, selectedAttachment]);
-  const visible = useMemo(
-    () =>
-      view === "trash"
+  const index = useLibraryIndex();
+  const processingJobs = view === "processing" ? jobs : undefined;
+  const result = useMemo(() => {
+    const groups =
+      view === "duplicates"
+        ? visibleDuplicateGroups(index.groups, query, tagFilter)
+        : [];
+    const members = index.members(view);
+    const scope =
+      view === "trash" || view === "duplicates"
         ? []
-        : filterPapers(documents, view, query, sort, jobs, {
-            subcategories: prefs.subcategoryItems !== false,
-            smart: prefs.smartCategories,
-            notDuplicates: prefs.notDuplicates,
-            tagFilter,
-            reverse,
-          }),
-    [
-      documents,
-      view,
-      query,
-      tagFilter,
-      sort,
-      jobs,
-      prefs.subcategoryItems,
-      prefs.smartCategories,
-      prefs.notDuplicates,
-      reverse,
-    ],
-  );
+        : filterPapers(
+            members ?? documents,
+            members ? "all" : view,
+            query,
+            sort,
+            processingJobs ?? new Map(),
+            { reverse },
+          );
+    const visible =
+      view === "duplicates" ? groups.flat() : filterByTags(scope, tagFilter);
+    return { groups, scope, visible, visibleIds: visible.map((doc) => doc.id) };
+  }, [index, documents, view, query, tagFilter, sort, reverse, processingJobs]);
+  const { visible, visibleIds } = result;
   const [exportDocuments, setExportDocuments] = useState<Document[] | null>(
     null,
   );
@@ -133,19 +135,17 @@ export function PaperLibrary({
       window.removeEventListener("neoread:journal-rank-config", load);
     };
   }, []);
-  const tags = paperTags(documents);
+  const { tags } = index;
   const layout = prefs.layout ?? "table";
   const table = layout === "table" && view !== "duplicates";
   const graph = layout === "graph" && view !== "duplicates";
 
-  const visibleIds = visible.map((d) => d.id);
-  const selected = documents.find((d) => d.id === selectedId);
+  const selected = selectedId ? index.byId.get(selectedId) : undefined;
   const pickedDocs = useMemo(
     () => documents.filter((d) => picked.has(d.id)),
     [documents, picked],
   );
 
-  const categories = paperCategories(prefs, documents);
   const category = view.startsWith("folder:") ? view.slice(7) : "";
   const smart = prefs.smartCategories || [];
   const title =
@@ -294,12 +294,11 @@ export function PaperLibrary({
             prefs={prefs}
             table={table}
             graph={graph}
-            visible={visible}
+            result={result}
             documents={documents}
             loading={loading}
             pickedDocs={pickedDocs}
             ui={ui}
-            visibleIds={visibleIds}
             selected={selected}
             jobs={jobs}
             onSettings={onSettings}
@@ -326,7 +325,6 @@ export function PaperLibrary({
               visibleIds={visibleIds}
               openDocuments={openDocuments}
               setExportDocuments={setExportDocuments}
-              categories={categories}
               actions={actions}
               category={category}
               tags={tags}

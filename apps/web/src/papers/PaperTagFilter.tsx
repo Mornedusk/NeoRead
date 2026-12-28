@@ -6,48 +6,46 @@ import {
   type ComponentProps,
 } from "react";
 import { X } from "lucide-react";
-import type { Document, Processing } from "@neoread/core";
+import type { Document } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@neoread/ui/components/toggle-group";
 import { filterByTags } from "../library";
-import { filterPapers, paperTags, tagKey } from "./model";
-import { useReaderStore } from "../store";
+import { paperTags, tagKey } from "./model";
+
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@neoread/ui/components/popover";
 import { PaperTagCleanup } from "./PaperTagCleanup";
+import { useLibraryIndex } from "./library-index";
 import { usePaperUI } from "./state";
 import { pickedStyle } from "../picked";
 
 interface Props {
   documents: Document[];
-  jobs: Map<string, Processing>;
+  scope: Document[];
   trash: Document[];
   onLocate: (doc: Document, trashed: boolean) => void;
 }
 
 /** Temporary conditions opened from the table tag column. */
 function PaperTagFilter({
-  documents,
-  jobs,
+  scope,
   trash,
   onRemove,
-}: Omit<Props, "onLocate"> & { onRemove: (tag: string) => void }) {
+}: Omit<Props, "onLocate" | "documents"> & {
+  onRemove: (tag: string) => void;
+}) {
   const [allTags, setAllTags] = useState(false);
-  const { tagFilter, setTagFilter, view, query: textQuery } = usePaperUI();
-  const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
-  const scope = filterPapers(documents, view, textQuery, "title", jobs, {
-    subcategories: prefs.subcategoryItems !== false,
-    smart: prefs.smartCategories,
-    notDuplicates: prefs.notDuplicates,
-  });
+  const tagFilter = usePaperUI((s) => s.tagFilter);
+  const setTagFilter = usePaperUI((s) => s.setTagFilter);
   const selected = new Set(tagFilter.tags.map((tag) => tagKey(tag)));
-  const libraryTags = paperTags([...documents, ...trash]);
+  const { tags } = useLibraryIndex();
+  const libraryTags = paperTags([{ tags }, ...trash]);
   const libraryKeys = new Set(libraryTags.map((tag) => tagKey(tag)));
   const options = paperTags([
     ...(allTags ? [{ tags: libraryTags }] : scope),
@@ -160,7 +158,7 @@ function PaperTagFilter({
 
 export function PaperTagFilterButton({
   documents,
-  jobs,
+  scope,
   trash,
   onLocate,
   trigger,
@@ -203,8 +201,7 @@ export function PaperTagFilterButton({
           finalFocus={removing ? false : undefined}
         >
           <PaperTagFilter
-            documents={documents}
-            jobs={jobs}
+            scope={scope}
             trash={trash}
             onRemove={(tag) => {
               locating.current = false;

@@ -1,3 +1,4 @@
+import { LibraryIndex } from "./papers/library-index";
 import { useShortcut, loadBindings, isMac } from "./shortcuts/shortcuts";
 import {
   choosePrimaryLanguage,
@@ -47,6 +48,7 @@ import {
   openLinkTarget,
   openWhenParsed,
   openLibraryDocument,
+  openLibraryDocuments,
   documentTabsShown,
 } from "./store";
 import { PaperLibrary } from "./papers/PaperLibrary";
@@ -202,7 +204,7 @@ export function App() {
   const openOpened = (id: string) =>
     openWhenParsed(id, () => toast.info("论文正在处理，好了会自动打开"))
       .then((found) => {
-        if (!found) toast.error("找不到这份文档，可能已经被删除了");
+        if (found === false) toast.error("找不到这份文档，可能已经被删除了");
       })
       .catch((e) => toast.error((e as Error).message));
   useEffect(() => {
@@ -216,7 +218,7 @@ export function App() {
     return window.neoreadDesktop?.onOpenLink?.((target) => {
       void openLinkTarget(target)
         .then((found) => {
-          if (!found) toast.error("找不到这份文档，可能已经被删除了");
+          if (found === false) toast.error("找不到这份文档，可能已经被删除了");
         })
         .catch((e) => toast.error((e as Error).message));
     });
@@ -247,6 +249,7 @@ export function App() {
   const openDocument = (doc: Document) => {
     void openLibraryDocument(doc)
       .then(async (opened) => {
+        if (opened === false) toast.error("找不到这份文档，可能已经被删除了");
         if (!opened) return;
         await api.update(doc.id, {});
       })
@@ -260,14 +263,20 @@ export function App() {
   };
   useShortcut("primaryLibrary", showLibrary, !loading);
   const tabsShown = documentTabsShown({ tabIds, closedTabGroups });
-  const openDocuments = (docs: Document[]) => {
-    if (!docs.length) return;
-    useReaderStore.getState().openMany(docs);
-    void api.update(docs[0].id, {}).catch((e) => toast.error(e.message));
+  const openDocuments = async (docs: Document[]) => {
+    const result = await openLibraryDocuments(docs);
+    if (result.opened.length)
+      void api
+        .update(result.opened[0], {})
+        .catch((e) => toast.error(e.message));
+    return result;
   };
   const searchResults = useMemo(
-    () => filterPapers(documents, "all", commandQuery, "opened", jobsById),
-    [documents, commandQuery, jobsById],
+    () =>
+      command
+        ? filterPapers(documents, "all", commandQuery, "opened", new Map())
+        : [],
+    [documents, commandQuery, command],
   );
   const settingsResults = useMemo(
     () => searchSettingsDestinations(commandQuery),
@@ -320,85 +329,86 @@ export function App() {
             background tab: returning to it re-renders nothing, and its
             effects (shortcuts, paste import) pause while hidden. */}
         <Activity mode={active ? "hidden" : "visible"}>
-          <div
-            id="reader-library-panel"
-            className="library-tab-panel"
-            role="tabpanel"
-            aria-labelledby={tabsShown ? "reader-library-tab" : undefined}
-            tabIndex={-1}
-          >
-            <aside
-              className={`library-sidebar ${nav ? "" : "collapsed"}`}
-              inert={!nav}
+          <LibraryIndex documents={documents}>
+            <div
+              id="reader-library-panel"
+              className="library-tab-panel"
+              role="tabpanel"
+              aria-labelledby={tabsShown ? "reader-library-tab" : undefined}
+              tabIndex={-1}
             >
-              <div className="library-sidebar-header">
-                <h1 className="text-sm font-medium">文献库</h1>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  aria-label="快速查找"
-                  title={`快速查找（${isMac() ? "⌘ K" : "Ctrl + K"}）`}
-                  onClick={() => setCommand(true)}
-                >
-                  <Search className="size-4.5" />
-                </Button>
-              </div>
-              <LibrarySidebar
-                documents={documents}
-                jobs={jobsById}
-                trashCount={trash.length}
-                openDocument={openDocument}
-                onNewCategory={() => usePaperUI.getState().setNaming([])}
-              />
-              <div className="sidebar-bottom">
-                <Button
-                  className="mb-2 h-10 w-full gap-2 rounded-full"
-                  onClick={() => setImportingPaper(true)}
-                  disabled={busy}
-                >
-                  {busy ? (
-                    <Spinner className="size-4" />
-                  ) : (
-                    <CirclePlus className="size-4" />
-                  )}
-                  <span>{busy ? "导入中…" : "导入文献"}</span>
-                </Button>
-                <Button
-                  variant="ghost"
-                  className="nav-item"
-                  onClick={() => setSettings(true)}
-                >
-                  <Settings2 />
-                  设置
-                </Button>
-                <Button
-                  variant="ghost"
-                  className="nav-item"
-                  onClick={() => setAbout(true)}
-                >
-                  <Info className="size-4" />
-                  <span>
-                    关于{" "}
-                    <span className="text-muted-foreground/70">
-                      ({version})
+              <aside
+                className={`library-sidebar ${nav ? "" : "collapsed"}`}
+                inert={!nav}
+              >
+                <div className="library-sidebar-header">
+                  <h1 className="text-sm font-medium">文献库</h1>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label="快速查找"
+                    title={`快速查找（${isMac() ? "⌘ K" : "Ctrl + K"}）`}
+                    onClick={() => setCommand(true)}
+                  >
+                    <Search className="size-4.5" />
+                  </Button>
+                </div>
+                <LibrarySidebar
+                  jobs={jobsById}
+                  trashCount={trash.length}
+                  openDocument={openDocument}
+                  onNewCategory={() => usePaperUI.getState().setNaming([])}
+                />
+                <div className="sidebar-bottom">
+                  <Button
+                    className="mb-2 h-10 w-full gap-2 rounded-full"
+                    onClick={() => setImportingPaper(true)}
+                    disabled={busy}
+                  >
+                    {busy ? (
+                      <Spinner className="size-4" />
+                    ) : (
+                      <CirclePlus className="size-4" />
+                    )}
+                    <span>{busy ? "导入中…" : "导入文献"}</span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="nav-item"
+                    onClick={() => setSettings(true)}
+                  >
+                    <Settings2 />
+                    设置
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="nav-item"
+                    onClick={() => setAbout(true)}
+                  >
+                    <Info className="size-4" />
+                    <span>
+                      关于{" "}
+                      <span className="text-muted-foreground/70">
+                        ({version})
+                      </span>
                     </span>
-                  </span>
-                </Button>
-              </div>
-            </aside>
-            {nav && <LibrarySidebarResizer />}
-            <PaperLibrary
-              openDocuments={openDocuments}
-              documents={documents}
-              trash={trash}
-              jobs={jobsById}
-              loading={loading}
-              openDocument={openDocument}
-              navOpen={nav}
-              onToggleNav={() => setNav(!nav)}
-              onSettings={() => setSettings(true)}
-            />
-          </div>
+                  </Button>
+                </div>
+              </aside>
+              {nav && <LibrarySidebarResizer />}
+              <PaperLibrary
+                openDocuments={openDocuments}
+                documents={documents}
+                trash={trash}
+                jobs={jobsById}
+                loading={loading}
+                openDocument={openDocument}
+                navOpen={nav}
+                onToggleNav={() => setNav(!nav)}
+                onSettings={() => setSettings(true)}
+              />
+            </div>
+          </LibraryIndex>
         </Activity>
         {settings !== undefined && (
           <Suspense fallback={null}>

@@ -5,7 +5,7 @@ import { usePaperColumns } from "./PaperColumns";
 import type { TableColumn } from "./columns";
 import { PaperTagFilterButton } from "./PaperTagFilter";
 
-import { Fragment, Suspense, lazy, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Library, Merge, Search } from "lucide-react";
 import { Spinner } from "@neoread/ui/components/spinner";
 
@@ -36,7 +36,6 @@ import {
   columnLabels,
   columnSort,
   descendingSorts,
-  duplicateGroups,
   pairKey,
   tagKey,
 } from "./model";
@@ -60,12 +59,11 @@ export function PaperList({
   prefs,
   table,
   graph,
-  visible,
+  result,
   documents,
   loading,
   pickedDocs,
   ui,
-  visibleIds,
   selected,
   jobs,
   onSettings,
@@ -80,12 +78,16 @@ export function PaperList({
   prefs: PaperLibraryPreferences;
   table: boolean;
   graph: boolean;
-  visible: Document[];
+  result: {
+    visible: Document[];
+    groups: Document[][];
+    visibleIds: string[];
+    scope: Document[];
+  };
   documents: Document[];
   loading: boolean;
   pickedDocs: Document[];
   ui: ReturnType<typeof usePaperUI.getState>;
-  visibleIds: string[];
   selected: Document | undefined;
   jobs: Map<string, Processing>;
   onSettings: (() => void) | undefined;
@@ -119,13 +121,7 @@ export function PaperList({
       sort: next,
       sortReverse: (p.sort || "opened") === next ? !p.sortReverse : false,
     }));
-  const groups = useMemo(() => {
-    if (view !== "duplicates") return [];
-    const shown = new Set(visible.map((d) => d.id));
-    return duplicateGroups(documents, prefs.notDuplicates)
-      .map((group) => group.filter((d) => shown.has(d.id)))
-      .filter((group) => group.length > 0);
-  }, [view, visible, documents, prefs.notDuplicates]);
+  const { visible, groups, visibleIds, scope } = result;
   const clickIntent = useClickIntent(selectedId);
   const { columnWidths, fillTableSpace, nudgeColumn, resizeColumn } =
     useColumnWidths({
@@ -284,6 +280,7 @@ export function PaperList({
                   <Button
                     size="xs"
                     variant="ghost"
+                    disabled={group.length < 2}
                     onClick={() =>
                       void savePaperPreferences((p) => ({
                         ...p,
@@ -348,7 +345,7 @@ export function PaperList({
                           {c === "tags" ? (
                             <PaperTagFilterButton
                               documents={documents}
-                              jobs={jobs}
+                              scope={scope}
                               trash={trash}
                               onLocate={(doc, trashed) => {
                                 ui.stopPicking();

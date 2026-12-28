@@ -11,10 +11,10 @@ import { Button } from "@neoread/ui/components/button";
 import { openLinkTarget } from "../store";
 import { LibraryCitationNavigation } from "./citations";
 
-let resourceNavigation = 0;
+import { beginNavigation } from "../paper-open";
 
 async function navigateResource(resource: LibraryResourceRef) {
-  const navigation = ++resourceNavigation;
+  const current = beginNavigation();
   let location: DocumentLocation | undefined;
   let stale = false;
   try {
@@ -27,19 +27,21 @@ async function navigateResource(resource: LibraryResourceRef) {
         stale = true;
       }
     }
-    if (navigation !== resourceNavigation) return;
-    const opened = await openLinkTarget({
-      id: resource.documentId,
-      annotation:
-        resource.kind === "annotation" ? resource.annotationId : undefined,
-      location,
-    });
-    if (navigation !== resourceNavigation) return;
-    if (!opened) throw new Error("文献库文档已不存在或打开已取消");
+    if (!current()) return;
+    const opened = await openLinkTarget(
+      {
+        id: resource.documentId,
+        annotation:
+          resource.kind === "annotation" ? resource.annotationId : undefined,
+        location,
+      },
+      current,
+    );
+    if (opened === undefined) return;
+    if (opened === false) throw new Error("文献库文档已不存在");
     if (stale) toast.info("原文位置已失效，已打开文档");
   } catch (error) {
-    if (navigation === resourceNavigation)
-      toast.error((error as Error).message);
+    if (current()) toast.error((error as Error).message);
   }
 }
 

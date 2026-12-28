@@ -7,14 +7,17 @@ import {
   type Provider,
   type ProviderSnapshot,
   type LibraryPreferences,
-  type NeoReadLinkTarget,
-  type DocumentLocation,
 } from "@neoread/core";
 import { api } from "@neoread/api";
 import { readingSession } from "./reading-session";
 import { forgetProgress } from "./progress";
 import { trayTransition } from "./tray-transition";
-let openRevision = 0;
+import {
+  beginNavigation,
+  createPaperOpener,
+  type ReaderLinkTarget,
+  type OpenResult,
+} from "./paper-open";
 type ClosedTabGroup = {
   tabs: { id: string; index: number }[];
   activeId: string;
@@ -50,7 +53,8 @@ export const useReaderStore = create<{
   visitedTabs: string[];
   sessionReady: boolean;
   restoreSession: () => void;
-  openMany: (documents: Document[]) => void;
+  /** Atomic tab commit for documents approved by the opener. */
+  openMany: (documents: Document[], target?: ReaderLinkTarget) => void;
   closeTab: (id: string) => void;
   /** Move a tab to `index` in the tab order. */
   moveTab: (id: string, index: number) => void;
@@ -96,12 +100,12 @@ export const useReaderStore = create<{
         sessionReady: true,
       };
     }),
-  openMany: (documents) => {
-    ++openRevision;
+  openMany: (documents, target) => {
     set((state) => {
       if (!documents.length) return state;
       const active = documents[0];
       return {
+        linkTarget: target ?? null,
         ...sessionPatch(
           state.theme,
           [...new Set([...state.tabIds, ...documents.map((d) => d.id)])],
@@ -124,6 +128,8 @@ export const useReaderStore = create<{
     }),
   closeTabs: (requested) => {
     const before = get();
+    if (before.active && requested.includes(before.active.id))
+      beginNavigation();
     const apply = () =>
       set((state) => {
         const removing = new Set(requested);
@@ -145,6 +151,7 @@ export const useReaderStore = create<{
           : state.active;
         return {
           ...sessionPatch(state.theme, ids, active),
+          linkTarget: activeRemoved ? null : state.linkTarget,
           visitedTabs: [
             ...new Set([
               ...state.visitedTabs.filter((id) => !removing.has(id)),
@@ -172,6 +179,7 @@ export const useReaderStore = create<{
     else apply();
   },
   reopenTabs: () => {
+    beginNavigation();
     let opened: Document | null = null;
     set((state) => {
       const groups = [...state.closedTabGroups];
@@ -192,6 +200,7 @@ export const useReaderStore = create<{
         opened = state.documents.find((doc) => doc.id === selected)!;
         return {
           ...sessionPatch(state.theme, ids, opened),
+          linkTarget: null,
           visitedTabs: [...new Set([...state.visitedTabs, selected])],
           closedTabGroups: groups,
         };
@@ -231,6 +240,10 @@ export const useReaderStore = create<{
       const active = documents.find((d) => d.id === activeId) ?? null;
       return {
         documents,
+        linkTarget:
+          state.linkTarget && available.has(state.linkTarget.id)
+            ? state.linkTarget
+            : null,
         closedTabGroups: state.closedTabGroups.flatMap((group) => {
           const tabs = group.tabs.filter((tab) => available.has(tab.id));
           return tabs.length ? [{ ...group, tabs }] : [];
@@ -245,8 +258,9 @@ export const useReaderStore = create<{
       };
     }),
   open: (active) => {
-    ++openRevision;
+    beginNavigation();
     set((state) => ({
+      linkTarget: null,
       ...sessionPatch(
         state.theme,
         active ? [...new Set([...state.tabIds, active.id])] : state.tabIds,
@@ -269,9 +283,12 @@ export function forgetLibraryDocuments(ids: string[]) {
   state.setDocuments(state.documents.filter((d) => !ids.includes(d.id)));
 }
 export async function refreshLibrary() {
+  return refreshDocuments(() => true);
+}
+async function refreshDocuments(current: () => boolean) {
   const revision = ++libraryRevision;
   const documents = await api.documents();
-  if (revision === libraryRevision)
+  if (revision === libraryRevision && current())
     useReaderStore.getState().setDocuments(documents);
 }
 function publishCatalog(snapshot: ProviderSnapshot, refreshModels = false) {
@@ -359,75 +376,30 @@ export async function refreshTrash() {
   const trash = await api.trash();
   if (revision === trashRevision) useReaderStore.getState().setTrash(trash);
 }
-type ReaderLinkTarget = NeoReadLinkTarget & { location?: DocumentLocation };
-
-/** Check the persisted parsing stage before entering a paper reader. */
-export async function openLibraryDocument(
-  doc: Document,
-  target?: ReaderLinkTarget,
-) {
-  const revision = ++openRevision;
-  if (!doc.byChapter) {
-    const jobs = await api.processing();
-    if (revision !== openRevision) return false;
-    const job = jobs.find((job) => job.documentId === doc.id);
-    if (!job || job.phase === "learning" || job.incomplete)
-      throw new Error("论文飞速解析中，请稍等");
-  }
-  const state = useReaderStore.getState();
-  state.setLinkTarget(target ?? null);
-  state.open(doc);
-  return true;
+const openPapers = createPaperOpener({
+  documents: () => useReaderStore.getState().documents,
+  refresh: refreshDocuments,
+  commit: (docs, target) => useReaderStore.getState().openMany(docs, target),
+});
+export const openLibraryDocuments = (docs: Document[]) =>
+  openPapers({ ids: docs.map((doc) => doc.id), policy: "batch" });
+// A missing document is false. Superseded requests have no result or user-facing error.
+function singleResult({ status }: OpenResult) {
+  return status === "superseded" ? undefined : status === "opened";
 }
-
-/** Open the document a neoread:// link points to, from the library. */
-export async function openLinkTarget(target: ReaderLinkTarget) {
-  let doc = useReaderStore.getState().documents.find((d) => d.id === target.id);
-  if (!doc) {
-    await refreshLibrary();
-    doc = useReaderStore.getState().documents.find((d) => d.id === target.id);
-  }
-  if (!doc) return false;
-  return openLibraryDocument(doc, target);
-}
-
-let parsedRevision = 0;
-/**
- * Open a document chosen with the system Open With menu. Papers still open only
- * once parsed: the papers library shows progress meanwhile, and a paper that
- * cannot finish is reported instead. A later Open With replaces the wait.
- */
-export async function openWhenParsed(id: string, onWaiting: () => void) {
-  const revision = ++parsedRevision;
-  let doc = useReaderStore.getState().documents.find((d) => d.id === id);
-  if (!doc) {
-    await refreshLibrary();
-    doc = useReaderStore.getState().documents.find((d) => d.id === id);
-  }
-  if (!doc) return false;
-  let waiting = false;
-  while (!doc.byChapter) {
-    const job = (await api.processing()).find((job) => job.documentId === id);
-    if (revision !== parsedRevision) return true;
-    if (job && job.phase !== "learning") {
-      if (job.incomplete)
-        throw new Error(
-          job.warning || job.detail || "论文正文不完整，无法打开",
-        );
-      break;
-    }
-    if (job && ["failed", "waiting", "paused"].includes(job.status))
-      throw new Error(job.detail || "论文解析没有完成，无法打开");
-    if (!waiting) {
-      waiting = true;
-      onWaiting();
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    if (revision !== parsedRevision) return true;
-  }
-  await openLibraryDocument(doc, { id });
-  return true;
-}
+export const openLibraryDocument = (doc: Document) =>
+  openPapers({ ids: [doc.id], policy: "single" }).then(singleResult);
+export const openLinkTarget = (
+  target: ReaderLinkTarget,
+  current?: () => boolean,
+) =>
+  openPapers({ ids: [target.id], target, policy: "single" }, current).then(
+    singleResult,
+  );
+export const openWhenParsed = (id: string, onWaiting: () => void) =>
+  openPapers({ ids: [id], target: { id }, policy: "wait", onWaiting }).then(
+    singleResult,
+  );
 
 // Cache only safe reproducibility settings in the shell, available after sidecar failure.
 useReaderStore.subscribe((state, previous) => {

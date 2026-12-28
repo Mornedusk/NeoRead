@@ -1,3 +1,4 @@
+import { useLibraryIndex } from "./library-index";
 import {
   FileDown,
   FolderMinus,
@@ -28,9 +29,11 @@ import {
   setStarred,
 } from "./actions";
 
-import { categoryTree, flattenCategories, hasTag } from "./model";
+import { hasTag } from "./model";
 import { usePaperUI } from "./state";
 
+import { toast } from "sonner";
+import type { OpenBatch } from "../paper-open";
 import { type PaperMenuActions } from "./PaperMenu";
 
 import { exportCitations } from "./CitationMenu";
@@ -43,7 +46,6 @@ export function PaperBatchBar({
   visibleIds,
   openDocuments,
   setExportDocuments,
-  categories,
   actions,
   category,
   tags,
@@ -53,9 +55,8 @@ export function PaperBatchBar({
   visible: Document[];
   ui: ReturnType<typeof usePaperUI.getState>;
   visibleIds: string[];
-  openDocuments: ((docs: Document[]) => void) | undefined;
+  openDocuments?: OpenBatch;
   setExportDocuments: Dispatch<SetStateAction<Document[] | null>>;
-  categories: string[];
   actions: PaperMenuActions;
   category: string;
   tags: string[];
@@ -64,6 +65,7 @@ export function PaperBatchBar({
     exitPicking: boolean,
   ) => Promise<{ deleted: string[]; failed: string[] }>;
 }) {
+  const { nodes } = useLibraryIndex().folders;
   const { picked } = ui;
   const pickedById = new Map(pickedDocs.map((doc) => [doc.id, doc]));
   const allPicked =
@@ -93,9 +95,25 @@ export function PaperBatchBar({
             size="sm"
             variant="outline"
             disabled={!pickedDocs.length}
-            onClick={() => {
-              openDocuments(pickedDocs);
-              ui.stopPicking();
+            onClick={async () => {
+              try {
+                const result = await openDocuments(pickedDocs);
+                if (result.status === "superseded") return;
+                if (result.skipped.length)
+                  toast.info(
+                    `已打开 ${result.opened.length} 篇，跳过 ${result.skipped.length} 篇未就绪或已移除的文献`,
+                  );
+                const current = usePaperUI.getState();
+                if (!current.picking) return;
+                const opened = new Set(result.opened);
+                const remaining = [...current.picked].filter(
+                  (id) => !opened.has(id),
+                );
+                if (remaining.length) current.setPicked(remaining);
+                else current.stopPicking();
+              } catch (error) {
+                toast.error((error as Error).message);
+              }
             }}
           >
             在标签页中打开
@@ -127,7 +145,7 @@ export function PaperBatchBar({
             分类
           </DropdownMenuTrigger>
           <DropdownMenuContent className="max-h-80 w-48">
-            {flattenCategories(categoryTree(categories)).map((node) => (
+            {nodes.map((node) => (
               <DropdownMenuItem
                 key={node.name}
                 onClick={() => void addToCategory(pickedDocs, node.name)}
@@ -140,7 +158,7 @@ export function PaperBatchBar({
                 </span>
               </DropdownMenuItem>
             ))}
-            {categories.length > 0 && <DropdownMenuSeparator />}
+            {nodes.length > 0 && <DropdownMenuSeparator />}
             <DropdownMenuItem onClick={() => actions.newCategory(pickedDocs)}>
               <FolderPlus />
               新建分类并放入…
