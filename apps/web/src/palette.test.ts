@@ -8,6 +8,7 @@ import {
   themeBrandColor,
 } from "./appearance";
 import type { Tone } from "./tone";
+import { stages } from "./processing-telemetry";
 
 const names = [
   "library",
@@ -84,6 +85,12 @@ for (const [mode, pdfDarkContrast, brand] of [
         check(rgb(token("foreground")), bg);
         check(rgb(token("muted-foreground")), bg);
         check(rgb(token("icon-discovery")), bg, 3);
+      }
+      // The chart and the translucent speed readout use the stage ink.
+      for (const { tone } of Object.values(stages)) {
+        const ink = rgb(token("icon-" + tone));
+        check(ink, mix(ink, rgb(token("popover")), 0.03));
+        check(ink, mix(ink, rgb(token("popover")), 0.06));
       }
       const badge = document.createElement("span");
       badge.className = "tone-soft";

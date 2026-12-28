@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Processing } from "@neoread/core";
-import { CoverProcessing, RecognitionProgress } from "./ProcessingStatus";
+import { ProcessingMonitor } from "./ProcessingStatus";
 vi.mock("@neoread/api", () => ({ api: { process: vi.fn() } }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
@@ -22,7 +22,16 @@ const book = (bookLayout?: Processing["bookLayout"]): Processing => ({
 });
 let root: Root, host: HTMLDivElement;
 const render = (job: Processing) =>
-  act(() => root.render(<CoverProcessing job={job} onSettings={() => {}} />));
+  act(() =>
+    root.render(
+      <ProcessingMonitor
+        placement="cover"
+        title="示例文档"
+        job={job}
+        onSettings={() => {}}
+      />,
+    ),
+  );
 beforeEach(() => {
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -79,8 +88,18 @@ it("shows local recognition from warmup through completion while translation is 
     act(() =>
       root.render(
         <>
-          <RecognitionProgress job={job} />
-          <CoverProcessing job={job} onSettings={() => {}} />
+          <ProcessingMonitor
+            placement="reader"
+            title="示例文档"
+            onSettings={() => {}}
+            job={job}
+          />
+          <ProcessingMonitor
+            placement="cover"
+            title="示例文档"
+            job={job}
+            onSettings={() => {}}
+          />
         </>,
       ),
     );
@@ -111,7 +130,10 @@ it("shows local recognition from warmup through completion while translation is 
 it("does not flash completed recognition when opening a document", () => {
   act(() =>
     root.render(
-      <RecognitionProgress
+      <ProcessingMonitor
+        placement="reader"
+        title="示例文档"
+        onSettings={() => {}}
         job={{
           ...book(),
           converting: { status: "complete", detail: "" },

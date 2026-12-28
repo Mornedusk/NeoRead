@@ -58,7 +58,7 @@ import { JournalRankBadges } from "./JournalRankBadges";
 import { useAttachmentDrop } from "./attachment-drop";
 import { toggleAttachments, useAttachments } from "./attachments";
 
-import { PaperProcessing } from "./PaperProcessing";
+import { ProcessingMonitor } from "../ProcessingStatus";
 import { PaperCard } from "./PaperCard";
 import { usePaperDrag } from "./usePaperDrag";
 export const PaperRow = memo(function PaperRow({
@@ -204,7 +204,14 @@ export const PaperRow = memo(function PaperRow({
   );
   const counts = (
     <>
-      {!columns && <PaperProcessing job={job} />}
+      {!columns && (
+        <ProcessingMonitor
+          placement="row"
+          job={job}
+          title={doc.title}
+          onSettings={events.onSettings}
+        />
+      )}
       {doc.noteCount > 0 && (
         <span title={`${doc.noteCount} 条批注`}>
           <StickyNote className="size-3" />
@@ -380,7 +387,12 @@ export const PaperRow = memo(function PaperRow({
                   <div className="paper-table-title-stack">
                     <div className="paper-table-title-content">
                       {title}
-                      <PaperProcessing job={job} />
+                      <ProcessingMonitor
+                        placement="row"
+                        job={job}
+                        title={doc.title}
+                        onSettings={events.onSettings}
+                      />
                     </div>
                     {translationLine}
                     {authorLine}

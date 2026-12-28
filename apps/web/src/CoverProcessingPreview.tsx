@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Processing } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
-import { CoverProcessing, RecognitionProgress } from "./ProcessingStatus";
+import { ProcessingMonitor } from "./ProcessingStatus";
 
 const base: Processing = {
   documentId: "preview",
@@ -84,7 +84,12 @@ export default function CoverProcessingPreview() {
       </Button>
       {demo && (
         <div className="relative h-20">
-          <RecognitionProgress job={demo} />
+          <ProcessingMonitor
+            placement="reader"
+            title="示例文档"
+            onSettings={() => {}}
+            job={demo}
+          />
         </div>
       )}
       <div
@@ -108,7 +113,9 @@ export default function CoverProcessingPreview() {
                 </div>
                 <div className="cover-decoration" />
               </div>
-              <CoverProcessing
+              <ProcessingMonitor
+                placement="cover"
+                title="示例文档"
                 job={index === 0 && demo ? demo : job}
                 onSettings={() => {}}
               />

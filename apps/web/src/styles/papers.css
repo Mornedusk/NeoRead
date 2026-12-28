@@ -484,17 +484,15 @@ body[data-resizing] * {
   min-width: 0;
 }
 .paper-title-processing {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  white-space: nowrap;
-  font-size: 11px;
+  position: relative;
+  flex: 0 1 186px;
+  min-width: 88px;
+  width: 186px;
+  border-radius: 4px;
   font-weight: 400;
-  color: var(--tone);
 }
-.paper-title-processing .processing-progress {
-  width: 48px;
+.paper-table-title-content > .paper-title-processing {
+  max-width: 48%;
 }
 .paper-table td .paper-row-title {
   font-size: 13px;

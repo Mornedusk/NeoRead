@@ -2,9 +2,7 @@ import { readingTone, tone } from "../tone";
 import type { Document, Processing } from "@neoread/core";
 
 import { BookCoverImage } from "../book-cover";
-import { CoverProcessing, conversionActive } from "../ProcessingStatus";
-
-import { PaperProcessing } from "./PaperProcessing";
+import { ProcessingMonitor } from "../ProcessingStatus";
 
 /** One of the four drawn cover colours, stable for a paper. */
 const coverTone = (id: string) =>
@@ -37,22 +35,12 @@ export function PaperCard({
           <div className="cover-title">{doc.title}</div>
         </div>
         {job && (
-          <div data-row-action>
-            {job.manualTranslation &&
-            !conversionActive(job) &&
-            !job.enabled &&
-            job.phase !== "learning" ? (
-              <span className="cover-analyze">
-                <PaperProcessing job={job} />
-              </span>
-            ) : (
-              <CoverProcessing
-                job={job}
-                learningName="解析"
-                onSettings={onSettings}
-              />
-            )}
-          </div>
+          <ProcessingMonitor
+            placement="cover"
+            job={job}
+            title={doc.title}
+            onSettings={onSettings}
+          />
         )}
       </div>
       <div className="paper-card-titles">

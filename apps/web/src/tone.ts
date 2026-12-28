@@ -1,4 +1,4 @@
-import type { Processing, ReadingStatus } from "@neoread/core";
+import type { ReadingStatus } from "@neoread/core";
 
 export type Tone =
   | "library"
@@ -15,12 +15,6 @@ export const readingTone: Record<ReadingStatus, Tone> = {
   reading: "reading",
   done: "positive",
 };
-
-export function processingTone(status: Processing["status"]): Tone {
-  if (status === "failed") return "critical";
-  if (status === "complete") return "positive";
-  return "agent";
-}
 
 export function tone(value: Tone | undefined) {
   return { "data-tone": value };

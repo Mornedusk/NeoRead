@@ -1,74 +1,45 @@
-import { processingTone, tone } from "./tone";
 import { useEffect, useRef, useState } from "react";
-import { Check, ImageIcon, ScanLine, RefreshCw, Languages } from "lucide-react";
+import { create } from "zustand";
+import {
+  ChevronDown,
+  Languages,
+  RefreshCw,
+  Settings2,
+  Pause,
+  Play,
+} from "lucide-react";
 import type { Processing } from "@neoread/core";
 import { api } from "@neoread/api";
-import { Progress } from "@neoread/ui/components/progress";
 import { Button } from "@neoread/ui/components/button";
+import {
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+} from "@neoread/ui/components/popover";
 import { toast } from "sonner";
+import { useReducedMotion } from "./motion";
+import { tone } from "./tone";
+import { ProcessingDetails, MiniProgress } from "./ProcessingDetails";
+import {
+  formatRate,
+  pipeline,
+  sampleProcessing,
+  stageTone,
+  stages,
+  throughput,
+  type Stage,
+  type Telemetry,
+} from "./processing-telemetry";
 
 const activePollMs = 1200;
 const idlePollMs = 10_000;
-
-export function conversionActive(job: Processing) {
-  return (
-    job.converting?.status === "queued" || job.converting?.status === "running"
-  );
-}
-
-function recognitionValue(job: Processing) {
-  if (job.converting?.status === "queued" || !job.conversionsTotal) return null;
-  return Math.min(
-    100,
-    (100 * (job.conversionsDone ?? 0)) / job.conversionsTotal,
-  );
-}
-
-export function RecognitionProgress({ job }: { job: Processing }) {
-  const active = conversionActive(job);
-  const [visible, setVisible] = useState(active);
-  useEffect(() => {
-    if (active) {
-      setVisible(true);
-      return;
-    }
-    if (!visible) return;
-    const timer = setTimeout(() => setVisible(false), 420);
-    return () => clearTimeout(timer);
-  }, [active, visible]);
-  if (!visible && !active) return null;
-  const value = recognitionValue(job);
-  const label = value === null ? "本地引擎启动中…" : "本地识别公式与表格";
-  return (
-    <div
-      {...tone("agent")}
-      className="recognition-progress"
-      data-leaving={!active}
-      aria-hidden={!active}
-    >
-      <div className="flex items-center gap-3">
-        <span className="truncate">{label}</span>
-        {value !== null && (
-          <>
-            <span className="ml-auto text-muted-foreground">
-              {job.conversionsDone ?? 0} / {job.conversionsTotal}
-            </span>
-            <span className="min-w-8 text-right">{Math.floor(value)}%</span>
-          </>
-        )}
-      </div>
-      <Progress
-        aria-label={label}
-        value={value}
-        className="processing-progress"
-      />
-    </div>
-  );
-}
-
+// Subscribe per document, independent of the library-wide snapshot deduplication.
+const useHistory = create<ReadonlyMap<string, Telemetry>>(() => new Map());
 function isActive(job: Processing) {
   return (
-    conversionActive(job) ||
+    job.converting?.status === "queued" ||
+    job.converting?.status === "running" ||
+    job.translating?.status === "running" ||
     job.status === "queued" ||
     job.status === "running" ||
     job.bookLayout?.status === "queued" ||
@@ -98,6 +69,10 @@ export function useProcessing(onPoll?: () => void) {
         const next = await api.processing(signal);
         if (signal.aborted) return;
         // The server returns ordered JSON records, including independent book layout progress.
+        useHistory.setState(
+          (previous) => sampleProcessing(previous, next, performance.now()),
+          true,
+        );
         const encoded = JSON.stringify(next);
         if (encoded !== snapshot.current) {
           snapshot.current = encoded;
@@ -108,11 +83,13 @@ export function useProcessing(onPoll?: () => void) {
         pollListener.current?.();
       } catch (e) {
         if (signal.aborted) return;
+        useHistory.setState(new Map(), true);
         reportError((e as Error).message);
       }
       timer = setTimeout(() => void poll(signal), interval);
     };
     const stop = () => {
+      useHistory.setState(new Map(), true);
       controller?.abort();
       controller = undefined;
       clearTimeout(timer);
@@ -133,324 +110,294 @@ export function useProcessing(onPoll?: () => void) {
   }, []);
   return { jobs, error };
 }
-export function processingStages(job: Processing) {
-  const learned = job.phase !== "learning";
-  const translated = job.translating
-    ? job.translating.status === "complete"
-    : job.phase === "ready";
-  return [
-    {
-      key: "learning",
-      label: learned ? (job.incomplete ? "已处理部分" : "处理完成") : "处理中",
-      icon: ScanLine,
-      done: learned,
-      active: !learned && job.status === "running",
-      value: learned
-        ? 100
-        : job.pagesTotal
-          ? Math.min(100, (job.pagesDone / job.pagesTotal) * 100)
-          : null,
-      count: job.pagesTotal
-        ? `${job.pagesDone} / ${job.pagesTotal} 页`
-        : "正在识别正文",
-    },
-    {
-      key: "translating",
-      label: translated ? "翻译完成" : "翻译中",
-      icon: Languages,
-      done: translated,
-      active: job.translating
-        ? job.translating.status === "running"
-        : job.phase === "translating" && job.status === "running",
-      value: translated
-        ? 100
-        : job.translationsTotal
-          ? Math.min(100, (job.translationsDone / job.translationsTotal) * 100)
-          : 0,
-      count: learned
-        ? `${job.translationsDone} / ${job.translationsTotal} 段`
-        : "等待处理完成",
-    },
-    // Image conversions run in their own queue and report separately.
-    ...(job.conversionsTotal
-      ? [
-          {
-            key: "converting",
-            label:
-              job.converting?.status === "complete"
-                ? "识别完成"
-                : job.converting?.status === "queued"
-                  ? "本地引擎启动中…"
-                  : "本地识别中",
-            icon: ImageIcon,
-            done: job.converting?.status === "complete",
-            active: conversionActive(job),
-            value: recognitionValue(job),
-            count: `${job.conversionsDone ?? 0} / ${job.conversionsTotal ?? 0}`,
-          },
-        ]
-      : []),
-  ];
-}
-function coverPhase(job: Processing) {
-  if (job.phase === "learning" && job.status !== "paused") return "learning";
-  if (conversionActive(job)) return "converting";
-  return job.phase === "ready" || job.status === "paused"
-    ? "ready"
-    : "translating";
-}
-function stageLabel(
-  label: string,
-  status: Processing["status"],
-  learningName: string,
-) {
-  const name = label.startsWith("翻译") ? "翻译" : learningName;
-  if (status === "queued") return `等待${name}`;
-  if (status === "waiting") return `${name}待配置`;
-  if (status === "failed") return name === "翻译" ? "翻译中断" : `${name}失败`;
-  return label;
-}
-export function CoverProcessing({
-  job,
-  onSettings,
-  unavailable = false,
-  learningName = "处理",
-}: {
-  job: Processing;
+
+type MonitorProps = {
+  job?: Processing;
+  placement: "reader" | "row" | "cover";
+  title: string;
   onSettings: () => void;
-  unavailable?: boolean;
-  learningName?: "处理" | "学习" | "解析";
-}) {
-  const nextPhase = coverPhase(job);
-  const [previous, setPhase] = useState(nextPhase);
-  const phase = previous === "ready" ? nextPhase : previous;
-  const [retrying, setRetrying] = useState(false);
-  const retryLock = useRef(false);
+};
+function shortLabel(s: Stage, job: Processing, reader: boolean) {
+  const name =
+    s.key === "layout"
+      ? job.bookLayout
+        ? "识别"
+        : "解析"
+      : s.key === "vision"
+        ? "识别"
+        : "翻译";
+  if (s.status === "failed") return name + "失败";
+  if (s.status === "waiting") return "待配置";
+  if (s.status === "complete") return name + "完成";
+  if (s.status === "paused") return "已暂停";
+  if (s.key === "vision" && reader)
+    return s.status === "queued" ? "本地引擎启动中…" : "本地识别公式与表格";
+  return s.status === "queued" ? "等待" + name : name + "中";
+}
+
+function taskCommand(job: Processing, stage: Stage, onSettings: () => void) {
+  const id = job.documentId;
+  if (stage.status === "waiting")
+    return { icon: Settings2, label: "前往 AI 设置", run: onSettings };
+  if (stage.status === "failed") {
+    if (stage.key === "layout" && job.bookLayout) return;
+    return {
+      icon: RefreshCw,
+      label: stages[stage.key].retry,
+      run: () => api.process(id),
+    };
+  }
+  if (stage.key !== "translation") return;
+  if (stage.status === "paused") {
+    if (job.manualTranslation)
+      return {
+        icon: Languages,
+        label: "翻译",
+        run: () => api.setAssistance(id, "start"),
+      };
+    return {
+      icon: Play,
+      label: "继续翻译",
+      run: () => api.setAssistance(id, "resume"),
+    };
+  }
+  // Mandatory layout cannot be paused. Pausing a scoped book request discards its scope.
+  if (
+    stage.status === "running" &&
+    job.phase === "translating" &&
+    job.enabled &&
+    !job.translationScopeKind &&
+    !job.bookLayout
+  )
+    return {
+      icon: Pause,
+      label: "暂停翻译",
+      run: () => api.setAssistance(id, "pause"),
+    };
+}
+
+function useTaskAction(
+  job: Processing | undefined,
+  stage: Stage | undefined,
+  onSettings: () => void,
+) {
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
   useEffect(() => {
-    retryLock.current = false;
-    setRetrying(false);
-  }, [job.updatedAt]);
-  const leaving = phase !== nextPhase;
+    lock.current = false;
+    setBusy(false);
+  }, [job?.documentId, job?.updatedAt, stage?.key, stage?.status]);
+  if (!job || !stage) return;
+  const command = taskCommand(job, stage, onSettings);
+  if (!command) return;
+  const { icon: Icon, label, run } = command;
+  return (compact = false) => (
+    <Button
+      size={compact ? "icon-xs" : "xs"}
+      variant={compact ? "ghost" : "secondary"}
+      aria-label={label}
+      title={label}
+      className={compact ? "monitor-quick" : undefined}
+      data-row-action
+      disabled={busy}
+      onClick={async (event) => {
+        event.stopPropagation();
+        if (lock.current) return;
+        lock.current = true;
+        setBusy(true);
+        try {
+          await run();
+          if (stage.status !== "waiting") return; // Wait for the next task revision before allowing another write.
+        } catch (e) {
+          toast.error((e as Error).message);
+        }
+        lock.current = false;
+        setBusy(false);
+      }}
+    >
+      <Icon />
+      {!compact && label}
+    </Button>
+  );
+}
+
+export function ProcessingMonitor({
+  job,
+  placement,
+  title,
+  onSettings,
+}: MonitorProps) {
+  const flow = job && pipeline(job);
+  const current = flow?.current?.key;
+  const [last, setLast] = useState(current);
+  const [open, setOpen] = useState(false);
+  const reduced = useReducedMotion();
+  const reader = placement === "reader";
+  const cover = placement === "cover";
+  // Only a stage we actually displayed can leave. Keep an open popover
+  // available through completion so it never disappears under the pointer.
+  const leaving =
+    !!last &&
+    last !== current &&
+    flow?.[last].status === "complete" &&
+    !open &&
+    !reduced &&
+    (reader || cover);
   useEffect(() => {
-    if (previous === "ready") {
-      setPhase(nextPhase);
+    if (open && !current) return;
+    if (!leaving) {
+      setLast(current);
       return;
     }
-    if (!leaving) return;
-    const timer = setTimeout(() => setPhase(nextPhase), 750);
+    const timer = setTimeout(() => setLast(current), reader ? 420 : 750);
     return () => clearTimeout(timer);
-  }, [leaving, nextPhase, previous]);
-  if (phase === "ready")
-    return job.bookLayout ? (
-      <CoverBookLayout layout={job.bookLayout} />
-    ) : job.incomplete ? (
+  }, [current, open, leaving, reader]);
+  const key = leaving ? last : (current ?? (open ? last : undefined));
+  const stage = key && flow?.[key];
+  const task =
+    stage?.status === "failed" || stage?.status === "waiting"
+      ? stage
+      : flow?.translation;
+  const action = useTaskAction(job, task, onSettings);
+  if (!job || !flow) return null;
+  const manual =
+    !reader &&
+    !current &&
+    !open &&
+    job.phase === "translating" &&
+    flow.translation.status === "paused" &&
+    (job.manualTranslation || job.startedAt);
+  if (!stage && !manual)
+    return cover && job.incomplete ? (
       <span className="cover-incomplete" title={job.warning || job.detail}>
         正文不完整
       </span>
     ) : null;
-  const stages = processingStages(job).filter((stage) => stage.key === phase);
-  const status = (key: string, done: boolean): Processing["status"] => {
-    if (done) return "complete";
-    if (key === "converting") return "running";
-    if (key === "translating" && job.translating) return job.translating.status;
-    return key === job.phase ? job.status : "queued";
-  };
-  const retry = async () => {
-    if (retryLock.current) return;
-    retryLock.current = true;
-    setRetrying(true);
-    try {
-      await api.process(job.documentId);
-    } catch (e) {
-      retryLock.current = false;
-      setRetrying(false);
-      toast.error((e as Error).message);
-    }
-  };
   return (
-    <div
-      className="cover-processing"
-      key={phase}
-      data-compact={phase !== "learning"}
-      data-leaving={leaving}
-      title={
-        unavailable
-          ? "暂时无法同步进度"
-          : [
-              job.detail,
-              job.warning,
-              job.translating?.detail,
-              job.translating?.warning,
-              job.converting?.detail,
-            ]
-              .filter(Boolean)
-              .join("\n")
-      }
-    >
-      {stages.map((stage) => {
-        const state = status(stage.key, stage.done);
-        const label = stageLabel(
-          stage.label.replace("处理", learningName),
-          state,
-          learningName,
-        );
-        const count =
-          stage.key === "learning"
-            ? stage.value === null
-              ? ""
-              : `${Math.floor(stage.value)}%`
-            : stage.key === "converting"
-              ? `${job.conversionsDone ?? 0}/${job.conversionsTotal ?? 0}`
-              : `${job.translationsDone}/${job.translationsTotal}`;
-        return (
-          <div
-            key={stage.key}
-            className="processing-step"
-            data-stage={stage.key}
-            data-active={!unavailable && !leaving && stage.active}
-            {...tone(unavailable ? undefined : processingTone(state))}
-            title={
-              stage.key === "converting"
-                ? job.converting?.detail
-                : stage.key === "translating"
-                  ? job.translating?.detail
-                  : job.detail
-            }
-          >
-            <div className="processing-step-heading" role="status">
-              {stage.done && (
-                <Check className="size-3 processing-complete-icon" />
-              )}
-              {phase !== "learning" && stage.active && !stage.done && (
-                <span
-                  className="processing-activity-dot"
-                  data-active={!unavailable && !leaving}
-                  aria-hidden="true"
-                />
-              )}
-              {phase !== "learning" &&
-              !leaving &&
-              (state === "waiting" || state === "failed") ? (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  className="cover-processing-action"
-                  aria-label={
-                    state === "waiting" ? "需要先设置 AI" : "重试翻译"
-                  }
-                  disabled={state === "failed" && (retrying || unavailable)}
-                  onClick={state === "waiting" ? onSettings : retry}
-                >
-                  {state === "failed" && <RefreshCw className="size-3" />}
-                  <span className="processing-label">{label}</span>
-                </Button>
-              ) : (
-                <span className="processing-label">{label}</span>
-              )}
-              <span className="processing-count">
-                <span
-                  className="processing-count-value"
-                  key={`${unavailable}:${count}`}
-                >
-                  {unavailable ? "离线" : count}
-                </span>
-              </span>
-              {phase === "learning" && !leaving && state === "failed" && (
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  className="cover-processing-action cover-processing-retry"
-                  aria-label={`重试${learningName}`}
-                  disabled={retrying || unavailable}
-                  onClick={retry}
-                >
-                  <RefreshCw className="size-3" />
-                </Button>
-              )}
-            </div>
-            {(phase === "learning" || phase === "converting") && (
-              <Progress
-                aria-label={label}
-                value={stage.value ?? (stage.active && !unavailable ? null : 0)}
-                className="processing-progress"
-              />
-            )}
-            {phase === "learning" && !leaving && state === "waiting" && (
-              <Button
-                size="xs"
-                variant="ghost"
-                className="cover-processing-action"
-                onClick={onSettings}
-              >
-                需要先设置 AI
-              </Button>
-            )}
-          </div>
-        );
-      })}
-    </div>
+    <>
+      {manual && (
+        <span className={cover ? "cover-analyze" : undefined} data-row-action>
+          {action?.()}
+        </span>
+      )}
+      {stage && (
+        <div
+          className={
+            reader
+              ? "recognition-progress"
+              : cover
+                ? "cover-processing"
+                : "paper-title-processing"
+          }
+          {...tone(stageTone(stage))}
+          data-leaving={leaving}
+          data-row-action
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          <Popover open={open} onOpenChange={setOpen}>
+            <MonitorContent
+              job={job}
+              title={title}
+              stage={stage}
+              reader={reader}
+              leaving={leaving}
+              flow={flow}
+              action={action}
+            />
+          </Popover>
+        </div>
+      )}
+    </>
   );
 }
-const bookLayoutLabels = {
-  queued: "等待识别",
-  running: "识别中",
-  failed: "识别失败",
-  complete: "识别完成",
-};
-// Book PDFs parse their layout in the background; fade out once every page is parsed.
-function CoverBookLayout({
-  layout,
+
+function MonitorContent({
+  job,
+  title,
+  stage,
+  reader,
+  leaving,
+  flow,
+  action,
 }: {
-  layout: NonNullable<Processing["bookLayout"]>;
+  job: Processing;
+  title: string;
+  stage: Stage;
+  reader: boolean;
+  leaving: boolean;
+  flow: ReturnType<typeof pipeline>;
+  action: ReturnType<typeof useTaskAction>;
 }) {
-  const active = layout.status !== "complete";
-  const [visible, setVisible] = useState(active);
-  useEffect(() => {
-    if (active) {
-      setVisible(true);
-      return;
-    }
-    const timer = setTimeout(() => setVisible(false), 750);
-    return () => clearTimeout(timer);
-  }, [active]);
-  if (!visible) return null;
-  const label = bookLayoutLabels[layout.status];
-  const value = layout.pagesTotal
-    ? Math.min(100, (layout.pagesDone / layout.pagesTotal) * 100)
-    : null;
+  const sampled = useHistory((state) => state.get(job.documentId));
+  const data =
+    sampled?.key === stage.key && stage.status === "running"
+      ? sampled
+      : undefined;
+  const chart = throughput(stage, data);
+  const label = shortLabel(stage, job, reader);
+  const { key, done, total, value } = stage;
+  const percent = value === null ? "—" : Math.floor(value) + "%";
+  const rate =
+    data?.current === undefined ? undefined : formatRate(key, data.current);
   return (
-    <div
-      className="cover-processing"
-      data-compact={false}
-      data-leaving={!active}
-      title={
-        layout.status === "failed"
-          ? "打开图书或重启应用后会重新识别"
-          : undefined
-      }
-    >
+    <>
+      <PopoverTrigger
+        className="monitor-trigger"
+        disabled={leaving}
+        aria-label={[
+          "查看实时处理监视器",
+          title,
+          label,
+          total ? done + "/" + total : undefined,
+          percent,
+          rate,
+        ]
+          .filter(Boolean)
+          .join("，")}
+      />
       <div
-        className="processing-step"
-        data-active={layout.status === "running"}
-        {...tone(processingTone(layout.status))}
+        className="monitor-summary"
+        key={key}
+        data-active={!leaving && stage.status === "running"}
       >
-        <div className="processing-step-heading" role="status">
-          {!active && <Check className="size-3 processing-complete-icon" />}
-          <span className="processing-label">{label}</span>
-          {layout.pagesTotal > 0 && (
-            <span className="processing-count">
-              <span className="processing-count-value" key={layout.pagesDone}>
-                {layout.pagesDone} / {layout.pagesTotal} 页
-              </span>
+        <div className="monitor-line" role="status">
+          <span className="monitor-label">{label}</span>
+          {total > 0 && (
+            <span className="monitor-count">
+              {reader || job.bookLayout
+                ? done + " / " + total
+                : done + "/" + total}
+              {job.bookLayout && key === "layout" ? " 页" : ""}
             </span>
           )}
+          {rate && <span className="monitor-rate">{rate}</span>}
+          <strong>{percent}</strong>
+          <ChevronDown aria-hidden size={13} />
+          {!leaving &&
+            (stage.status === "failed" || stage.status === "waiting") &&
+            action?.(true)}
         </div>
-        <Progress
-          aria-label={label}
-          value={value ?? (layout.status === "running" ? null : 0)}
-          className="processing-progress"
-        />
+        <MiniProgress label={label} stage={stage} chart={chart} />
       </div>
-    </div>
+      <PopoverContent
+        {...tone(stageTone(stage))}
+        data-row-action
+        className="processing-monitor"
+        sideOffset={8}
+        aria-label="实时处理监视器"
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        <ProcessingDetails
+          stage={stage}
+          title={title}
+          flow={flow}
+          data={data}
+          chart={chart}
+          action={action?.(true)}
+        />
+      </PopoverContent>
+    </>
   );
 }

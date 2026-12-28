@@ -46,7 +46,7 @@ import {
 
 import { toast } from "sonner";
 
-import { RecognitionProgress } from "./ProcessingStatus";
+import { ProcessingMonitor } from "./ProcessingStatus";
 import { PDFReadingView } from "./translation/PDFReadingView";
 import { clampReadingMode, type ReadingMode } from "./translation/reading-mode";
 import { useDocumentLanguage } from "./translation/useDocumentLanguage";
@@ -364,7 +364,13 @@ export function Workspace({
               events={readerEvents}
             />
             {active && processing?.documentId === doc.id && (
-              <RecognitionProgress key={doc.id} job={processing} />
+              <ProcessingMonitor
+                placement="reader"
+                key={doc.id}
+                title={doc.title}
+                job={processing}
+                onSettings={onSettings}
+              />
             )}
             <SelectionTools
               annotationState={annotationState}
