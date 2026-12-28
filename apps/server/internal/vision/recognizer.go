@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"unicode"
 )
 
 // Recognizer normalizes image-first responses from a local inference backend.
@@ -19,11 +20,19 @@ func FromInference(infer func(context.Context, string, []byte, func()) (string, 
 
 func (r *Recognizer) RecognizeText(ctx context.Context, crop []byte, ready func()) (string, error) {
 	raw, err := r.infer(ctx, "OCR:", crop, ready)
-	text := unfenceOCR(raw)
-	if err == nil && text == "" {
-		err = &Failure{Code: "empty", Message: "未返回完整的扫描文字"}
+	if err != nil {
+		return "", err
 	}
-	return text, err
+	for _, ch := range raw {
+		if ch == unicode.ReplacementChar || unicode.IsControl(ch) && !strings.ContainsRune("\r\n\t", ch) {
+			return "", &Failure{Code: "invalid_format", Message: "识别文字含无效字符"}
+		}
+	}
+	text := unfenceOCR(raw)
+	if text == "" || !balancedOCR(text) {
+		return "", &Failure{Code: "invalid_format", Message: "识别文字为空或定界符不完整"}
+	}
+	return text, nil
 }
 
 func (r *Recognizer) RecognizeTable(ctx context.Context, crop []byte, ready func()) (string, error) {
@@ -66,16 +75,4 @@ func (r *Recognizer) RecognizeFormula(ctx context.Context, crop []byte, source s
 		}
 	}
 	return text, nil
-}
-
-func unfenceOCR(raw string) string {
-	text := strings.TrimSpace(raw)
-	for _, fence := range []string{"```", "~~~"} {
-		if strings.HasPrefix(text, fence) && strings.HasSuffix(text, fence) {
-			if _, body, ok := strings.Cut(text, "\n"); ok {
-				return strings.TrimSpace(strings.TrimSuffix(body, fence))
-			}
-		}
-	}
-	return text
 }
