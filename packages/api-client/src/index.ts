@@ -4,7 +4,7 @@ import {
   uploadAttachment,
   type AttachmentUploadOptions,
 } from "./attachment-upload";
-import { diagnosticError, diagnosticRoute } from "@neoread/core/diagnostics";
+import { diagnosticError } from "@neoread/core/diagnostics";
 import {
   consumeTranslationStream,
   type TranslationEvent,
@@ -14,7 +14,7 @@ import {
   consumeChatStream,
   type ChatStreamEvent,
 } from "./chat-stream";
-import createClient from "openapi-fetch";
+import { importForm } from "./import-form";
 import type { components, paths } from "./schema";
 import type {
   ChatRun,
@@ -35,9 +35,6 @@ import type {
   AIConfig,
   AgentModel,
   LibraryPreferences,
-  PaperMetadata,
-  PaperMetadataField,
-  ReadingStatus,
   JournalRankConfig,
   JournalRankResult,
 } from "@neoread/core";
@@ -80,39 +77,6 @@ export function blockImageURL(
     `assets/${encodeURIComponent(blockId)}.png${revision ? `?v=${encodeURIComponent(revision)}` : ""}`,
   );
 }
-export const client = createClient<paths>();
-client.use({
-  onRequest({ request }) {
-    request.headers.set("Authorization", `Bearer ${sessionToken}`);
-    reportDiagnostic({
-      level: "info",
-      event: "api.start",
-      route: diagnosticRoute(new URL(request.url).pathname),
-      method: request.method,
-    });
-    return request;
-  },
-  onResponse({ request, response }) {
-    reportDiagnostic({
-      level: response.ok ? "info" : "error",
-      event: "api.finish",
-      route: diagnosticRoute(new URL(request.url).pathname),
-      method: request.method,
-      status: response.status,
-      requestId: response.headers.get("X-NeoRead-Request-ID") || undefined,
-    });
-    return response;
-  },
-  onError({ request }) {
-    reportDiagnostic({
-      level: "error",
-      event: "api.failed",
-      route: diagnosticRoute(new URL(request.url).pathname),
-      method: request.method,
-    });
-    return;
-  },
-});
 /** A failed request; `code` and `pages` identify a long paper to confirm. */
 export class RequestError extends Error {
   constructor(
@@ -149,6 +113,54 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   return response.status === 204 ? (undefined as T) : response.json();
 }
+// JSON operations bind the route, method, parameters, body and success type
+// together at the transport boundary. Binary and streaming APIs own their bodies.
+type Method = "get" | "put" | "post" | "patch" | "delete";
+type JSONContent<T> = T extends { content: { "application/json": infer Data } }
+  ? Data
+  : never;
+type Input<Op> = Op extends { parameters: infer Params }
+  ? Params & {
+      signal?: AbortSignal;
+      send?: typeof request;
+      query?: never;
+      cookie?: never;
+    } & (Op extends { requestBody: infer Body }
+        ? { body: JSONContent<Body> }
+        : { body?: never })
+  : never;
+type Result<Op> = Op extends { responses: infer R }
+  ? 204 extends keyof R
+    ? void
+    : JSONContent<R[keyof R & (200 | 201 | 202)]>
+  : never;
+function json<P extends keyof paths, M extends Method>(
+  method: M,
+  template: P,
+  input: Input<paths[P][M]>,
+): Promise<Result<paths[P][M]>>;
+function json(
+  method: Method,
+  template: string,
+  input: {
+    send?: typeof request;
+    path?: Record<string, string>;
+    header?: Record<string, string>;
+    body?: unknown;
+    signal?: AbortSignal;
+  },
+) {
+  const url = template.replace(/\{(\w+)\}/g, (_, key) =>
+    encodeURIComponent(input.path![key]),
+  );
+  return (input.send ?? request)(url, {
+    method: method.toUpperCase(),
+    headers: input.header,
+    body: JSON.stringify(input.body),
+    signal: input.signal,
+  });
+}
+
 // Fetch keepalive has a shared 64 KiB in-flight body budget. Leave headroom,
 // and retain ordinary saving for large notes / concurrent requests.
 let noteKeepaliveBytes = 0;
@@ -169,14 +181,16 @@ async function saveDocumentNote(id: string, body: string) {
 // Keep annotation writes and undo in the same client order, including failures.
 let annotationQueue = Promise.resolve();
 let annotationSession = "";
-function annotationRequest<T>(path: string, init: RequestInit): Promise<T> {
+function annotationWrite() {
   annotationSession ||= crypto.randomUUID();
-  const operation = annotationQueue.then(() =>
-    request<T>(path, {
-      ...init,
-      headers: { ...init.headers, "X-NeoRead-Undo-Session": annotationSession },
-    }),
-  );
+  return {
+    header: { "X-NeoRead-Undo-Session": annotationSession },
+    send: annotationRequest,
+  };
+}
+function annotationRequest<T>(url: string, init?: RequestInit): Promise<T> {
+  // Snapshot the serialized request before waiting for earlier writes.
+  const operation = annotationQueue.then(() => request<T>(url, init));
   annotationQueue = operation.then(
     () => {},
     () => {},
@@ -223,6 +237,20 @@ async function fetchMarkdownExport(
 
 export function isNoteImagePath(path: string): boolean {
   return /^assets\/[0-9a-f]{64}\.(png|jpg|gif|webp)$/.test(path);
+}
+
+function updateAnnotation(
+  id: string,
+  annotation: string,
+  patch: Input<
+    paths["/api/documents/{id}/annotations/{annotation}"]["patch"]
+  >["body"],
+): Promise<Annotation> {
+  return json("patch", "/api/documents/{id}/annotations/{annotation}", {
+    path: { id, annotation },
+    body: patch,
+    ...annotationWrite(),
+  });
 }
 
 export const api = {
@@ -484,8 +512,7 @@ export const api = {
       `/api/documents/${id}/language?language=${language}`,
       { signal },
     ),
-  aiConfig: (signal?: AbortSignal) =>
-    request<AIConfig>("/api/ai/config", { signal }),
+  aiConfig: (signal?: AbortSignal) => json("get", "/api/ai/config", { signal }),
   agentModels: (
     provider: string,
     signal?: AbortSignal,
@@ -499,10 +526,9 @@ export const api = {
       { signal },
     ),
   saveAIConfig: (config: AIConfig, revision: number) =>
-    request<ProviderSnapshot>("/api/ai/config", {
-      headers: revisionHeader(revision),
-      method: "PUT",
-      body: JSON.stringify(config),
+    json("put", "/api/ai/config", {
+      header: revisionHeader(revision),
+      body: config,
     }),
   testAI: (provider: string, bindingVersion: string) =>
     request<{ text: string }>(
@@ -511,23 +537,13 @@ export const api = {
         method: "POST",
       },
     ),
-  documents: async (): Promise<Document[]> => {
-    const { data, error } = await client.GET("/api/documents");
-    if (error) throw new Error(error.error);
-    return data;
-  },
-  import: (file: File, folder = "") => {
-    const form = new FormData();
-    if (folder.startsWith("smart:"))
-      form.append("smartCategory", folder.slice(6));
-    else if (folder)
-      form.append(
-        "folder",
-        folder.startsWith("folder:") ? folder.slice(7) : folder,
-      );
-    form.append("file", file);
-    return request<Document>("/api/documents", { method: "POST", body: form });
-  },
+  documents: (signal?: AbortSignal): Promise<Document[]> =>
+    json("get", "/api/documents", { signal }),
+  import: (file: File, folder = "") =>
+    request<Document>("/api/documents", {
+      method: "POST",
+      body: importForm(file, folder),
+    }),
   /** Import a paper from an arXiv ID, DOI, paper link, PDF link or title. */
   resolveDocument: (
     ref: string,
@@ -535,11 +551,8 @@ export const api = {
       folder?: string;
       smartCategory?: string;
     },
-  ) =>
-    request<Document>("/api/documents/resolve", {
-      method: "POST",
-      body: JSON.stringify({ ref, ...options }),
-    }),
+  ): Promise<Document> =>
+    json("post", "/api/documents/resolve", { body: { ref, ...options } }),
   lookupMetadata: (id: string) =>
     request<Document>(
       `/api/documents/${encodeURIComponent(id)}/metadata/lookup`,
@@ -583,26 +596,9 @@ export const api = {
     }),
   update: (
     id: string,
-    patch: {
-      title?: string;
-      author?: string;
-      category?: Document["category"];
-      tags?: string[];
-      folders?: string[];
-      expectedFolders?: string[];
-      favorite?: boolean;
-      progress?: DocumentLocation;
-      percentage?: number;
-      metadata?: Partial<
-        Pick<PaperMetadata, PaperMetadataField | "suggestedTitle">
-      >;
-      readingStatus?: ReadingStatus;
-    },
-  ) =>
-    request<Document>(`/api/documents/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify(patch),
-    }),
+    patch: Input<paths["/api/documents/{id}"]["patch"]>["body"],
+  ): Promise<Document> =>
+    json("patch", "/api/documents/{id}", { path: { id }, body: patch }),
   saveCover: (id: string, image: Blob) =>
     request<void>(`/api/documents/${encodeURIComponent(id)}/cover`, {
       method: "PUT",
@@ -619,8 +615,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ force }),
     }),
-  annotations: (id: string, signal?: AbortSignal) =>
-    request<Annotation[]>(`/api/documents/${id}/annotations`, { signal }),
+  annotations: (id: string, signal?: AbortSignal): Promise<Annotation[]> =>
+    json("get", "/api/documents/{id}/annotations", { path: { id }, signal }),
   annotate: (
     id: string,
     annotation: Pick<
@@ -628,52 +624,28 @@ export const api = {
       "kind" | "location" | "quote" | "note" | "color"
     >,
   ) =>
-    annotationRequest<components["schemas"]["SavedAnnotation"]>(
-      `/api/documents/${id}/annotations`,
-      {
-        method: "POST",
-        body: JSON.stringify(annotation),
-      },
-    ),
+    json("post", "/api/documents/{id}/annotations", {
+      path: { id },
+      body: annotation,
+      ...annotationWrite(),
+    }),
   updateAnnotationNote: (id: string, annotation: string, note: string) =>
-    annotationRequest<Annotation>(
-      `/api/documents/${id}/annotations/${annotation}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify({ note }),
-      },
-    ),
-  updateAnnotation: (
-    id: string,
-    annotation: string,
-    patch: {
-      note?: string;
-      answerId?: string;
-      resolved?: boolean;
-      color?: string;
-      tags?: string[];
-    },
-  ) =>
-    annotationRequest<Annotation>(
-      `/api/documents/${id}/annotations/${annotation}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify(patch),
-      },
-    ),
+    updateAnnotation(id, annotation, { note }),
+  updateAnnotation,
   documentNote: (id: string) =>
     request<{ body: string; updatedAt?: string }>(
       `/api/documents/${encodeURIComponent(id)}/note`,
     ),
   saveDocumentNote,
   undoAnnotation: (id: string) =>
-    annotationRequest<{ undone: boolean; annotations: Annotation[] }>(
-      `/api/documents/${encodeURIComponent(id)}/annotations/undo`,
-      { method: "POST" },
-    ),
+    json("post", "/api/documents/{id}/annotations/undo", {
+      path: { id },
+      ...annotationWrite(),
+    }),
   removeAnnotation: (id: string, annotation: string) =>
-    annotationRequest<void>(`/api/documents/${id}/annotations/${annotation}`, {
-      method: "DELETE",
+    json("delete", "/api/documents/{id}/annotations/{annotation}", {
+      path: { id, annotation },
+      ...annotationWrite(),
     }),
   skills: (signal?: AbortSignal) =>
     request<SkillSummary[]>("/api/skills", { signal }),
@@ -706,34 +678,41 @@ export const api = {
     request<components["schemas"]["ChatWorkspace"][]>("/api/chat-workspaces", {
       signal,
     }),
-  chatSessions: (id: string, signal?: AbortSignal) =>
-    request<DocumentChatSession[]>(`/api/documents/${id}/chat-sessions`, {
-      signal,
-    }),
-  createChatSession: (id: string, provider: string) =>
-    request<DocumentChatSession>(`/api/documents/${id}/chat-sessions`, {
-      method: "POST",
-      body: JSON.stringify({ provider }),
+  chatSessions: (
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<DocumentChatSession[]> =>
+    json("get", "/api/documents/{id}/chat-sessions", { path: { id }, signal }),
+  createChatSession: (
+    id: string,
+    provider: string,
+  ): Promise<DocumentChatSession> =>
+    json("post", "/api/documents/{id}/chat-sessions", {
+      path: { id },
+      body: { provider },
     }),
   updateChatSession: (
     id: string,
-    sessionId: string,
+    session: string,
     patch: components["schemas"]["UpdateDocumentChatSession"],
   ) =>
-    request<DocumentChatSession>(
-      `/api/documents/${id}/chat-sessions/${sessionId}`,
-      { method: "PATCH", body: JSON.stringify(patch) },
-    ),
-  deleteChatSession: (id: string, sessionId: string) =>
-    request<{ ok: boolean }>(
-      `/api/documents/${id}/chat-sessions/${sessionId}`,
-      { method: "DELETE" },
-    ),
-  sessionMessages: (id: string, sessionId: string, signal?: AbortSignal) =>
-    request<Message[]>(
-      `/api/documents/${id}/chat-sessions/${sessionId}/messages`,
-      { signal },
-    ),
+    json("patch", "/api/documents/{id}/chat-sessions/{session}", {
+      path: { id, session },
+      body: patch,
+    }),
+  deleteChatSession: (id: string, session: string) =>
+    json("delete", "/api/documents/{id}/chat-sessions/{session}", {
+      path: { id, session },
+    }),
+  sessionMessages: (
+    id: string,
+    session: string,
+    signal?: AbortSignal,
+  ): Promise<Message[]> =>
+    json("get", "/api/documents/{id}/chat-sessions/{session}/messages", {
+      path: { id, session },
+      signal,
+    }),
   startChatRun: (
     id: string,
     sessionId: string,
@@ -748,16 +727,17 @@ export const api = {
       attachments: string[];
       readingLocation?: DocumentLocation;
     },
-  ) =>
-    request<ChatRun>(`/api/documents/${id}/chat-sessions/${sessionId}/chat`, {
-      method: "POST",
-      body: JSON.stringify(input),
+  ): Promise<ChatRun> =>
+    json("post", "/api/documents/{id}/chat-sessions/{session}/chat", {
+      path: { id, session: sessionId },
+      body: input,
       signal: AbortSignal.timeout(30_000),
     }),
-  cancelChatRun: (id: string, sessionId: string, runId: string) =>
-    request<{ ok: boolean }>(
-      `/api/documents/${id}/chat-sessions/${sessionId}/runs/${runId}/cancel`,
-      { method: "POST", signal: AbortSignal.timeout(30_000) },
+  cancelChatRun: (id: string, session: string, run: string) =>
+    json(
+      "post",
+      "/api/documents/{id}/chat-sessions/{session}/runs/{run}/cancel",
+      { path: { id, session, run }, signal: AbortSignal.timeout(30_000) },
     ),
   liveReadSource: (
     id: string,

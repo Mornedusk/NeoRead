@@ -1516,7 +1516,7 @@ export interface paths {
                         id?: string;
                         documentId?: string;
                         /** @enum {unknown} */
-                        kind: "highlight" | "underline" | "note" | "bookmark";
+                        kind: "highlight" | "underline" | "note" | "question" | "bookmark";
                         location: components["schemas"]["DocumentLocation"];
                         quote: string;
                         note: string;
@@ -5050,6 +5050,12 @@ export interface components {
             sourceAnchors?: {
                 blockId: string;
                 source: string;
+                /** @description Inclusive UTF-16 offset in text. */
+                start?: number;
+                /** @description Exclusive UTF-16 offset in text. */
+                end?: number;
+                /** @description Rendered source paragraph at selection time. */
+                text?: string;
                 page: number;
                 bounds: {
                     x: number;

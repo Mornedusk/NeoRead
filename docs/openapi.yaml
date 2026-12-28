@@ -1634,6 +1634,7 @@
                                           "highlight",
                                           "underline",
                                           "note",
+                                          "question",
                                           "bookmark",
                                         ],
                                     },
@@ -5591,6 +5592,9 @@
                                   {
                                     "blockId": { "type": "string" },
                                     "source": { "type": "string" },
+                                    "start": { "type": "integer", "minimum": 0, "description": "Inclusive UTF-16 offset in text." },
+                                    "end": { "type": "integer", "minimum": 1, "description": "Exclusive UTF-16 offset in text." },
+                                    "text": { "type": "string", "description": "Rendered source paragraph at selection time." },
                                     "page": { "type": "integer" },
                                     "bounds":
                                       {

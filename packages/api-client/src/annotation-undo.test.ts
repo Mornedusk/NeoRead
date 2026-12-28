@@ -56,3 +56,19 @@ it("a failed save does not block the next undo", async () => {
     undone: false,
   });
 });
+
+it("captures a queued annotation before the editor mutates its draft", async () => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({}),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const draft = { note: "saved", tags: ["one"] };
+  const pending = api.updateAnnotation("doc", "a", draft);
+  draft.note = "later";
+  draft.tags.push("two");
+  await pending;
+  expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({
+    note: "saved",
+    tags: ["one"],
+  });
+});
