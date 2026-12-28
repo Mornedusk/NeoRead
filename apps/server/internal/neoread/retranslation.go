@@ -168,6 +168,7 @@ func (s *translationService) queueRetranslation(p Processing, m translationInput
 			return err
 		}
 	}
+	p.deferredOCR = nil
 	p.TranslationBlocks = nil
 	p.TranslationScopeKind = ""
 	p.Enabled, p.Retranslating = true, true

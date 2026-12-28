@@ -99,17 +99,18 @@ func (s *processingService) finishConversion(doc string, claim conversionClaim, 
 			if row.Conversion != conversionOCR || row.Status == "pending" {
 				return nil
 			}
-			// Chapters and reparses have no implicit pending rows. Bind the requested
-			// block to its final source without replacing an existing translation.
-			if p.Retranslating || slices.Contains(p.TranslationBlocks, row.BlockID) {
-				b = b.withOCR(row)
-				if needsTranslation(b) {
-					item := newTranslation(b)
-					if _, err := tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,'pending',?)
- ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body
- WHERE translations.status IN ('idle','failed')`, doc, item.BlockID, item.SourceHash, jsonText(item)); err != nil {
-						return err
-					}
+			replace, requested := p.deferredOCR[b.ID]
+			delete(p.deferredOCR, b.ID)
+			b = b.withOCR(row)
+			if para := b.translationParagraph(); para.Source != "" && (requested || p.Retranslating || slices.Contains(p.TranslationBlocks, b.ID)) {
+				rows, err := loadTranslationRows(tx, doc, []string{b.ID}, false)
+				if err != nil {
+					return err
+				}
+				var plan translationPlan
+				plan.enqueueText(para, rows.current[translationKey{para.BlockID, para.SourceHash}], replace || p.Retranslating)
+				if err := plan.writeRows(tx, doc); err != nil {
+					return err
 				}
 			}
 			if p.WaitReason == ocrWait(row.BlockID) && p.Translating != nil && p.Translating.Status == "waiting" {

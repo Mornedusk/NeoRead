@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -339,5 +341,84 @@ func TestChapterWaitsForScanBeforeCreatingTextRow(t *testing.T) {
 	batches := translationBatches(input, rows, 100)
 	if len(batches) != 1 || batches[0].Paragraphs[0].Source != "x_t=yx" {
 		t.Fatal(batches)
+	}
+}
+
+func serveOCRTranslation(t *testing.T, s *Server, source string) {
+	t.Helper()
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		input := readTranslationInput(t, r)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, para := range input.Batch.Paragraphs {
+			if para.Source != source {
+				t.Errorf("wrong input %q", para.Source)
+			}
+			sendTranslationDelta(w, translationParagraphLine(para))
+		}
+		finishTranslationStream(w)
+	}))
+	t.Cleanup(provider.Close)
+	configureTranslationTest(t, s, provider.URL)
+}
+
+func TestDeferredOCRReplacePreservesHistory(t *testing.T) {
+	for _, success := range []bool{true, false} {
+		s, p, m := formulaFixture(t)
+		b := m.Blocks[0]
+		b.OCR, b.Label, b.Text = true, "text", "Native text."
+		m.Blocks = []PDFBlock{b}
+		if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		p.Phase = "translating"
+		if err := s.Store.saveProcessing(p); err != nil {
+			t.Fatal(err)
+		}
+		source := b.Text
+		if success {
+			source = `Let \(x\) be real.`
+		}
+		serveOCRTranslation(t, s, source)
+		old := TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "complete", Sentences: []TranslationSentence{{Source: source, Target: "旧译文。"}}}
+		if err := s.translation.saveTranslation("doc", old); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.processing.queueConversions("doc", m.Blocks, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.translation.submitTranslation(translationRequest{document: "doc", block: b.ID, replace: true}); err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.Store.processing("doc")
+		if err != nil || !p.deferredOCR[b.ID] {
+			t.Fatal(p, err)
+		}
+		if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "waiting" {
+			t.Fatal(p, err)
+		}
+		s.processing.vision = vision.FromInference(func(_ context.Context, _ string, _ []byte, ready func()) (string, error) {
+			ready()
+			if !success {
+				return `\(`, nil
+			}
+			return source, nil
+		})
+		drainConversions(t, s)
+		rows, err := loadTranslationRows(s.Store.DB, "doc", nil, true)
+		if err != nil || rows.current[old.key()].Status != "pending" || rows.previous[old.key()].Status != "complete" {
+			t.Fatal(rows, err)
+		}
+		p, err = s.Store.processing("doc")
+		if err != nil || len(p.deferredOCR) != 0 || p.Status != "queued" {
+			t.Fatal(p, err)
+		}
+		if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "complete" {
+			t.Fatal(p, err)
+		}
+		rows, err = loadTranslationRows(s.Store.DB, "doc", nil, true)
+		got := rows.current[old.key()]
+		if err != nil || got.Status != "complete" || len(got.Sentences) != 1 || got.Sentences[0].Target != "译文。" || len(rows.previous) != 0 {
+			t.Fatal(rows, err)
+		}
 	}
 }

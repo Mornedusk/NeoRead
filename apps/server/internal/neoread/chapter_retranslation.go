@@ -40,6 +40,13 @@ func (plan translationPlan) write(tx *sql.Tx) error {
 	if !active {
 		return translationRejection{404, "文档不存在"}
 	}
+	if err := plan.writeRows(tx, id); err != nil {
+		return err
+	}
+	return writeProcessing(tx, plan.state)
+}
+
+func (plan translationPlan) writeRows(tx *sql.Tx, id string) error {
 	for _, item := range plan.restore {
 		if err := writeTextRow(tx, id, item); err != nil {
 			return err
@@ -80,7 +87,7 @@ func (plan translationPlan) write(tx *sql.Tx) error {
 			return err
 		}
 	}
-	return writeProcessing(tx, plan.state)
+	return nil
 }
 
 // Caller holds the document lock until every committed change

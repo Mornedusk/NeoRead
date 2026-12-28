@@ -55,11 +55,18 @@ type translationInput interface {
 	translationItems() []TranslationBlock
 }
 
+func (b PDFBlock) translationParagraph() translationParagraph {
+	source := translationSource(b)
+	if source == "" {
+		return translationParagraph{}
+	}
+	return translationParagraph{BlockID: b.ID, SourceHash: translationHash(source), Source: source}
+}
+
 func (m layoutManifest) translationParagraphs() []translationParagraph {
 	out := []translationParagraph{}
 	for _, b := range m.Blocks {
-		if source := translationSource(b); source != "" {
-			p := translationParagraph{BlockID: b.ID, SourceHash: translationHash(source), Source: source}
+		if p := b.translationParagraph(); p.Source != "" {
 			out = append(out, p)
 		}
 	}
