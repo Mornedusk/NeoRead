@@ -106,6 +106,9 @@ func (s *chatService) finishCatalog(w http.ResponseWriter, r *http.Request, st c
 		err = errChanged
 	} else {
 		err = s.commit(st)
+		if err == nil {
+			clear(s.modelCache)
+		}
 	}
 	current := s.state
 	s.configMu.Unlock()
@@ -297,6 +300,7 @@ func (s *chatService) deleteProvider(w http.ResponseWriter, r *http.Request) {
 func (s *chatService) agentModels(w http.ResponseWriter, r *http.Request) {
 	st := s.snapshot()
 	p := r.URL.Query().Get("provider")
+	refresh := r.URL.Query().Get("refresh") == "1"
 	if version := r.URL.Query().Get("bindingVersion"); version != "" && version != st.entry(p).BindingVersion {
 		fail(w, 409, "助手绑定已变化")
 		return
@@ -305,7 +309,7 @@ func (s *chatService) agentModels(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "助手已移除")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), modelCatalogTimeout)
 	defer cancel()
 	out := []harness.Model{}
 	for _, e := range st.Entries {
@@ -319,17 +323,18 @@ func (s *chatService) agentModels(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		models, err := e.adapter.Models(ctx)
-		if err != nil {
+		models, err := s.listModels(ctx, e, refresh)
+		if current := s.snapshot().entry(e.ID); current.adapter == nil || current.BindingVersion != e.BindingVersion {
+			fail(w, 409, "助手绑定已变化")
+			return
+		}
+		// Some adapters can still offer a local default when discovery fails.
+		if err != nil && len(models) == 0 {
 			if p != "" {
 				fail(w, 502, e.Name+" 无法获取模型列表")
 				return
 			}
 			continue
-		}
-		if s.snapshot().entry(e.ID).BindingVersion != e.BindingVersion {
-			fail(w, 409, "助手绑定已变化")
-			return
 		}
 		for _, m := range models {
 			m.Provider = e.ID

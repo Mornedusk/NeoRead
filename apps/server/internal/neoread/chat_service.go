@@ -15,6 +15,7 @@ type chatService struct {
 	chatMu           sync.Mutex
 	chatRuns         map[string]*chatRun
 	aiMu             sync.Mutex
+	modelCache       map[modelBinding]*modelListing // protected by configMu
 }
 
 func (s *chatService) registerRoutes(mux *http.ServeMux) {

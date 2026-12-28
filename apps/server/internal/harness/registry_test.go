@@ -177,6 +177,33 @@ func TestHarnessLiveImage(t *testing.T) {
 	}
 }
 
+func TestAgyCatalogFailureKeepsDefaultAndError(t *testing.T) {
+	models, err := (agyHarness{}).Models(t.Context())
+	if err == nil || len(models) != 1 || models[0].ID != "" || models[0].Name != "CLI 默认" {
+		t.Fatal(models, err)
+	}
+}
+
+func TestCodexCatalogFailureKeepsLocalConfiguration(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".codex")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("model = \"local-model\""), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "models_cache.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	models, err := (codexHarness{}).Models(t.Context())
+	if err == nil || len(models) != 2 || models[1].ID != "local-model" {
+		t.Fatal(models, err)
+	}
+}
+
 func TestHarnessTextOnlyTools(t *testing.T) {
 	for _, tc := range []struct {
 		req      Request

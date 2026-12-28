@@ -23,8 +23,11 @@ func (codexHarness) Models(context.Context) ([]Model, error) {
 			Window           int                       `json:"context_window"`
 		}
 	}
-	data, _ := os.ReadFile(filepath.Join(dir, "models_cache.json"))
-	_ = json.Unmarshal(data, &cache)
+	data, catalogErr := os.ReadFile(filepath.Join(dir, "models_cache.json"))
+	if catalogErr == nil && json.Unmarshal(data, &cache) != nil {
+		cache.Models = nil
+		catalogErr = fault.New(fault.ErrorProtocol, "Codex 模型目录格式无效")
+	}
 	configured := ""
 	config, _ := os.ReadFile(filepath.Join(dir, "config.toml"))
 	for _, line := range strings.Split(string(config), "\n") {
@@ -61,7 +64,7 @@ func (codexHarness) Models(context.Context) ([]Model, error) {
 	if !found && cliOption.MatchString(configured) {
 		models = append(models, Model{ID: configured, Name: configured, SupportedEfforts: models[0].SupportedEfforts})
 	}
-	return models, nil
+	return models, catalogErr
 }
 func codexArgs(r Request) []string {
 	args := []string{"exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox"}

@@ -147,7 +147,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) StartProcessing(ctx context.Context) func() {
-	return s.processing.start(ctx, s.library.classificationWorker, s.library.metadataWorker, s.library.paperRefreshWorker)
+	return s.processing.start(ctx, s.chat.warmModels, s.library.classificationWorker, s.library.metadataWorker, s.library.paperRefreshWorker)
 }
 
 func (s *Server) Close() {

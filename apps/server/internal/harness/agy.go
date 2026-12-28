@@ -19,8 +19,13 @@ func (h agyHarness) Models(ctx context.Context) ([]Model, error) {
 		}
 		return nil
 	})
+	if err == nil && len(models) == 1 {
+		err = fault.New(fault.ErrorProtocol, "助手未返回模型目录")
+	}
 	if err != nil {
-		return models[:1], nil
+		// The CLI default remains selectable, but this is not a catalog
+		// snapshot and must not suppress a retry after sign-in.
+		return models[:1], err
 	}
 	return models, nil
 }
