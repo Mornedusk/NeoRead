@@ -1373,3 +1373,100 @@ it("links an untranslated OCR row to the same native passage in the visible PDF"
     pane.remove();
   }
 });
+
+it("keeps a local mark and selection precise across punctuation edits and a formula", async () => {
+  const text = "Before R³ choose only this word.";
+  const block = { ...nativeMath, text };
+  const row = {
+    ...pendingMath,
+    ocrText: String.raw`Before \(R^3\), choose only this word!`,
+  };
+  await render(block, row);
+  const start = text.indexOf("only");
+  const anchor = {
+    blockId: block.id,
+    page: block.page,
+    bounds: block.bounds,
+    text,
+    source: "only",
+    start,
+    end: start + 4,
+  };
+  const mark = {
+    kind: "highlight",
+    location: { type: "pdf", page: 1, sourceAnchors: [anchor] },
+  } as Annotation;
+  const ranges = pdfSourceMarkRanges(host, mark, [block], {} as ReaderAdapter);
+  expect(ranges.map(String)).toEqual(["only"]);
+  Object.assign(ranges[0], { getBoundingClientRect: () => new DOMRect() });
+  expect(
+    reflowSourceSelection(host, ranges[0], [block])!.location.sourceAnchors,
+  ).toEqual([anchor]);
+});
+
+it.each([false, true])(
+  "links both directions across OCR sentence boundaries (ambiguous=%s)",
+  async (ambiguous) => {
+    const block = {
+      ...nativeMath,
+      text: ambiguous ? "Unrelated native content." : "First R³ next term.",
+    };
+    const first = String.raw`First \(R^3\).`;
+    const row = {
+      ...complete,
+      blockId: block.id,
+      ocrText: first + " Next term!",
+      sentences: [
+        { source: first, target: "One." },
+        { source: "Next term!", target: "Two." },
+      ],
+    };
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={block}
+          translation={row}
+          documentId="doc"
+          policy={{ ...defaultPolicy, reflow: true }}
+          retry={() => {}}
+        />,
+      ),
+    );
+    const pane = document.createElement("div");
+    pane.className = "translation-source";
+    host.append(pane);
+    const pdf = document.createRange();
+    const sentenceRanges = vi.fn(([passage]: { sourceOffset?: number }[]) =>
+      passage.sourceOffset === 0 ? [] : [pdf],
+    );
+    const index = new SentenceIndex(
+      host,
+      { sentenceRanges } as unknown as ReaderAdapter,
+      new Map([[block.id, host]]),
+    );
+    try {
+      index.blocks.set(block.id, block);
+      index.translations.set(block.id, row);
+      const source = index.hoverSource(block.id)!;
+      const fromTranslation = index.sourceRanges(row, 1);
+      expect(fromTranslation).toContain(pdf);
+      expect(fromTranslation.map(String).join("")).toContain("Next term!");
+      expect(sentenceRanges).toHaveBeenCalledWith([
+        {
+          blockId: block.id,
+          sources: [ambiguous ? block.text : "next term."],
+          ...(ambiguous ? {} : { sourceOffset: "firstr³".length }),
+        },
+      ]);
+      const hit = source.sentences.findIndex((_, i) =>
+        index.sourceRanges(source, i).includes(pdf),
+      );
+      expect(index.linkedTargets(source, hit).map(String).join("")).toBe(
+        ambiguous ? "One.Two." : "Two.",
+      );
+    } finally {
+      index.destroy();
+      pane.remove();
+    }
+  },
+);

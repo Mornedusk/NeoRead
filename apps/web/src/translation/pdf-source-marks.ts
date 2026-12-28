@@ -13,6 +13,13 @@ import {
 import { spanRanges } from "./reflow-alignment";
 import { reflowMarkRanges, reflowQuoteRanges } from "./reflow-marks";
 
+export function pdfSourceVisible(
+  host: HTMLElement,
+  pane = host.querySelector(".translation-source"),
+) {
+  return !host.hasAttribute("data-reflow") && !pane?.hasAttribute("inert");
+}
+
 /**
  * Ranges of a saved PDF source mark in the source text shown now. A mark made
  * in reflowed text carries paragraph anchors, one made in the PDF text layer
@@ -23,6 +30,7 @@ export function pdfSourceMarkRanges(
   annotation: Annotation,
   blocks: PDFBlock[],
   engine: ReaderAdapter,
+  showPDF = pdfSourceVisible(host),
 ): Range[] {
   const location = annotation.location;
   if (
@@ -75,9 +83,7 @@ export function pdfSourceMarkRanges(
     );
     return reflowMarkRanges(host, covered, location.quote);
   }
-  const pdf = host.querySelector(".translation-source[inert]")
-    ? []
-    : (engine.sentenceRanges?.(passages) ?? []);
+  const pdf = showPDF ? (engine.sentenceRanges?.(passages) ?? []) : [];
   const rendered = passages.flatMap(({ blockId, anchor }) => {
     const node = reflowSourceElement(host, blockId);
     if (!node) return [];

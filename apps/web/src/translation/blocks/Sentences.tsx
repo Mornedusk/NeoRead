@@ -112,7 +112,6 @@ export function ReflowSource({
           <span
             key={i}
             className="reflow-sentence"
-            data-ocr={ocr ? "" : undefined}
             data-source-sentence={i}
             data-anchor={
               block.ocr || display || markdownSource.test(part)

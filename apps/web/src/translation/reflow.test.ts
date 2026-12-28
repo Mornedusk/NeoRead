@@ -379,7 +379,7 @@ it("finds a text-layer quote across paragraphs by its ends, then word by word", 
   host.remove();
 });
 
-it("links OCR sentences to immutable native passages and rejects unmatched splits", () => {
+it("links OCR sentences to immutable native passages across different sentence splits", () => {
   const first = String.raw`First \(x^2\).`;
   const row = {
     ...translated([
@@ -395,5 +395,7 @@ it("links OCR sentences to immutable native passages and rejects unmatched split
   expect(
     nativeTranslation(native, row)?.sentences.map((s) => s.anchor),
   ).toEqual(["First x2.  ", "Next."]);
-  expect(nativeTranslation("First x2 Next.", row)).toBeUndefined();
+  expect(
+    nativeTranslation("First x2 Next.", row)?.sentences.map((s) => s.anchor),
+  ).toEqual(["First x2 ", "Next."]);
 });

@@ -133,7 +133,7 @@ it("projects the second occurrence independently to PDF.js and OCR reflow", () =
   const right = document.createElement("div");
   right.dataset.reflowSource = "b";
   right.innerHTML =
-    '<span data-source-sentence="0" data-ocr>😀 A \u00adﬁ <span data-tex="R^3">R3</span> and <span data-tex="R^3">R3</span>.</span>';
+    '<span data-source-sentence="0">😀 A \u00adﬁ <span data-tex="R^3">R3</span> and <span data-tex="R^3">R3</span>.</span>';
   (right.firstChild as HTMLElement).dataset.anchor = text;
   host.append(right);
   const both = ranges();

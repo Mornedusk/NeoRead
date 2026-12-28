@@ -16,7 +16,7 @@ import type {
 import { SentenceDOM } from "./sentence-dom";
 import { completedTranslations, sourcePassage } from "./sentence-links";
 import { translatedAnnotationRanges } from "./annotations";
-import { pdfSourceMarkRanges } from "./pdf-source-marks";
+import { pdfSourceMarkRanges, pdfSourceVisible } from "./pdf-source-marks";
 import type { AnnotationRange } from "./annotation-hover";
 import { searchRanges } from "./search-ranges";
 
@@ -209,6 +209,7 @@ export class SentenceIndex {
       annotation,
       candidates,
       this.engine,
+      pdfSourceVisible(this.host, this.pdfPane),
     ))
       marks.push({ annotation, range });
     return marks;
@@ -233,22 +234,36 @@ export class SentenceIndex {
         : segmentSentences(block.text),
     };
   }
+  private projected(t: TranslationBlock) {
+    return nativeTranslation(this.blocks.get(t.blockId)?.text ?? "", t);
+  }
+  linkedTargets(t: TranslationBlock, i: number) {
+    return this.dom.ranges(
+      t.blockId,
+      "target",
+      this.projected(t) ? i : undefined,
+    );
+  }
   sourceRanges = (t: TranslationBlock, i: number) => {
-    const native = nativeTranslation(this.blocks.get(t.blockId)?.text ?? "", t);
-    if (!native) return [];
+    const native = this.projected(t);
+    const index = native ? i : undefined;
     const source = this.dom.source(t.blockId);
-    const rendered = source ? this.dom.ranges(t.blockId, "source", i) : [];
+    const rendered = source ? this.dom.ranges(t.blockId, "source", index) : [];
     // In parallel mode an untranslated OCR row and the PDF are both visible.
-    if (source && (!this.pdfPane || this.pdfPane.hasAttribute("inert")))
-      return rendered;
+    if (source && !pdfSourceVisible(this.host, this.pdfPane)) return rendered;
     let sentences = this.pdf.get(t.blockId);
     if (!sentences) this.pdf.set(t.blockId, (sentences = new Map()));
-    if (!sentences.has(i))
-      sentences.set(
-        i,
-        this.engine.sentenceRanges?.([sourcePassage(native, i)]) ?? [],
-      );
-    const pdf = sentences.get(i)!;
+    const key = index ?? -1;
+    if (!sentences.has(key)) {
+      const passage = native
+        ? sourcePassage(native, i)
+        : {
+            blockId: t.blockId,
+            sources: [this.blocks.get(t.blockId)?.text ?? ""],
+          };
+      sentences.set(key, this.engine.sentenceRanges?.([passage]) ?? []);
+    }
+    const pdf = sentences.get(key)!;
     return source ? [...rendered, ...pdf] : pdf;
   };
   targetRanges = (id: string, i: number) => this.dom.ranges(id, "target", i);

@@ -200,7 +200,11 @@ export function installSentencePointer(
     }
     const ranges = [
       ...(!fromTranslation || linked ? sourceRanges(t, index) : []),
-      ...(fromTranslation || linked ? targetRanges(t.blockId, index) : []),
+      ...(fromTranslation
+        ? targetRanges(t.blockId, index)
+        : linked
+          ? indexes.linkedTargets(t, index)
+          : []),
     ];
     cancelLeave();
     activeRanges = fromTranslation

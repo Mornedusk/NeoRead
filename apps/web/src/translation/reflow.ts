@@ -1,5 +1,5 @@
 import { recognizedText } from "../block-content";
-import { formulaGaps } from "./reflow-alignment";
+import { projectUnits } from "./reflow-alignment";
 import { sentenceDOM } from "./sentence-dom";
 import type { TranslationBlock, TranslationSentence } from "@neoread/core";
 import { sentenceAnchor } from "@neoread/core";
@@ -77,15 +77,38 @@ function splitAtAnchors(text: string, parts: string[]) {
   return result;
 }
 
-function literalRuns(text: string) {
-  let at = 0;
-  const runs: string[] = [];
-  for (const span of protectedSpans(text, true)) {
-    runs.push(text.slice(at, span.start).replace(/\s/g, ""));
-    at = span.end;
+// Project OCR sentence starts through the same atomic units used by DOM
+// selections. Convert dense positions to native UTF-16 only after alignment.
+function projectSentences(native: string, shown: string[]) {
+  if (shown.length === 1) return [native];
+  if (native === shown.join("")) return shown;
+  const tokens: (string | undefined)[] = [],
+    starts: number[] = [];
+  for (const part of shown) {
+    starts.push(tokens.length);
+    let at = 0;
+    const literal = (end: number) => {
+      for (const ch of part.slice(at, end)) if (!/\s/.test(ch)) tokens.push(ch);
+    };
+    if (markdownSource.test(part))
+      for (const span of protectedSpans(part, true)) {
+        literal(span.start);
+        tokens.push(undefined);
+        at = span.end;
+      }
+    literal(part.length);
   }
-  runs.push(text.slice(at).replace(/\s/g, ""));
-  return runs;
+  const spans = projectUnits(native, tokens);
+  const offsets: number[] = [];
+  for (let i = 0; i < native.length; i++)
+    if (!/\s/.test(native[i])) offsets.push(i);
+  const cuts = [0];
+  for (let i = 1; i < starts.length; i++) {
+    const next = spans[starts[i]];
+    if (!next || offsets[next.from] <= cuts[i - 1]) return;
+    cuts.push(offsets[next.from]);
+  }
+  return cuts.map((start, i) => native.slice(start, cuts[i + 1]));
 }
 
 /**
@@ -108,22 +131,27 @@ export function reflowSourceParts(
   if (ocr) {
     const native = text.trim() ? text : ocr;
     const anchors = sentences?.map(sentenceAnchor);
-    const original = anchors && splitAtAnchors(native, anchors);
     const display =
-      ocr === native ? original : anchors && splitAtAnchors(ocr, anchors);
-    const originals = original ?? segmentSentences(native).map((s) => s.source);
-    const shown =
-      display ??
-      (ocr === native ? originals : segmentSentences(ocr).map((s) => s.source));
+      sentences &&
+      (splitAtAnchors(
+        ocr,
+        sentences.map((s) => s.source),
+      ) ??
+        splitAtAnchors(ocr, sentences.map(sentenceAnchor)));
+    const shown = display ?? segmentSentences(ocr).map((s) => s.source);
+    const original = anchors && splitAtAnchors(native, anchors);
     if (
-      (!sentences || original || display) &&
-      originals.length === shown.length &&
-      originals.every(
-        (part, i) =>
-          part === shown[i] || formulaGaps(part, literalRuns(shown[i])),
+      !sentences ||
+      display ||
+      (original && original.length === shown.length)
+    ) {
+      const originals = projectSentences(native, shown);
+      if (
+        originals &&
+        (!original || originals.every((part, i) => part === original[i]))
       )
-    )
-      return originals.map((part, i) => ({ text: part, display: shown[i] }));
+        return originals.map((part, i) => ({ text: part, display: shown[i] }));
+    }
     return [{ text: native, display: ocr }];
   }
   if (!sentences)
