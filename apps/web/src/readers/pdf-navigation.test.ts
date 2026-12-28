@@ -165,3 +165,65 @@ it("jumps to an annotation in one step, its top just above the view center", () 
     nav.destroy();
   }
 });
+
+it("reuses page and translation indexes for 15,000 blocks across 1,000 pages", async () => {
+  let pages = 0,
+    ids = 0,
+    boundsReads = 0;
+  const rect = { x: 0.1, y: 0.1, width: 0.5, height: 0.2 };
+  const blocks = Array.from(
+    { length: 15000 },
+    (_, i) =>
+      ({
+        get page() {
+          pages++;
+          return 1 + Math.floor(i / 15);
+        },
+        get bounds() {
+          boundsReads++;
+          return rect;
+        },
+        id: String(i),
+        text: "line " + i,
+      }) as PDFBlock,
+  );
+  const translations = blocks.map(
+    ({ id }) =>
+      ({
+        get blockId() {
+          ids++;
+          return id;
+        },
+        status: "complete",
+        sourceHash: id,
+        sentences: [{ source: "line " + id, target: "译文" }],
+      }) as TranslationBlock,
+  );
+  const nav = new PDFReadingNavigation(
+    document.createElement("div"),
+    { getPageView: () => undefined } as unknown as PDFViewer,
+    async () => ({}) as PDFPageProxy,
+    () => blocks,
+    { location: vi.fn(), selection: vi.fn() },
+  );
+  try {
+    const loc = {
+      type: "pdf" as const,
+      page: 1000,
+      rects: [rect],
+      quote: "line 14999",
+    };
+    const expected = [{ blockId: "14999", sentenceIndexes: [0] }];
+    expect(await nav.matchSentences(loc, translations)).toEqual(expected);
+    pages = ids = boundsReads = 0;
+    expect(await nav.matchSentences(loc, translations)).toEqual(expected);
+    expect(pages).toBeLessThanOrEqual(15);
+    expect(boundsReads).toBe(15);
+    expect(ids).toBe(0);
+    expect(await nav.matchSentences(loc, translations.slice(0, -1))).toEqual(
+      [],
+    );
+  } finally {
+    nav.destroy();
+  }
+});

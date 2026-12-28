@@ -50,7 +50,7 @@ export class PDFReadingNavigation {
     private onSettled: () => void = () => {},
   ) {
     this.sentences = new PDFSentenceLayer(
-      blocks,
+      (page) => this.blockIndex().byPage.get(page) ?? [],
       (id) => this.blockIndex().byId.get(id),
       (n) => this.pageNode(n),
     );
@@ -165,6 +165,7 @@ export class PDFReadingNavigation {
   private index?: {
     blocks: PDFBlock[];
     byId: Map<string, PDFBlock>;
+    byPage: Map<number, PDFBlock[]>;
     pages: [number, PDFBlock[]][];
   };
   private blockIndex() {
@@ -183,6 +184,7 @@ export class PDFReadingNavigation {
     return (this.index = {
       blocks,
       byId,
+      byPage: pages,
       pages: [...pages].sort(([a], [b]) => a - b),
     });
   }

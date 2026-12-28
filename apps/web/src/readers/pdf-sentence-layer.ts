@@ -1,4 +1,4 @@
-import { isPDFPageDecoration, sentenceAnchor } from "@neoread/core";
+import { sentenceAnchor } from "@neoread/core";
 import type {
   PDFBlock,
   PDFLocation,
@@ -9,13 +9,29 @@ import type {
 import { sentenceTextRanges } from "./pdf-sentence-matching";
 import { overlap, type Box } from "./pdf-reading";
 
+const completed = new WeakMap<
+  TranslationBlock[],
+  Map<string, TranslationBlock>
+>();
+function completedById(items: TranslationBlock[]) {
+  let index = completed.get(items);
+  if (!index) {
+    index = new Map();
+    for (const item of items)
+      if (item.status === "complete" && !index.has(item.blockId))
+        index.set(item.blockId, item);
+    completed.set(items, index);
+  }
+  return index;
+}
+
 /** Resolve passages against the live PDF.js text layer, including OCR spans. */
 export class PDFSentenceLayer {
   private disposed = false;
   private linkedRanges: Range[] = [];
   private focus: PDFPassage[] = [];
   constructor(
-    private blocks: () => PDFBlock[],
+    private pageBlocks: (page: number) => PDFBlock[],
     private block: (id: string) => PDFBlock | undefined,
     private pageNode: (page: number) => HTMLElement | undefined,
   ) {}
@@ -108,16 +124,11 @@ export class PDFSentenceLayer {
   ): Promise<PDFSentenceLink[]> {
     const selection = location.rects ?? [],
       result: PDFSentenceLink[] = [];
-    for (const block of this.blocks()) {
-      if (isPDFPageDecoration(block)) continue;
-      if (
-        block.page !== location.page ||
-        !selection.some((r) => overlap(r, block.bounds) > 0)
-      )
-        continue;
-      const translation = translations.find(
-        (t) => t.blockId === block.id && t.status === "complete",
-      );
+    if (!selection.length) return result;
+    const byId = completedById(translations);
+    for (const block of this.pageBlocks(location.page)) {
+      if (!selection.some((r) => overlap(r, block.bounds) > 0)) continue;
+      const translation = byId.get(block.id);
       if (!translation) continue;
       const node = this.pageNode(block.page);
       let prefix = "",
