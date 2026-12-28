@@ -140,14 +140,8 @@ export function PDFReadingView({
     processing,
     sourceOnly,
   });
-  const {
-    focusedBlock,
-    root,
-    settled,
-    pressedBlock,
-    selecting,
-    selection,
-  } = readingSession;
+  const { focusedBlock, root, settled, pressedBlock, selecting, selection } =
+    readingSession;
   const readingPosition = useReadingPosition({
     readingSession,
     doc,
@@ -180,7 +174,8 @@ export function PDFReadingView({
     blocks,
     sourceOnly,
   });
-  const { sourceSelection, translatedSelection, bindPane } = translationSelection;
+  const { sourceSelection, translatedSelection, bindPane } =
+    translationSelection;
   const readingAdapter = useReadingAdapter({
     readingSync,
     readingSession,
@@ -273,6 +268,7 @@ export function PDFReadingView({
     readingSession.rowNodes,
     searchQuery,
     searchResults,
+    translationContent.store,
   );
 
   const sourceAnnotations = useMemo(

@@ -14,6 +14,8 @@ import type { AnnotationRange } from "./annotation-hover";
 import { searchRanges } from "./search-ranges";
 
 export interface MarkData {
+  store?: import("./useTranslations").TranslationStore;
+  version?: number;
   blocks: PDFBlock[];
   translations: TranslationBlock[];
   annotations: Annotation[];
@@ -66,7 +68,22 @@ export class SentenceIndex {
       this.pdf.clear();
       this.saved.clear();
     }
-    if (this.previous?.translations !== data.translations) {
+    if (
+      data.store &&
+      this.previous?.store === data.store &&
+      this.previous.version === data.store.version - 1
+    ) {
+      for (const id of data.store.changed) {
+        const row = data.store.byId.get(id);
+        if (row?.status === "complete") this.translations.set(id, row);
+        else this.translations.delete(id);
+        this.changed.add(id);
+        this.pdf.delete(id);
+      }
+    } else if (
+      this.previous?.translations !== data.translations ||
+      this.previous.version !== data.version
+    ) {
       const next = completedTranslations(data.translations);
       for (const [id, block] of this.translations)
         if (next.get(id) !== block) this.changed.add(id);

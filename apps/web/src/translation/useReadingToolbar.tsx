@@ -64,7 +64,7 @@ export function useReadingToolbar({
   const { syncEnabled, outline } = readingSession;
   const { toggleSync, changeMode } = readingSync;
   const { chapterPage } = readingPosition;
-  const { translations } = translationContent;
+  const { store } = translationContent;
   const autoCenterButton = (
     <Tooltip>
       <TooltipTrigger
@@ -102,12 +102,7 @@ export function useReadingToolbar({
     // The outline ref is filled when the engine becomes ready.
     [book, chapterPage, pageCount, blocks, engine],
   );
-  const chapterRevision = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const t of translations)
-      counts[t.status] = (counts[t.status] ?? 0) + 1;
-    return Object.entries(counts).sort().join();
-  }, [translations]);
+  const chapterRevision = Object.entries(store.counts).sort().join();
   const {
     status: chapterStatus,
     stale: chapterStale,

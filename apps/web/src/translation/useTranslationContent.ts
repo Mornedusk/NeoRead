@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useTranslations } from "./useTranslations";
+import { TranslationStore, useTranslations } from "./useTranslations";
 
 import type {
   Annotation,
@@ -9,7 +9,6 @@ import type {
   ReaderAdapter,
   ReaderTheme,
   SearchResult,
-  TranslationBlock,
 } from "@neoread/core";
 import { isPDFPageDecoration } from "@neoread/core";
 import { api } from "@neoread/api";
@@ -22,7 +21,7 @@ import { blockImageCache } from "./block-images";
 
 import { figureNotes } from "../readers/figure-notes";
 
-const noTranslations: TranslationBlock[] = [];
+const empty = new TranslationStore();
 export function useTranslationContent({
   processing,
   doc,
@@ -43,19 +42,16 @@ export function useTranslationContent({
   annotations: Annotation[];
 }) {
   const layoutRevision = processing?.layoutRevision;
-  const { translations: streamed, error } = useTranslations(
+  const { store: streamed, error } = useTranslations(
     doc.id,
     active,
     layoutRevision,
   );
   const [blockLayout, setBlockLayout] = useState({ blocks, layoutRevision });
   if (blockLayout.blocks !== blocks) setBlockLayout({ blocks, layoutRevision });
-  const translations =
-    blockLayout.layoutRevision === layoutRevision ? streamed : noTranslations;
-  const byId = useMemo(
-    () => new Map(translations.map((t) => [t.blockId, t])),
-    [translations],
-  );
+  const store =
+    blockLayout.layoutRevision === layoutRevision ? streamed : empty;
+  const { byId, translations, version } = store;
   const equationNumbers = useMemo(() => formulaNumbers(blocks), [blocks]);
   const imageTheme = `${theme.mode}:${theme.pdfDarkContrast ?? "soft"}`;
   const [imageCache, setImageCache] = useState<{
@@ -105,7 +101,7 @@ export function useTranslationContent({
           ids.add(range.blockId);
     }
     return ids;
-  }, [annotations, byId]);
+  }, [annotations, byId, version]);
   const figures = useMemo(
     () => figureNotes(annotations, blocks),
     [annotations, blocks],
@@ -123,6 +119,8 @@ export function useTranslationContent({
   };
 
   return {
+    store,
+    version,
     error,
     translations,
     byId,

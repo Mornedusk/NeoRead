@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { api } from "@neoread/api";
-import { useTranslations } from "./useTranslations";
+import { TranslationStore, useTranslations } from "./useTranslations";
 vi.mock("@neoread/api", () => ({ api: { translationStream: vi.fn() } }));
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 it("does not drive annotation refresh from chapter snapshots or translation events", async () => {
@@ -90,4 +90,21 @@ it("replaces the subscription and drops old translations when the layout revisio
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+it("updates only streamed slots across a large snapshot", () => {
+  const store = new TranslationStore();
+  const rows = Array.from({ length: 15000 }, (_, i) => ({
+    blockId: String(i),
+    sourceHash: "h",
+    status: "pending" as const,
+    sentences: [],
+  }));
+  store.apply(rows);
+  const original = store.translations;
+  store.apply([{ ...rows[42], status: "complete" }]);
+  expect(store.translations).toBe(original);
+  expect(original[41]).toBe(rows[41]);
+  expect(store.changed).toEqual(["42"]);
+  expect(store.counts).toEqual({ pending: 14999, complete: 1 });
 });

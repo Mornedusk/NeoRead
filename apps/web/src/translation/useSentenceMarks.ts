@@ -26,12 +26,15 @@ export function useSentenceMarks(
   rowNodes: RefObject<Map<string, HTMLElement>>,
   searchQuery = "",
   searchResults: SearchResult[] = noResults,
+  store?: MarkData["store"],
 ) {
   const prefix = `neoread-sentences-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
 
   const data = {
     blocks,
     translations,
+    store,
+    version: store?.version,
     annotations,
     events,
     searchQuery,
@@ -91,5 +94,12 @@ export function useSentenceMarks(
   }, [root, engine, rowNodes, linked, mode, prefix]);
   useLayoutEffect(() => {
     repaint.current?.();
-  }, [blocks, translations, annotations, searchQuery, searchResults]);
+  }, [
+    blocks,
+    translations,
+    store?.version,
+    annotations,
+    searchQuery,
+    searchResults,
+  ]);
 }

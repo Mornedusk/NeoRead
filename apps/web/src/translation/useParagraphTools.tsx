@@ -64,7 +64,7 @@ export function useParagraphTools({
   const { pane, state, rowNodes, pressedBlock, deferredFocus, selecting } =
     readingSession;
   const { reflow } = policy;
-  const { translations, translate } = translationContent;
+  const { translations, version, translate } = translationContent;
   const { visitCitation } = readingAdapter;
   const { focusTranslation } = readingSync;
   const hoverOwner = useRef<"source" | "translation" | undefined>(undefined);
@@ -165,7 +165,7 @@ export function useParagraphTools({
   useEffect(() => {
     paragraphHover.current?.refresh();
     overlay.current?.refresh();
-  }, [translations, policy]);
+  }, [translations, version, policy]);
   // Rows are memoized; their handlers must keep one identity across renders.
   const rowEvents = useStableHandlers({
     register: (id: string, node: HTMLElement | null) => {
