@@ -160,7 +160,6 @@ func observe(slot **stageTelemetry, done int, running, finalized bool, now time.
 			return
 		}
 		t.activeSince = now
-		t.window = [6]rateBucket{}
 		if done != last.Done {
 			t.sample(rateSample{ElapsedMs: t.ElapsedMs, Done: done})
 		}

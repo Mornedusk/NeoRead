@@ -8,6 +8,22 @@ import (
 	"time"
 )
 
+func TestTelemetrySingleSlotHandoffs(t *testing.T) {
+	var stage *stageTelemetry
+	at := time.Unix(100, 0)
+	observe(&stage, 0, true, true, at)
+	for done := 1; done <= 12; done++ {
+		at = at.Add(250 * time.Millisecond)
+		observe(&stage, done, false, true, at)
+		at = at.Add(time.Millisecond)
+		observe(&stage, done, true, true, at)
+	}
+	got := stage.project(at)
+	if got.AverageRate != 4 || got.CurrentRate != 4 || got.PeakRate != 4 {
+		t.Fatalf("single-slot rates after handoffs: average %v, current %v, peak %v; want 4 blocks/s", got.AverageRate, got.CurrentRate, got.PeakRate)
+	}
+}
+
 func TestTelemetryGrowingBookAndLongBlock(t *testing.T) {
 	var tracker processingTelemetry
 	at := time.Unix(100, 0)
