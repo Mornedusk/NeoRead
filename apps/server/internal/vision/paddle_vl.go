@@ -26,16 +26,18 @@ type Weights struct{ Directory, Model, Projection string }
 // llama-server has a single inference slot. The lock covers startup and the
 // whole request, so idle eviction cannot race a crop still being decoded.
 type paddleVL struct {
-	mu       sync.Mutex
-	weights  string
-	resolve  func() (Weights, error)
-	lifetime context.Context
-	cancel   context.CancelFunc
-	idle     *time.Timer
-	cmd      *exec.Cmd
-	exited   chan struct{}
-	client   *llama.Client
-	log      func(slog.Level, string, ...any)
+	mu        sync.Mutex
+	weights   string
+	resolve   func() (Weights, error)
+	lifetime  context.Context
+	cancel    context.CancelFunc
+	idle      *time.Timer
+	cmd       *exec.Cmd
+	exited    chan struct{}
+	killGroup func()
+	stopping  bool
+	client    *llama.Client
+	log       func(slog.Level, string, ...any)
 }
 
 func New(resolve func() (Weights, error), log func(slog.Level, string, ...any)) *Recognizer {
@@ -72,7 +74,11 @@ func (r *Recognizer) Close() {
 	p.stop()
 }
 
-func (p *paddleVL) stop() {
+func (p *paddleVL) stop() { p.stopWithin(5 * time.Second) }
+
+// Keep ownership until Wait confirms exit. The process group is shared
+// with the waiter and must be released exactly once, including on crashes.
+func (p *paddleVL) stopWithin(timeout time.Duration) {
 	if p.idle != nil {
 		p.idle.Stop()
 		p.idle = nil
@@ -80,18 +86,20 @@ func (p *paddleVL) stop() {
 	if p.cmd == nil {
 		return
 	}
-	_ = p.cmd.Process.Kill()
-	exitCode := -1
+	p.stopping = true
+	p.killGroup()
+	if err := p.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		p.log(slog.LevelError, "paddle_vl.kill_failed", "pid", p.cmd.Process.Pid)
+	}
 	select {
 	case <-p.exited:
-		exitCode = p.cmd.ProcessState.ExitCode()
-	case <-time.After(5 * time.Second):
-		p.log(slog.LevelError, "paddle_vl.stop_timeout")
+		p.client.Close()
+		p.log(slog.LevelInfo, "paddle_vl.stopped", "exitCode", p.cmd.ProcessState.ExitCode())
+		p.client, p.cmd, p.exited, p.killGroup = nil, nil, nil, nil
+		p.stopping = false
+	case <-time.After(timeout):
+		p.log(slog.LevelError, "paddle_vl.stop_timeout", "pid", p.cmd.Process.Pid)
 	}
-	p.client.Close()
-	p.client = nil
-	p.log(slog.LevelInfo, "paddle_vl.stopped", "exitCode", exitCode)
-	p.cmd = nil
 }
 
 func paddleCommand(dir string, weights Weights, port, token string) *exec.Cmd {
@@ -140,9 +148,11 @@ func (p *paddleVL) start(ctx context.Context) error {
 	p.cmd = cmd
 	exited := make(chan struct{})
 	p.exited = exited
+	killGroup := sync.OnceFunc(group.Kill)
+	p.killGroup = killGroup
 	go func() {
 		_ = cmd.Wait()
-		group.Kill()
+		killGroup()
 		close(exited)
 	}()
 	startup, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -181,6 +191,9 @@ func (p *paddleVL) recognize(ctx context.Context, prompt string, image []byte, r
 		case <-p.exited:
 			p.stop()
 		default:
+			if p.stopping {
+				return "", &Failure{Code: "engine_stopping", Message: "上一次本地识别进程尚未退出"}
+			}
 		}
 	}
 	if p.cmd == nil {

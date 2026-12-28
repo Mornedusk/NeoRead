@@ -2,8 +2,10 @@ package vision
 
 import (
 	"context"
+	"neoread.local/server/internal/vision/internal/llama"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -44,5 +46,32 @@ func TestSingleSlotAfterAbortedStream(t *testing.T) {
 	}
 	if got, err := r.RecognizeFormula(ctx, nil, "", false, nil); err != nil || got != "$$\nx=1\n$$\n" {
 		t.Fatal(got, err)
+	}
+}
+
+func TestUnconfirmedExitBlocksReplacement(t *testing.T) {
+	r := New(func() (Weights, error) { t.Fatal("started second instance"); return Weights{}, nil }, nil)
+	p := r.runtime
+	cmd := exec.Command("go", "version")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	// Delay publication of the wait result even though the OS process exited.
+	p.cmd = cmd
+	p.exited = make(chan struct{})
+	p.client = llama.New(0, "", nil)
+	killed := 0
+	p.killGroup = sync.OnceFunc(func() { killed++ })
+	p.stopWithin(0)
+	if killed != 1 || p.cmd != cmd || !p.stopping || p.client == nil {
+		t.Fatal("lost ownership before Wait")
+	}
+	if _, err := r.RecognizeText(t.Context(), nil, nil); ErrorCode(err) != "engine_stopping" {
+		t.Fatal(err)
+	}
+	close(p.exited)
+	r.Close()
+	if killed != 1 || p.cmd != nil || p.client != nil || p.stopping {
+		t.Fatal("did not reap process exactly once")
 	}
 }
