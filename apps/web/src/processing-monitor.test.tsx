@@ -156,6 +156,56 @@ it("shares measurements across the inline trigger and live portal without openin
     "false",
   );
 });
+it("shares engine startup wording and keeps the final measured chart in the open monitor", async () => {
+  job = {
+    ...initial,
+    phase: "translating",
+    status: "paused",
+    enabled: false,
+    conversionsDone: 0,
+    conversionsTotal: 4,
+    converting: { status: "queued", detail: "等待本地识别" },
+  };
+  await act(async () => root.render(<Probe />));
+  await expand();
+  expect(host.querySelector(".monitor-label")?.textContent).toBe("启动中");
+  expect(panel().querySelector(".monitor-heading strong")?.textContent).toBe(
+    "启动中",
+  );
+  expect(panel().querySelector("[aria-current=step]")?.textContent).toBe(
+    "公式启动中",
+  );
+  expect(panel().textContent).toContain("本地引擎启动中…");
+  expect(panel().textContent).not.toMatch(/等待本地识别|公式排队中/);
+  job = { ...job, converting: { status: "running", detail: "" } };
+  await tick();
+  job = { ...job, conversionsDone: 3 };
+  await tick();
+  expect(panel().textContent).toContain("峰值 2.5 块/秒");
+  job = {
+    ...job,
+    conversionsDone: 4,
+    converting: { status: "complete", detail: "本地识别完成" },
+  };
+  await tick();
+  expect(panel().dataset.tone).toBe("positive");
+  expect(panel().querySelector(".monitor-heading strong")?.textContent).toBe(
+    "100%",
+  );
+  expect(panel().textContent).toContain("已用 00:02");
+  expect(panel().textContent).toContain("平均速度1.7 块/秒");
+  expect(panel().textContent).toContain("峰值 2.5 块/秒");
+  expect(host.querySelector(".monitor-ridge")).toBeTruthy();
+  const line = () => panel().querySelector("polyline")?.getAttribute("points");
+  const frozen = line();
+  expect(frozen).toMatch(/ 350,[\d.]+$/);
+  vi.mocked(api.processing).mockRejectedValueOnce(new Error("offline"));
+  await act(async () => vi.advanceTimersByTimeAsync(10000));
+  expect(line()).toBe(frozen);
+  await act(async () => vi.advanceTimersByTimeAsync(10000));
+  expect(line()).toBe(frozen);
+  expect(panel().textContent).toContain("已用 00:02");
+});
 it("routes waiting jobs to AI settings", async () => {
   job = { ...initial, phase: "translating", status: "waiting" };
   await act(async () => root.render(<Probe />));

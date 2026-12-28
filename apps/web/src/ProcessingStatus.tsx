@@ -35,6 +35,13 @@ const activePollMs = 1200;
 const idlePollMs = 10_000;
 // Subscribe per document, independent of the library-wide snapshot deduplication.
 const useHistory = create<ReadonlyMap<string, Telemetry>>(() => new Map());
+function interruptSampling() {
+  useHistory.setState(
+    (history) =>
+      new Map([...history].filter(([, data]) => data.status === "complete")),
+    true,
+  );
+}
 function isActive(job: Processing) {
   return (
     job.converting?.status === "queued" ||
@@ -83,20 +90,21 @@ export function useProcessing(onPoll?: () => void) {
         pollListener.current?.();
       } catch (e) {
         if (signal.aborted) return;
-        useHistory.setState(new Map(), true);
+        interruptSampling();
         reportError((e as Error).message);
       }
       timer = setTimeout(() => void poll(signal), interval);
     };
     const stop = () => {
-      useHistory.setState(new Map(), true);
       controller?.abort();
       controller = undefined;
       clearTimeout(timer);
     };
     const syncVisibility = () => {
-      if (document.visibilityState === "hidden") stop();
-      else if (!controller) {
+      if (document.visibilityState === "hidden") {
+        stop();
+        interruptSampling();
+      } else if (!controller) {
         controller = new AbortController();
         void poll(controller.signal);
       }
@@ -106,6 +114,7 @@ export function useProcessing(onPoll?: () => void) {
     return () => {
       document.removeEventListener("visibilitychange", syncVisibility);
       stop();
+      useHistory.setState(new Map(), true);
     };
   }, []);
   return { jobs, error };
@@ -130,8 +139,8 @@ function shortLabel(s: Stage, job: Processing, reader: boolean) {
   if (s.status === "waiting") return "待配置";
   if (s.status === "complete") return name + "完成";
   if (s.status === "paused") return "已暂停";
-  if (s.key === "vision" && reader)
-    return s.status === "queued" ? "本地引擎启动中…" : "本地识别公式与表格";
+  if (s.startup) return reader ? s.startup : s.stateLabel;
+  if (s.key === "vision" && reader) return "本地识别公式与表格";
   return s.status === "queued" ? "等待" + name : name + "中";
 }
 
@@ -331,7 +340,7 @@ function MonitorContent({
 }) {
   const sampled = useHistory((state) => state.get(job.documentId));
   const data =
-    sampled?.key === stage.key && stage.status === "running"
+    sampled?.key === stage.key && sampled.status === stage.status
       ? sampled
       : undefined;
   const chart = throughput(stage, data);

@@ -5,6 +5,7 @@ import {
   pipeline,
   sampleProcessing,
   stageTone,
+  throughput,
 } from "./processing-telemetry";
 import type { Processing } from "@neoread/core";
 const job: Processing = {
@@ -87,7 +88,7 @@ it("measures deltas, windowed stalls and elapsed time without inventing a starti
   expect(formatRate("vision", 3.8)).toBe("3.8 块/秒");
   expect(formatRate("translation", 0.001)).toBe("<0.01 段/秒");
 });
-it("isolates document histories and discards resets, nonpositive time, pauses and finished work", () => {
+it("isolates document histories and discards resets, nonpositive time and interruptions", () => {
   const first = sampleProcessing(
     new Map(),
     [job, { ...job, documentId: "other" }],
@@ -112,13 +113,7 @@ it("isolates document histories and discards resets, nonpositive time, pauses an
     expect(
       sampleProcessing(first, [job], time).get(job.documentId)?.current,
     ).toBeUndefined();
-  for (const status of [
-    "complete",
-    "paused",
-    "failed",
-    "queued",
-    "waiting",
-  ] as const)
+  for (const status of ["paused", "failed", "waiting"] as const)
     expect(sampleProcessing(first, [{ ...job, status }], 3000).size).toBe(0);
   const unknown = { ...job, pagesTotal: 0, pagesDone: 10 };
   expect(pipeline(unknown).layout.value).toBeNull();
@@ -126,4 +121,85 @@ it("isolates document histories and discards resets, nonpositive time, pauses an
     sampleProcessing(first, [unknown], 3000).get(job.documentId)?.eta,
   ).toBeUndefined();
   expect(sampleProcessing(first, [], 3000).size).toBe(0);
+});
+
+it("freezes the final measured translation profile until a new run, stage or removal", () => {
+  const translating: Processing = {
+    ...job,
+    phase: "translating",
+    translationsTotal: 10,
+    translationsDone: 2,
+    translationScopeKind: "chapter",
+  };
+  const finished: Processing = {
+    ...translating,
+    phase: "ready",
+    status: "complete",
+    translationsDone: 10,
+    translationScopeKind: undefined,
+  };
+  let history = sampleProcessing(new Map(), [translating], 0);
+  history = sampleProcessing(
+    history,
+    [{ ...translating, translationsDone: 8 }],
+    1000,
+  );
+  history = sampleProcessing(history, [finished], 4000);
+  const final = history.get(job.documentId)!;
+  expect(final).toMatchObject({
+    status: "complete",
+    elapsed: 4,
+    average: 2,
+    peak: 6,
+  });
+  expect(final.current).toBeUndefined();
+  expect(final.eta).toBeUndefined();
+  expect(
+    throughput(pipeline(finished).translation, final).points.map((p) => p.x),
+  ).toEqual([20, 80, 100]);
+  expect(sampleProcessing(history, [finished], 60000).get(job.documentId)).toBe(
+    final,
+  );
+  expect(sampleProcessing(history, [], 60000).size).toBe(0);
+  expect(sampleProcessing(new Map(), [finished], 60000).size).toBe(0);
+  for (const patch of [{ startedAt: "next" }, { layoutRevision: "new" }])
+    expect(
+      sampleProcessing(history, [{ ...finished, ...patch }], 60000).size,
+    ).toBe(0);
+  for (const next of [translating, job]) {
+    const restarted = sampleProcessing(history, [next], 5000).get(
+      job.documentId,
+    )!;
+    expect(restarted.key).toBe(pipeline(next).current?.key);
+    expect(restarted.samples).toHaveLength(1);
+    expect(restarted.peak).toBeUndefined();
+  }
+});
+
+it("records elapsed time but no invented speeds for recognition finished between polls", () => {
+  const queued: Processing = {
+    ...job,
+    phase: "ready",
+    status: "complete",
+    conversionsDone: 0,
+    conversionsTotal: 4,
+    converting: { status: "queued", detail: "等待本地识别" },
+  };
+  const finished: Processing = {
+    ...queued,
+    conversionsDone: 4,
+    converting: { status: "complete", detail: "本地识别完成" },
+  };
+  const history = sampleProcessing(new Map(), [queued], 0);
+  const waiting = sampleProcessing(history, [queued], 600);
+  const final = sampleProcessing(waiting, [finished], 1200).get(
+    job.documentId,
+  )!;
+  expect(final.elapsed).toBe(1.2);
+  expect(final.average).toBeUndefined();
+  expect(final.peak).toBeUndefined();
+  expect(throughput(pipeline(finished).vision, final)).toEqual({
+    progress: 100,
+    points: [],
+  });
 });

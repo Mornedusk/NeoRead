@@ -25,9 +25,20 @@ export const stages = {
   },
 } as const;
 export type StageKey = keyof typeof stages;
+const states = {
+  queued: "排队中",
+  running: "处理中",
+  complete: "已完成",
+  waiting: "待配置",
+  paused: "已暂停",
+  failed: "失败",
+  unused: "无需处理",
+};
 export type Stage = {
   key: StageKey;
   status: Processing["status"] | "unused";
+  stateLabel: string;
+  startup?: string;
   done: number;
   total: number;
   value: number | null;
@@ -43,11 +54,19 @@ function stage(
 ): Stage {
   const total = Number.isFinite(count) ? Math.max(0, count) : 0;
   const done = Number.isFinite(completed) ? Math.max(0, completed) : 0;
-  const value =
-    !total || (key === "vision" && status === "queued")
-      ? null
-      : Math.min(100, (100 * done) / total);
-  return { key, status, done, total, value, detail };
+  const startup =
+    key === "vision" && status === "queued" ? "本地引擎启动中…" : undefined;
+  const value = !total || startup ? null : Math.min(100, (100 * done) / total);
+  return {
+    key,
+    status,
+    done,
+    total,
+    value,
+    startup,
+    stateLabel: startup ? "启动中" : states[status],
+    detail: startup ?? detail,
+  };
 }
 
 function translationStatus(job: Processing): Stage["status"] {
@@ -130,6 +149,8 @@ type Sample = { time: number; done: number; rate?: number };
 export type Telemetry = {
   key: StageKey;
   revision: string;
+  status: "queued" | "running" | "complete";
+  scope?: string;
   samples: Sample[];
   current?: number;
   average?: number;
@@ -141,32 +162,9 @@ type History = ReadonlyMap<string, Telemetry>;
 const windowMs = 6000;
 const maxSamples = 30;
 
-function measure(
-  job: Processing,
-  s: Stage,
-  time: number,
-  previous?: Telemetry,
-): Telemetry {
-  const revision = JSON.stringify([
-    job.layoutRevision,
-    job.startedAt,
-    job.retranslating,
-    job.translationScopeKind,
-    s.key === "layout" && !!job.bookLayout,
-  ]);
+function measure(s: Stage, time: number, previous: Telemetry): Telemetry {
   const point: Sample = { time, done: s.done };
-  const last = previous?.samples.at(-1);
-  if (
-    !previous ||
-    !last ||
-    previous.key !== s.key ||
-    previous.revision !== revision ||
-    s.done < last.done ||
-    time <= last.time ||
-    time - last.time > windowMs * 2
-  ) {
-    return { key: s.key, revision, samples: [point], elapsed: 0 };
-  }
+  const last = previous.samples.at(-1)!;
   // Count unchanged polls too. A stalled task falls to zero after one window.
   const samples = [...previous.samples, point];
   // Retain the stage origin and the recent speed window. Thin older samples
@@ -191,8 +189,7 @@ function measure(
   const eta =
     s.total > s.done && current > 0 ? (s.total - s.done) / current : undefined;
   return {
-    key: s.key,
-    revision,
+    ...previous,
     samples,
     current,
     average,
@@ -202,7 +199,76 @@ function measure(
   };
 }
 
-// Keep only active documents, never a per-card or per-tab timer.
+function sampleStage(
+  job: Processing,
+  stage: Stage,
+  time: number,
+  history?: Telemetry,
+): Telemetry | undefined {
+  const { key, status, done } = stage;
+  if (status !== "queued" && status !== "running" && status !== "complete")
+    return;
+  const revision = JSON.stringify([
+    job.layoutRevision,
+    job.startedAt,
+    key === "layout" && !!job.bookLayout,
+  ]);
+  const previous =
+    history?.key === key && history.revision === revision ? history : undefined;
+  // Scope and retranslation flags are cleared on success. Only compare them
+  // between live translation samples, never against the terminal snapshot.
+  const scope =
+    key === "translation"
+      ? JSON.stringify([job.retranslating, job.translationScopeKind])
+      : undefined;
+  const last = previous?.samples.at(-1);
+  if (status === "complete" && previous?.status === "complete")
+    return last?.done === done ? previous : undefined;
+  const continuous =
+    previous &&
+    last &&
+    done >= last.done &&
+    time > last.time &&
+    time - last.time <= windowMs * 2;
+  // Queued samples measure time spent waiting, not running throughput.
+  // Preserve their origin if the task finishes before we ever see it run.
+  if (continuous && previous.status === "queued" && status !== "running") {
+    const first = previous.samples[0];
+    return {
+      ...previous,
+      status,
+      elapsed: (time - first.time) / 1000,
+      samples: [first, { time, done }],
+    };
+  }
+  if (status === "complete") {
+    if (!continuous) return;
+    return {
+      ...measure(stage, time, previous),
+      status,
+      current: undefined,
+      eta: undefined,
+    };
+  }
+  if (
+    continuous &&
+    previous.status === "running" &&
+    status === "running" &&
+    previous.scope === scope
+  )
+    return measure(stage, time, previous);
+  return {
+    key,
+    revision,
+    scope,
+    status,
+    samples: [{ time, done }],
+    elapsed: 0,
+  };
+}
+
+// Keep one observed stage per document. A completed stage gets exactly one
+// final sample, even if an open monitor lives through many idle polls.
 export function sampleProcessing(
   history: History,
   jobs: Processing[],
@@ -210,12 +276,12 @@ export function sampleProcessing(
 ): History {
   const next = new Map<string, Telemetry>();
   for (const job of jobs) {
-    const { current } = pipeline(job);
-    if (current?.status === "running")
-      next.set(
-        job.documentId,
-        measure(job, current, time, history.get(job.documentId)),
-      );
+    const previous = history.get(job.documentId);
+    const flow = pipeline(job);
+    const stage = flow.current ?? (previous && flow[previous.key]);
+    if (!stage) continue;
+    const data = sampleStage(job, stage, time, previous);
+    if (data) next.set(job.documentId, data);
   }
   return next;
 }

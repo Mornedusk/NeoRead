@@ -85,7 +85,9 @@ function RateChart({
   const front = progress * 3.5;
   const end = points.at(-1);
   const rate =
-    stage.status === "running" ? formatRate(stage.key, data?.current) : "—";
+    stage.status === "running"
+      ? formatRate(stage.key, data?.current)
+      : stage.stateLabel;
   return (
     <div className="monitor-chart">
       <div className="monitor-fill" style={{ width: progress + "%" }} />
@@ -152,15 +154,6 @@ function RateChart({
   );
 }
 
-const states = {
-  queued: "排队中",
-  running: "处理中",
-  complete: "已完成",
-  waiting: "待配置",
-  paused: "已暂停",
-  failed: "失败",
-  unused: "无需处理",
-};
 export function ProcessingDetails({
   title,
   stage,
@@ -197,7 +190,7 @@ export function ProcessingDetails({
           {label}
         </span>
         <strong>
-          {value === null ? states[status] : Math.floor(value) + "%"}
+          {value === null ? stage.stateLabel : Math.floor(value) + "%"}
         </strong>
         {action}
       </div>
@@ -242,7 +235,7 @@ export function ProcessingDetails({
             ) : step.status === "running" && step.value !== null ? (
               Math.floor(step.value) + "%"
             ) : (
-              states[step.status]
+              step.stateLabel
             )}
           </li>
         ))}
