@@ -3,7 +3,6 @@ package neoread
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -72,18 +71,16 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 	lock.Lock()
 	defer lock.Unlock()
 	dir := s.analysisDir(p.DocumentID)
-	m, raw, readErr := readLayoutFile(filepath.Join(dir, "manifest.json"))
-	var published string
-	if readErr == nil {
-		_ = json.Unmarshal(raw["retranslationRun"], &published)
+	m, err := s.cachedLayout(d.ID)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	if published != options.LayoutRun {
+	if m.Run != options.LayoutRun {
 		fingerprint, fingerprintErr := s.corpusFingerprint(d)
 		if fingerprintErr != nil {
 			return fingerprintErr
 		}
 		work := filepath.Join(filepath.Dir(dir), "retranslation-layout-work")
-		defer os.RemoveAll(work)
 		p.Detail = "正在重新解析全文版面"
 		if err = s.Store.saveProcessing(*p); err != nil {
 			return err
@@ -96,23 +93,16 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 		if err = errors.Join(parseErr, finish()); err != nil {
 			return err
 		}
-		m, err = readValidatedLayout(filepath.Join(work, "manifest.json"))
-		if err != nil || len(m.ParsedPages) != 0 {
-			return errors.New("全文版面解析结果无效")
-		}
 		if current, e := s.corpusFingerprint(d); e != nil || current != fingerprint {
 			return errors.New("原文或版面已更新，请重新开始翻译")
 		}
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		if err = os.MkdirAll(dir, 0700); err != nil {
+		phase = "publishing"
+		if err = s.publishLayout(ctx, d.ID, work, layoutTarget{run: options.LayoutRun, pages: p.PagesTotal}); err != nil {
 			return err
 		}
-		if err = publishRetranslatedLayout(work, dir, options.LayoutRun, m); err != nil {
-			return err
-		}
-		s.manifests.invalidate(p.DocumentID)
 		m, err = s.readLayout(p.DocumentID)
 	}
 	if err != nil {
@@ -202,58 +192,5 @@ ON CONFLICT(document_id) DO UPDATE SET status='queued'`, p.DocumentID); err != n
 	}
 	units = len(items)
 	*p = prepared
-	return nil
-}
-
-func publishRetranslatedLayout(work, dir, run string, m layoutManifest) error {
-	_, raw, err := readLayoutFile(filepath.Join(work, "manifest.json"))
-	if err != nil {
-		return err
-	}
-	var blocks []map[string]json.RawMessage
-	if err = json.Unmarshal(raw["blocks"], &blocks); err != nil || len(blocks) != len(m.Blocks) {
-		return errors.New("新版面块无效")
-	}
-	paper, err := os.ReadFile(filepath.Join(work, "paper.md"))
-	if err != nil {
-		return err
-	}
-	for i, b := range m.Blocks {
-		if b.Image == "" {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(work, b.Image))
-		if err != nil || len(data) == 0 {
-			return errors.New("新版面图片缺失")
-		}
-		name := "assets/" + run + "_" + b.ID + ".png"
-		if err = atomicFile(filepath.Join(dir, name), data); err != nil {
-			return err
-		}
-		blocks[i]["image"], _ = json.Marshal(name)
-		paper = []byte(strings.ReplaceAll(string(paper), "]("+b.Image+")", "]("+name+")"))
-	}
-	raw["blocks"], _ = json.Marshal(blocks)
-	raw["retranslationRun"], _ = json.Marshal(run)
-	manifest, err := json.MarshalIndent(raw, "", "  ")
-	if err != nil {
-		return err
-	}
-	paperPath := filepath.Join(dir, "paper.md")
-	previous, readErr := os.ReadFile(paperPath)
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return readErr
-	}
-	if err = atomicFile(paperPath, paper); err != nil {
-		return err
-	}
-	if err = atomicFile(filepath.Join(dir, "manifest.json"), manifest); err != nil {
-		if readErr == nil {
-			err = errors.Join(err, atomicFile(paperPath, previous))
-		} else {
-			err = errors.Join(err, os.Remove(paperPath))
-		}
-		return err
-	}
 	return nil
 }

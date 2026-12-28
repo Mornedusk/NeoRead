@@ -1,8 +1,10 @@
 package neoread
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
 )
 
 // translationChapterStatus counts the translation units of the reader's
@@ -80,6 +82,9 @@ func (s *translationService) translationChapterState(w http.ResponseWriter, r *h
 			return
 		}
 		countTranslationStatus(&out, items)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		fail(w, 500, "无法读取版面索引")
+		return
 	}
 	to := req.ToPage
 	if known != nil {

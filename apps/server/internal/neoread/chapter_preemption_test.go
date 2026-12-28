@@ -323,6 +323,7 @@ func TestChapterRequestsExtendEqualPriorityScopes(t *testing.T) {
 func TestPartialPDFChapterPreemptsParagraphBeforeLayout(t *testing.T) {
 	s, source, _, _ := chapterPreemptionFixture(t)
 	m := source
+	m.Pages = 80 // Match the page count reported by fakeLayout.
 	m.ParsedPages, m.Blocks = []int{1}, m.Blocks[:2]
 	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
 		t.Fatal(err)

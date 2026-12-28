@@ -2,8 +2,10 @@ package neoread
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 )
@@ -28,6 +30,10 @@ func (s *translationService) streamTranslations(w http.ResponseWriter, r *http.R
 	}
 	m, sourceErr := s.readLayout(d.ID)
 	if sourceErr != nil {
+		if !errors.Is(sourceErr, os.ErrNotExist) {
+			fail(w, 500, "无法读取版面索引")
+			return
+		}
 		m = layoutManifest{}
 	}
 	items, ch, unsubscribe, err := s.feed.subscribe(d.ID, func() ([]TranslationBlock, error) {

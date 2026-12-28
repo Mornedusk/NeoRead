@@ -216,6 +216,8 @@ func (s *processingService) parseBookBatch(ctx context.Context, documentID strin
 	var known *layoutManifest
 	if m, err := s.readLayout(d.ID); err == nil {
 		known = &m
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return progress, bookLayoutFailed("manifest", "manifest_unreadable", "store", err)
 	}
 	total := 0
 	if known != nil {
@@ -239,15 +241,12 @@ func (s *processingService) parseBookBatch(ctx context.Context, documentID strin
 		if err = s.runLayout(ctx, d, work, from, to, nil); err != nil {
 			return progress, bookLayoutFailed("layout", "worker_failed", "process", err)
 		}
-		if err = s.mergeLayout(d.ID, work); err != nil {
+		if err = s.publishLayout(ctx, d.ID, work, layoutTarget{pages: total, span: PageRange{from, to}}); err != nil {
 			return progress, bookLayoutFailed("merge", "merge_failed", "save", err)
 		}
 		m, err := s.readLayout(d.ID)
 		if err != nil {
 			return progress, bookLayoutFailed("manifest", "manifest_unreadable", "save", err)
-		}
-		if !parsedPage(&m, from) {
-			return progress, bookLayoutFailed("manifest", "page_missing", "protocol", errors.New("后台解析未返回请求的页面"))
 		}
 		known = &m
 		if err = s.queueConversions(d.ID, m.Blocks, false); err != nil {

@@ -232,6 +232,7 @@ func runMissingPageCorpusProcess() {
 func TestDocumentCorpusExtractsOnlyMissingPages(t *testing.T) {
 	s, _, layout := bookFixture(t)
 	layout.ParsedPages = []int{1, 3}
+	layout.Blocks = []PDFBlock{layout.Blocks[0], layout.Blocks[2]}
 	data, _ := json.Marshal(layout)
 	path := filepath.Join(s.analysisDir("doc"), "manifest.json")
 	if e := os.WriteFile(path, data, 0600); e != nil {

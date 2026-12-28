@@ -279,6 +279,8 @@ func (s *processingService) learnBookChapter(ctx context.Context, d Document, p 
 		if items, err = s.translations(d.ID, m); err != nil {
 			return err
 		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	if start, end, ok := chapterWindow(known, items, p.Chapter.From, p.Chapter.To); ok {
 		// The requested chapter goes ahead of background book parsing.
@@ -288,6 +290,8 @@ func (s *processingService) learnBookChapter(ctx context.Context, d Document, p 
 		defer lock.Unlock()
 		if m, err := s.readLayout(d.ID); err == nil {
 			known = &m
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 		for missing := unparsedPages(known, start, end); len(missing) > 0; missing = unparsedPages(known, start, end) {
 			if err := ctx.Err(); err != nil {
@@ -304,15 +308,12 @@ func (s *processingService) learnBookChapter(ctx context.Context, d Document, p 
 			if err := s.runLayout(ctx, d, work, missing[0], last, p); err != nil {
 				return err
 			}
-			if err := s.mergeLayout(d.ID, work); err != nil {
+			if err := s.publishLayout(ctx, d.ID, work, layoutTarget{span: PageRange{missing[0], last}}); err != nil {
 				return err
 			}
 			m, err := s.readLayout(d.ID)
 			if err != nil {
 				return err
-			}
-			if !parsedPage(&m, missing[0]) {
-				return errors.New("本章解析未返回请求的页面")
 			}
 			known = &m
 			end = min(end, m.Pages)
@@ -333,114 +334,4 @@ func (s *processingService) learnBookChapter(ctx context.Context, d Document, p 
 	}
 	p.Chapter = nil
 	return nil
-}
-
-func readLayoutFile(path string) (layoutManifest, map[string]json.RawMessage, error) {
-	var m layoutManifest
-	var raw map[string]json.RawMessage
-	b, err := os.ReadFile(path)
-	if err == nil && len(b) > 32<<20 {
-		err = errors.New("版面索引过大")
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &m)
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &raw)
-	}
-	return m, raw, err
-}
-
-func blockOrder(id string) int {
-	_, n, _ := strings.Cut(id, "-b")
-	order, _ := strconv.Atoi(n)
-	return order
-}
-
-// mergeLayout adds the pages parsed into work to the document's manifest. The
-// first chapter publishes the work directory; later chapters replace their
-// pages' blocks and keep every other field of the manifest.
-func (s *processingService) mergeLayout(id, work string) error {
-	added, _, err := readLayoutFile(filepath.Join(work, "manifest.json"))
-	if err != nil || added.Pages < 1 {
-		return errors.New("本章版面索引无效")
-	}
-	dir := s.analysisDir(id)
-	current, raw, err := readLayoutFile(filepath.Join(dir, "manifest.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		if _, statErr := os.Stat(dir); statErr == nil {
-			return errors.New("已有解析目录异常，已保留，未覆盖")
-		}
-		if err = os.Rename(work, dir); err != nil {
-			return errors.New("无法保存解析附件")
-		}
-		_, err = s.readLayout(id)
-		return err
-	}
-	if err != nil {
-		return err
-	}
-	replaced := map[int]bool{}
-	for _, page := range added.ParsedPages {
-		replaced[page] = true
-	}
-	blocks := []PDFBlock{}
-	for _, b := range current.Blocks {
-		if !replaced[b.Page] {
-			blocks = append(blocks, b)
-		}
-	}
-	for _, b := range added.Blocks {
-		if b.Image != "" {
-			if err = os.Rename(filepath.Join(work, b.Image), filepath.Join(dir, b.Image)); err != nil {
-				return errors.New("无法保存解析附件")
-			}
-		}
-		blocks = append(blocks, b)
-	}
-	slices.SortStableFunc(blocks, func(a, b PDFBlock) int {
-		if a.Page != b.Page {
-			return a.Page - b.Page
-		}
-		return blockOrder(a.ID) - blockOrder(b.ID)
-	})
-	parsed := slices.Clone(current.ParsedPages)
-	incomplete := []int{}
-	for _, page := range current.IncompletePages {
-		if !replaced[page] {
-			incomplete = append(incomplete, page)
-		}
-	}
-	for page := range replaced {
-		if !slices.Contains(parsed, page) {
-			parsed = append(parsed, page)
-		}
-	}
-	slices.Sort(parsed)
-	incomplete = append(incomplete, added.IncompletePages...)
-	slices.Sort(incomplete)
-	warnings := slices.Clone(current.Warnings)
-	for _, w := range added.Warnings {
-		if !slices.Contains(warnings, w) {
-			warnings = append(warnings, w)
-		}
-	}
-	for key, value := range map[string]any{"blocks": blocks, "parsedPages": parsed, "incompletePages": incomplete, "warnings": warnings} {
-		if raw[key], err = json.Marshal(value); err != nil {
-			return err
-		}
-	}
-	data, err := json.MarshalIndent(raw, "", "  ")
-	if err != nil {
-		return err
-	}
-	part := filepath.Join(dir, "manifest.json.part")
-	if err = os.WriteFile(part, data, 0600); err != nil {
-		return errors.New("无法保存版面索引")
-	}
-	if err = os.Rename(part, filepath.Join(dir, "manifest.json")); err != nil {
-		return errors.New("无法保存版面索引")
-	}
-	s.manifests.invalidate(id)
-	return os.RemoveAll(work)
 }

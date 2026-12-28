@@ -23,6 +23,11 @@ func requestChapterStatus(t *testing.T, s *Server, body string) (int, translatio
 func TestBookPDFChapterStatusReportsUnparsedAndParsingPages(t *testing.T) {
 	s, _, m := bookFixture(t)
 	m.ParsedPages = []int{1, 2, 3}
+	m.Blocks = m.Blocks[:3]
+	for _, b := range m.Blocks[1:3] {
+		b.ID = strings.Replace(b.ID, "-b1", "-b2", 1)
+		m.Blocks = append(m.Blocks, b)
+	}
 	data, _ := json.Marshal(m)
 	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), data, 0600); err != nil {
 		t.Fatal(err)

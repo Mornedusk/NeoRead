@@ -93,7 +93,7 @@ type PDFBlock struct {
 	OCRLines []pdfOCRLine `json:"ocrLines,omitempty"`
 }
 type layoutManifest struct {
-	retranslated bool
+	Run string `json:"retranslationRun,omitempty"`
 	// PDF document information (Title, Author, …) as read by PDF.js.
 	Metadata        map[string]any `json:"metadata"`
 	IncompletePages []int          `json:"incompletePages"`
@@ -304,6 +304,10 @@ func (s *processingService) documentBlocks(w http.ResponseWriter, r *http.Reques
 	}
 	manifest, e := s.readLayout(d.ID)
 	if e != nil {
+		if !errors.Is(e, os.ErrNotExist) {
+			fail(w, 500, "无法读取版面索引")
+			return
+		}
 		respond(w, 200, []PDFBlock{})
 		return
 	}
@@ -329,41 +333,6 @@ func (s *documentAccess) readLayout(id string) (layoutManifest, error) {
 		err = s.applyScanText(id, m.Blocks)
 	}
 	return m, err
-}
-func readValidatedLayout(path string) (layoutManifest, error) {
-	var m layoutManifest
-	b, e := os.ReadFile(path)
-	if e != nil {
-		return m, e
-	}
-	if len(b) > 32<<20 {
-		return m, errors.New("版面索引过大")
-	}
-	var decoded struct {
-		*layoutManifest
-		Run json.RawMessage `json:"retranslationRun"`
-	}
-	decoded.layoutManifest = &m
-	e = json.Unmarshal(b, &decoded)
-	m.retranslated = len(decoded.Run) > 0
-	if e != nil || m.Pages < 1 {
-		return m, errors.New("版面索引无效")
-	}
-	for _, b := range m.Blocks {
-		r := b.Bounds
-		if !blockIDPattern.MatchString(b.ID) || b.Page < 1 || b.Page > m.Pages || r.X < 0 || r.Y < 0 || r.Width <= 0 || r.Height <= 0 || r.X+r.Width > 1.001 || r.Y+r.Height > 1.001 || (b.Image != "" && !validBlockImage(b)) {
-			return m, errors.New("版面位置无效")
-		}
-	}
-	m.IncompletePages = nil
-	warnings := []string{}
-	for _, warning := range m.Warnings {
-		if value := withoutNoTextWarning(warning); value != "" {
-			warnings = append(warnings, value)
-		}
-	}
-	m.Warnings = warnings
-	return m, nil
 }
 
 // StartProcessingAsync exposes settings and assets before background recovery.
@@ -525,22 +494,17 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 		}
 	}
 	m, e := s.readLayout(d.ID)
-	if e != nil && !d.ByChapter {
+	if errors.Is(e, os.ErrNotExist) && !d.ByChapter {
 		work := filepath.Join(s.Store.Root, "cache", d.ID, "analysis-work")
 		if e = s.runLayout(ctx, d, work, 0, 0, p); e != nil {
 			return e
 		}
-		// A successful worker writes its manifest last. Publish the directory once.
-		if _, e = os.Stat(s.analysisDir(d.ID)); e == nil {
-			return errors.New("已有解析目录异常，已保留，未覆盖")
+		if e = s.publishLayout(ctx, d.ID, work, layoutTarget{pages: p.PagesTotal}); e != nil {
+			return e
 		}
-		if e = os.Rename(work, s.analysisDir(d.ID)); e != nil {
-			return errors.New("无法保存解析附件")
-		}
-		s.manifests.invalidate(d.ID)
 		m, e = s.readLayout(d.ID)
 	}
-	if e != nil && d.ByChapter {
+	if errors.Is(e, os.ErrNotExist) && d.ByChapter {
 		// No chapter has been parsed yet; nothing waits for translation.
 		p.Translating = &ProcessingStage{Status: "complete", Detail: "可按章节翻译"}
 		aggregateProcessing(p)

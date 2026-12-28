@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 
 	"neoread.local/server/internal/fault"
@@ -166,7 +167,7 @@ SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.bloc
 	replaced := false
 	if projectHistory {
 		layout, readErr := s.cachedLayout(documentID)
-		replaced = readErr == nil && layout.retranslated
+		replaced = readErr == nil && layout.Run != ""
 	}
 	idle := replaced || byChapter
 	if layout, ok := m.(layoutManifest); ok {
@@ -321,6 +322,10 @@ func (s *translationService) documentTranslations(w http.ResponseWriter, r *http
 	}
 	m, err := s.readLayout(d.ID)
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			fail(w, 500, "无法读取版面索引")
+			return
+		}
 		respond(w, 200, []TranslationBlock{})
 		return
 	}
