@@ -1,4 +1,9 @@
 import { alignedSpan } from "../text-align";
+// Offset in the passage protocol, before the text layer expands ligatures.
+export function passageText(text: string) {
+  return text.toLowerCase().replace(/[\s\u00ad]/g, "");
+}
+
 // Inputs use the same whitespace-free, lower-case text as PDF selection offsets.
 // OCR sometimes moves mathematical subscripts to the end of a line. Match the
 // complete prose in that case, retaining the original PDF offsets for painting.

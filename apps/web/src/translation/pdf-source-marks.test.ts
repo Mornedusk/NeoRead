@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Annotation, PDFBlock, ReaderAdapter } from "@neoread/core";
+import { PDFSentenceLayer } from "../readers/pdf-sentence-layer";
 import { pdfSourceMarkRanges } from "./pdf-source-marks";
 
 const bounds = { x: 0, y: 0, width: 1, height: 1 };
@@ -98,4 +99,49 @@ it("asks the PDF view for a reflow mark shown in the text layer", () => {
   expect(sentenceRanges).toHaveBeenCalledWith([
     expect.objectContaining({ blockId: "b", sources: ["Alpha"] }),
   ]);
+});
+
+it("projects the second occurrence independently to PDF.js and OCR reflow", () => {
+  const text = "😀 A \u00adﬁ R³ and R³.";
+  const start = text.lastIndexOf("R³");
+  const block = { ...blocks[0], text, ocr: true };
+  const annotation = mark({
+    type: "pdf",
+    page: 1,
+    sourceAnchors: [{ ...anchor, text, source: "R³", start, end: start + 2 }],
+  });
+  host.innerHTML =
+    '<div class="translation-source"><div class="textLayer"><span></span></div></div>';
+  const page = host.firstElementChild as HTMLElement;
+  const line = page.querySelector("span")!;
+  line.textContent = text;
+  page.getBoundingClientRect = line.getBoundingClientRect = () =>
+    new DOMRect(0, 0, 500, 20);
+  const layer = new PDFSentenceLayer(
+    () => [block],
+    () => block,
+    () => page,
+  );
+  const ranges = () =>
+    pdfSourceMarkRanges(
+      host,
+      annotation,
+      [block],
+      layer as unknown as ReaderAdapter,
+    );
+  expect(ranges().map((r) => r.startOffset)).toEqual([start]);
+  const right = document.createElement("div");
+  right.dataset.reflowSource = "b";
+  right.innerHTML =
+    '<span data-source-sentence="0" data-ocr>😀 A \u00adﬁ <span data-tex="R^3">R3</span> and <span data-tex="R^3">R3</span>.</span>';
+  (right.firstChild as HTMLElement).dataset.anchor = text;
+  host.append(right);
+  const both = ranges();
+  expect(both).toHaveLength(2);
+  expect(both[0].startOffset).toBe(start);
+  expect(both[1].intersectsNode(right.querySelectorAll("[data-tex]")[1])).toBe(
+    true,
+  );
+  page.setAttribute("inert", "");
+  expect(ranges()).toHaveLength(1);
 });

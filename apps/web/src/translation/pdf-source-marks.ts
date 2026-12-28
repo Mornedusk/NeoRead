@@ -1,3 +1,4 @@
+import { passageText } from "../readers/pdf-sentence-matching";
 import { blockAsset } from "../block-content";
 import type { Annotation, PDFBlock, ReaderAdapter } from "@neoread/core";
 import { overlap } from "../readers/pdf-reading";
@@ -44,9 +45,21 @@ export function pdfSourceMarkRanges(
     const block =
       candidates.find((block) => block.id === anchor.blockId) ??
       (candidates.length === 1 ? candidates[0] : undefined);
-    return block
-      ? [{ blockId: block.id, sources: [anchor.source], anchor }]
-      : [];
+    if (!block) return [];
+    const native = anchorText(block);
+    const { start, end, text, source } = anchor;
+    const offset =
+      text === native &&
+      start !== undefined &&
+      end !== undefined &&
+      start >= 0 &&
+      end <= native.length &&
+      passageText(native.slice(start, end)) === passageText(source)
+        ? passageText(native.slice(0, start)).length
+        : undefined;
+    return [
+      { blockId: block.id, sources: [source], sourceOffset: offset, anchor },
+    ];
   });
   if (!passages.length) {
     // A text-layer mark: find its quote in the reflowed paragraphs under the
@@ -62,13 +75,14 @@ export function pdfSourceMarkRanges(
     );
     return reflowMarkRanges(host, covered, location.quote);
   }
-  const reflowed = passages.filter((p) => hasReflowSource(host, p.blockId));
-  // A reflow mark shown in the PDF view is found in the text layer.
-  if (!reflowed.length) return engine.sentenceRanges?.(passages) ?? [];
-  return reflowed.flatMap(({ blockId, anchor }) => {
+  const pdf = host.querySelector(".translation-source[inert]")
+    ? []
+    : (engine.sentenceRanges?.(passages) ?? []);
+  const rendered = passages.flatMap(({ blockId, anchor }) => {
     const node = reflowSourceElement(host, blockId);
+    if (!node) return [];
     const { text, start, end } = anchor;
-    if (node && text && start !== undefined && end !== undefined) {
+    if (text && start !== undefined && end !== undefined) {
       const exact =
         text === node.textContent ? textRange(node, start, end) : undefined;
       if (exact) return [exact];
@@ -87,4 +101,5 @@ export function pdfSourceMarkRanges(
     }
     return reflowQuoteRanges(host, blockId, anchor.source);
   });
+  return [...pdf, ...rendered];
 }
