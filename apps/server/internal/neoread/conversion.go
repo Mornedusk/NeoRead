@@ -43,98 +43,6 @@ func conversionItem(b PDFBlock) (TranslationBlock, bool) {
 	return TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "idle", Conversion: kind, Sentences: []TranslationSentence{}}, true
 }
 
-// composeBlock returns the reader's view of one block: its text or formula row
-// with any table conversion attached. Rows are keyed by source hash, so a
-// captioned table's caption and conversion never collide.
-func composeBlock(block PDFBlock, item TranslationBlock, rows map[string]TranslationBlock) TranslationBlock {
-	out := item
-	if kind, source, ok := conversionWork(block); ok && (kind == conversionTable || kind == conversionOCR) {
-		if row, found := rows[translationHash(source)]; found && row.Conversion != "" {
-			if kind == conversionOCR {
-				out.OCRText, out.OCRStatus = row.OCRText, row.Status
-				return out
-			}
-			table := &TableConversion{Source: source, Status: row.Status, Error: row.Error, Markdown: row.TableMarkdown}
-			if translationSource(block) == "" {
-				// A captionless table's record is only its conversion.
-				out = row
-			}
-			out.Table = table
-		}
-	}
-	return out
-}
-
-// blockComposer keeps the latest text and conversion rows of each block so a
-// streamed update of either row is sent as the block's complete entry.
-type blockComposer struct {
-	blocks map[string]PDFBlock
-	texts  map[string]TranslationBlock
-	rows   map[string]map[string]TranslationBlock
-}
-
-func newBlockComposer(m translationInput, snapshot []TranslationBlock) *blockComposer {
-	c := &blockComposer{blocks: map[string]PDFBlock{}, texts: map[string]TranslationBlock{}, rows: map[string]map[string]TranslationBlock{}}
-	layout, ok := m.(layoutManifest)
-	if !ok {
-		return c
-	}
-	for _, b := range layout.Blocks {
-		c.blocks[b.ID] = b
-	}
-	for _, item := range snapshot {
-		b, known := c.blocks[item.BlockID]
-		if !known {
-			continue
-		}
-		kind, source, has := conversionWork(b)
-		table := item.Table
-		item.Table = nil
-		if item.Conversion != "" {
-			c.row(item)
-			continue
-		}
-		c.texts[item.BlockID] = item
-		if has && kind == conversionOCR && item.OCRStatus != "" {
-			c.row(TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: item.OCRStatus, OCRText: item.OCRText, Conversion: kind})
-		}
-		if has && table != nil {
-			c.row(TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: table.Status, Error: table.Error, TableMarkdown: table.Markdown, Conversion: kind})
-		}
-	}
-	return c
-}
-
-func (c *blockComposer) row(t TranslationBlock) {
-	if c.rows[t.BlockID] == nil {
-		c.rows[t.BlockID] = map[string]TranslationBlock{}
-	}
-	c.rows[t.BlockID][t.SourceHash] = t
-}
-
-// apply records one saved row and returns the block's composed entry.
-func (c *blockComposer) apply(t TranslationBlock) TranslationBlock {
-	b, known := c.blocks[t.BlockID]
-	if !known {
-		return t
-	}
-	t.Table = nil
-	if t.Conversion == "" {
-		c.texts[t.BlockID] = t
-	} else {
-		c.row(t)
-	}
-	base, hasText := c.texts[t.BlockID]
-	if !hasText {
-		// A formula or captionless table has no text row; its conversion is the entry.
-		base, _ = conversionItem(b)
-		if row, ok := c.rows[t.BlockID][base.SourceHash]; ok {
-			base = row
-		}
-	}
-	return composeBlock(b, base, c.rows[t.BlockID])
-}
-
 // Admit a layout in one transaction. An explicit request can redo a
 // finished crop or promote pending work, but never reset a running crop.
 func (s *processingService) queueConversions(documentID string, blocks []PDFBlock, explicit bool) error {
@@ -171,9 +79,7 @@ func (s *processingService) queueConversions(documentID string, blocks []PDFBloc
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	for _, item := range queued {
-		s.feed.publishTranslation(documentID, item)
-	}
+	s.translation.publishChanges(documentID, queued)
 	return nil
 }
 
@@ -213,7 +119,7 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.stat
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.feed.publishTranslation(documentID, t)
+	s.translation.publishChanges(documentID, []TranslationBlock{t})
 	return nil
 }
 
@@ -282,6 +188,7 @@ func (s *processingService) claimConversion(ctx context.Context) (string, PDFBlo
 		if n, _ := result.RowsAffected(); n != 1 {
 			continue
 		}
+		s.translation.publishChanges(doc, []TranslationBlock{row})
 		return doc, block, row, true
 	}
 	return "", PDFBlock{}, TranslationBlock{}, false

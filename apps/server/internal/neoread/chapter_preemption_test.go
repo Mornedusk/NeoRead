@@ -462,10 +462,11 @@ func TestChapterRetractsCanceledParagraphRowsAndPublishesVisibleState(t *testing
 				if err := s.Store.saveProcessing(p); err != nil {
 					t.Fatal(err)
 				}
-				events := make(chan TranslationBlock, 16)
-				s.processing.feed.mu.Lock()
-				s.processing.feed.subscribers = map[string]map[chan TranslationBlock]struct{}{"doc": {events: {}}}
-				s.processing.feed.mu.Unlock()
+				_, events, stopStream, streamErr := s.translation.subscribeTranslations("doc")
+				if streamErr != nil {
+					t.Fatal(streamErr)
+				}
+				defer stopStream()
 				if chapter() != 202 {
 					t.Fatal("chapter rejected")
 				}

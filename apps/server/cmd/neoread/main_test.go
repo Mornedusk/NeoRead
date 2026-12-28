@@ -53,6 +53,8 @@ func fakeReader(t *testing.T) (dir string, requests *[]*http.Request) {
 				{ID: "p2-b2", Unit: 2, Label: "text", Text: "Oze wins.", Translation: ""},
 				{ID: "p2-b3", Unit: 2, Label: "text", Text: "ada@example.com", Translation: "ada@example.com"},
 				{ID: "p3-b1", Unit: 3, Label: "table", Text: "Table 1: Results.", Translation: "表 1：结果。"},
+				{ID: "p3-b2", Unit: 3, Label: "table", Translation: "| Converted |"},
+				{ID: "p3-b3", Unit: 3, Label: "display_formula", Translation: "$$mc^2$$"},
 			}})
 		case r.URL.Path == "/api/search":
 			reply([]searchHit{{DocumentID: testDocuments[0].ID, Title: "Oze", Type: "pdf", Unit: 2, BlockID: "p2-b2", Side: "translation", Excerpt: "…胜出…"}})
@@ -299,5 +301,21 @@ func TestConnectionFailures(t *testing.T) {
 	}
 	if _, err := runCLI(t, "launch"); exitCode(err) != 2 {
 		t.Fatal("unknown command accepted")
+	}
+}
+
+func TestReadConversionOnlyBlocks(t *testing.T) {
+	fakeReader(t)
+	for _, side := range []string{"translation", "both"} {
+		for _, jsonOut := range []bool{true, false} {
+			args := []string{"read", "oze", "--side", side}
+			if jsonOut {
+				args = append(args, "--json")
+			}
+			out, err := runCLI(t, args...)
+			if err != nil || strings.Count(out, "| Converted |") != 1 || strings.Count(out, "$$mc^2$$") != 1 || (jsonOut && !json.Valid([]byte(out))) {
+				t.Fatal(side, err, out)
+			}
+		}
 	}
 }

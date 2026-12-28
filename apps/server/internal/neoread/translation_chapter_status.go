@@ -76,7 +76,7 @@ func (s *translationService) translationChapterState(w http.ResponseWriter, r *h
 				chapter.Blocks = append(chapter.Blocks, b)
 			}
 		}
-		items, err := s.translationRecords(d.ID, chapter, false, true)
+		items, err := s.translationRecords(d.ID, chapter, chapterProgress, chapter.blockIDs())
 		if err != nil {
 			fail(w, 500, "无法读取译文")
 			return

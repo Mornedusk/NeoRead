@@ -8,7 +8,7 @@ import (
 // Callers hold queue.mu. Save the old chapter and its annotation anchors
 // before making completed units eligible for the shared translation queue.
 func (s *translationService) prepareChapterRetranslation(documentID string, input layoutManifest) error {
-	items, err := s.translationRecords(documentID, input, false, true)
+	items, err := s.translationRecords(documentID, input, chapterProgress, input.blockIDs())
 	if err != nil {
 		return err
 	}

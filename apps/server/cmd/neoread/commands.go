@@ -385,7 +385,7 @@ func runRead(c *client, f *options, args []string, out io.Writer) error {
 	unit, untranslated := 0, 0
 	for _, b := range text.Blocks {
 		body := b.Text
-		if f.side == "translation" {
+		if f.side == "translation" || (f.side == "both" && body == "") {
 			body = b.Translation
 		}
 		if body == "" {
@@ -401,7 +401,7 @@ func runRead(c *client, f *options, args []string, out io.Writer) error {
 			switch strings.TrimSpace(b.Translation) {
 			case "":
 				untranslated++
-			case strings.TrimSpace(b.Text):
+			case strings.TrimSpace(body):
 				// Names, emails and code come back unchanged; don't print them twice.
 			default:
 				fmt.Fprintf(out, "\n译：%s\n", b.Translation)

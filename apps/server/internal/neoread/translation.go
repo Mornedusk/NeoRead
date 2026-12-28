@@ -2,7 +2,6 @@ package neoread
 
 import (
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -72,161 +71,6 @@ func newTranslation(b PDFBlock) TranslationBlock {
 	return TranslationBlock{BlockID: b.ID, SourceHash: translationHash(""), Status: "pending", Sentences: []TranslationSentence{}}
 }
 
-// Book paragraphs stay idle until requested; PDF papers translate in full.
-func (s *documentAccess) translations(documentID string, m translationInput) ([]TranslationBlock, error) {
-	return s.translationRecords(documentID, m, false)
-}
-
-func (s *documentAccess) visibleTranslations(documentID string, m translationInput) ([]TranslationBlock, error) {
-	return s.translationRecords(documentID, m, true)
-}
-
-func (s *documentAccess) translationRecords(documentID string, m translationInput, visible bool, scoped ...bool) ([]TranslationBlock, error) {
-	var byChapter bool
-	if err := s.Store.DB.QueryRow("SELECT by_chapter FROM documents WHERE id=? AND type='pdf'", documentID).Scan(&byChapter); err != nil {
-		return nil, err
-	}
-	projectHistory := visible || (len(scoped) > 0 && scoped[0])
-	query := "SELECT body, status='complete', 1 FROM translations WHERE document_id=?"
-	if projectHistory {
-		body := "t.body"
-		if visible {
-			body = "CASE WHEN t.status='failed' AND previous.block_id IS NOT NULL THEN json_set(previous.body,'$.status','failed','$.error',json_extract(t.body,'$.error')) ELSE COALESCE(previous.body,t.body) END"
-		}
-		query = `SELECT body, translated, current FROM (
-SELECT ` + body + ` AS body, t.status='complete' OR previous.block_id IS NOT NULL AS translated, 1 AS current, t.block_id
-FROM translations t LEFT JOIN translation_previous previous
-ON previous.document_id=t.document_id AND previous.block_id=t.block_id AND previous.source_hash=t.source_hash WHERE t.document_id=?
-UNION ALL SELECT previous.body, 1, 0, previous.block_id FROM translation_previous previous
-WHERE previous.document_id=? AND NOT EXISTS (
-SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.block_id=previous.block_id AND t.source_hash=previous.source_hash))`
-	}
-	args := []any{documentID}
-	if projectHistory {
-		args = append(args, documentID)
-	}
-	// Chapter-scoped subscriptions must not decode the entire book's saved prose.
-	if len(scoped) > 0 && scoped[0] {
-		items := m.translationItems()
-		if len(items) == 0 {
-			return []TranslationBlock{}, nil
-		}
-		if projectHistory {
-			query += " WHERE "
-		} else {
-			query += " AND "
-		}
-		query += "block_id IN (SELECT value FROM json_each(?))"
-		ids := make([]string, len(items))
-		for i, item := range items {
-			ids[i] = item.BlockID
-		}
-		encoded, _ := json.Marshal(ids)
-		args = append(args, string(encoded))
-	}
-	rows, err := s.Store.DB.Query(query, args...)
-	if err != nil {
-		return nil, err
-	}
-	saved := map[string]TranslationBlock{}
-	var translated map[string]bool
-	if projectHistory {
-		translated = map[string]bool{}
-	}
-	for rows.Next() {
-		var body string
-		var t TranslationBlock
-		var successful, current bool
-		if err = rows.Scan(&body, &successful, &current); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if err = json.Unmarshal([]byte(body), &t); err != nil {
-			rows.Close()
-			return nil, errors.New("译文记录损坏")
-		}
-		// Conversion rows were briefly stored with null sentences.
-		if t.Sentences == nil {
-			t.Sentences = []TranslationSentence{}
-		}
-		if current || visible {
-			saved[t.BlockID+":"+t.SourceHash] = t
-		}
-		// Equal prose under another block ID may be an untouched duplicate.
-		// Only prose counts as translated; a conversion row's success says
-		// nothing about the block's text.
-		if successful && projectHistory && t.Conversion == "" {
-			translated[t.BlockID] = true
-		}
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	replaced := false
-	if projectHistory {
-		layout, readErr := s.cachedLayout(documentID)
-		replaced = readErr == nil && layout.Run != ""
-	}
-	idle := replaced || byChapter
-	if layout, ok := m.(layoutManifest); ok {
-		return composeRows(layout.Blocks, saved, translated, replaced, idle), nil
-	}
-	result := []TranslationBlock{}
-	for _, t := range m.translationItems() {
-		if value, ok := saved[t.BlockID+":"+t.SourceHash]; ok {
-			t = value
-		} else if replaced && translated[t.BlockID] {
-			t.Status, t.Error = "failed", "重新解析后匹配错误，需要重新翻译"
-		} else if idle {
-			t.Status = "idle"
-		}
-		result = append(result, t)
-	}
-	return result, nil
-}
-
-// composeRows joins each block's text row and conversion row into the single
-// entry the reader consumes. A stored row always wins over a computed default;
-// a conversion with no stored row is unrequested, so opening an older document
-// never starts a model call.
-func composeRows(blocks []PDFBlock, saved map[string]TranslationBlock, translated map[string]bool, replaced, idle bool) []TranslationBlock {
-	out := make([]TranslationBlock, 0, len(blocks))
-	for _, b := range blocks {
-		text := translationSource(b) != ""
-		item := TranslationBlock{BlockID: b.ID, Status: "pending", Sentences: []TranslationSentence{}}
-		if text {
-			item = newTranslation(b)
-		}
-		rows := map[string]TranslationBlock{}
-		if text {
-			if value, ok := saved[b.ID+":"+item.SourceHash]; ok {
-				item = value
-			} else if replaced && translated[b.ID] {
-				item.Status, item.Error = "failed", "重新解析后匹配错误，需要重新翻译"
-			} else if idle {
-				item.Status = "idle"
-			}
-		}
-		conv, hasConv := conversionItem(b)
-		if hasConv {
-			if value, found := saved[b.ID+":"+conv.SourceHash]; found && value.Conversion == conv.Conversion {
-				conv = value
-			}
-			rows[conv.SourceHash] = conv
-			item.Table = nil
-			if !text {
-				item = conv
-			}
-		} else if !text {
-			continue
-		}
-		out = append(out, composeBlock(b, item, rows))
-	}
-	return out
-}
-
 func (s *translationService) retryFailedTranslations(documentID string) error {
 	m, err := s.readLayout(documentID)
 	if err != nil {
@@ -286,23 +130,10 @@ func (s *translationService) writeTranslation(documentID string, t TranslationBl
 	if _, err = tx.Exec("INSERT INTO annotation_recovery(document_id,checked) VALUES(?,0) ON CONFLICT(document_id) DO UPDATE SET checked=0", documentID); err != nil {
 		return err
 	}
-	visible := t
 	if t.Status == "complete" {
-		_, err = tx.Exec("DELETE FROM translation_previous WHERE document_id=? AND block_id=? AND source_hash=?", documentID, t.BlockID, t.SourceHash)
-	} else {
-		var previous string
-		err = tx.QueryRow("SELECT body FROM translation_previous WHERE document_id=? AND block_id=? AND source_hash=?", documentID, t.BlockID, t.SourceHash).Scan(&previous)
-		if err == nil {
-			err = json.Unmarshal([]byte(previous), &visible)
-			if err == nil && t.Status == "failed" {
-				visible.Status, visible.Error = t.Status, t.Error
-			}
-		} else if errors.Is(err, sql.ErrNoRows) {
-			err = nil
+		if _, err = tx.Exec("DELETE FROM translation_previous WHERE document_id=? AND block_id=? AND source_hash=?", documentID, t.BlockID, t.SourceHash); err != nil {
+			return err
 		}
-	}
-	if err != nil {
-		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
@@ -311,7 +142,7 @@ func (s *translationService) writeTranslation(documentID string, t TranslationBl
 		s.annotation.publishAnnotationChange(documentID)
 		s.diagnosticEvent(slog.LevelInfo, "annotation.retranslation.reconcile", "documentId", documentID, "count", changed)
 	}
-	s.feed.publishTranslation(documentID, visible)
+	s.publishChanges(documentID, []TranslationBlock{t})
 	return nil
 }
 func (s *translationService) documentTranslations(w http.ResponseWriter, r *http.Request) {

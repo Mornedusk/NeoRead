@@ -59,23 +59,12 @@ func (s *libraryService) readDocumentText(d Document, translations bool) (docume
 	out.Parsed = true
 	out.Units = m.Pages
 	out.ParsedPages = m.ParsedPages
-	for _, b := range m.Blocks {
-		if isPDFPageDecoration(b) {
-			continue
+	var items []TranslationBlock
+	if translations {
+		items, err = s.visibleTranslations(d.ID, m)
+		if err != nil {
+			err = libraryFailure("read_translation", "translation_read_failed", "无法读取已有译文，可先读取原文。")
 		}
-		text := libraryPDFText(b)
-		// A captionless table has no source text but may have converted Markdown.
-		if text == "" && !(translations && isTable(b)) {
-			continue
-		}
-		out.Blocks = append(out.Blocks, textBlock{ID: b.ID, Unit: b.Page, Label: b.Label, Text: text})
-	}
-	if !translations {
-		return out, nil
-	}
-	items, err := s.translations(d.ID, m)
-	if err != nil {
-		return out, libraryFailure("read_translation", "translation_read_failed", "无法读取已有译文，可先读取原文。")
 	}
 	targets := map[string]string{}
 	for _, t := range items {
@@ -99,15 +88,16 @@ func (s *libraryService) readDocumentText(d Document, translations bool) (docume
 			targets[t.BlockID] = target
 		}
 	}
-	blocks := out.Blocks[:0]
-	for _, b := range out.Blocks {
-		b.Translation = targets[b.ID]
-		if b.Text != "" || b.Translation != "" {
-			blocks = append(blocks, b)
+	for _, b := range m.Blocks {
+		if isPDFPageDecoration(b) {
+			continue
+		}
+		source, target := libraryPDFText(b), targets[b.ID]
+		if source != "" || target != "" {
+			out.Blocks = append(out.Blocks, textBlock{ID: b.ID, Unit: b.Page, Label: b.Label, Text: source, Translation: target})
 		}
 	}
-	out.Blocks = blocks
-	return out, nil
+	return out, err
 }
 
 func (s *libraryService) documentText(w http.ResponseWriter, r *http.Request) {

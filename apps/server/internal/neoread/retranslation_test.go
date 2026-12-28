@@ -228,10 +228,11 @@ func TestRetranslationFailureVisibleWithPreviousTranslationPreserved(t *testing.
 	assistanceRequest(t, s, "retranslate")
 	item := newTranslation(m.Blocks[0])
 	item.Status, item.Error = "failed", "原文句子未完整对应"
-	events := make(chan TranslationBlock, 1)
-	s.processing.feed.mu.Lock()
-	s.processing.feed.subscribers = map[string]map[chan TranslationBlock]struct{}{"doc": {events: {}}}
-	s.processing.feed.mu.Unlock()
+	_, events, stopStream, streamErr := s.translation.subscribeTranslations("doc")
+	if streamErr != nil {
+		t.Fatal(streamErr)
+	}
+	defer stopStream()
 	if err := s.translation.saveTranslation("doc", item); err != nil {
 		t.Fatal(err)
 	}

@@ -67,22 +67,36 @@ func TestStreamComposesConversionAndCaptionUpdates(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	formula, table := m.Blocks[0], m.Blocks[1]
 	saveCompleteTable(t, s, table)
-	snapshot, _ := s.visibleTranslations("doc", m)
-	c := newBlockComposer(m, snapshot)
+	_, ch, closeStream, err := s.translation.subscribeTranslations("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeStream()
+	apply := func(row TranslationBlock) TranslationBlock {
+		if row.Conversion != "" {
+			err = s.processing.saveConversionRow("doc", row)
+		} else {
+			err = s.translation.saveTranslation("doc", row)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return compareSnapshot(t, s, ch)
+	}
 	done, _ := conversionItem(formula)
 	done.Status, done.FormulaMarkdown = "complete", "$$x=1$$\n"
-	if got := c.apply(done); got.Status != "complete" || got.FormulaMarkdown != "$$x=1$$\n" {
+	if got := apply(done); got.Status != "complete" || got.FormulaMarkdown != "$$x=1$$\n" {
 		t.Fatalf("formula update sent stale: %+v", got)
 	}
 	caption := newTranslation(table)
 	caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "表 5. 新译文。"}}
-	got := c.apply(caption)
+	got := apply(caption)
 	if got.Sentences[0].Target != "表 5. 新译文。" || got.Table == nil || got.Table.Markdown != tableResult {
 		t.Fatalf("caption update dropped the table: %+v %+v", got, got.Table)
 	}
 	conv, _ := conversionItem(table)
 	conv.Status = "running"
-	if got = c.apply(conv); got.Sentences[0].Target != "表 5. 新译文。" || got.Table == nil || got.Table.Status != "running" {
+	if got = apply(conv); got.Sentences[0].Target != "表 5. 新译文。" || got.Table == nil || got.Table.Status != "running" {
 		t.Fatalf("conversion update lost the caption: %+v %+v", got, got.Table)
 	}
 }

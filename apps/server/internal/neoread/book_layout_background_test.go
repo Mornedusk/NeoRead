@@ -153,10 +153,11 @@ func TestBackgroundParsingPublishesIdleBlocksToOpenReaders(t *testing.T) {
 	fakeLayout(t)
 	fakeOutline(t, `[]`)
 	d := uploadBook(t, s)
-	ch := make(chan TranslationBlock, 64)
-	s.processing.feed.mu.Lock()
-	s.processing.feed.subscribers = map[string]map[chan TranslationBlock]struct{}{d.ID: {ch: {}}}
-	s.processing.feed.mu.Unlock()
+	_, ch, stopStream, streamErr := s.translation.subscribeTranslations(d.ID)
+	if streamErr != nil {
+		t.Fatal(streamErr)
+	}
+	defer stopStream()
 	s.processing.runBookLayoutBatch(context.Background(), d.ID)
 	if len(ch) != 30 {
 		t.Fatalf("published %d blocks, want the 30 new ones", len(ch))

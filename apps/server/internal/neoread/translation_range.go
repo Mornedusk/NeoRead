@@ -119,7 +119,6 @@ func (s *translationService) queueTranslationBlock(p Processing, item Translatio
 		return err
 	}
 	defer tx.Rollback()
-	visible := item
 	if _, err = tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
 SELECT document_id,block_id,source_hash,body FROM translations
 WHERE document_id=? AND block_id=? AND source_hash=? AND status='complete'
@@ -145,23 +144,10 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.stat
 	if _, err = tx.Exec("UPDATE document_processing SET phase=?,status=?,body=? WHERE document_id=?", p.Phase, p.Status, jsonText(p), p.DocumentID); err != nil {
 		return err
 	}
-	if visible.Status != "complete" {
-		var previous string
-		err = tx.QueryRow("SELECT body FROM translation_previous WHERE document_id=? AND block_id=? AND source_hash=?", p.DocumentID, item.BlockID, item.SourceHash).Scan(&previous)
-		if err == nil {
-			if err = json.Unmarshal([]byte(previous), &visible); err != nil {
-				return err
-			}
-		} else if errors.Is(err, sql.ErrNoRows) {
-			visible = item
-		} else {
-			return err
-		}
-	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.feed.publishTranslation(p.DocumentID, visible)
+	s.publishChanges(p.DocumentID, []TranslationBlock{item})
 	return nil
 }
 
@@ -330,8 +316,6 @@ func (s *translationService) retractParagraphTranslations(documentID string, inp
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	for _, item := range restored {
-		s.feed.publishTranslation(documentID, item)
-	}
+	s.publishChanges(documentID, restored)
 	return nil
 }

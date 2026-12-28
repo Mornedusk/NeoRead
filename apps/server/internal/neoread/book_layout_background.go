@@ -282,14 +282,7 @@ func (s *translationService) publishParsedTranslations(id string, m layoutManife
 	}
 	s.feed.mu.Lock()
 	defer s.feed.mu.Unlock()
-	items, err := s.visibleTranslations(id, pages)
-	if err != nil {
-		return err
-	}
-	for _, item := range items {
-		s.feed.publishTranslation(id, item)
-	}
-	return nil
+	return s.publishBlocks(id, pages, nil)
 }
 
 // nextBookBatch picks the first unparsed page at or after the chapter being
