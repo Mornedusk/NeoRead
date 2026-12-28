@@ -2,16 +2,12 @@ package vision
 
 import (
 	"bytes"
-	"errors"
 	"image"
 	"image/draw"
 	"image/png"
 	"regexp"
 	"strings"
 )
-
-// The conversion response is already formula-only Markdown.
-var completeFormula = regexp.MustCompile(`(?s)^\$\$[^$]*[^\s$][^$]*\$\$(?:\s*\$\$[^$]*[^\s$][^$]*\$\$)*$`)
 
 // \tag{…} or \tag*{…}, optionally wrapping \text{…}; braces may be escaped.
 var formulaTag = regexp.MustCompile(`\\tag(\*?)\s*\{\s*(?:\\text\s*\{((?:\\[{}]|[^{}])*)\}|((?:\\[{}]|[^{}])*))\s*\}`)
@@ -27,31 +23,6 @@ func ValidFormulaNumber(n string) bool {
 		return false
 	}
 	return formulaNumberBody.MatchString(string(r[1 : len(r)-1]))
-}
-
-// The formula crop may include its equation number and neighbouring text. Keep
-// at most one validated number as a trailing \tag*{…}; drop every other tag.
-func formulaMarkdown(response string) (string, error) {
-	number := ""
-	content := strings.TrimSpace(formulaTag.ReplaceAllStringFunc(response, func(tag string) string {
-		g := formulaTag.FindStringSubmatch(tag)
-		n := strings.NewReplacer(`\{`, "{", `\}`, "}").Replace(strings.TrimSpace(g[2] + g[3]))
-		if g[1] == "" && !ValidFormulaNumber(n) {
-			n = "(" + n + ")"
-		}
-		if number == "" && ValidFormulaNumber(n) {
-			number = n
-		}
-		return ""
-	}))
-	if !completeFormula.MatchString(content) || strings.Contains(content, "```") || strings.Contains(content, "~~~") {
-		return "", errors.New("公式转换未返回完整的 $$ LaTeX 数学块，请重试")
-	}
-	if number != "" {
-		escaped := strings.NewReplacer("{", `\{`, "}", `\}`).Replace(number)
-		content = strings.TrimRight(strings.TrimSuffix(content, "$$"), " \t\n") + "\n\\tag*{" + escaped + "}\n$$"
-	}
-	return content + "\n", nil
 }
 
 // A separated label may follow the math delimiters, or sit just inside
@@ -77,24 +48,183 @@ func takeEquationNumber(text string) (string, string) {
 	return body, n
 }
 
-func normalizeFormula(raw, source string) (string, error) {
-	text, number := takeEquationNumber(unfenceOCR(raw))
-	for _, pair := range [][2]string{{`\(`, `\)`}, {`\[`, `\]`}, {"$$", "$$"}} {
-		if len(text) >= 4 && strings.HasPrefix(text, pair[0]) && strings.HasSuffix(text, pair[1]) {
-			text = strings.TrimSpace(text[2 : len(text)-2])
-			break
+var formulaToken = regexp.MustCompile(`\\(?:begin|end)\{[a-zA-Z*]+\}|\\.|[{}$]`)
+var formulaProse = regexp.MustCompile(`(?:[A-Za-z]{2,}\s+){2,}[A-Za-z]{2,}|[\p{Han}]{4,}`)
+var equationGap = regexp.MustCompile(`^(?:\s|\\q?quad|\\[,;:!]|[,;，；])*$`)
+var exercisePrefix = regexp.MustCompile(`^(?:[0-9]{1,4}[.)]|\([0-9]{1,4}\))$`)
+var environmentBoundary = regexp.MustCompile(`\\(?:begin|end)\{[a-zA-Z*]+\}`)
+var mathEvidence = regexp.MustCompile(`[\\0-9=+*^_<>∫∑√−×÷α-ωΑ-Ω]|^[A-Za-z]$`)
+
+type equation struct{ body, number string }
+
+func (e *equation) extractTags(text string) string {
+	return formulaTag.ReplaceAllStringFunc(text, func(tag string) string {
+		g := formulaTag.FindStringSubmatch(tag)
+		n := strings.NewReplacer(`\{`, "{", `\}`, "}").Replace(strings.TrimSpace(g[2] + g[3]))
+		if g[1] == "" && !ValidFormulaNumber(n) {
+			n = "(" + n + ")"
+		}
+		if e.number == "" && ValidFormulaNumber(n) {
+			e.number = n
+		}
+		return ""
+	})
+}
+
+func parseEquation(text string) (equation, error) {
+	var e equation
+	e.body = strings.TrimSpace(e.extractTags(text))
+	if rest, n := takeEquationNumber(e.body); n != "" && rest != "" {
+		e.body = rest
+		if e.number == "" {
+			e.number = n
 		}
 	}
-	if body, n := takeEquationNumber(text); n != "" && body != "" {
-		text, number = body, n
+	if strings.Trim(strings.TrimSpace(environmentBoundary.ReplaceAllString(e.body, "")), "{} \t\r\n&") == "" {
+		return e, &Failure{Code: "empty_formula", Message: "公式内容为空"}
 	}
-	if number == "" {
+	if formulaProse.MatchString(e.body) || !mathEvidence.MatchString(e.body) {
+		return e, &Failure{Code: "prose_output", Message: "识别结果包含非公式文本"}
+	}
+	return e, nil
+}
+
+// Scan escaped characters atomically. A stack keeps TeX groups and environments
+// inside the current segment, so only top-level delimiters separate equations.
+func normalizeFormula(raw, source string) (string, error) {
+	text, number := takeEquationNumber(unfenceOCR(raw))
+	invalid := &Failure{Code: "unbalanced_delimiter", Message: "公式定界符未闭合"}
+	if strings.Contains(text, "~~~") || strings.Contains(text, "```") {
+		return "", invalid
+	}
+	var parts []equation
+	var stack []string
+	start, pos := 0, 0
+	closeMath := ""
+	prefix := ""
+	gap := func(end int) error {
+		extra := strings.TrimSpace(text[start:end])
+		if equationGap.MatchString(extra) {
+			return nil
+		}
+		if end < len(text) && exercisePrefix.MatchString(extra) {
+			prefix = extra + " "
+			return nil
+		}
+		if len(parts) > 0 {
+			last := &parts[len(parts)-1]
+			if rest, n := takeEquationNumber(extra); rest == "" && n != "" {
+				if last.number == "" {
+					last.number = n
+				}
+				return nil
+			}
+			if equationGap.MatchString(last.extractTags(extra)) {
+				return nil
+			}
+		}
+		return &Failure{Code: "prose_output", Message: "公式外存在其他文本"}
+	}
+	appendPart := func(end int) error {
+		e, err := parseEquation(text[start:end])
+		if err != nil {
+			return err
+		}
+		e.body = prefix + e.body
+		prefix = ""
+		parts = append(parts, e)
+		return nil
+	}
+	for pos < len(text) {
+		loc := formulaToken.FindStringIndex(text[pos:])
+		if loc == nil {
+			break
+		}
+		i := pos + loc[0]
+		pos += loc[1]
+		tok := text[i:pos]
+		switch {
+		case tok == "{":
+			stack = append(stack, "}")
+		case strings.HasPrefix(tok, `\begin{`):
+			stack = append(stack, `\end`+tok[6:])
+		case tok == "}" || strings.HasPrefix(tok, `\end{`):
+			if len(stack) == 0 || stack[len(stack)-1] != tok {
+				return "", invalid
+			}
+			stack = stack[:len(stack)-1]
+		case tok == "$" || tok == `\[` || tok == `\(` || tok == `\]` || tok == `\)`:
+			if len(stack) == 0 && tok == "$" && closeMath != "$" && strings.HasPrefix(text[pos:], "$") {
+				tok = "$$"
+				pos++
+			}
+			nestedDollar := tok == "$" && closeMath != "" && closeMath != "$"
+			if len(stack) > 0 || nestedDollar {
+				if len(stack) > 0 && stack[len(stack)-1] == tok {
+					stack = stack[:len(stack)-1]
+					continue
+				}
+				if tok != "$" {
+					return "", invalid
+				}
+				stack = append(stack, tok)
+				continue
+			}
+			if closeMath != "" {
+				if tok != closeMath {
+					return "", invalid
+				}
+				if err := appendPart(i); err != nil {
+					return "", err
+				}
+				closeMath = ""
+			} else {
+				if err := gap(i); err != nil {
+					return "", err
+				}
+				switch tok {
+				case `\[`:
+					closeMath = `\]`
+				case `\(`:
+					closeMath = `\)`
+				case "$", "$$":
+					closeMath = tok
+				default:
+					return "", invalid
+				}
+			}
+			start = pos
+		}
+	}
+	if closeMath != "" || len(stack) != 0 {
+		return "", invalid
+	}
+	if len(parts) == 0 {
+		if err := appendPart(len(text)); err != nil {
+			return "", err
+		}
+	} else if err := gap(len(text)); err != nil {
+		return "", err
+	}
+	if number == "" && len(parts) == 1 {
 		_, number = takeEquationNumber(source)
 	}
-	if number != "" {
-		text += "\n" + `\tag*{` + number + "}"
+	var out strings.Builder
+	for i, e := range parts {
+		if i > 0 {
+			out.WriteByte('\n')
+		}
+		out.WriteString("$$\n" + e.body + "\n")
+		if i == len(parts)-1 && e.number == "" {
+			e.number = number
+		}
+		if e.number != "" {
+			escaped := strings.NewReplacer("{", `\{`, "}", `\}`).Replace(e.number)
+			out.WriteString(`\tag*{` + escaped + "}\n")
+		}
+		out.WriteString("$$\n")
 	}
-	return formulaMarkdown("$$\n" + text + "\n$$")
+	return out.String(), nil
 }
 
 func formulaInk(img image.Image, x, y int) bool {

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"neoread.local/server/internal/vision"
 )
 
 // Image conversions are their own work unit: one row per block image, written
@@ -229,18 +231,31 @@ func (s *processingService) convertImage(ctx context.Context, documentID string,
 	image, callErr := os.ReadFile(filepath.Join(s.analysisDir(documentID), b.Image))
 	var markdown string
 	reason := "image_missing"
+	var stats vision.Metrics
+	attempts := 0
 	if callErr == nil {
-		reason = "local_inference"
-		markdown, callErr = s.recognizeCrop(ctx, b, image, func() {
+		ready := func() {
 			s.queue.mu.Lock()
 			defer s.queue.mu.Unlock()
 			if p, err := s.Store.processing(documentID); err == nil && (p.Converting == nil || p.Converting.Status != "running") {
 				p.Converting = &ProcessingStage{Status: "running", Detail: "本地识别文字、公式与表格"}
 				_ = s.Store.updateProcessing(p, conversionProgress)
 			}
-		})
-		if callErr != nil && strings.Contains(callErr.Error(), "未返回完整") {
-			reason = "invalid_result"
+		}
+		for attempts < 3 && ctx.Err() == nil {
+			attempts++
+			stats = vision.Metrics{}
+			markdown, callErr = s.recognizeCrop(vision.WithMetrics(ctx, &stats), b, image, ready)
+			reason = vision.ErrorCode(callErr)
+			if !vision.Retryable(callErr) || attempts == 3 {
+				break
+			}
+			delay := time.Duration(attempts) * 250 * time.Millisecond
+			s.diagnosticEvent(slog.LevelWarn, "paddle_vl.retry", "documentId", documentID, "blockId", b.ID, "attempt", attempts, "reasonCode", reason, "delayMs", delay.Milliseconds())
+			select {
+			case <-ctx.Done():
+			case <-time.After(delay):
+			}
 		}
 	}
 	status, message := "complete", ""
@@ -270,7 +285,7 @@ func (s *processingService) convertImage(ctx context.Context, documentID string,
 	if status == "failed" {
 		level = slog.LevelError
 	}
-	s.diagnosticEvent(level, "paddle_vl.recognition_finish", "documentId", documentID, "blockId", b.ID, "phase", row.Conversion, "durationMs", time.Since(started).Milliseconds(), "status", status, "reasonCode", reason)
+	s.diagnosticEvent(level, "paddle_vl.recognition_finish", "documentId", documentID, "blockId", b.ID, "phase", row.Conversion, "durationMs", time.Since(started).Milliseconds(), "status", status, "reasonCode", reason, "attempts", attempts, "finishReason", stats.FinishReason, "usage", stats.Usage())
 	if ctx.Err() == nil {
 		if m, err := s.readLayout(documentID); err == nil {
 			s.updateConversionProgress(documentID, m, status == "complete" && row.Conversion == conversionOCR)

@@ -171,3 +171,22 @@ func TestConversionScanOCR(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+func TestConversionRetryTransientOnly(t *testing.T) {
+	s, p, m := formulaFixture(t)
+	if err := s.processing.learnPDF(t.Context(), &p); err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]int{}
+	s.processing.vision = vision.FromInference(func(_ context.Context, prompt string, _ []byte, _ func()) (string, error) {
+		calls[prompt]++
+		if prompt == "Table Recognition:" {
+			return "", &vision.Failure{Code: "truncated", Message: "截断"}
+		}
+		return "", &vision.Failure{Code: "transport", Retry: true, Message: "连接中断"}
+	})
+	drainConversions(t, s)
+	if calls["Formula Recognition:"] != 3 || calls["Table Recognition:"] != 1 || conversionStatus(t, s, m.Blocks[0]).Status != "failed" {
+		t.Fatal(calls)
+	}
+}

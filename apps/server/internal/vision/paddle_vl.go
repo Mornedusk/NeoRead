@@ -93,7 +93,7 @@ func paddleCommand(dir string, weights Weights, port, token string) *exec.Cmd {
 		"--model", filepath.Join(weights.Directory, weights.Model),
 		"--mmproj", filepath.Join(weights.Directory, weights.Projection),
 		"--alias", llama.Model, "--n-gpu-layers", "99", "--host", "127.0.0.1", "--port", port,
-		"--ctx-size", "8192", "--temp", "0", "--parallel", "1", "--api-key", token, "--no-webui")
+		"--ctx-size", "8192", "--no-context-shift", "--temp", "0", "--parallel", "1", "--api-key", token, "--no-webui")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "NEOREAD_TOKEN=")
 	return cmd
@@ -166,7 +166,7 @@ func (p *paddleVL) recognize(ctx context.Context, prompt string, image []byte, r
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	detach := context.AfterFunc(p.lifetime, cancel)
 	defer detach()
@@ -182,6 +182,9 @@ func (p *paddleVL) recognize(ctx context.Context, prompt string, image []byte, r
 		p.log(slog.LevelInfo, "paddle_vl.start", "model", llama.Model)
 		if err := p.start(ctx); err != nil {
 			p.stop()
+			if errors.Is(err, context.DeadlineExceeded) {
+				err = &Failure{Code: "timeout", Message: "本地识别引擎启动超时"}
+			}
 			p.log(slog.LevelError, "paddle_vl.start_failed", "durationMs", time.Since(started).Milliseconds())
 			return "", err
 		}
@@ -194,7 +197,15 @@ func (p *paddleVL) recognize(ctx context.Context, prompt string, image []byte, r
 	if ready != nil {
 		ready()
 	}
-	result, err := p.client.Complete(ctx, prompt, image)
+	metrics, _ := ctx.Value(metricsKey{}).(*Metrics)
+	if metrics == nil {
+		metrics = &Metrics{}
+	}
+	limit, timeout := budget(prompt, metrics.Number)
+	metrics.MaxTokens = limit
+	infer, stop := context.WithTimeout(ctx, timeout)
+	defer stop()
+	result, err := p.client.Complete(infer, prompt, image, &metrics.Stats)
 	if ctx.Err() != nil {
 		p.stop()
 		return "", ctx.Err()
@@ -209,4 +220,50 @@ func (p *paddleVL) recognize(ctx context.Context, prompt string, image []byte, r
 	})
 	p.idle = timer
 	return result, err
+}
+
+type Failure = llama.Failure
+type Metrics struct {
+	llama.Stats
+	Number bool
+}
+
+// Diagnostic keys containing "token" are reserved for secrets. Keep the
+// unit explicit and publish only numeric counts from the engine.
+func (m Metrics) Usage() map[string]any {
+	return map[string]any{"unit": "tokens", "limit": m.MaxTokens, "input": m.PromptTokens, "output": m.CompletionTokens}
+}
+
+type metricsKey struct{}
+
+func WithMetrics(ctx context.Context, m *Metrics) context.Context {
+	return context.WithValue(ctx, metricsKey{}, m)
+}
+func ErrorCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	if f, ok := errors.AsType[*Failure](err); ok {
+		return f.Code
+	}
+	return "local_inference"
+}
+func Retryable(err error) bool {
+	f, ok := errors.AsType[*Failure](err)
+	return ok && f.Retry
+}
+
+// Reserve at least half the slot for the multimodal prompt. The server
+// enforces the actual remaining capacity after image tokenization without shifting.
+func budget(prompt string, number bool) (int, time.Duration) {
+	switch {
+	case number:
+		return 64, 10 * time.Second
+	case prompt == formulaTask:
+		return 1024, 30 * time.Second
+	case prompt == tableTask:
+		return 4096, 90 * time.Second
+	default:
+		return 2048, 60 * time.Second
+	}
 }

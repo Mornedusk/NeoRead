@@ -23,3 +23,15 @@ func TestRecognizeScan(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskBudgets(t *testing.T) {
+	for _, tc := range []struct {
+		prompt string
+		number bool
+		limit  int
+	}{{formulaTask, false, 1024}, {tableTask, false, 4096}, {"OCR:", false, 2048}, {"OCR:", true, 64}} {
+		if limit, timeout := budget(tc.prompt, tc.number); limit != tc.limit || timeout <= 0 {
+			t.Fatal(tc, limit, timeout)
+		}
+	}
+}
