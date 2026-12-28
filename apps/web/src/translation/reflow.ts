@@ -1,3 +1,4 @@
+import { sentenceDOM } from "./sentence-dom";
 import type { TranslationBlock, TranslationSentence } from "@neoread/core";
 import { sentenceAnchor } from "@neoread/core";
 import { lcsMatches } from "../text-align";
@@ -132,9 +133,7 @@ export function needsSpace(left: string, right: string) {
 
 /** The element holding a block's reflowed source text, if rendered. */
 export function reflowSourceElement(host: HTMLElement, blockId: string) {
-  return Array.from(
-    host.querySelectorAll<HTMLElement>("[data-reflow-source]"),
-  ).find((n) => n.dataset.reflowSource === blockId);
+  return sentenceDOM(host).source(blockId);
 }
 
 /** Whether `host` renders this block's source as reflowed text. */
@@ -151,22 +150,7 @@ export function reflowSourceRanges(
   blockId: string,
   index?: number,
 ): Range[] {
-  const element = reflowSourceElement(host, blockId);
-  const root =
-    index === undefined
-      ? element
-      : element?.querySelector(`[data-source-sentence="${index}"]`);
-  if (!root) return [];
-  const ranges: Range[] = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let node: Node | null;
-  while ((node = walker.nextNode())) {
-    if (!node.textContent?.trim()) continue;
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    ranges.push(range);
-  }
-  return ranges;
+  return sentenceDOM(host).ranges(blockId, "source", index);
 }
 
 /** The sentence elements of a reflowed source paragraph. */

@@ -15,6 +15,7 @@ import { WorkspaceToolbar } from "./workspace/WorkspaceToolbar";
 import { ReaderSidebar } from "./workspace/ReaderSidebar";
 import { AssistantSidebar } from "./workspace/AssistantSidebar";
 import { SelectionTools } from "./workspace/SelectionTools";
+import { ReadingPane } from "./readers/note-anchors";
 import { ReaderOverlays } from "./workspace/ReaderOverlays";
 
 import { useDocumentTheme } from "./useDocumentTheme";
@@ -414,18 +415,20 @@ export function Workspace({
         </ResizablePanel>
       </ResizablePanelGroup>
 
-      <ReaderOverlays
-        annotationState={annotationState}
-        annotationActions={annotationActions}
-        chatSessions={chatSessions}
-        readerNavigation={readerNavigation}
-        chatComposer={chatComposer}
-        doc={doc}
-        active={active}
-        sourceReflow={sourceReflow}
-        nativeLanguage={nativeLanguage}
-        theme={theme}
-      />
+      <ReadingPane value={{ pane: readingPane, active }}>
+        <ReaderOverlays
+          annotationState={annotationState}
+          annotationActions={annotationActions}
+          chatSessions={chatSessions}
+          readerNavigation={readerNavigation}
+          chatComposer={chatComposer}
+          doc={doc}
+          active={active}
+          sourceReflow={sourceReflow}
+          nativeLanguage={nativeLanguage}
+          theme={theme}
+        />
+      </ReadingPane>
     </div>
   );
 }

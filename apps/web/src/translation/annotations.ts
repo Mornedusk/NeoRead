@@ -1,3 +1,5 @@
+import { sentenceDOM } from "./sentence-dom";
+import { completedTranslations } from "./sentence-links";
 import { sentenceIndexesIn } from "./dom-ranges";
 import type {
   Annotation,
@@ -33,8 +35,12 @@ export function textRange(
 export function translatedAnnotationRanges(
   host: HTMLElement,
   annotations: Annotation[],
-  translations: TranslationBlock[],
+  translations: TranslationBlock[] | ReadonlyMap<string, TranslationBlock>,
 ) {
+  const byId = Array.isArray(translations)
+    ? completedTranslations(translations)
+    : translations;
+  const dom = sentenceDOM(host);
   const result: { annotation: Annotation; range: Range }[] = [];
   for (const annotation of annotations) {
     const mark = annotation.location.translation;
@@ -43,16 +49,9 @@ export function translatedAnnotationRanges(
       { ...mark, quote: annotation.quote },
     ];
     for (const part of parts) {
-      const translation = translations.find(
-        (t) =>
-          t.blockId === part.blockId &&
-          t.sourceHash === part.sourceHash &&
-          t.status === "complete",
-      );
-      if (!translation) continue;
-      const node = Array.from(
-        host.querySelectorAll<HTMLElement>("[data-translation-block]"),
-      ).find((n) => n.dataset.translationBlock === part.blockId);
+      const translation = byId.get(part.blockId);
+      if (!translation || translation.sourceHash !== part.sourceHash) continue;
+      const node = dom.target(part.blockId);
       if (!node) continue;
       if (part.recovered) {
         const range = recoveredAnnotationRange(

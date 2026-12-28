@@ -10,8 +10,9 @@ import {
   setFigureNoteIds,
 } from "./figure-notes";
 import {
-  addNoteAnchorSource,
-  noteAnchorsChanged,
+  noteAnchors,
+  createNoteMarker,
+  noteMarker,
   visibleIn,
   type NoteAnchorElement,
 } from "./note-anchors";
@@ -30,12 +31,9 @@ export class PDFAnnotationLayer {
     { input: string; cssText: string }
   >();
   private removeNoteAnchors: () => void;
-  /**
-   * Always-shown cards, inside the scroll container beside the pages: they
-   * scroll with the page on the compositor and the container clips them.
-   * PDF.js never clears it and reader listeners skip the cards.
-   */
-  private cardLayer = document.createElement("div");
+  private anchors: ReturnType<typeof noteAnchors>;
+  private unmountLayer: () => void;
+  private byId = new Map<string, Annotation>();
   /** Live annotation ends, stable per annotation so positioning can subscribe. */
   private noteEnds = new Map<
     string,
@@ -57,9 +55,10 @@ export class PDFAnnotationLayer {
     host.addEventListener("pointerdown", this.press);
     host.addEventListener("click", this.click, true);
     host.addEventListener("scroll", this.clear, { passive: true });
-    this.cardLayer.className = "neoread-card-layer";
-    host.append(this.cardLayer);
-    this.removeNoteAnchors = addNoteAnchorSource((id, visible) => {
+    this.anchors = noteAnchors(host);
+    this.unmountLayer = this.anchors.mount(host);
+    const container = this.anchors.layer(host)!;
+    this.removeNoteAnchors = this.anchors.add((id, visible) => {
       const end = this.noteEnd(id);
       const rect =
         end && visibleIn(host, end.anchor.getBoundingClientRect(), visible);
@@ -68,16 +67,12 @@ export class PDFAnnotationLayer {
       const factor = parseFloat(
         getComputedStyle(end.page).getPropertyValue("--scale-factor"),
       );
-      // Zoomed pages scroll sideways; the layer clips cards at their width.
-      const width = `${host.querySelector(":scope > .pdfViewer")?.scrollWidth ?? 0}px`;
-      if (this.cardLayer.style.minWidth !== width)
-        this.cardLayer.style.minWidth = width;
       return {
         rect,
         scale: factor > 0 ? factor / (96 / 72) : 1,
         element: end.anchor,
         start: end.start,
-        container: this.cardLayer,
+        container,
       };
     });
   }
@@ -87,7 +82,7 @@ export class PDFAnnotationLayer {
    * keeps the page element.
    */
   private noteEnd(id: string) {
-    const annotation = this.annotations.find((item) => item.id === id);
+    const annotation = this.byId.get(id);
     if (annotation?.location.type !== "pdf" || !annotation.note?.trim()) return;
     const page = this.host.querySelector(
       `.page[data-page-number="${annotation.location.page}"]`,
@@ -96,7 +91,7 @@ export class PDFAnnotationLayer {
     let end = this.noteEnds.get(id);
     if (end?.page !== page) {
       const boxOf = (last: boolean) => {
-        const current = this.annotations.find((item) => item.id === id);
+        const current = this.byId.get(id);
         const rects =
           current?.location.type === "pdf" ? current.location.rects : undefined;
         return last ? rects?.at(-1) : rects?.[0];
@@ -105,12 +100,11 @@ export class PDFAnnotationLayer {
         const rect = boxOf(true);
         if (!rect) return new DOMRect();
         const bounds = page.getBoundingClientRect();
-        // Matches .neoread-note-marker: 9px square, raised by 5px.
         return new DOMRect(
           bounds.left + (rect.x + rect.width) * bounds.width,
-          bounds.top + rect.y * bounds.height - 5,
-          9,
-          9,
+          bounds.top + rect.y * bounds.height + noteMarker.top,
+          noteMarker.size,
+          noteMarker.size,
         );
       };
       const firstLine = () => {
@@ -135,6 +129,9 @@ export class PDFAnnotationLayer {
   }
   setAnnotations(annotations: Annotation[]) {
     this.annotations = annotations;
+    this.byId = new Map(annotations.map((item) => [item.id, item]));
+    for (const id of this.noteEnds.keys())
+      if (!this.byId.has(id)) this.noteEnds.delete(id);
     this.matchFigures();
   }
   setBlocks(blocks: PDFBlock[]) {
@@ -251,7 +248,7 @@ export class PDFAnnotationLayer {
           next = next.nextElementSibling as HTMLElement | null;
       }
     }
-    noteAnchorsChanged();
+    this.anchors.changed();
   };
   /** Marks the end of each annotation that has a note. */
   private placeNotes(page: HTMLElement, annotations: Annotation[]) {
@@ -272,10 +269,8 @@ export class PDFAnnotationLayer {
       let marker = stale.get(annotation.id);
       stale.delete(annotation.id);
       if (!marker) {
-        marker = document.createElement("span");
-        marker.className = "neoread-note-marker";
+        marker = createNoteMarker();
         marker.dataset.annotationId = annotation.id;
-        marker.setAttribute("aria-hidden", "true");
         page.append(marker);
       }
       const left = `${(rect.x + rect.width) * 100}%`,
@@ -423,7 +418,7 @@ export class PDFAnnotationLayer {
   };
   destroy() {
     this.removeNoteAnchors();
-    this.cardLayer.remove();
+    this.unmountLayer();
     this.clear();
     this.host.removeEventListener("pointermove", this.move);
     this.host.removeEventListener("pointerleave", this.clear);
@@ -431,7 +426,9 @@ export class PDFAnnotationLayer {
     this.host.removeEventListener("click", this.click, true);
     this.host.removeEventListener("scroll", this.clear);
     this.host
-      .querySelectorAll(".neoread-annotation, .figure-note-marker")
+      .querySelectorAll(
+        ".neoread-annotation, .figure-note-marker, .neoread-note-marker",
+      )
       .forEach((el) => el.remove());
   }
 }

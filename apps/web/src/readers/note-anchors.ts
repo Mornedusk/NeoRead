@@ -1,3 +1,4 @@
+import { createContext, type RefObject } from "react";
 /**
  * Where readers show the end of each noted annotation, so always-shown cards
  * sit beside it, embedded in its scroll pane. On the original PDF page a card
@@ -58,34 +59,83 @@ export type NoteAnchorSource = (
   visible?: NoteWindow,
 ) => NoteAnchor | undefined;
 
-const sources = new Set<NoteAnchorSource>();
-const listeners = new Set<() => void>();
+export const ReadingPane = createContext<{
+  pane: RefObject<HTMLElement | null>;
+  active: boolean;
+} | null>(null);
 
-export function noteAnchorsChanged() {
-  listeners.forEach((listener) => listener());
+// The imperative PDF adapter and the React rows share their nearest reading
+// pane. The overlay lives outside that pane and receives its ref via context.
+const readers = new WeakMap<Element, NoteAnchors>();
+export function noteAnchors(host: Element) {
+  const root =
+    host.closest(".reading-pane") ?? host.closest(".pdf-reading") ?? host;
+  let anchors = readers.get(root);
+  if (!anchors) readers.set(root, (anchors = new NoteAnchors()));
+  return anchors;
 }
 
-export function addNoteAnchorSource(source: NoteAnchorSource) {
-  sources.add(source);
-  noteAnchorsChanged();
-  return () => {
-    sources.delete(source);
-    noteAnchorsChanged();
-  };
-}
+export class NoteAnchors {
+  private sources = new Set<NoteAnchorSource>();
+  private listeners = new Set<() => void>();
+  private layers = new Map<HTMLElement, HTMLElement>();
 
-export function subscribeNoteAnchors(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-export function noteAnchor(id: string, visible?: NoteWindow) {
-  for (const source of sources) {
-    const anchor = source(id, visible);
-    if (anchor) return anchor;
+  changed() {
+    this.listeners.forEach((listener) => listener());
   }
+  add(source: NoteAnchorSource) {
+    this.sources.add(source);
+    this.changed();
+    return () => {
+      this.sources.delete(source);
+      this.changed();
+    };
+  }
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+  find(id: string, visible?: NoteWindow) {
+    for (const source of this.sources) {
+      const anchor = source(id, visible);
+      if (anchor) return anchor;
+    }
+  }
+  mount(pane: HTMLElement) {
+    const layer = document.createElement("div");
+    layer.className = "neoread-card-layer";
+    pane.append(layer);
+    this.layers.set(pane, layer);
+    return () => {
+      this.layers.delete(pane);
+      layer.remove();
+    };
+  }
+  layer(pane: HTMLElement) {
+    return this.layers.get(pane);
+  }
+  // Read every viewer before changing any layer. A card may extend beyond
+  // the horizontal viewport but must stay clipped to the zoomed PDF.
+  syncWidths() {
+    const widths = [...this.layers].flatMap(([pane, layer]) => {
+      const viewer = pane.querySelector(":scope > .pdfViewer");
+      return viewer ? [{ layer, width: viewer.scrollWidth + "px" }] : [];
+    });
+    for (const { layer, width } of widths)
+      if (layer.style.minWidth !== width) layer.style.minWidth = width;
+  }
+}
+
+export const noteMarker = { size: 9, top: -5 };
+export function createNoteMarker() {
+  const marker = document.createElement("span");
+  marker.className = "neoread-note-marker";
+  marker.style.setProperty("--note-marker-size", noteMarker.size + "px");
+  marker.style.setProperty("--note-marker-top", noteMarker.top + "px");
+  marker.setAttribute("aria-hidden", "true");
+  return marker;
 }
 
 /**
@@ -115,18 +165,4 @@ export function visibleIn(
     rect.top < view.bottom + view.height
     ? rect
     : undefined;
-}
-
-/**
- * The card layer of a scroll pane: the PDF reader's own, or one added on first
- * use to a reflowed pane.
- */
-export function cardLayer(pane: HTMLElement) {
-  let layer = pane.querySelector<HTMLElement>(":scope > .neoread-card-layer");
-  if (!layer) {
-    layer = document.createElement("div");
-    layer.className = "neoread-card-layer";
-    pane.append(layer);
-  }
-  return layer;
 }

@@ -9,13 +9,14 @@ import { sentenceAnchor } from "@neoread/core";
 
 export function sentenceLink(
   links: PDFSentenceLink[],
-  translations: TranslationBlock[],
+  translations: TranslationBlock[] | ReadonlyMap<string, TranslationBlock>,
   origin: "source" | "translation",
 ): PDFLocation["sentenceLink"] {
+  const byId = Array.isArray(translations)
+    ? completedTranslations(translations)
+    : translations;
   const parts = links.flatMap((link) => {
-    const block = translations.find(
-      (t) => t.blockId === link.blockId && t.status === "complete",
-    );
+    const block = byId.get(link.blockId);
     if (!block) return [];
     return [...new Set(link.sentenceIndexes)].flatMap((sentenceIndex) => {
       const sentence = block.sentences[sentenceIndex];
@@ -38,32 +39,39 @@ export function validParts(
   link: PDFLocation["sentenceLink"],
   translations: TranslationBlock[],
 ) {
+  const byId = completedTranslations(translations);
   return (link?.parts ?? []).filter((part) => {
-    const t = translations.find(
-      (t) =>
-        t.blockId === part.blockId &&
-        t.sourceHash === part.sourceHash &&
-        t.status === "complete",
-    );
+    const t = byId.get(part.blockId);
+    if (t?.sourceHash !== part.sourceHash) return false;
     const sentence = t?.sentences[part.sentenceIndex];
     // Keep the saved excerpt in notes, but never attach it to a changed translation.
     return sentence?.source === part.source && sentence.target === part.target;
   });
 }
 
+// Hit-testing may walk every sentence of a paragraph. Build its normalized
+// source offsets once, in sentence order.
+const offsets = new WeakMap<TranslationBlock, number[]>();
 export function sourcePassage(
   block: TranslationBlock,
   index: number,
 ): PDFPassage {
+  let starts = offsets.get(block);
+  if (!starts) {
+    let offset = 0;
+    starts = block.sentences.map((sentence) => {
+      const start = offset;
+      offset += sentenceAnchor(sentence)
+        .toLowerCase()
+        .replace(/[\s\u00ad]/g, "").length;
+      return start;
+    });
+    offsets.set(block, starts);
+  }
   return {
     blockId: block.blockId,
     sources: [sentenceAnchor(block.sentences[index])],
-    sourceOffset: block.sentences
-      .slice(0, index)
-      .map(sentenceAnchor)
-      .join("")
-      .toLowerCase()
-      .replace(/[\s\u00ad]/g, "").length,
+    sourceOffset: starts[index],
   };
 }
 
@@ -75,41 +83,23 @@ export function linkTranslatedSelection(
     return selection;
   if (selection.location.sentenceLink) return selection;
   const mark = selection.location.translation;
-  const ranges = (mark.ranges ?? [mark]).filter((part) =>
-    translations.some(
-      (t) =>
-        t.blockId === part.blockId &&
-        t.sourceHash === part.sourceHash &&
-        t.status === "complete",
-    ),
+  const byId = completedTranslations(translations);
+  const ranges = (mark.ranges ?? [mark]).filter(
+    (part) => byId.get(part.blockId)?.sourceHash === part.sourceHash,
   );
   return {
     ...selection,
     location: {
       ...selection.location,
-      sentenceLink: sentenceLink(ranges, translations, "translation"),
+      sentenceLink: sentenceLink(ranges, byId, "translation"),
     },
   };
 }
 
-export function translatedSentenceRanges(
-  host: HTMLElement,
-  blockId: string,
-  index: number,
-): Range[] {
-  const block = Array.from(
-    host.querySelectorAll<HTMLElement>("[data-translation-block]"),
-  ).find((n) => n.dataset.translationBlock === blockId);
-  const sentence = block?.querySelector(`[data-sentence="${index}"]`);
-  if (!sentence) return [];
-  const ranges: Range[] = [];
-  const walker = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT);
-  let node: Node | null;
-  while ((node = walker.nextNode())) {
-    if (!node.textContent?.trim()) continue;
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    ranges.push(range);
-  }
-  return ranges;
+export function completedTranslations(translations: TranslationBlock[]) {
+  return new Map(
+    translations
+      .filter((t) => t.status === "complete")
+      .map((t) => [t.blockId, t]),
+  );
 }

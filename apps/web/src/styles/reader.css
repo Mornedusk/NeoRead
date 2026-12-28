@@ -141,9 +141,9 @@
 /* Small superscript glyph at the end of a highlight that carries a note. */
 .neoread-note-marker {
   position: absolute;
-  width: 9px;
-  height: 9px;
-  margin: -5px 0 0 0;
+  width: var(--note-marker-size);
+  height: var(--note-marker-size);
+  margin-top: var(--note-marker-top);
   pointer-events: none;
   z-index: 7;
   background-color: color-mix(

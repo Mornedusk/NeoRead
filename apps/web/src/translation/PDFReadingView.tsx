@@ -143,7 +143,6 @@ export function PDFReadingView({
   const {
     focusedBlock,
     root,
-    pane,
     settled,
     pressedBlock,
     selecting,
@@ -176,14 +175,12 @@ export function PDFReadingView({
   const translationSelection = useTranslationSelection({
     readingSession,
     translationContent,
-    mode,
-    doc,
     events,
     reflow,
     blocks,
     sourceOnly,
   });
-  const { sourceSelection, translatedSelection } = translationSelection;
+  const { sourceSelection, translatedSelection, bindPane } = translationSelection;
   const readingAdapter = useReadingAdapter({
     readingSync,
     readingSession,
@@ -271,8 +268,9 @@ export function PDFReadingView({
     translations,
     annotations,
     !sourceOnly && theme.linkTranslationAnnotations !== false,
-    mode,
+    paneMode,
     events,
+    readingSession.rowNodes,
     searchQuery,
     searchResults,
   );
@@ -347,7 +345,7 @@ export function PDFReadingView({
           (reflow || mode !== "source") && (
             <div
               className="translation-document"
-              ref={pane}
+              ref={bindPane}
               tabIndex={0}
               aria-label={sourceOnly ? "PDF 原文" : "论文译文"}
               onScroll={(event) => {

@@ -1,11 +1,6 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, type RefObject } from "react";
 
-import type {
-  Document as ReaderDocument,
-  PDFBlock,
-  ReaderEvents,
-  ReaderSelection,
-} from "@neoread/core";
+import type { PDFBlock, ReaderEvents, ReaderSelection } from "@neoread/core";
 
 import { reflowSourceSelection } from "./reflow-selection";
 
@@ -20,8 +15,6 @@ import type { useTranslationContent } from "./useTranslationContent";
 export function useTranslationSelection({
   readingSession,
   translationContent,
-  mode,
-  doc,
   events,
   reflow,
   blocks,
@@ -29,8 +22,6 @@ export function useTranslationSelection({
 }: {
   readingSession: ReturnType<typeof useReadingSession>;
   translationContent: ReturnType<typeof useTranslationContent>;
-  mode: "source" | "parallel" | "translation";
-  doc: ReaderDocument;
   events: ReaderEvents;
   reflow: boolean;
   blocks: PDFBlock[];
@@ -38,9 +29,7 @@ export function useTranslationSelection({
 }) {
   const { pane, selecting, side, settled, selection } = readingSession;
   const { translations } = translationContent;
-  useEffect(() => {
-    if (pane.current) return installTranslationSelectionHighlight(pane.current);
-  }, [mode, doc.id]);
+  const bindPane = useTranslationPane(pane);
   useEffect(() => {
     const release = () => {
       selecting.current = false;
@@ -110,5 +99,20 @@ export function useTranslationSelection({
     selection.current = value.selection;
     events.selection(value.selection);
   };
-  return { sourceSelection, translatedSelection };
+  return { sourceSelection, translatedSelection, bindPane };
+}
+
+export function useTranslationPane(pane: RefObject<HTMLDivElement | null>) {
+  return useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) return;
+      pane.current = node;
+      const remove = installTranslationSelectionHighlight(node);
+      return () => {
+        remove?.();
+        pane.current = null;
+      };
+    },
+    [pane],
+  );
 }

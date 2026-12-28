@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { renderToString } from "react-dom/server";
+import { PDFAnnotationLayer } from "./readers/pdf-annotations";
 import { act, type ComponentProps } from "react";
-import { addNoteAnchorSource } from "./readers/note-anchors";
+import { noteAnchors, ReadingPane } from "./readers/note-anchors";
 import { reportDiagnostic } from "./diagnostics";
 vi.mock("./diagnostics", () => ({ reportDiagnostic: vi.fn() }));
 import { createRoot, type Root } from "react-dom/client";
@@ -22,6 +24,7 @@ const annotations = [
 const edit = vi.fn();
 const move = vi.fn();
 let root: Root, host: HTMLDivElement;
+const paneRef = { current: null as HTMLDivElement | null };
 const render = async (
   value: ReaderAnnotationTarget | null,
   notes = annotations,
@@ -30,14 +33,16 @@ const render = async (
 ) => {
   await act(async () =>
     root.render(
-      <AnnotationHoverCard
-        target={value}
-        annotations={notes}
-        editor={editor}
-        onEdit={edit}
-        onLayout={move}
-        {...options}
-      />,
+      <ReadingPane value={{ pane: paneRef, active: true }}>
+        <AnnotationHoverCard
+          target={value}
+          annotations={notes}
+          editor={editor}
+          onEdit={edit}
+          onLayout={move}
+          {...options}
+        />
+      </ReadingPane>,
     ),
   );
   await act(async () => {
@@ -59,6 +64,7 @@ beforeEach(() => {
   move.mockClear();
   host = document.createElement("div");
   document.body.append(host);
+  paneRef.current = host;
   root = createRoot(host);
 });
 afterEach(async () => {
@@ -271,7 +277,7 @@ const pinAt = (id: string, scale: number) => {
     contextElement: page,
     getBoundingClientRect: () => new DOMRect(200, 300, 9, 9),
   };
-  const remove = addNoteAnchorSource((note) =>
+  const remove = noteAnchors(host).add((note) =>
     note === id
       ? {
           rect: element.getBoundingClientRect(),
@@ -346,7 +352,7 @@ const reflowAt = (id: string) => {
     getBoundingClientRect: () => rect,
   });
   const element = at(new DOMRect(200, 320, 9, 9));
-  const remove = addNoteAnchorSource((note) =>
+  const remove = noteAnchors(host).add((note) =>
     note === id
       ? {
           rect: element.getBoundingClientRect(),
@@ -846,4 +852,172 @@ it("edits or deletes the right-clicked note from the card's menu", async () => {
   await open();
   await act(async () => item("编辑").click());
   expect(edit).toHaveBeenCalledWith(annotations[1], expect.anything());
+});
+
+it("never requests a source or writes layer geometry during render", () => {
+  const anchors = noteAnchors(host);
+  const source = vi.fn();
+  const remove = anchors.add(source);
+  const sync = vi.spyOn(anchors, "syncWidths");
+  renderToString(
+    <ReadingPane value={{ pane: paneRef, active: true }}>
+      <AnnotationHoverCard
+        target={null}
+        annotations={annotations}
+        alwaysShow
+        onEdit={edit}
+      />
+    </ReadingPane>,
+  );
+  expect(source).not.toHaveBeenCalled();
+  expect(sync).not.toHaveBeenCalled();
+  expect(host.children).toHaveLength(0);
+  remove();
+});
+it.each([1, 2])(
+  "scopes PDF geometry to one reader across horizontal scrolling and remounts at zoom %s",
+  async (scale) => {
+    const pane = document.createElement("div");
+    document.body.append(pane);
+    onTestFinished(() => pane.remove());
+    paneRef.current = pane;
+    pane.className = "reading-pane";
+    pane.innerHTML =
+      '<div class="pdf-container"><div class="pdfViewer"><div class="page" data-page-number="1"></div></div></div>';
+    const pdf = pane.querySelector<HTMLElement>(".pdf-container")!;
+    const page = pane.querySelector<HTMLElement>(".page")!;
+    page.style.setProperty("--scale-factor", String((scale * 96) / 72));
+    Object.defineProperty(page.parentElement!, "scrollWidth", {
+      value: 1200 * scale,
+    });
+    pdf.getBoundingClientRect = () => new DOMRect(0, 0, 600, 800);
+    page.getBoundingClientRect = () =>
+      new DOMRect(-pdf.scrollLeft, 0, 1200 * scale, 800 * scale);
+    const note: Annotation = {
+      ...annotations[0],
+      kind: "highlight",
+      location: {
+        type: "pdf",
+        page: 1,
+        rects: [{ x: 0.1, y: 0.1, width: 0.1, height: 0.05 }],
+      },
+    };
+    const foreign = vi.fn();
+    const cleanup = noteAnchors(host).add(foreign);
+    for (const left of [0, 250]) {
+      pdf.scrollLeft = left;
+      const layer = new PDFAnnotationLayer(pdf, vi.fn());
+      layer.setAnnotations([note]);
+      const marker = pdf.querySelector<HTMLElement>(".neoread-note-marker")!;
+      const size = parseFloat(
+        marker.style.getPropertyValue("--note-marker-size"),
+      );
+      const offset = parseFloat(
+        marker.style.getPropertyValue("--note-marker-top"),
+      );
+      marker.remove();
+      const anchor = noteAnchors(pane).find("a")!;
+      expect(anchor.scale).toBeCloseTo(scale);
+      expect(anchor.rect).toMatchObject({
+        x: 240 * scale - left,
+        y: 80 * scale + offset,
+        width: size,
+        height: size,
+      });
+      expect(anchor.container.style.minWidth).toBe("");
+      await render(null, [note], null, { alwaysShow: true });
+      expect(anchor.container.style.minWidth).toBe(1200 * scale + "px");
+      expect(
+        anchor.container.querySelector("[data-annotation-preview]"),
+      ).toBeTruthy();
+      await act(async () => {
+        layer.destroy();
+        await vi.advanceTimersByTimeAsync(40);
+      });
+      expect(pdf.querySelector(".neoread-card-layer")).toBeNull();
+      expect(noteAnchors(pane).find("a")).toBeUndefined();
+    }
+    expect(foreign).not.toHaveBeenCalled();
+    cleanup();
+  },
+);
+it.each(["blur", "pointercancel"])(
+  "releases capture and rolls back resizing on %s",
+  async (type) => {
+    pinAt("a", 1);
+    await render(null, [annotations[0]], null, {
+      alwaysShow: true,
+      layouts: { a: { w: 144, h: 50 } },
+    });
+    const card = document.querySelector<HTMLElement>(
+      "[data-annotation-preview]",
+    )!;
+    const handle = card.querySelector<HTMLElement>('[data-resize="e"]')!;
+    card.getBoundingClientRect = () => new DOMRect(0, 0, 144, 50);
+    handle.hasPointerCapture = () => true;
+    handle.releasePointerCapture = vi.fn();
+    await act(async () =>
+      handle.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })),
+    );
+    await act(async () =>
+      window.dispatchEvent(new MouseEvent("pointermove", { clientX: 20 })),
+    );
+    expect(card.style.width).toBe("164px");
+    await act(async () => window.dispatchEvent(new MouseEvent(type)));
+    await act(async () =>
+      window.dispatchEvent(new MouseEvent("pointermove", { clientX: 30 })),
+    );
+    expect(card.style.width).toBe("144px");
+    expect(handle.releasePointerCapture).toHaveBeenCalledOnce();
+    expect(move).not.toHaveBeenCalled();
+  },
+);
+it("ends editor capture on blur, tab hiding and unmount", async () => {
+  const draft = editor("内容");
+  await render(null, annotations, draft);
+  const handle =
+    document.querySelector<HTMLButtonElement>('[aria-label="拖动"]')!;
+  handle.hasPointerCapture = () => true;
+  handle.setPointerCapture = vi.fn();
+  handle.releasePointerCapture = vi.fn();
+  const press = () =>
+    act(async () =>
+      handle.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })),
+    );
+  await press();
+  await act(async () => window.dispatchEvent(new Event("blur")));
+  await press();
+  await render(null, annotations, { ...draft, hidden: true });
+  expect(handle.releasePointerCapture).toHaveBeenCalledTimes(2);
+  await render(null, annotations, draft);
+  await press();
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  expect(handle.releasePointerCapture).toHaveBeenCalledTimes(3);
+});
+
+it("dismisses a dragged hover preview on tab switch and ignores another reader's scroll", async () => {
+  await render(target);
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  await dragCard(card);
+  const other = document.createElement("div");
+  document.body.append(other);
+  other.dispatchEvent(new Event("scroll"));
+  other.remove();
+  expect(card.isConnected).toBe(true);
+  await act(async () =>
+    root.render(
+      <ReadingPane value={{ pane: paneRef, active: false }}>
+        <AnnotationHoverCard
+          target={null}
+          annotations={annotations}
+          onEdit={edit}
+        />
+      </ReadingPane>,
+    ),
+  );
+  expect(document.querySelector("[data-annotation-preview]")).toBeNull();
+  expect(move).not.toHaveBeenCalled();
 });
