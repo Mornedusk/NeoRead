@@ -55,3 +55,6 @@ export interface DesktopBridge {
   setDocumentTabActive?: (active: boolean) => Promise<void>;
   onLibraryChanged: (callback: () => void) => () => void;
 }
+
+export type FlushResult =
+  { ok: true; noteSaveDiscarded?: boolean } | { ok: false; error: string };

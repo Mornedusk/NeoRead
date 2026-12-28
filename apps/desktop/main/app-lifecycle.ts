@@ -1,3 +1,4 @@
+import type { FlushResult } from "../bridge";
 import { appIPC } from "./ipc-source";
 import { app, dialog, ipcMain } from "electron";
 import { resolve } from "node:path";
@@ -137,15 +138,26 @@ export function installLifecycle(
       // server alive until the final save acknowledges completion.
       if (!pendingLibraryMove) window.hide();
       const ipc = appIPC(window, origin);
-      // The deadline measures dispatch only. Saving can include slow writes.
-      const timer = setTimeout(() => forceClose?.("ack_timeout"), 2000);
-      const acknowledge = () => {
-        clearTimeout(timer);
-        ipcMain.removeListener("neoread:flush-ack", ack);
+      // One outstanding probe at a time. The main process owns the clock
+      // so background timer throttling cannot expire a healthy renderer.
+      let timer: ReturnType<typeof setTimeout>;
+      const probe = (channel: "neoread:flush" | "neoread:flush-ping") => {
+        timer = setTimeout(() => forceClose?.("ack_timeout"), 2000);
+        try {
+          window.webContents.send(channel);
+        } catch {
+          forceClose?.("send_failed");
+        }
       };
-      const ack = ipc.listen(acknowledge);
+      const ack = ipc.listen(() => {
+        clearTimeout(timer);
+        timer = setTimeout(() => probe("neoread:flush-ping"), 1000);
+      });
+      const closed = () => forceClose?.("window_closed");
       const cleanup = () => {
-        acknowledge();
+        clearTimeout(timer);
+        window.removeListener("closed", closed);
+        ipcMain.removeListener("neoread:flush-ack", ack);
         forceClose = undefined;
         ipcMain.removeListener("neoread:flushed", handler);
       };
@@ -163,18 +175,12 @@ export function installLifecycle(
         // Leave the native close / before-quit stack before quitting again.
         queueMicrotask(() => app.quit());
       };
-      const handler = ipc.listen(
-        (error: string | null, noteSaveDiscarded?: boolean) => {
-          void finish(error, noteSaveDiscarded === true);
-        },
-      );
-      const finish = async (
-        error: string | null,
-        noteSaveDiscarded = false,
-      ) => {
+      const handler = ipc.listen((result: FlushResult) => void finish(result));
+      const finish = async (saved: FlushResult) => {
         cleanup();
         if (phase !== "flushing") return;
-        if (error) {
+        if (saved?.ok !== true) {
+          const error = saved?.error || "保存失败，请重试。";
           // A failed flush must never produce a migrated, stale snapshot.
           pendingLibraryMove?.resolve(false);
           pendingLibraryMove = undefined;
@@ -195,7 +201,7 @@ export function installLifecycle(
             return;
           }
         }
-        if (noteSaveDiscarded) {
+        if (saved?.ok && saved.noteSaveDiscarded) {
           window.show();
           await dialog.showMessageBox(window, {
             type: "warning",
@@ -235,14 +241,11 @@ export function installLifecycle(
         phase = "flushed";
         app.quit();
       };
+      window.once("closed", closed);
       ipcMain.on("neoread:flush-ack", ack);
       ipcMain.on("neoread:flushed", handler);
       if (unresponsive) return forceClose("unresponsive");
-      try {
-        window.webContents.send("neoread:flush");
-      } catch {
-        forceClose("send_failed");
-      }
+      probe("neoread:flush");
     };
   }
   app.on("before-quit", (event) => {
