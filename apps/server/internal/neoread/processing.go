@@ -71,6 +71,7 @@ type pdfOCRLine struct {
 }
 
 type PDFBlock struct {
+	TOC *TOCEntry `json:"toc,omitempty"`
 	// Derived from the conversion row, never serialized into the layout.
 	ocrText       string
 	ocrDependency string
@@ -346,6 +347,7 @@ func (s *processingService) documentBlocks(w http.ResponseWriter, r *http.Reques
 			b.Image = ""
 		}
 		if b.Image != "" || strings.TrimSpace(b.Text) != "" {
+			b.TOC = parseTOCEntry(b.Label, b.Text)
 			blocks = append(blocks, b)
 		}
 	}

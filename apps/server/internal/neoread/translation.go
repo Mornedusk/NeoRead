@@ -57,7 +57,7 @@ func translationSource(b PDFBlock) string {
 	if b.ocrDependency != "" {
 		return ""
 	}
-	return b.prose()
+	return b.translationProse()
 }
 func translationHash(source string) string {
 	sum := sha256.Sum256([]byte("zh-CN:v1:" + source))

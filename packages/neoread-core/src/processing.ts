@@ -11,6 +11,7 @@ export interface PDFBlock {
   id: string;
   page: number;
   label: string;
+  toc?: Schemas["PDFBlock"]["toc"];
   bounds: { x: number; y: number; width: number; height: number };
   text: string;
   /** This page has text recognized from its scanned image. */

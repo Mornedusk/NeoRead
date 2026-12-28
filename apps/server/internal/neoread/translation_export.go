@@ -110,6 +110,14 @@ func translationExportMarkdown(title string, m layoutManifest, items []Translati
 		} else if isImageAsset(b) && b.Image != "" {
 			return
 		}
+		if entry := parseTOCEntry(b.Label, b.Text); entry != nil {
+			if !requested {
+				text = entry.Title
+			}
+			if !requested || !strings.HasSuffix(text, " "+entry.Page) {
+				text += " " + entry.Page
+			}
+		}
 		text = strings.TrimSpace(text)
 		if text == "" {
 			return

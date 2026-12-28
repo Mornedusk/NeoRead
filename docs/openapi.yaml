@@ -6677,6 +6677,16 @@
               "type": "object",
               "properties":
                 {
+                  "toc":
+                    {
+                      "type": "object",
+                      "required": ["title", "page"],
+                      "properties":
+                        {
+                          "title": { "type": "string" },
+                          "page": { "type": "string" }
+                        }
+                    },
                   "id": { "type": "string" },
                   "page": { "type": "integer" },
                   "label": { "type": "string" },
