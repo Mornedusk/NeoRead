@@ -27,6 +27,7 @@ it("shows every selected subject and omits unselected indicators", async () => {
         id="paper"
         venue="Journal of Machine Learning Research"
         config={{
+          resultRevision: 0,
           enabled: true,
           hasKey: true,
           filterMode: "include",
@@ -59,6 +60,7 @@ it("hides selected indicators in exclusion mode", async () => {
         id="paper"
         venue="Nature"
         config={{
+          resultRevision: 0,
           enabled: true,
           hasKey: true,
           filterMode: "exclude",
@@ -107,6 +109,7 @@ it("omits whole badges when the title column is too narrow", async () => {
           id="paper"
           venue="Nature"
           config={{
+            resultRevision: 0,
             enabled: true,
             hasKey: true,
             filterMode: "include",
@@ -151,7 +154,14 @@ it("does not query while the feature is off", async () => {
       <JournalRankBadges
         id="paper"
         venue="Nature"
-        config={{ enabled: false, hasKey: true, filterMode: "include", selected: ["sci"], available: [] }}
+        config={{
+          resultRevision: 0,
+          enabled: false,
+          hasKey: true,
+          filterMode: "include",
+          selected: ["sci"],
+          available: [],
+        }}
       />,
     ),
   );
@@ -169,6 +179,7 @@ it("reuses the server cache for every lookup", async () => {
   const host = document.createElement("div");
   const root = createRoot(host);
   const config = {
+    resultRevision: 0,
     enabled: true,
     hasKey: true,
     filterMode: "include" as const,
@@ -203,6 +214,7 @@ it("reloads cached ratings when only the venue abbreviation changes and ignores 
   const host = document.createElement("div");
   const root = createRoot(host);
   const config = {
+    resultRevision: 0,
     enabled: true,
     hasKey: true,
     filterMode: "include" as const,

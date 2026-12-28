@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   searchSettingsDestinations,
   settingsDestinations,
@@ -34,5 +34,28 @@ it("gives every destination a unique element id", () => {
 it("labels every tab", () => {
   for (const destination of settingsDestinations) {
     expect(settingsTabLabels[destination.tab]).toBeTruthy();
+  }
+});
+
+it("lists only settings backed by usable desktop APIs", () => {
+  expect(ids("proxy")).toEqual([]);
+  expect(ids("文献库位置")).toEqual([]);
+  expect(ids("命令行工具")).toEqual([]);
+  try {
+    const desktop = {
+      proxySettings: vi.fn(),
+      saveProxySettings: vi.fn(),
+      checkProxy: vi.fn(),
+      libraryLocation: vi.fn(),
+      moveLibrary: vi.fn(),
+      commandLine: vi.fn(),
+      setCommandLine: vi.fn(),
+    };
+    vi.stubGlobal("window", { neoreadDesktop: desktop });
+    expect(ids("proxy")).toEqual(["settings-proxy"]);
+    expect(ids("文献库位置")).toEqual(["settings-library-location"]);
+    expect(ids("命令行工具")).toEqual(["settings-command-line"]);
+  } finally {
+    vi.unstubAllGlobals();
   }
 });

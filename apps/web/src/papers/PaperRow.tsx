@@ -1,3 +1,4 @@
+import type { RankSnapshot } from "./journal-rank";
 import { readingTone, tone } from "../tone";
 import { memo } from "react";
 import { paperColors } from "./model";
@@ -17,12 +18,7 @@ import {
   CircleHelp,
 } from "lucide-react";
 
-import type {
-  Document,
-  JournalRankConfig,
-  PaperColumn,
-  Processing,
-} from "@neoread/core";
+import type { Document, PaperColumn, Processing } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Checkbox } from "@neoread/ui/components/checkbox";
 
@@ -85,7 +81,7 @@ export const PaperRow = memo(function PaperRow({
   picking: boolean;
   picked: boolean;
   colorCategories: PaperLibraryPreferences["colorCategories"];
-  journalRankConfig: JournalRankConfig | null;
+  journalRankConfig: RankSnapshot | null;
   /** Table columns; the row renders as a list row without them. */
   columns?: TableColumn[];
   /** Render as a cover card in the paper grid. */

@@ -1,10 +1,7 @@
+import type { RankSnapshot } from "./journal-rank";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "@neoread/api";
-import type {
-  JournalRankBadge,
-  JournalRankConfig,
-  JournalRankResult,
-} from "@neoread/core";
+import type { JournalRankBadge, JournalRankResult } from "@neoread/core";
 
 function tone(badge: JournalRankBadge) {
   const value = badge.value.trim().toUpperCase();
@@ -29,7 +26,7 @@ export function JournalRankBadges({
   id: string;
   venue: string;
   venueShort?: string;
-  config: JournalRankConfig | null;
+  config: RankSnapshot | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [result, setResult] = useState<JournalRankResult | null>(null);
@@ -42,6 +39,7 @@ export function JournalRankBadges({
     let cancelled = false;
     let observer: IntersectionObserver | undefined;
     const run = () => {
+      if (cancelled) return;
       observer?.disconnect();
       void api
         .documentJournalRank(id)
@@ -66,7 +64,14 @@ export function JournalRankBadges({
       cancelled = true;
       observer?.disconnect();
     };
-  }, [id, venue, venueShort, config?.enabled, config?.hasKey]);
+  }, [
+    id,
+    venue,
+    venueShort,
+    config?.enabled,
+    config?.hasKey,
+    config?.resultRevision,
+  ]);
   const badges =
     result?.badges.filter((badge) =>
       config?.filterMode === "exclude"

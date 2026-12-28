@@ -7,8 +7,8 @@ import { PaperServiceSettings } from "./papers/PaperServiceSettings";
 import { AutoTranslationSettings } from "./papers/AutoTranslationSettings";
 import { TranslationPromptSettings } from "./TranslationPromptSettings";
 import { CustomPromptSettings } from "./CustomPromptSettings";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { SettingsTarget } from "./settings-destinations";
+import { useLayoutEffect, useRef, useState } from "react";
+import { settingAvailable, type SettingsTarget } from "./settings-destinations";
 import { LocalModelSettings } from "./LocalModelSettings";
 import { LayoutSettings } from "./LayoutSettings";
 import { FormulaSettings } from "./FormulaSettings";
@@ -22,12 +22,9 @@ import { ShortcutPanel } from "./shortcuts/ShortcutPanel";
 import { CommandLineSettings } from "./CommandLineSettings";
 import { PrimaryLanguagePicker } from "./PrimaryLanguagePicker";
 import { choosePrimaryLanguage } from "./neoread-settings";
-import { api } from "@neoread/api";
-import {
-  validBrandColor,
-  type JournalRankConfig,
-  type ReaderTheme,
-} from "@neoread/core";
+import { useSettingsAnchor } from "./settings-destinations-focus";
+import { JournalRankSettings } from "./JournalRankSettings";
+import { validBrandColor, type ReaderTheme } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Input } from "@neoread/ui/components/input";
 import {
@@ -56,7 +53,7 @@ import {
   tableColumnLabel,
   visibleColumns,
 } from "./papers/columns";
-import { openExternalLink } from "./reading-links";
+
 import { AppearancePicker } from "./AppearancePicker";
 import {
   defaultBrandColor,
@@ -131,72 +128,16 @@ export function Settings({
   useLayoutEffect(() => {
     if (open) setTab(target?.tab ?? "agent");
   }, [open, target?.tab]);
-  useLayoutEffect(() => {
-    if (!open || !target?.anchor || tab !== target.tab) return;
-    const frame = requestAnimationFrame(() => {
-      const element = document.getElementById(target.anchor!);
-      if (!element) return;
-      // Blocks other than local models are not focus targets; the keyboard lands here.
-      element.tabIndex = -1;
-      element.focus({ preventScroll: true });
-      element.scrollIntoView({ block: "start" });
-    });
-    return () => cancelAnimationFrame(frame);
-    // Runs after the tab switch above, so the panel the block lives in is shown.
-  }, [open, tab, target?.anchor, target?.tab]);
-
-  const [journalRank, setJournalRank] = useState<JournalRankConfig | null>(
-    null,
+  useSettingsAnchor(open, tab, target);
+  const theme = useReaderStore((state) => state.theme);
+  const setTheme = useReaderStore((state) => state.setTheme);
+  const config = useReaderStore((state) => state.aiConfig);
+  const providers = useReaderStore((state) => state.providers);
+  const aiModelSaving = useReaderStore((state) => state.aiModelSaving);
+  const libraryPreferences = useReaderStore(
+    (state) => state.libraryPreferences,
   );
-  const [journalKey, setJournalKey] = useState("");
-  const [journalSaving, setJournalSaving] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    let mounted = true;
-    void api
-      .journalRankConfig()
-      .then((config) => {
-        if (mounted) setJournalRank(config);
-      })
-      .catch(() => {});
-    return () => {
-      mounted = false;
-    };
-  }, [open]);
-  const saveJournalRank = async (
-    patch: Partial<
-      Pick<JournalRankConfig, "enabled" | "filterMode" | "selected">
-    >,
-    key?: string,
-  ) => {
-    if (!journalRank) return;
-    setJournalSaving(true);
-    try {
-      const saved = await api.saveJournalRankConfig({
-        enabled: patch.enabled ?? journalRank.enabled,
-        filterMode: patch.filterMode ?? journalRank.filterMode,
-        selected: patch.selected ?? journalRank.selected,
-        ...(key !== undefined ? { key } : {}),
-      });
-      setJournalRank(saved);
-      setJournalKey("");
-      window.dispatchEvent(new Event("neoread:journal-rank-config"));
-    } catch (error) {
-      toast.error((error as Error).message);
-    } finally {
-      setJournalSaving(false);
-    }
-  };
-  const {
-    theme,
-    setTheme,
-    aiConfig: config,
-    providers,
-    aiModelSaving,
-    libraryPreferences,
-  } = useReaderStore();
-  const paperPreferences =
-    useReaderStore((s) => s.libraryPreferences.papers) || {};
+  const paperPreferences = libraryPreferences.papers ?? {};
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="settings-dialog p-6 sm:max-w-3xl">
@@ -234,7 +175,7 @@ export function Settings({
             className="settings-panel"
             keepMounted
           >
-            {window.neoreadDesktop?.proxySettings && (
+            {settingAvailable("settings-proxy") && (
               <div id="settings-proxy" data-settings-block>
                 <ProxySettings open={open} />
               </div>
@@ -521,7 +462,7 @@ export function Settings({
             </section>
           </TabsContent>
           <TabsContent value="papers" className="settings-panel" keepMounted>
-            {window.neoreadDesktop?.libraryLocation && (
+            {settingAvailable("settings-library-location") && (
               <div id="settings-library-location" data-settings-block>
                 <LibraryLocationSettings open={open} />
               </div>
@@ -550,124 +491,7 @@ export function Settings({
               </label>
               <AutoTranslationSettings theme={theme} setTheme={setTheme} />
             </section>
-            <section id="settings-journal-rank" data-settings-block>
-              <h3 className="mb-3 text-sm font-medium">期刊指标</h3>
-              <div className="flex items-center justify-between gap-4 text-sm">
-                <span>
-                  在文献库显示 easyScholar 期刊指标
-                  <span className="block text-xs text-muted-foreground">
-                    填写 easyScholar 密钥后，可自动查询期刊分区和影响因子。
-                    <a
-                      href="https://www.easyscholar.cc/console/user/open"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline underline-offset-4 hover:text-foreground"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        openExternalLink(event.currentTarget.href);
-                      }}
-                    >
-                      前往 easyScholar 获取密钥
-                    </a>
-                  </span>
-                </span>
-                <Switch
-                  aria-label="在文献库显示 easyScholar 期刊指标"
-                  checked={journalRank?.enabled ?? true}
-                  disabled={!journalRank || journalSaving}
-                  onCheckedChange={(checked) =>
-                    void saveJournalRank({ enabled: !!checked })
-                  }
-                />
-              </div>
-              {journalRank?.enabled && (
-                <>
-                  <div className="mt-4 flex items-center gap-2">
-                    <Input
-                      type="password"
-                      autoComplete="off"
-                      aria-label="easyScholar 密钥"
-                      placeholder={
-                        journalRank.hasKey
-                          ? "已保存密钥；输入新密钥可替换"
-                          : "输入 easyScholar 密钥"
-                      }
-                      value={journalKey}
-                      onChange={(event) => setJournalKey(event.target.value)}
-                    />
-                    <Button
-                      variant="outline"
-                      disabled={!journalKey.trim() || journalSaving}
-                      onClick={() =>
-                        void saveJournalRank({}, journalKey.trim())
-                      }
-                    >
-                      保存
-                    </Button>
-                  </div>
-                  <div className="mt-4 flex items-center gap-2 text-xs">
-                    <span id="journal-rank-filter-label">指标筛选</span>
-                    <Tabs
-                      value={journalRank.filterMode}
-                      className="ml-auto w-1/2 min-w-fit"
-                      onValueChange={(value) => {
-                        if (value !== "include" && value !== "exclude") return;
-                        void saveJournalRank({
-                          filterMode: value,
-                          selected:
-                            value === "include"
-                              ? journalRank.available.map((field) => field.key)
-                              : [],
-                        });
-                      }}
-                    >
-                      <TabsList
-                        aria-labelledby="journal-rank-filter-label"
-                        className="w-full"
-                      >
-                        <TabsTrigger value="include" disabled={journalSaving}>
-                          只显示选中的指标
-                        </TabsTrigger>
-                        <TabsTrigger value="exclude" disabled={journalSaving}>
-                          隐藏选中的指标
-                        </TabsTrigger>
-                      </TabsList>
-                    </Tabs>
-                  </div>
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    {journalRank.filterMode === "include"
-                      ? "勾选要显示的指标。"
-                      : "勾选不想显示的指标。"}
-                    无数据或超出标题列宽度的标签会省略。
-                  </p>
-                  <div className="mt-2 grid grid-cols-4 gap-x-4 gap-y-2">
-                    {journalRank.available.map((field) => (
-                      <label
-                        key={field.key}
-                        className="flex min-w-0 items-center gap-2 text-xs"
-                      >
-                        <Checkbox
-                          checked={journalRank.selected.includes(field.key)}
-                          disabled={journalSaving}
-                          onCheckedChange={(checked) =>
-                            void saveJournalRank({
-                              selected: checked
-                                ? [...journalRank.selected, field.key]
-                                : journalRank.selected.filter(
-                                    (value) => value !== field.key,
-                                  ),
-                            })
-                          }
-                        />
-                        <span className="truncate" title={field.name}>
-                          {field.name}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </>
-              )}
-            </section>
+            {open && <JournalRankSettings />}
             <div id="settings-paper-service" data-settings-block>
               <PaperServiceSettings open={open} />
             </div>
@@ -685,9 +509,11 @@ export function Settings({
                 </div>
               )}
             </section>
-            <div id="settings-command-line" data-settings-block>
-              <CommandLineSettings open={open} />
-            </div>
+            {settingAvailable("settings-command-line") && (
+              <div id="settings-command-line" data-settings-block>
+                <CommandLineSettings open={open} />
+              </div>
+            )}
             {config && (
               <div id="settings-translation-prompt" data-settings-block>
                 <TranslationPromptSettings

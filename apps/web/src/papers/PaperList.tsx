@@ -1,3 +1,4 @@
+import type { RankSnapshot } from "./journal-rank";
 import { tone } from "../tone";
 import { useStableHandlers } from "../translation/useStableHandlers";
 import { usePaperColumns } from "./PaperColumns";
@@ -9,12 +10,7 @@ import { Fragment, Suspense, lazy, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Library, Merge, Search } from "lucide-react";
 import { Spinner } from "@neoread/ui/components/spinner";
 
-import type {
-  Document,
-  JournalRankConfig,
-  PaperSort,
-  Processing,
-} from "@neoread/core";
+import type { Document, PaperSort, Processing } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 
 import {
@@ -91,7 +87,7 @@ export function PaperList({
   selected: Document | undefined;
   jobs: Map<string, Processing>;
   onSettings: (() => void) | undefined;
-  journalRankConfig: JournalRankConfig | null;
+  journalRankConfig: RankSnapshot | null;
   openDocument: (doc: Document) => void;
   actions: PaperMenuActions;
   setMerging: Dispatch<SetStateAction<Document[] | null>>;

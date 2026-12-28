@@ -9,13 +9,9 @@ import { PaperList } from "./PaperList";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { api } from "@neoread/api";
-import type {
-  Document,
-  JournalRankConfig,
-  PaperSort,
-  Processing,
-} from "@neoread/core";
+import { useJournalRank, journalRankResource } from "./journal-rank";
+import { Button } from "@neoread/ui/components/button";
+import type { Document, PaperSort, Processing } from "@neoread/core";
 
 import { useReaderStore } from "../store";
 import { TrashView } from "../TrashView";
@@ -117,24 +113,7 @@ export function PaperLibrary({
   );
   const [merging, setMerging] = useState<Document[] | null>(null);
   const [tagging, setTagging] = useState<string[] | null>(null);
-  const [journalRankConfig, setJournalRankConfig] =
-    useState<JournalRankConfig | null>(null);
-  useEffect(() => {
-    let mounted = true;
-    const load = () =>
-      void api
-        .journalRankConfig()
-        .then((value) => {
-          if (mounted) setJournalRankConfig(value);
-        })
-        .catch(() => {});
-    load();
-    window.addEventListener("neoread:journal-rank-config", load);
-    return () => {
-      mounted = false;
-      window.removeEventListener("neoread:journal-rank-config", load);
-    };
-  }, []);
+  const { config: journalRankConfig, status: rankStatus } = useJournalRank();
   const { tags } = index;
   const layout = prefs.layout ?? "table";
   const table = layout === "table" && view !== "duplicates";
@@ -284,6 +263,18 @@ export function PaperLibrary({
         sort={sort}
         layout={layout}
       />
+      {rankStatus === "error" && (
+        <div role="alert" className="px-4 text-sm text-muted-foreground">
+          期刊指标设置读取失败。
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void journalRankResource.load()}
+          >
+            重试
+          </Button>
+        </div>
+      )}
       {view === "trash" ? (
         <div className="library-content">
           <TrashView documents={trash} focusedId={selectedId} />

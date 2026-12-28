@@ -23,6 +23,22 @@ export const settingsTabLabels: Record<SettingsTab, string> = {
   papers: "文献库",
 };
 
+const desktopRequirements: Partial<
+  Record<string, (keyof NonNullable<Window["neoreadDesktop"]>)[]>
+> = {
+  "settings-proxy": ["proxySettings", "saveProxySettings", "checkProxy"],
+  "settings-library-location": ["libraryLocation", "moveLibrary"],
+  "settings-command-line": ["commandLine", "setCommandLine"],
+};
+export function settingAvailable(id: string) {
+  const needs = desktopRequirements[id];
+  return (
+    !needs ||
+    (typeof window !== "undefined" &&
+      needs.every((key) => typeof window.neoreadDesktop?.[key] === "function"))
+  );
+}
+
 /** A block inside a settings tab, findable from quick search. */
 export type SettingsDestination = {
   /** Element id in the settings dialog. */
@@ -199,18 +215,20 @@ export function searchSettingsDestinations(
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const matches = (text: string) => words.every((word) => text.includes(word));
-  const ranked = settingsDestinations.map((destination) => ({
-    destination,
-    // A name or keyword hit outranks a hit on the tab it lives in.
-    rank: matches(
-      `${destination.title} ${destination.keywords}`.toLocaleLowerCase(),
-    )
-      ? 0
-      : 1,
-    tab: matches(settingsTabLabels[destination.tab].toLocaleLowerCase())
-      ? 0
-      : 1,
-  }));
+  const ranked = settingsDestinations
+    .filter(({ id }) => settingAvailable(id))
+    .map((destination) => ({
+      destination,
+      // A name or keyword hit outranks a hit on the tab it lives in.
+      rank: matches(
+        `${destination.title} ${destination.keywords}`.toLocaleLowerCase(),
+      )
+        ? 0
+        : 1,
+      tab: matches(settingsTabLabels[destination.tab].toLocaleLowerCase())
+        ? 0
+        : 1,
+    }));
   return ranked
     .filter(({ rank, tab }) => rank === 0 || tab === 0)
     .sort((a, b) => a.rank - b.rank || a.tab - b.tab)
