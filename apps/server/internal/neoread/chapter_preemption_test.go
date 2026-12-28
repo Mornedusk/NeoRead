@@ -481,7 +481,7 @@ func TestChapterRetractsCanceledParagraphRowsAndPublishesVisibleState(t *testing
 						want.Sentences = []TranslationSentence{}
 					}
 					select {
-					case event := <-events:
+					case event := <-events.ch:
 						if jsonText(event) != jsonText(want) {
 							t.Fatal("SSE did not revoke old paragraph before chapter queue events", event, want)
 						}

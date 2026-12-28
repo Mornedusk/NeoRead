@@ -74,16 +74,23 @@ func (q *translationQueue) drain() {
 	}
 }
 
+func (q *translationQueue) stopped() bool {
+	select {
+	case <-q.done:
+		return true
+	default:
+		return false
+	}
+}
+
 // The feed serializes stop with push. Only the active sender closes ch.
 func (q *translationQueue) stop() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	select {
-	case <-q.done:
+	if q.stopped() {
 		return
-	default:
-		close(q.done)
 	}
+	close(q.done)
 	if q.pending == nil || q.buffering {
 		q.pending = nil
 		close(q.ch)

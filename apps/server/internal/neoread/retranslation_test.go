@@ -244,7 +244,7 @@ func TestRetranslationFailureVisibleWithPreviousTranslationPreserved(t *testing.
 		t.Fatalf("failed replacement hid the previous text: %+v", visible[0])
 	}
 	select {
-	case event := <-events:
+	case event := <-events.ch:
 		if jsonText(event) != jsonText(visible[0]) {
 			t.Fatalf("SSE differs from reloaded translation: %+v %+v", event, visible[0])
 		}

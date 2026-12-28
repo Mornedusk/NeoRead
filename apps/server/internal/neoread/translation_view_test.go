@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func compareSnapshot(t *testing.T, s *Server, events <-chan TranslationBlock) TranslationBlock {
+func compareSnapshot(t *testing.T, s *Server, events *translationQueue) TranslationBlock {
 	t.Helper()
 	snapshot, _, unsubscribe, err := s.translation.subscribeTranslations("doc")
 	if err != nil {
@@ -15,7 +15,7 @@ func compareSnapshot(t *testing.T, s *Server, events <-chan TranslationBlock) Tr
 	}
 	defer unsubscribe()
 	select {
-	case event, ok := <-events:
+	case event, ok := <-events.ch:
 		if ok {
 			for _, b := range snapshot {
 				if b.BlockID == event.BlockID && jsonText(b) == jsonText(event) {

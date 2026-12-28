@@ -70,7 +70,7 @@ func TestSnapshotGenerationAndWatermark(t *testing.T) {
 				t.Fatal(err)
 			}
 			select {
-			case got := <-events:
+			case got := <-events.ch:
 				if got.SourceHash != fresh.SourceHash || got.Status != "complete" {
 					t.Fatal(got)
 				}

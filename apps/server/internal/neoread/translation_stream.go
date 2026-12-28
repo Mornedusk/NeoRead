@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -30,12 +31,12 @@ type translationSubscription struct {
 	idle, replaced bool
 }
 
-func (s *translationService) subscribeTranslations(id string) ([]TranslationBlock, <-chan TranslationBlock, func(), error) {
+func (s *translationService) subscribeTranslations(id string) ([]TranslationBlock, *translationQueue, func(), error) {
 	for {
 		sub, unsubscribe := s.feed.register(id)
 		items, valid, err := s.translationSnapshot(id, sub)
 		if err == nil && valid {
-			return items, sub.ch, unsubscribe, nil
+			return items, sub.translationQueue, unsubscribe, nil
 		}
 		unsubscribe()
 		if err != nil {
@@ -110,12 +111,7 @@ func (s *translationService) pinSnapshot(id string, sub *translationSubscription
 	// the WAL read transaction owns a connection. A publisher that observed
 	// an unpinned attempt retires it, so its snapshot cannot be accepted.
 	sub.pinned.Store(true)
-	select {
-	case <-sub.done:
-		return false, nil
-	default:
-		return true, nil
-	}
+	return !sub.stopped(), nil
 }
 
 func (s *translationFeed) hasSubscribers(id string) bool {
@@ -250,7 +246,7 @@ func (s *translationService) streamTranslations(w http.ResponseWriter, r *http.R
 		fail(w, 404, "文档不存在")
 		return
 	}
-	items, ch, unsubscribe, err := s.subscribeTranslations(d.ID)
+	items, events, unsubscribe, err := s.subscribeTranslations(d.ID)
 	if err != nil {
 		fail(w, 500, "无法读取译文")
 		return
@@ -261,9 +257,15 @@ func (s *translationService) streamTranslations(w http.ResponseWriter, r *http.R
 	send := func(event string, value any) error {
 		_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		data, err := json.Marshal(value)
-		if err == nil {
-			_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
+		if err != nil {
+			return err
 		}
+		// A closed buffered channel can still win select. Check the generation
+		// after serialization as reset may also race an already dequeued event.
+		if events.stopped() {
+			return io.ErrClosedPipe
+		}
+		_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
 		if err == nil {
 			err = controller.Flush()
 		}
@@ -281,8 +283,10 @@ func (s *translationService) streamTranslations(w http.ResponseWriter, r *http.R
 		select {
 		case <-r.Context().Done():
 			return
-		case block, ok := <-ch:
-			if !ok {
+		case <-events.done:
+			return
+		case block, ok := <-events.ch:
+			if !ok || events.stopped() {
 				return
 			}
 			if send("translation", block) != nil {
@@ -294,6 +298,9 @@ func (s *translationService) streamTranslations(w http.ResponseWriter, r *http.R
 				return
 			}
 			_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if events.stopped() {
+				return
+			}
 			if _, err = fmt.Fprint(w, ": keepalive\n\n"); err != nil {
 				return
 			}
