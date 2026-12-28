@@ -120,7 +120,7 @@ func (m layoutManifest) translationFrontMatter() []string {
 }
 
 func (b PDFBlock) translationProse() string {
-	if entry := parseTOCEntry(b.Label, b.Text); entry != nil {
+	if entry := b.tocEntry(); entry != nil {
 		return entry.Title
 	}
 	return b.prose()

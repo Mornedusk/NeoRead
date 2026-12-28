@@ -88,7 +88,7 @@ func translationExportMarkdown(title string, m layoutManifest, items []Translati
 		if isTable(b) && translationSource(b) == "" {
 			return
 		}
-		text := b.Text
+		text := b.exportProse()
 		if requested {
 			if t.Status != "complete" || len(t.Sentences) == 0 {
 				status := "此段尚未翻译"
@@ -104,19 +104,23 @@ func translationExportMarkdown(title string, m layoutManifest, items []Translati
 			for _, sentence := range t.Sentences {
 				parts = append(parts, strings.TrimSpace(sentence.Target))
 			}
+			entry := b.tocEntry()
+			if entry != nil {
+				last := len(parts) - 1
+				if last > 0 && parts[last] == entry.Page {
+					parts = parts[:last]
+				} else if prefix, ok := strings.CutSuffix(parts[last], entry.Page); ok && translatedLeader.MatchString(prefix) {
+					parts[last] = strings.TrimSpace(translatedLeader.ReplaceAllString(prefix, ""))
+				}
+			}
 			// Preserve sentence boundaries, especially Markdown lists and tables.
 			notes = marks.block(b.ID, t, parts, b.Label != "algorithm")
 			text = strings.Join(parts, "\n")
-		} else if isImageAsset(b) && b.Image != "" {
-			return
-		}
-		if entry := parseTOCEntry(b.Label, b.Text); entry != nil {
-			if !requested {
-				text = entry.Title
-			}
-			if !requested || !strings.HasSuffix(text, " "+entry.Page) {
+			if entry != nil && strings.TrimSpace(text) != "" {
 				text += " " + entry.Page
 			}
+		} else if isImageAsset(b) && b.Image != "" {
+			return
 		}
 		text = strings.TrimSpace(text)
 		if text == "" {

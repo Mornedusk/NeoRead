@@ -578,12 +578,14 @@ func (b PDFBlock) withOCR(row TranslationBlock) PDFBlock {
 	return b
 }
 
-func (b PDFBlock) prose() string {
+func (b PDFBlock) effectiveText() string {
 	if b.ocrText != "" {
-		return strings.TrimSpace(b.ocrText)
+		return b.ocrText
 	}
-	return strings.TrimSpace(b.Text)
+	return b.Text
 }
+
+func (b PDFBlock) prose() string { return strings.TrimSpace(b.effectiveText()) }
 
 func (s *documentAccess) applyOCR(doc string, blocks []PDFBlock) error {
 	var keys [][2]string

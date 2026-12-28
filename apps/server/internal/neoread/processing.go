@@ -347,7 +347,7 @@ func (s *processingService) documentBlocks(w http.ResponseWriter, r *http.Reques
 			b.Image = ""
 		}
 		if b.Image != "" || strings.TrimSpace(b.Text) != "" {
-			b.TOC = parseTOCEntry(b.Label, b.Text)
+			b.TOC = b.tocEntry()
 			blocks = append(blocks, b)
 		}
 	}
