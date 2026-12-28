@@ -187,3 +187,16 @@ func TestTeXScopes(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestArgumentAndPhraseBoundaries(t *testing.T) {
+	for _, raw := range []string{`\frac{ab}{cd}`, `\frac{\sqrt{ab}}{cd}`, `x=\text{if and only if}`, `a-b`, `-42`} {
+		if got, err := normalizeFormula(raw, ""); err != nil || got != "$$\n"+raw+"\n$$\n" {
+			t.Fatal(raw, got, err)
+		}
+	}
+	for _, raw := range []string{"Answer: -42", "Answer: +42", "Solution： x-y", "The answer is -42"} {
+		if _, err := normalizeFormula(raw, ""); ErrorCode(err) != "prose_output" {
+			t.Fatal(raw, err)
+		}
+	}
+}

@@ -221,50 +221,53 @@ func parseEquation(atoms []texAtom, outside bool) (equation, error) {
 		return e, nil
 	}
 	e.body = atomText(body)
-	// Text arguments cannot supply mathematical evidence or prose outside
-	// their scope. Standalone words require a mathematical operator.
-	words, operands := 0, 0
-	textMacro, afterWord := false, false
-	operator := false
+	// A word may form a math identifier in an argument or an expression.
+	// Only adjacent words in the same scope form a phrase. A word followed
+	// by a colon introduces prose before any sign on the following value.
+	var word, hasWord, math, content, textMacro bool
 	for _, a := range body {
-		t := a.raw
-		if a.command != "" {
-			textMacro = true
+		if a.spacing() {
 			continue
 		}
-		if a.spacing() {
+		t := a.raw
+		previousWord := word
+		word = false
+		if a.command != "" {
+			textMacro = true
 			continue
 		}
 		if strings.HasPrefix(t, `\begin{`) || strings.HasPrefix(t, `\end{`) || strings.Contains("{}&$", t) {
 			continue
 		}
 		r, size := utf8.DecodeRuneInString(t)
-		previousWord := afterWord
-		afterWord = false
 		switch {
+		case previousWord && (r == ':' || r == '：'):
+			return e, prose
 		case unicode.IsLetter(r):
-			if size < len(t) || unicode.Is(unicode.Han, r) {
-				if previousWord || unicode.Is(unicode.Han, r) {
-					return e, prose
-				}
-				afterWord = true
-				words++
-			} else {
-				operands++
+			word = size < len(t)
+			hasWord = hasWord || word
+			if unicode.Is(unicode.Han, r) || word && previousWord {
+				return e, prose
 			}
-		case unicode.IsDigit(r) || strings.HasPrefix(t, `\`):
-			operands++
+			content = true
+			math = math || !word
+		case unicode.IsDigit(r):
+			content = true
+		case strings.HasPrefix(t, `\`):
+			math = true
+			content = true
 		case unicode.Is(unicode.Sm, r) || strings.ContainsRune("+-*/^_−", r):
-			operator = true
+			// A unary sign supplies no evidence that a preceding word is math.
+			math = math || content
 		}
 	}
-	if e.body == "" || operands+words == 0 && !operator {
+	if !content {
 		if textMacro {
 			return e, prose
 		}
 		return e, &Failure{Code: "empty_formula", Message: "公式内容为空"}
 	}
-	if words > 0 && !operator {
+	if hasWord && !math {
 		return e, prose
 	}
 	return e, nil
