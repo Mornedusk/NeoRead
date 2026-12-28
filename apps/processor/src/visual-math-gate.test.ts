@@ -211,3 +211,46 @@ it("clips expanded crops and pixel padding to same-column siblings", async () =>
     expect(image.height).toBe(i ? 15 : 14);
   }
 });
+it("exempts Unicode superscript digits on a split word", () => {
+  for (const digit of "⁰¹²³⁴⁵⁶⁷⁸⁹") {
+    expect(
+      hasVisualMath([
+        span("result", 0, 10, 10, 30),
+        span("s", 30, 10, 10, 5),
+        span(digit, 35, 6, 7),
+      ]),
+    ).toBe(false);
+  }
+});
+it("preserves a fifth-em word space before a variable with an exponent", () => {
+  for (const digit of ["3", "³"]) {
+    expect(
+      hasVisualMath([
+        span("Let", 0, 10, 10, 15),
+        span("R", 17),
+        span(digit, 27, 6, 7),
+      ]),
+    ).toBe(true);
+  }
+});
+it("keeps pixel padding out of a sibling ending at 0.1 + 0.2", async () => {
+  const canvas = createCanvas(100, 100);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "red";
+  ctx.fillRect(0, 10, 100, 20);
+  ctx.fillStyle = "blue";
+  ctx.fillRect(0, 30, 100, 20);
+  const upper = { x: 0, y: 0.1, width: 1, height: 0.2 };
+  const lower = { ...upper, y: 0.3 };
+  const siblings = [{ bounds: upper }, { bounds: lower }];
+  for (const [i, anchor] of [upper, lower].entries()) {
+    const image = await loadImage(
+      cropPNG(canvas, anchor, { anchor, siblings }),
+    );
+    const pixels = createCanvas(image.width, image.height).getContext("2d");
+    pixels.drawImage(image, 0, 0);
+    const rgba = pixels.getImageData(0, 0, image.width, image.height).data;
+    expect(rgba.some((v, k) => k % 4 === (i ? 0 : 2) && v > 0)).toBe(false);
+    expect(image.height).toBe(23);
+  }
+});

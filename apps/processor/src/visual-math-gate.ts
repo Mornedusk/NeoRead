@@ -11,7 +11,8 @@ const horizontalEm = (s: TextSpan) => s.emWidth ?? size(s);
 const origin = (s: TextSpan) => s.baseline ?? s.bounds.y + 0.8 * size(s);
 const end = (s: TextSpan) => s.bounds.x + s.bounds.width;
 const delimiter = /[\p{Ps}\p{Pe}√∛∜|‖]/u;
-const citation = /^(?:[*∗†‡]+|\[?\d+(?:[,\-–—]\d+)*\]?)$/u;
+const citation =
+  /^(?:[*∗†‡]+|\[?[\p{Nd}⁰¹²³⁴-⁹]+(?:[,\-–—][\p{Nd}⁰¹²³⁴-⁹]+)*\]?)$/u;
 // Ignore overprint jitter. A quarter em is a word space, and the outer
 // quarter of a neighbouring line's em must not attract this line's type.
 const jitter = 0.1,
@@ -47,6 +48,10 @@ function runs(input: TextSpan[]) {
         touching(last, s) &&
         Math.abs(size(last) - size(s)) < jitter * size(last)
       ) {
+        // A nearby run can share a baseline without sharing a word.
+        // Preserve gaps larger than positioning jitter for lexical tests.
+        if (s.bounds.x - end(last) > jitter * horizontalEm(last))
+          last.text += " ";
         last.text += s.text;
         last.parts.push(s);
         last.bounds = union([last.bounds, s.bounds]);
