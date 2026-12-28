@@ -1,3 +1,4 @@
+import { whenImageSettles } from "./block-images";
 import { FormulaRow } from "./FormulaRow";
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
 import { blockImageURL } from "@neoread/api";
@@ -48,8 +49,8 @@ function ReadingMarkdown({
 
 /**
  * Layout crops are rasterized with the whole page, so figures look soft once
- * shown at full width. After the lazy crop loads, a vector render at the
- * displayed device-pixel width replaces it without changing the layout.
+ * shown at full width. Load the local crop for its intrinsic dimensions, but
+ * rasterize from vectors only as the image approaches the viewport.
  */
 function BlockImage({
   src,
@@ -60,31 +61,39 @@ function BlockImage({
   alt: string;
   render?: (width: number) => Promise<string>;
 }) {
-  const [sharp, setSharp] = useState<{ url: string; width: number }>();
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const [sharp, setSharp] = useState<{
+    url: string;
+    width: number;
+    height: number;
+  }>();
+  const pending = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      pending.current?.();
+      pending.current = null;
+    },
+    [],
+  );
   return (
     <img
       className="translation-image"
       src={sharp?.url ?? src}
       width={sharp?.width}
+      style={sharp && { aspectRatio: sharp.width + " / " + sharp.height }}
       alt={alt}
-      loading="lazy"
+      decoding="async"
       onLoad={(event) => {
-        if (sharp || !render) return;
+        if (sharp || !render || pending.current) return;
         const image = event.currentTarget;
-        const width = image.naturalWidth;
-        const pixels = Math.min(width, image.clientWidth || width);
-        render(Math.ceil(pixels * (window.devicePixelRatio || 1)))
-          .then((url) => {
-            if (mounted.current) setSharp({ url, width });
-          })
-          .catch(() => {});
+        const { naturalWidth: width, naturalHeight: height } = image;
+        pending.current = whenImageSettles(image, () => {
+          const pixels = Math.min(width, image.clientWidth || width);
+          render(Math.ceil(pixels * (window.devicePixelRatio || 1)))
+            .then((url) => {
+              if (pending.current) setSharp({ url, width, height });
+            })
+            .catch(() => {});
+        });
       }}
     />
   );

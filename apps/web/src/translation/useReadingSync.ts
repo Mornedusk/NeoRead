@@ -5,18 +5,18 @@ import type {
   PDFBlock,
   PDFReadingAnchor,
   ReaderAdapter,
-  ReaderEvents,
   ReaderTheme,
 } from "@neoread/core";
 import { isPDFPageDecoration } from "@neoread/core";
 
 import { toast } from "sonner";
 
-import { overlap } from "../readers/pdf-reading";
+import { firstRowBelow, overlap } from "../readers/pdf-reading";
 import { animatePDFScroll } from "../readers/pdf-scroll";
 import { layoutSettled } from "../motion";
 
 import type { ReadingMode } from "./reading-mode";
+import { useStableHandlers } from "./useStableHandlers";
 
 import type { Dispatch, SetStateAction } from "react";
 import type { useReadingSession } from "./useReadingSession";
@@ -29,8 +29,6 @@ export function useReadingSync({
   mode,
   reflow,
   engine,
-  events,
-  blocks,
   readingMode,
   paneMode,
   theme,
@@ -44,8 +42,6 @@ export function useReadingSync({
   mode: "source" | "parallel" | "translation";
   reflow: boolean;
   engine: ReaderAdapter | undefined;
-  events: ReaderEvents;
-  blocks: PDFBlock[];
   readingMode: ReadingMode;
   paneMode: "source" | "parallel" | "translation";
   theme: ReaderTheme;
@@ -75,12 +71,11 @@ export function useReadingSync({
     reflowRestored,
     deferredFocus,
     selecting,
-    nodeBlockId,
     scrollFrame,
     syncEnabledRef,
     setSyncEnabled,
   } = readingSession;
-  const { pinPage, recordReading, blockLocation, publishReading } =
+  const { pinPage, recordReading, publishLocation, publishReading } =
     readingPosition;
   const { visibleBlocks, byId } = translationContent;
   const followTranslation = (
@@ -168,11 +163,7 @@ export function useReadingSync({
           control.current.following(origin);
         }
       });
-    events.location(
-      blockLocation(block),
-      block.page /
-        (engine?.getPageCount?.() || Math.max(1, ...blocks.map((b) => b.page))),
-    );
+    publishReading(anchor);
     return completed;
   };
   const focusTranslation = (block: PDFBlock) => {
@@ -252,12 +243,7 @@ export function useReadingSync({
     } else {
       reading.current = undefined;
       progressSeeded.current = true;
-      state.current.events.location(
-        location,
-        location.page /
-          (engine?.getPageCount?.() ||
-            Math.max(1, ...state.current.blocks.map((b) => b.page))),
-      );
+      publishLocation(location);
     }
     if (!reflow) {
       explicitFocus.current.moving = true;
@@ -271,8 +257,7 @@ export function useReadingSync({
       }
     }
     if (!jump || !block) return;
-    // Translations far off screen carry estimated heights (content-visibility);
-    // place the paragraph again once the jump has laid them out.
+    // A zoom or a late translation can move the destination during the jump.
     await layoutSettled();
     if (operation === explicitFocus.current.operation)
       followTranslation(
@@ -280,9 +265,7 @@ export function useReadingSync({
         location.translation?.sentenceIndexes[0],
       );
   };
-  // Distant paragraphs are measured from estimated heights (content-visibility)
-  // or before a zoom re-lays the pages, so a focus straight there misses on
-  // the first try. Jump close first, let the layout settle, then focus.
+  // A distant jump can relayout the PDF pages. Let it settle before focus.
   const focusRequest = useRef(0);
   const focus = async (location: DocumentLocation) => {
     const block = locationBlock(location);
@@ -331,7 +314,10 @@ export function useReadingSync({
     reflowRestored.current = true;
     deferredFocus.cancel();
     cancelTranslationMotion();
-    if (explicitFocus.current.moving || active === "translation")
+    if (
+      explicitFocus.current.moving ||
+      (active === "translation" && side.current === "source")
+    )
       engine?.cancelBlockFocus?.();
     explicitFocus.current.operation++;
     explicitFocus.current.moving = false;
@@ -351,46 +337,38 @@ export function useReadingSync({
       return;
     const v = pane.current.getBoundingClientRect(),
       y = v.top + v.height * 0.5;
-    // Rows are vertically ordered. Only read the logarithmic number of
-    // section boxes needed to locate the first one below the midpoint.
-    let lo = 0,
-      hi = visibleBlocks.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      const row = targetNode(visibleBlocks[mid].id);
-      if (!row) return;
-      if (row.getBoundingClientRect().bottom > y) hi = mid;
-      else lo = mid + 1;
-    }
-    const node =
-      lo < visibleBlocks.length ? targetNode(visibleBlocks[lo].id) : undefined;
-    if (!node) return;
-    const r = node.getBoundingClientRect(),
-      anchor = {
-        blockId: nodeBlockId(node)!,
-        fraction: Math.max(0, Math.min(1, (y - r.top) / (r.height || 1))),
-      };
+    const match = firstRowBelow(visibleBlocks, y, (block) =>
+      targetNode(block.id),
+    );
+    if (!match) return;
+    const { index, rect } = match;
+    const anchor = {
+      blockId: visibleBlocks[index].id,
+      fraction: Math.max(0, Math.min(1, (y - rect.top) / (rect.height || 1))),
+    };
     recordReading(anchor);
     return anchor;
   };
-  const translatedScroll = () => {
-    const anchor = captureTranslatedReading();
-    cancelAnimationFrame(scrollFrame.current);
-    scrollFrame.current = 0;
-    if (!anchor) return;
-    const operation = explicitFocus.current.operation;
-    scrollFrame.current = requestAnimationFrame(() => {
+  const { readFrame } = useStableHandlers({
+    readFrame() {
       scrollFrame.current = 0;
-      if (operation !== explicitFocus.current.operation) return;
+      const anchor = captureTranslatedReading();
+      if (!anchor) return;
       publishReading(anchor);
       if (mode === "parallel" && !reflow && syncEnabledRef.current) {
         control.current.following("source");
         void engine?.followBlock?.(anchor);
       }
-    });
+    },
+  });
+  const translatedScroll = () => {
+    if (!scrollFrame.current && control.current.canFollow("translation"))
+      scrollFrame.current = requestAnimationFrame(readFrame);
   };
   const changeMode = (value: ReadingMode) => {
     if (value === readingMode) return;
+    // A mode switch can unmount the viewport before its scheduled frame.
+    if (scrollFrame.current) captureTranslatedReading();
     if (
       paneMode === "source" &&
       syncEnabledRef.current &&
@@ -409,6 +387,7 @@ export function useReadingSync({
       true,
     );
     cancelAnimationFrame(scrollFrame.current);
+    scrollFrame.current = 0;
     engine?.cancelBlockFocus?.();
     setPopup(undefined);
     onReadingModeChange(value);

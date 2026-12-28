@@ -11,7 +11,8 @@ export function installScrollbars(doc: Document) {
     if (!target || !("nodeType" in target) || target.nodeType !== 1) return;
     const element = target as Element;
     clearTimeout(timers.get(element));
-    element.setAttribute("data-neoread-scrolling", "");
+    if (!timers.has(element))
+      element.setAttribute("data-neoread-scrolling", "");
     timers.set(
       element,
       setTimeout(() => {

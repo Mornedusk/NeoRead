@@ -44,8 +44,12 @@ export function useReaderNavigation({
   active: boolean;
   linkTarget: ReturnType<typeof useReaderStore.getState>["linkTarget"];
 }) {
-  const { annotationsLoaded, annotations, setTranslationSelection } =
-    annotationState;
+  const {
+    annotationsLoaded,
+    annotations,
+    translationSelection,
+    setTranslationSelection,
+  } = annotationState;
   const { setRight, setRightTab } = readerPanels;
   const renderBlockImage = useMemo(
     () => adapter?.renderBlockImage?.bind(adapter),
@@ -90,6 +94,9 @@ export function useReaderNavigation({
     pdfModeLocation(doc.progress, theme.textReflow === true),
   );
   const pdfProgress = useRef(doc.progress);
+  // Save every anchor, but publish only the latest viewport to the outline
+  // and page field. A fast drag can cross many paragraphs in a single page.
+  const displayTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // Background tabs keep their scroll position; only a PDF reflow switch made
   // in another tab moves this reader to the other view's saved position.
   const hiddenReflow = useRef<boolean | null>(null);
@@ -115,6 +122,10 @@ export function useReaderNavigation({
     );
     setLocation(position);
     setPageInput(String(position?.page ?? 1));
+    return () => {
+      clearTimeout(displayTimer.current);
+      displayTimer.current = undefined;
+    };
   }, [doc.id, theme.textReflow]);
   useShortcut(
     "returnLocation",
@@ -163,11 +174,23 @@ export function useReaderNavigation({
   }, [linkTarget, adapter, annotationsLoaded, annotations, doc.id]);
   const saveLocation = (next: DocumentLocation, percent: number) => {
     if (!active) return;
-    setTranslationSelection(null);
-    setLocation(next);
-    if (navigationRef.current?.settle()) setReturnLocation(undefined);
-    setPageInput(String(next.page));
+    if (translationSelection) setTranslationSelection(null);
     pdfProgress.current = savePDFProgress(next);
+    if (displayTimer.current === undefined) {
+      displayTimer.current = setTimeout(() => {
+        displayTimer.current = undefined;
+        const latest = pdfModeLocation(
+          pdfProgress.current,
+          theme.textReflow === true,
+        );
+        setLocation(latest);
+        // An in-flight scroll update must not overwrite a page typed meanwhile.
+        setPageInput((value) =>
+          value === pageInput ? String(latest?.page ?? 1) : value,
+        );
+      }, 120);
+    }
+    if (navigationRef.current?.settle()) setReturnLocation(undefined);
     scheduleProgress(
       doc.id,
       {

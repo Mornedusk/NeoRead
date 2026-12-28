@@ -179,6 +179,9 @@ export function useSentenceMarks(
         targetCache.set(key, translatedSentenceRanges(host, blockId, index));
       return targetCache.get(key)!;
     };
+    // Card placement reads the same ranges repeatedly while scrolling.
+    // Rebuild the index only when the marks themselves change.
+    const noted = new Map<string, Mark[]>();
     const paint = () => {
       frame = 0;
       cache.clear();
@@ -310,49 +313,49 @@ export function useSentenceMarks(
           markFormulas(host, searchName, ranges);
         }
       }
-      // Noted highlights get the same small bubble beside their last line as
-      // the PDF reader draws, so only the
-      // reflow and translation panes are marked here.
-      const layers = new Map<Element, HTMLElement>();
-      const noted = new Map<string, { annotation: Annotation; range: Range }>();
-      for (const mark of marks)
-        if (mark.annotation.note?.trim()) noted.set(mark.annotation.id, mark);
-      for (const { annotation, range } of noted.values()) {
-        const node = range.endContainer;
-        const pane = (
-          node instanceof Element ? node : node.parentElement
-        )?.closest<HTMLElement>(".translation-document");
-        const rect = Array.from(range.getClientRects())
-          .filter((box) => box.width > 0 && box.height > 0)
-          .at(-1);
-        if (!pane || !rect) continue;
-        let layer = layers.get(pane);
-        if (!layer) {
-          layer =
-            pane.querySelector<HTMLElement>(":scope > .neoread-note-layer") ??
-            undefined;
+      noted.clear();
+      for (const mark of marks) {
+        const { id, note } = mark.annotation;
+        if (!note?.trim()) continue;
+        const group = noted.get(id);
+        if (group) group.push(mark);
+        else noted.set(id, [mark]);
+      }
+      // Read the ranges before attaching any bubbles. Alternating Range
+      // reads and live DOM writes forces a separate layout for each note.
+      const pane = host.querySelector<HTMLElement>(".translation-document");
+      if (pane) {
+        let layer = pane.querySelector<HTMLElement>(
+          ":scope > .neoread-note-layer",
+        );
+        const markers = document.createDocumentFragment();
+        if (noted.size) {
+          const view = pane.getBoundingClientRect();
+          const left = pane.scrollLeft - view.left,
+            top = pane.scrollTop - view.top;
+          for (const group of noted.values()) {
+            const { annotation, range } = group.at(-1)!;
+            if (!pane.contains(range.endContainer)) continue;
+            const rect = lastRect(range);
+            if (!rect) continue;
+            const marker = document.createElement("span");
+            marker.className = "neoread-note-marker";
+            marker.style.setProperty("--annotation-color", annotation.color);
+            marker.style.left = rect.right + left + "px";
+            marker.style.top = rect.top + top + "px";
+            markers.append(marker);
+          }
+        }
+        if (!markers.childElementCount) layer?.remove();
+        else {
           if (!layer) {
             layer = document.createElement("div");
             layer.className = "neoread-note-layer";
             pane.append(layer);
           }
-          layer.replaceChildren();
-          layers.set(pane, layer);
+          layer.replaceChildren(markers);
         }
-        const view = pane.getBoundingClientRect();
-        const marker = document.createElement("span");
-        marker.className = "neoread-note-marker";
-        marker.style.setProperty("--annotation-color", annotation.color);
-        marker.style.left = `${rect.right - view.left + pane.scrollLeft}px`;
-        marker.style.top = `${rect.top - view.top + pane.scrollTop}px`;
-        layer.append(marker);
       }
-      host
-        .querySelectorAll<HTMLElement>(".neoread-note-layer")
-        .forEach((layer) => {
-          if (layer.parentElement && !layers.has(layer.parentElement))
-            layer.remove();
-        });
       noteAnchorsChanged();
       if (pointer.current && activeRanges.length && leaveTimer === undefined)
         resolveHover(pointer.current);
@@ -664,8 +667,7 @@ export function useSentenceMarks(
         ".translation-sentences, section[data-translation-block]",
       ) === !!annotation.location.translation;
     const removeNoteAnchors = addNoteAnchorSource((id) => {
-      for (const { annotation, range } of marks) {
-        if (annotation.id !== id || !annotation.note?.trim()) continue;
+      for (const { annotation, range } of noted.get(id) ?? []) {
         if (!onSide(annotation, range)) continue;
         const pane = elementOf(range.endContainer)?.closest<HTMLElement>(
           ".pdf-container, .translation-document",
@@ -673,8 +675,7 @@ export function useSentenceMarks(
         if (!pane) continue;
         // The noted ranges in this pane, read live: repaints rebuild them.
         const ranges = () =>
-          marks.flatMap((mark) =>
-            mark.annotation.id === id &&
+          (noted.get(id) ?? []).flatMap((mark) =>
             onSide(mark.annotation, mark.range) &&
             pane.contains(mark.range.endContainer)
               ? [mark.range]
@@ -714,7 +715,9 @@ export function useSentenceMarks(
         // PDF text layers inherit PDF.js --scale-factor (zoom × 96/72);
         // reflowed text does not zoom.
         const factor = page
-          ? parseFloat(getComputedStyle(node).getPropertyValue("--scale-factor"))
+          ? parseFloat(
+              getComputedStyle(node).getPropertyValue("--scale-factor"),
+            )
           : 0;
         return {
           rect: visible,

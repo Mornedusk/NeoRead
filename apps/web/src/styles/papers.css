@@ -15,8 +15,7 @@
 .book-cover:has(> .book-cover-image[data-loaded="true"]) {
   background: transparent;
 }
-.book-cover:has(> .book-cover-image[data-loaded="true"])
-  > :not(.book-cover-image) {
+.book-cover > .book-cover-image[data-loaded="true"] + .cover-title {
   visibility: hidden;
 }
 :root[data-reduced-motion="true"] {

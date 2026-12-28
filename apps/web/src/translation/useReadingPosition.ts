@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type {
   Document as ReaderDocument,
+  DocumentLocation,
   PDFBlock,
   PDFReadingAnchor,
   ReaderAdapter,
@@ -64,15 +65,21 @@ export function useReadingPosition({
     reflowPosition: { page: block.page, blockId: block.id },
     ...(state.current.reflow ? { reflowBlockId: block.id } : {}),
   });
+  const blocks = state.current.blocks;
+  const parsedPages = useMemo(
+    () => blocks.reduce((last, block) => Math.max(last, block.page), 1),
+    [blocks],
+  );
+  const publishLocation = (location: DocumentLocation) => {
+    state.current.events.location(
+      location,
+      location.page / (engine?.getPageCount?.() || parsedPages),
+    );
+  };
   const publishReading = (anchor: PDFReadingAnchor) => {
     const block = state.current.blockById.get(anchor.blockId);
     if (!block) return;
-    state.current.events.location(
-      blockLocation(block, anchor.fraction),
-      block.page /
-        (engine?.getPageCount?.() ||
-          Math.max(1, ...state.current.blocks.map((b) => b.page))),
-    );
+    publishLocation(blockLocation(block, anchor.fraction));
   };
   useLayoutEffect(() => {
     if (!active) return;
@@ -109,6 +116,7 @@ export function useReadingPosition({
     driftPage,
     recordReading,
     blockLocation,
+    publishLocation,
     publishReading,
   };
 }

@@ -329,6 +329,7 @@ export function NavigationTree({
               render={<div />}
               ref={item.id === followTarget ? followRow : undefined}
               data-navigation-id={item.id}
+              data-branch={hasChildren || undefined}
               className={`navigation-row ${selecting ? (checked.has(item.id) ? "multi-selected" : "") : active === item.id ? "selected" : ""} ${dropTarget === item.id ? (moveError ? "drop-invalid" : "drop-valid") : ""} ${lifted && dragging?.includes(item.id) ? "drag-source" : ""}`}
               style={{ paddingLeft: 8 + Math.min(depth, 12) * 14 }}
               tabIndex={0}

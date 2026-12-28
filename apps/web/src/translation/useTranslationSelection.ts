@@ -36,13 +36,11 @@ export function useTranslationSelection({
   blocks: PDFBlock[];
   sourceOnly: boolean;
 }) {
-  const { pane, scrollFrame, selecting, side, settled, selection } =
-    readingSession;
+  const { pane, selecting, side, settled, selection } = readingSession;
   const { translations } = translationContent;
   useEffect(() => {
     if (pane.current) return installTranslationSelectionHighlight(pane.current);
   }, [mode, doc.id]);
-  useEffect(() => () => cancelAnimationFrame(scrollFrame.current), []);
   useEffect(() => {
     const release = () => {
       selecting.current = false;

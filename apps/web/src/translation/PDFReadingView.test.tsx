@@ -687,6 +687,50 @@ it("can disable automatic original centering while reading the translation", asy
   expect(adapter.focusBlock).toHaveBeenLastCalledWith("p1-b1", "parallel");
 });
 
+it.each(["重排", "对照", "译文"])(
+  "coalesces %s scroll bursts and measures the latest paragraph layout",
+  async (label) => {
+    await click(label);
+    const { pane } = translationGeometry();
+    const block = pane.querySelector<HTMLElement>("section")!;
+    let height = 200;
+    const measure = vi.fn(
+      () => new DOMRect(40, 600 - pane.scrollTop, 520, height),
+    );
+    block.getBoundingClientRect = measure;
+    const burst = async (top: number) => {
+      events.location.mockClear();
+      measure.mockClear();
+      fixture.renderMarkdown.mockClear();
+      vi.mocked(adapter.followBlock!).mockClear();
+      await act(async () => {
+        for (let i = 0; i < 20; i++) {
+          pane.dispatchEvent(
+            new WheelEvent("wheel", { bubbles: true, deltaY: 1 }),
+          );
+          pane.scrollTop = top + i - 19;
+          pane.dispatchEvent(new Event("scroll"));
+        }
+        expect(measure).not.toHaveBeenCalled();
+        await new Promise(requestAnimationFrame);
+      });
+      expect(measure).toHaveBeenCalledTimes(1);
+      expect(fixture.renderMarkdown).not.toHaveBeenCalled();
+      expect(events.location).toHaveBeenCalledTimes(1);
+      expect(adapter.followBlock).toHaveBeenCalledTimes(
+        label === "对照" ? 1 : 0,
+      );
+      return events.location.mock.calls[0][0].y;
+    };
+    expect(await burst(400)).toBeCloseTo(0.35);
+    // A resize or a streamed translation changes height without replacing the row.
+    height = 400;
+    expect(await burst(400)).toBeCloseTo(0.275);
+    expect(fixture.mounts).toBe(1);
+    expect(pane.querySelector("section")).toBe(block);
+  },
+);
+
 function translationGeometry(height = 200) {
   const pane = host.querySelector<HTMLElement>(".translation-document")!;
   const block = pane.querySelector<HTMLElement>("[data-translation-block]")!;

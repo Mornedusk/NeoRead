@@ -166,8 +166,6 @@ export function PDFReadingView({
     mode,
     reflow,
     engine,
-    events,
-    blocks,
     readingMode,
     paneMode,
     theme,

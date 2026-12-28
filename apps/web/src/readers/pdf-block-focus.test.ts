@@ -159,6 +159,27 @@ function setup() {
     geometryReads: () => geometryReads,
   };
 }
+it("reads page geometry once per frame regardless of paragraph count and follows without easing", async () => {
+  const s = setup();
+  try {
+    for (let i = 0; i < 1000; i++)
+      s.blocks.push({ ...s.blocks[0], id: "extra-" + i });
+    expect(s.nav.anchor()?.blockId).toBe("a");
+    expect(s.geometryReads()).toBeLessThanOrEqual(3);
+    await s.nav.follow({ blockId: "b", fraction: 0.5 });
+    expect(s.host.scrollTop).toBeCloseTo(540);
+    expect(s.nav.anchor()?.blockId).toBe("b");
+    s.viewer.currentScaleValue = "2";
+    await s.nav.follow({ blockId: "b", fraction: 0.5 });
+    expect(s.host.scrollTop).toBeCloseTo(1380);
+    s.host.scrollTop = 42;
+    await vi.advanceTimersByTimeAsync(300);
+    expect(s.host.scrollTop).toBe(42);
+  } finally {
+    s.nav.destroy();
+  }
+});
+
 async function finish(p: Promise<unknown>) {
   await vi.advanceTimersByTimeAsync(500);
   return p;

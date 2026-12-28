@@ -7,6 +7,32 @@ import { ReflowSource, TranslationText } from "./TranslationText";
 import example from "../../../server/internal/neoread/example-paper/paper.json";
 import "../chat/MathFormula";
 let host: HTMLDivElement, root: Root;
+const nearby = new Map<Element, (visible: boolean) => void>();
+beforeEach(() => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(node: Element) {
+        nearby.set(node, (isIntersecting) =>
+          this.callback(
+            [{ isIntersecting } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      takeRecords() {
+        return [];
+      }
+      disconnect() {}
+    },
+  );
+});
+function loadCrop(image: HTMLImageElement) {
+  image.dispatchEvent(new Event("load"));
+  nearby.get(image)!(true);
+  vi.advanceTimersByTime(150);
+}
 const base: PDFBlock = {
   id: "p1-b1",
   page: 1,
@@ -94,6 +120,8 @@ beforeEach(async () => {
   root = createRoot(host);
 });
 afterEach(async () => {
+  vi.useRealTimers();
+  nearby.clear();
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
 });
@@ -345,6 +373,8 @@ it.each(["text", "display_formula"])(
 );
 
 it("replaces a loaded layout crop with a display-sized render", async () => {
+  vi.useFakeTimers();
+  host.className = "translation-document";
   vi.stubGlobal("devicePixelRatio", 2);
   const renderImage = vi.fn(async () => "blob:sharp");
   await act(async () =>
@@ -360,14 +390,28 @@ it("replaces a loaded layout crop with a display-sized render", async () => {
   const image = host.querySelector("img")!;
   expect(image.getAttribute("src")).toContain("assets/p1-b1.png");
   Object.defineProperty(image, "naturalWidth", { value: 480 });
+  Object.defineProperty(image, "naturalHeight", { value: 360 });
   Object.defineProperty(image, "clientWidth", { value: 300 });
   await act(async () => {
     image.dispatchEvent(new Event("load"));
+    nearby.get(image)!(false);
+    expect(renderImage).not.toHaveBeenCalled();
+    nearby.get(image)!(true);
+    vi.advanceTimersByTime(100);
+    host.dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(100);
+    expect(renderImage).not.toHaveBeenCalled();
+    nearby.get(image)!(false);
+    vi.advanceTimersByTime(150);
+    expect(renderImage).not.toHaveBeenCalled();
+    nearby.get(image)!(true);
+    vi.advanceTimersByTime(150);
   });
   expect(renderImage).toHaveBeenCalledWith("p1-b1", 600);
   expect(image.getAttribute("src")).toBe("blob:sharp");
   // Keeps the crop's layout width so small figures are not enlarged.
   expect(image.getAttribute("width")).toBe("480");
+  expect(image.style.aspectRatio).toBe("480 / 360");
   await act(async () => {
     image.dispatchEvent(new Event("load"));
   });
@@ -375,6 +419,7 @@ it("replaces a loaded layout crop with a display-sized render", async () => {
 });
 
 it("replaces an old sharp image after a full layout reparse", async () => {
+  vi.useFakeTimers();
   const renderImage = vi.fn(async () => "blob:old-sharp");
   const draw = async (image: string) =>
     act(async () =>
@@ -390,7 +435,7 @@ it("replaces an old sharp image after a full layout reparse", async () => {
   await draw("assets/p1-b1.png");
   const old = host.querySelector("img")!;
   Object.defineProperty(old, "naturalWidth", { value: 480 });
-  await act(async () => old.dispatchEvent(new Event("load")));
+  await act(async () => loadCrop(old));
   expect(old.getAttribute("src")).toBe("blob:old-sharp");
   await draw("assets/0123456789abcdef0123456789abcdef_p1-b1.png");
   const image = host.querySelector("img")!;
@@ -401,6 +446,7 @@ it("replaces an old sharp image after a full layout reparse", async () => {
 });
 
 it("renders the image again after the reading theme changes", async () => {
+  vi.useFakeTimers();
   const renderImage = vi.fn(async () => "blob:sharp");
   const draw = async (imageTheme: string) =>
     act(async () =>
@@ -417,12 +463,12 @@ it("renders the image again after the reading theme changes", async () => {
   await draw("light");
   const original = host.querySelector("img")!;
   Object.defineProperty(original, "naturalWidth", { value: 480 });
-  await act(async () => original.dispatchEvent(new Event("load")));
+  await act(async () => loadCrop(original));
   await draw("dark:soft");
   const dark = host.querySelector("img")!;
   expect(dark).not.toBe(original);
   Object.defineProperty(dark, "naturalWidth", { value: 480 });
-  await act(async () => dark.dispatchEvent(new Event("load")));
+  await act(async () => loadCrop(dark));
   expect(renderImage).toHaveBeenCalledTimes(2);
 });
 

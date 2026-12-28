@@ -1,3 +1,34 @@
+/** A page render can register new PDF fonts, invalidating the entire document.
+ * Keep the local crop while the reader scrolls past it. Only upgrade images
+ * that stay in the viewport through a quiet interval. */
+export function whenImageSettles(image: HTMLImageElement, draw: () => void) {
+  const pane = image.closest(".translation-document");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    clearTimeout(timer);
+    pane?.removeEventListener("scroll", schedule);
+  };
+  const schedule = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      dispose();
+      draw();
+    }, 120);
+  };
+  const observer = new IntersectionObserver((entries) => {
+    if (!entries.at(-1)?.isIntersecting) return cancel();
+    pane?.addEventListener("scroll", schedule, { passive: true });
+    schedule();
+  });
+  const dispose = () => {
+    cancel();
+    observer.takeRecords();
+    observer.disconnect();
+  };
+  observer.observe(image);
+  return dispose;
+}
+
 type Render = (
   blockId: string,
   signal: AbortSignal,

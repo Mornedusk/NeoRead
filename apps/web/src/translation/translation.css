@@ -107,14 +107,11 @@
 .translation-panes[data-divider-drag] .translation-document section {
   content-visibility: auto;
 }
-/*
- * Paragraphs far off screen skip layout and paint. The rule sits on the body,
- * not the section, because it clips like paint containment: the toolbar above
- * the section and the note marker beside it must stay outside it.
- */
+/* Keep actual paragraph heights in the scroll range. Estimating every row
+   until it enters the viewport changes the thumb's scale mid-drag. Isolate
+   layout and paint on the body so actions outside the row remain visible. */
 .translation-body {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 120px;
+  contain: layout paint;
 }
 /*
  * Containment stops edge margins from collapsing into the section margin.
