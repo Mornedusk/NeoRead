@@ -31,6 +31,7 @@ import type {
   Message,
   ReaderTheme,
   ReadingFocus,
+  ReadingFocusLease,
   SourceReference,
   Processing,
   PDFBlock,
@@ -509,7 +510,12 @@ export const api = {
     request<void>("/api/reading-focus", {
       method: "PUT",
       body: JSON.stringify(focus),
-      keepalive: !focus.documentId,
+    }),
+  clearReadingFocus: (lease: ReadingFocusLease) =>
+    request<void>("/api/reading-focus", {
+      method: "DELETE",
+      body: JSON.stringify(lease),
+      keepalive: true,
     }),
   processing: (signal?: AbortSignal) =>
     request<Processing[]>("/api/processing", { signal }),

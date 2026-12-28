@@ -2,6 +2,14 @@ import { useEffect, useRef, type RefObject } from "react";
 import { api } from "@neoread/api";
 import type { PDFLocation } from "@neoread/core";
 
+// All mounted PDF tabs share one activation order. Seed it from epoch time
+// so a renderer reload can supersede the server's previous watermark.
+let lastActivation = 0;
+function nextActivation() {
+  lastActivation = Math.max(lastActivation + 1, Date.now() * 1000);
+  return lastActivation;
+}
+
 export function useReadingFocus(
   documentId: string,
   progress: RefObject<PDFLocation | undefined>,
@@ -10,20 +18,19 @@ export function useReadingFocus(
   useEffect(() => {
     if (!documentId) return;
     const sessionId = crypto.randomUUID();
+    const generation = nextActivation();
     let seq = 0;
     let page = progress.current?.page ?? 1;
     let sent = page;
     let timer: ReturnType<typeof setTimeout>;
-    const send = async (current: number) => {
+    const leaseIdentity = () => ({ sessionId, generation, seq: ++seq });
+    const send = async (page?: number) => {
       try {
-        await api.setReadingFocus({
-          documentId: current ? documentId : "",
-          page: current,
-          sessionId,
-          seq: ++seq,
-        });
+        const lease = leaseIdentity();
+        if (page === undefined) await api.clearReadingFocus(lease);
+        else await api.setReadingFocus({ ...lease, documentId, page });
       } catch {
-        // Scheduling hints expire independently of saved reading progress.
+        // The next renewal retries the latest page independently of progress.
       }
     };
     void send(page);
@@ -42,7 +49,7 @@ export function useReadingFocus(
       onPage.current = undefined;
       clearTimeout(timer);
       clearInterval(lease);
-      void send(0);
+      void send();
     };
   }, [documentId, progress]);
   return (page: number) => onPage.current?.(page);

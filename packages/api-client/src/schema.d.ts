@@ -2659,7 +2659,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Lease a reading window for 60 seconds. Send an empty documentId and page 0 to retire this session. Older sequence numbers are ignored. */
+        /** @description Lease a page for 60 seconds. Increase generation on activation and seq on each update. Expiration preserves the ordering watermark. */
         put: {
             parameters: {
                 query?: never;
@@ -2673,7 +2673,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Processed */
+                /** @description Processed or superseded */
                 204: {
                     headers: {
                         [name: string]: unknown;
@@ -2690,7 +2690,36 @@ export interface paths {
             };
         };
         post?: never;
-        delete?: never;
+        /** @description Retire this activation generation, including when release precedes its first update. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReadingFocusLease"];
+                };
+            };
+            responses: {
+                /** @description Processed or superseded */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid focus */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -5037,11 +5066,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ReadingFocusLease: {
+            sessionId: string;
+            generation: number;
+            seq: number;
+        };
         ReadingFocus: {
+            sessionId: string;
+            generation: number;
+            seq: number;
             documentId: string;
             page: number;
-            sessionId: string;
-            seq: number;
         };
         PaperRefreshProgress: {
             /** @enum {string} */

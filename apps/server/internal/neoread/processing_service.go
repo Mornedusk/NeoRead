@@ -34,6 +34,7 @@ type processingService struct {
 
 func (s *processingService) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/reading-focus", s.setReadingFocus)
+	mux.HandleFunc("DELETE /api/reading-focus", s.setReadingFocus)
 	mux.HandleFunc("GET /api/processing", s.processingList)
 	mux.HandleFunc("POST /api/documents/{id}/processing", s.retryProcessing)
 	mux.HandleFunc("GET /api/documents/{id}/assistance", s.getAssistance)

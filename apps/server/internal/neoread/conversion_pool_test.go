@@ -127,7 +127,12 @@ func TestReadingFocusOrder(t *testing.T) {
 	}
 	defer writer.Rollback()
 	put := func(session, doc string, page, seq int) {
-		r := httptest.NewRequest("PUT", "http://127.0.0.1/api/reading-focus", strings.NewReader(jsonText(readingFocus{DocumentID: doc, Page: page, SessionID: session, Seq: int64(seq)})))
+		lease := focusLease{SessionID: session, Seq: int64(seq), Generation: int64(session[0])}
+		method, body := "PUT", jsonText(readingFocus{focusLease: lease, DocumentID: doc, Page: page})
+		if doc == "" {
+			method, body = "DELETE", jsonText(lease)
+		}
+		r := httptest.NewRequest(method, "http://127.0.0.1/api/reading-focus", strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer "+s.Token)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -186,7 +191,7 @@ func TestOutOfOrderOCRDependencies(t *testing.T) {
 	if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "waiting" {
 		t.Fatal(p, err)
 	}
-	s.processing.focus.update(readingFocus{SessionID: "a", DocumentID: "doc", Page: 3, Seq: 1})
+	s.processing.focus.update(readingFocus{focusLease: focusLease{SessionID: "a", Generation: 1, Seq: 1}, DocumentID: "doc", Page: 3})
 	if err = s.processing.recoverDocumentConversions("doc"); err != nil {
 		t.Fatal(err)
 	}

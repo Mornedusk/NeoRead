@@ -153,9 +153,13 @@ export interface ReaderAdapter {
   destroy(): Promise<void>;
 }
 
-export interface ReadingFocus {
+export interface ReadingFocusLease {
+  sessionId: string;
+  generation: number;
+  seq: number;
+}
+
+export interface ReadingFocus extends ReadingFocusLease {
   documentId: string;
   page: number;
-  sessionId: string;
-  seq: number;
 }
