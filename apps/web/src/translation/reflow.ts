@@ -1,3 +1,5 @@
+import { recognizedText } from "../block-content";
+import { projectUnits } from "./reflow-alignment";
 import { sentenceDOM } from "./sentence-dom";
 import type { TranslationBlock, TranslationSentence } from "@neoread/core";
 import { sentenceAnchor } from "@neoread/core";
@@ -10,6 +12,8 @@ export interface ReflowPart {
   text: string;
   /** The model’s repaired sentence, mapped back to text. */
   display?: string;
+  /** Only the paragraph, not its sentence boundaries, was verified. */
+  blockOnly?: boolean;
 }
 // Unescaped inline KaTeX, as the translation prompt asks for.
 const katex = /(?<!\\)\$[^$]*[^\s$\\][^$]*(?<!\\)\$/;
@@ -49,6 +53,85 @@ const repairChars = (text: string) =>
       .toLowerCase()
       .replace(/[\s\u00ad]/g, ""),
   );
+function splitAtAnchors(text: string, parts: string[]) {
+  let at = 0;
+  const result: string[] = [];
+  for (const part of parts) {
+    const start = at;
+    while (at < text.length && /\s/.test(text[at])) at++;
+    const value = part.trim();
+    if (!value || !text.startsWith(value, at)) return;
+    at += value.length;
+    while (at < text.length && /\s/.test(text[at])) at++;
+    result.push(text.slice(start, at));
+  }
+  if (at !== text.length) return;
+  if (parts.length > 1 && markdownSource.test(text)) {
+    const spans = protectedSpans(text);
+    let i = 0,
+      boundary = 0;
+    for (const part of result) {
+      boundary += part.length;
+      while (i < spans.length && spans[i].end <= boundary) i++;
+      if (i < spans.length && spans[i].start < boundary) return;
+    }
+  }
+  return result;
+}
+
+// Project OCR sentence starts through the same atomic units used by DOM
+// selections. Convert dense positions to native UTF-16 only after alignment.
+function projectSentences(native: string, shown: string[]) {
+  if (native === shown.join("")) return shown;
+  const tokens: (string | undefined)[] = [],
+    starts: number[] = [];
+  for (const part of shown) {
+    starts.push(tokens.length);
+    let at = 0;
+    const literal = (end: number) => {
+      for (const ch of part.slice(at, end)) if (!/\s/.test(ch)) tokens.push(ch);
+    };
+    if (markdownSource.test(part))
+      for (const span of protectedSpans(part, true)) {
+        literal(span.start);
+        tokens.push(undefined);
+        at = span.end;
+      }
+    literal(part.length);
+  }
+  const spans = projectUnits(native, tokens);
+  const offsets: number[] = [];
+  for (let i = 0; i < native.length; i++)
+    if (!/\s/.test(native[i])) offsets.push(i);
+  // Verify the complete native interval, including the suffix beyond the
+  // last OCR token. A missing clause cannot belong to either neighbour.
+  const dense = native.replace(/\s/g, "");
+  const cuts: number[] = [];
+  let covered = 0;
+  for (let i = 0; i < starts.length; i++) {
+    const end = starts[i + 1] ?? spans.length;
+    const first = spans[starts[i]];
+    if (!first || first.from < covered) return;
+    cuts.push(i === 0 ? 0 : offsets[first.from]);
+    for (let j = starts[i]; j < end; j++) {
+      const span = spans[j];
+      if (!span) {
+        const token = tokens[j];
+        if (token === undefined || !/^\p{P}$/u.test(token)) return;
+        continue;
+      }
+      if (
+        span.from > covered &&
+        /[^\p{P}]/u.test(dense.slice(covered, span.from))
+      )
+        return;
+      covered = span.to;
+    }
+  }
+  if (/[^\p{P}]/u.test(dense.slice(covered))) return;
+  return cuts.map((start, i) => native.slice(start, cuts[i + 1]));
+}
+
 /**
  * Sentence parts shown for a reflowed source paragraph. A completed
  * translation supplies the extracted text of each sentence, so part `i`
@@ -65,6 +148,35 @@ export function reflowSourceParts(
     translation?.status === "complete" && translation.sentences.length
       ? translation.sentences
       : undefined;
+  const ocr = recognizedText(translation);
+  if (ocr) {
+    const native = text.trim() ? text : ocr;
+    const anchors = sentences?.map(sentenceAnchor);
+    const display =
+      sentences &&
+      (splitAtAnchors(
+        ocr,
+        sentences.map((s) => s.source),
+      ) ??
+        splitAtAnchors(ocr, sentences.map(sentenceAnchor)));
+    const shown = display ?? segmentSentences(ocr).map((s) => s.source);
+    if (!sentences && shown.length === 1)
+      return [{ text: native, display: ocr }];
+    const original = anchors && splitAtAnchors(native, anchors);
+    if (
+      !sentences ||
+      display ||
+      (original && original.length === shown.length)
+    ) {
+      const originals = projectSentences(native, shown);
+      if (
+        originals &&
+        (!original || originals.every((part, i) => part === original[i]))
+      )
+        return originals.map((part, i) => ({ text: part, display: shown[i] }));
+    }
+    return [{ text: native, display: ocr, blockOnly: true }];
+  }
   if (!sentences)
     return segmentSentences(text).map((s) => ({ text: s.source }));
   const anchors = sentences.map(sentenceAnchor);
@@ -77,11 +189,38 @@ export function reflowSourceParts(
   });
 }
 
+// Lazily project only rows used by PDF hit testing or selection. Avoid
+// inventing sentence offsets when only the entire paragraph was aligned.
+const projected = new WeakMap<
+  TranslationBlock,
+  { text: string; row?: TranslationBlock }
+>();
+export function nativeTranslation(text: string, translation: TranslationBlock) {
+  if (!recognizedText(translation)) return translation;
+  const cached = projected.get(translation);
+  if (cached?.text === text) return cached.row;
+  const parts = reflowSourceParts(text, translation);
+  const row =
+    !parts[0]?.blockOnly && parts.length === translation.sentences.length
+      ? {
+          ...translation,
+          sentences: translation.sentences.map((sentence, i) => ({
+            ...sentence,
+            anchor: parts[i].text,
+          })),
+        }
+      : undefined;
+  projected.set(translation, { text, row });
+  return row;
+}
+
 /**
  * A source paragraph with the repairs its translation made, inline formulas
  * as TeX; the same text reflow shows, whether or not reflow is on.
  */
 export function restoredSource(text: string, translation?: TranslationBlock) {
+  const ocr = recognizedText(translation);
+  if (ocr) return ocr.trim();
   return reflowSourceParts(text, translation)
     .map((part) => part.display ?? part.text)
     .join("")

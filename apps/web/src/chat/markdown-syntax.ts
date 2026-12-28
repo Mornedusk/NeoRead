@@ -17,11 +17,13 @@ const parser = unified().use(remarkParse).use(markdownSyntax);
 export const markdownSource = /\$|\\[([]/;
 
 // Keep sentence boundaries outside inline constructs and fenced blocks.
-export function protectedSpans(text: string) {
+export function protectedSpans(text: string, mathOnly = false) {
   const spans: { start: number; end: number }[] = [];
   visit(
     parser.parse(text),
-    ["math", "inlineMath", "code", "inlineCode", "link", "linkReference"],
+    mathOnly
+      ? ["math", "inlineMath"]
+      : ["math", "inlineMath", "code", "inlineCode", "link", "linkReference"],
     (node) => {
       const start = node.position?.start.offset,
         end = node.position?.end.offset;

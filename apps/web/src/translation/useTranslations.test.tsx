@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { recognizedText } from "../block-content";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -107,6 +108,16 @@ it("updates only streamed slots across a large snapshot", () => {
   expect(original[41]).toBe(rows[41]);
   expect(store.changed).toEqual(["42"]);
   expect(store.counts).toEqual({ pending: 14999, complete: 1 });
+  const recognized = {
+    ...rows[43],
+    ocrText: String.raw`Let \(x^2\) be positive.`,
+  };
+  store.apply([recognized]);
+  expect(store.changed).toEqual(["43"]);
+  expect(store.translations).toBe(original);
+  expect(original[42].status).toBe("complete");
+  expect(original[44]).toBe(rows[44]);
+  expect(recognizedText(store.byId.get("43"))).toBe(recognized.ocrText);
 });
 
 it("publishes one latest-value batch and drops pending work when the document changes", async () => {

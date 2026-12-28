@@ -1,3 +1,4 @@
+import { passageText } from "../readers/pdf-sentence-matching";
 import type {
   PDFLocation,
   PDFPassage,
@@ -61,9 +62,7 @@ export function sourcePassage(
     let offset = 0;
     starts = block.sentences.map((sentence) => {
       const start = offset;
-      offset += sentenceAnchor(sentence)
-        .toLowerCase()
-        .replace(/[\s\u00ad]/g, "").length;
+      offset += passageText(sentenceAnchor(sentence)).length;
       return start;
     });
     offsets.set(block, starts);

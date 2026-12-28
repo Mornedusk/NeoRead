@@ -507,7 +507,12 @@ export class PDFReaderAdapter implements NavigationEngine {
     // remain valid even while that page is outside the rendered viewport.
     const scanHits = new Map<number, SearchResult>();
     for (const block of this.blockData) {
-      if (!block.ocr || scanHits.has(block.page)) continue;
+      if (
+        !block.ocr ||
+        (block.image && !block.ocrLines?.length) ||
+        scanHits.has(block.page)
+      )
+        continue;
       const at = block.text.toLocaleLowerCase().indexOf(needle);
       if (at < 0) continue;
       scanHits.set(block.page, {

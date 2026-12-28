@@ -1,3 +1,4 @@
+import { blockAsset, recognizedText } from "../../block-content";
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
 
 export type DisplayBlock = Pick<PDFBlock, "id" | "label" | "text"> &
@@ -121,12 +122,22 @@ export function resolveBlockPresentation(
   const formula = label === "formula",
     table = label === "table";
   const preserved = formula || label === "reference" || label === "original";
-  const crop = !!block.image && !block.ocr && !preserved;
+  const crop = !!blockAsset(block) && !preserved;
   const kind = crop && !table && label !== "algorithm" ? "figure" : label;
   const asset = table || kind === "figure" || kind === "algorithm";
   const caption = block.caption?.trim();
-  const text = asset ? caption : block.text;
+  const ocr = !asset && !preserved && block.ocr;
+  const text = asset
+    ? caption
+    : ocr && !block.text.trim()
+      ? recognizedText(translation)
+      : block.text;
   const prose = !preserved && text?.trim() ? text : undefined;
+  const placeholder = ocr && !prose;
+  const target =
+    policy.translate && prose
+      ? translationState(translation, policy.paused)
+      : undefined;
   const original =
     !!block.image &&
     ((formula && policy.formulaOriginal) || (table && policy.tableOriginal));
@@ -148,12 +159,11 @@ export function resolveBlockPresentation(
     kind,
     original,
     caption,
-    image: asset || preserved ? block.image : undefined,
-    source: policy.reflow ? prose : undefined,
-    target:
-      policy.translate && prose
-        ? translationState(translation, policy.paused)
-        : undefined,
+    placeholder,
+    image: asset || preserved || placeholder ? block.image : undefined,
+    source:
+      policy.reflow || (ocr && !target?.sentences?.length) ? prose : undefined,
+    target,
     recognition: recognize
       ? recognition(kind, !!caption, translation)
       : undefined,

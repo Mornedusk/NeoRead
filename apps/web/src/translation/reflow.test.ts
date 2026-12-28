@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
-import { reflowSourceParts, reflowBlockText } from "./reflow";
+import {
+  nativeTranslation,
+  reflowSourceParts,
+  reflowBlockText,
+} from "./reflow";
 import { reflowMarkRanges, reflowQuoteRanges } from "./reflow-marks";
 import { reflowSourceSelection } from "./reflow-selection";
 
@@ -373,4 +377,46 @@ it("finds a text-layer quote across paragraphs by its ends, then word by word", 
   // Mostly unmatched words do not place a quote.
   expect(marked("dk th")).toBe("");
   host.remove();
+});
+
+it("links OCR sentences to immutable native passages across different sentence splits", () => {
+  const first = String.raw`First \(x^2\).`;
+  const row = {
+    ...translated([
+      { source: first, target: "A" },
+      { source: "Next.", target: "B" },
+    ]),
+    ocrText: first + " Next.",
+  };
+  const native = "First x2.  Next.";
+  const parts = reflowSourceParts(native, row);
+  expect(parts.map((p) => p.text).join("")).toBe(native);
+  expect(parts.map((p) => p.display).join("")).toBe(row.ocrText);
+  expect(
+    nativeTranslation(native, row)?.sentences.map((s) => s.anchor),
+  ).toEqual(["First x2.  ", "Next."]);
+  expect(
+    nativeTranslation("First x2 Next.", row)?.sentences.map((s) => s.anchor),
+  ).toEqual(["First x2 ", "Next."]);
+});
+
+it("does not assign an omitted native sentence to its preceding OCR sentence", () => {
+  const native = "Alpha. Beta. Gamma.";
+  const row = {
+    ...translated([
+      { source: "Alpha.", target: "A" },
+      { source: "Beta.", target: "B" },
+    ]),
+    ocrText: "Alpha. Beta.",
+  };
+  expect(nativeTranslation(native, row)).toBeUndefined();
+  const parts = reflowSourceParts(native, row);
+  expect(parts).toEqual([
+    { text: native, display: row.ocrText, blockOnly: true },
+  ]);
+  const single = {
+    ...translated(row.sentences.slice(0, 1)),
+    ocrText: "Alpha.",
+  };
+  expect(nativeTranslation(native, single)).toBeUndefined();
 });

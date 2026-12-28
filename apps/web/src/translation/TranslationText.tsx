@@ -69,7 +69,11 @@ export const TranslationText = memo(function TranslationText({
           />
         </div>
       )}
-      <Renderer {...props} ratio={ratio} view={view} image={image} />
+      {view.placeholder ? (
+        image
+      ) : (
+        <Renderer {...props} ratio={ratio} view={view} image={image} />
+      )}
     </ErrorBoundary>
   );
 });

@@ -6,7 +6,7 @@ import type {
   PDFSentenceLink,
   TranslationBlock,
 } from "@neoread/core";
-import { sentenceTextRanges } from "./pdf-sentence-matching";
+import { passageText, sentenceTextRanges } from "./pdf-sentence-matching";
 import { overlap, type Box } from "./pdf-reading";
 
 const completed = new WeakMap<
@@ -249,18 +249,12 @@ export class PDFSentenceLayer {
     }
     const joined = chars.join(""),
       ranges: Range[] = [];
-    const normalize = (value: string) =>
-      expandLigatures(value.toLowerCase().replace(/[\s\u00ad]/g, ""));
+    const normalize = (value: string) => expandLigatures(passageText(value));
     for (const { start: i, end: cursor } of sentenceTextRanges(
       joined,
       normalize(block.text),
       sources.map(normalize),
-      expandLigatures(
-        block.text
-          .toLowerCase()
-          .replace(/[\s\u00ad]/g, "")
-          .slice(0, startOffset),
-      ).length,
+      expandLigatures(passageText(block.text).slice(0, startOffset)).length,
     )) {
       // PDF DOM order can interleave columns. Never let a Range bridge text
       // nodes that were excluded from this paragraph during matching.

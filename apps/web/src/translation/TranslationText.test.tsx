@@ -13,6 +13,7 @@ import { reflowSourceSelection } from "./reflow-selection";
 import { pdfSourceMarkRanges } from "./pdf-source-marks";
 import { translatedSelection } from "./selection";
 import { translatedAnnotationRanges } from "./annotations";
+import { SentenceIndex } from "./sentence-index";
 import { PDFTranslationRow } from "./PDFTranslationRow";
 import { defaultPolicy } from "./blocks/presentation";
 import { ReflowSource, TranslationText } from "./TranslationText";
@@ -1220,4 +1221,282 @@ it("requests new device pixels when only the monitor changes", async () => {
   vi.stubGlobal("devicePixelRatio", 2);
   change();
   expect(render).toHaveBeenLastCalledWith(base.id, 720, expect.any(Function));
+});
+
+const nativeMath = {
+  ...base,
+  label: "text",
+  ocr: true,
+  text: "😀 Let R3 be R3.",
+};
+const pendingMath = {
+  ...complete,
+  blockId: base.id,
+  status: "pending" as const,
+  sentences: [],
+};
+
+it("keeps OCR crops private until an empty scan needs a placeholder", async () => {
+  await render(nativeMath, pendingMath);
+  expect(host.querySelector("img")).toBeNull();
+  expect(host.querySelector("[data-reflow-source]")?.textContent).toBe(
+    nativeMath.text,
+  );
+  const scan = { ...nativeMath, text: "  " };
+  await render(scan, pendingMath);
+  expect(host.querySelector("img")).toBeTruthy();
+  const recognized = {
+    ...pendingMath,
+    ocrText: String.raw`Let \(x^2\) be positive.`,
+  };
+  await render(scan, recognized);
+  expect(host.querySelector("img")).toBeNull();
+  expect(host.querySelector("[data-anchor]")?.getAttribute("data-anchor")).toBe(
+    recognized.ocrText,
+  );
+  expect(host.querySelector(".katex")).toBeTruthy();
+});
+
+it("maps a cross-formula selection to native UTF-16 and restores the second occurrence", async () => {
+  const row = {
+    ...pendingMath,
+    ocrText: String.raw`😀 Let \(\mathbb{R}^3\) be \(\mathbb{R}^3\).`,
+  };
+  await render(nativeMath, row);
+  const atoms = host.querySelectorAll("[data-tex]");
+  const range = document.createRange();
+  range.setStart(atoms[1].previousSibling!, 1);
+  range.setEndAfter(atoms[1]);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  const selection = reflowSourceSelection(host, range, [nativeMath])!;
+  expect(selection.location.sourceAnchors?.[0]).toMatchObject({
+    text: nativeMath.text,
+    source: "be R3",
+    start: 10,
+    end: 15,
+  });
+  const mark = {
+    kind: "highlight",
+    location: selection.location,
+  } as Annotation;
+  const restore = () =>
+    pdfSourceMarkRanges(host, mark, [nativeMath], {} as ReaderAdapter);
+  expect(
+    restore().at(-1)?.cloneContents().querySelector("[data-tex]"),
+  ).toBeTruthy();
+  await render(nativeMath, pendingMath);
+  expect(restore().map(String).join("")).toBe("be R3");
+});
+
+it("renders Fortney math fragments once per worker key and isolates invalid TeX", async () => {
+  const { compileMath } = await import("../chat/compile-math");
+  const post = vi.fn(compileMath);
+  vi.stubGlobal(
+    "Worker",
+    class {
+      onmessage!: (event: { data: string | null }) => void;
+      postMessage(expression: Parameters<typeof compileMath>[0]) {
+        queueMicrotask(() => this.onmessage({ data: post(expression) }));
+      }
+    },
+  );
+  const ocrText = String.raw`Question 2.19 \(\mathbb{R}^3\) [12].
+
+\[v_1 = \begin{bmatrix} 5 \\ 12 \end{bmatrix}\]
+
+Question 2.25 \(2\frac{\partial}{\partial x}\) and \(2\frac{\partial}{\partial x}\) \(\unknownFortney\).`;
+  const row = { ...pendingMath, ocrText };
+  const onCitation = vi.fn();
+  await act(async () =>
+    root.render(
+      <ReflowSource
+        block={nativeMath}
+        translation={row}
+        onCitation={onCitation}
+      />,
+    ),
+  );
+  expect(host.querySelectorAll(".katex")).toHaveLength(4);
+  expect(host.querySelectorAll(".katex-display")).toHaveLength(1);
+  expect(
+    post.mock.calls.filter(([e]) => e.value.includes("partial")),
+  ).toHaveLength(1);
+  expect(host.querySelectorAll("a")).toHaveLength(1);
+  host.querySelector("a")!.click();
+  expect(onCitation).toHaveBeenCalledOnce();
+  expect(host.innerText ?? host.textContent).not.toContain("\\unknownFortney");
+});
+
+it("keeps an ambiguous formula selection at paragraph scope", async () => {
+  const block = { ...nativeMath, text: "A x plus y plus z." };
+  const row = { ...pendingMath, ocrText: String.raw`A \(x\) plus \(y+z\).` };
+  await render(block, row);
+  const range = document.createRange();
+  range.selectNode(host.querySelector("[data-tex]")!);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  const anchor = reflowSourceSelection(host, range, [block])!.location
+    .sourceAnchors![0];
+  expect(anchor.source).toBe(block.text);
+  expect(anchor.start).toBeUndefined();
+  expect(anchor.end).toBeUndefined();
+});
+
+it("links an untranslated OCR row to the same native passage in the visible PDF", async () => {
+  const row = {
+    ...pendingMath,
+    ocrText: String.raw`😀 Let \(R^3\) be \(R^3\).`,
+  };
+  await render(nativeMath, row);
+  const pane = document.createElement("div");
+  pane.className = "translation-source";
+  host.append(pane);
+  const pdf = document.createRange();
+  const sentenceRanges = vi.fn(() => [pdf]);
+  const index = new SentenceIndex(
+    host,
+    { sentenceRanges } as unknown as ReaderAdapter,
+    new Map([[nativeMath.id, host]]),
+  );
+  try {
+    index.blocks.set(nativeMath.id, nativeMath);
+    const source = index.hoverSource(nativeMath.id)!;
+    const both = index.sourceRanges(source, 0);
+    expect(both).toContain(pdf);
+    expect(both.length).toBeGreaterThan(1);
+    expect(sentenceRanges).toHaveBeenCalledWith([
+      { blockId: nativeMath.id, sources: [nativeMath.text], sourceOffset: 0 },
+    ]);
+    pane.setAttribute("inert", "");
+    expect(index.sourceRanges(source, 0)).not.toContain(pdf);
+  } finally {
+    index.destroy();
+    pane.remove();
+  }
+});
+
+it("keeps a local mark and selection precise across punctuation edits and a formula", async () => {
+  const text = "Before R³ choose only this word.";
+  const block = { ...nativeMath, text };
+  const row = {
+    ...pendingMath,
+    ocrText: String.raw`Before \(R^3\), choose only this word!`,
+  };
+  await render(block, row);
+  const start = text.indexOf("only");
+  const anchor = {
+    blockId: block.id,
+    page: block.page,
+    bounds: block.bounds,
+    text,
+    source: "only",
+    start,
+    end: start + 4,
+  };
+  const mark = {
+    kind: "highlight",
+    location: { type: "pdf", page: 1, sourceAnchors: [anchor] },
+  } as Annotation;
+  const ranges = pdfSourceMarkRanges(host, mark, [block], {} as ReaderAdapter);
+  expect(ranges.map(String)).toEqual(["only"]);
+  Object.assign(ranges[0], { getBoundingClientRect: () => new DOMRect() });
+  expect(
+    reflowSourceSelection(host, ranges[0], [block])!.location.sourceAnchors,
+  ).toEqual([anchor]);
+});
+
+it.each([false, true])(
+  "links both directions across OCR sentence boundaries (ambiguous=%s)",
+  async (ambiguous) => {
+    const block = {
+      ...nativeMath,
+      text: ambiguous ? "Unrelated native content." : "First R³ next term.",
+    };
+    const first = String.raw`First \(R^3\).`;
+    const row = {
+      ...complete,
+      blockId: block.id,
+      ocrText: first + " Next term!",
+      sentences: [
+        { source: first, target: "One." },
+        { source: "Next term!", target: "Two." },
+      ],
+    };
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={block}
+          translation={row}
+          documentId="doc"
+          policy={{ ...defaultPolicy, reflow: true }}
+          retry={() => {}}
+        />,
+      ),
+    );
+    const pane = document.createElement("div");
+    pane.className = "translation-source";
+    host.append(pane);
+    const pdf = document.createRange();
+    const sentenceRanges = vi.fn(([passage]: { sourceOffset?: number }[]) =>
+      passage.sourceOffset === 0 ? [] : [pdf],
+    );
+    const index = new SentenceIndex(
+      host,
+      { sentenceRanges } as unknown as ReaderAdapter,
+      new Map([[block.id, host]]),
+    );
+    try {
+      index.blocks.set(block.id, block);
+      index.translations.set(block.id, row);
+      const source = index.hoverSource(block.id)!;
+      const fromTranslation = index.sourceRanges(row, 1);
+      expect(fromTranslation).toContain(pdf);
+      expect(fromTranslation.map(String).join("")).toContain("Next term!");
+      expect(sentenceRanges).toHaveBeenCalledWith([
+        {
+          blockId: block.id,
+          sources: [ambiguous ? block.text : "next term."],
+          ...(ambiguous ? {} : { sourceOffset: "firstr³".length }),
+        },
+      ]);
+      const hit = source.sentences.findIndex((_, i) =>
+        index.sourceRanges(source, i).includes(pdf),
+      );
+      expect(index.linkedTargets(source, hit).map(String).join("")).toBe(
+        ambiguous ? "One.Two." : "Two.",
+      );
+    } finally {
+      index.destroy();
+      pane.remove();
+    }
+  },
+);
+
+it("anchors an isolated OCR semicolon to just the native period", async () => {
+  const block = { ...nativeMath, text: "Alpha. Beta." };
+  const row = { ...pendingMath, ocrText: "Alpha; Beta." };
+  await render(block, row);
+  const root = host.querySelector("[data-source-sentence]")!;
+  const text = document
+    .createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    .nextNode()!;
+  const range = document.createRange();
+  range.setStart(text, 5);
+  range.setEnd(text, 6);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  const selection = reflowSourceSelection(host, range, [block])!;
+  expect(selection.location.sourceAnchors).toEqual([
+    expect.objectContaining({
+      source: ".",
+      start: 5,
+      end: 6,
+      text: block.text,
+    }),
+  ]);
+  const mark = {
+    kind: "highlight",
+    location: selection.location,
+  } as Annotation;
+  expect(
+    pdfSourceMarkRanges(host, mark, [block], {} as ReaderAdapter).map(String),
+  ).toEqual([";"]);
 });

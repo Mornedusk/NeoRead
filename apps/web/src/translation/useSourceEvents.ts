@@ -1,3 +1,4 @@
+import { blockAsset } from "../block-content";
 import { useMemo } from "react";
 import { type PDFBlock, type ReaderEvents } from "@neoread/core";
 import type { useReadingSession } from "./useReadingSession";
@@ -79,7 +80,7 @@ export function useSourceEvents(
     blockAction: (block, action) => {
       // The page shows extracted text; copying gives the source
       // with the repairs its translation made.
-      if (action === "copy" && !block.image) {
+      if (action === "copy" && !blockAsset(block)) {
         const translation = state.current.translationById.get(block.id);
         void copyText(restoredSource(block.text, translation));
         return;

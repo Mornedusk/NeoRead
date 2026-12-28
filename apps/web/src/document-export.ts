@@ -1,3 +1,4 @@
+import { blockAsset } from "./block-content";
 import type { Annotation, Document, Message, PDFBlock } from "@neoread/core";
 import { api, publicationURL } from "@neoread/api";
 import { saveExportBlob, exportCancelled, fileTitle } from "./download";
@@ -50,12 +51,12 @@ export function originalMarkdown(doc: Document, blocks: PDFBlock[]) {
   let count = 0;
   for (const block of blocks) {
     if (["header", "footer", "number"].includes(block.label)) continue;
-    if (!block.text.trim() && !block.image) continue;
+    if (!block.text.trim() && !blockAsset(block)) continue;
     if (block.page !== page) {
       page = block.page;
       out.push(`## 第 ${page} 页`);
     }
-    if (block.image) out.push("> [图片]");
+    if (blockAsset(block)) out.push("> [图片]");
     if (block.text.trim()) {
       const heading = ["doc_title", "paragraph_title"].includes(block.label)
         ? "### "

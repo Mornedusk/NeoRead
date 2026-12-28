@@ -1,3 +1,5 @@
+import { passageText } from "../readers/pdf-sentence-matching";
+import { blockAsset } from "../block-content";
 import type { Annotation, PDFBlock, ReaderAdapter } from "@neoread/core";
 import { overlap } from "../readers/pdf-reading";
 import { textRange } from "./annotations";
@@ -11,6 +13,13 @@ import {
 import { spanRanges } from "./reflow-alignment";
 import { reflowMarkRanges, reflowQuoteRanges } from "./reflow-marks";
 
+export function pdfSourceVisible(
+  host: HTMLElement,
+  pane = host.querySelector(".translation-source"),
+) {
+  return !host.hasAttribute("data-reflow") && !pane?.hasAttribute("inert");
+}
+
 /**
  * Ranges of a saved PDF source mark in the source text shown now. A mark made
  * in reflowed text carries paragraph anchors, one made in the PDF text layer
@@ -21,6 +30,7 @@ export function pdfSourceMarkRanges(
   annotation: Annotation,
   blocks: PDFBlock[],
   engine: ReaderAdapter,
+  showPDF = pdfSourceVisible(host),
 ): Range[] {
   const location = annotation.location;
   if (
@@ -28,22 +38,36 @@ export function pdfSourceMarkRanges(
     (location.translation && !location.sourceAnchors?.length)
   )
     return [];
+  function anchorText(block: PDFBlock) {
+    if (blockAsset(block)) return block.caption ?? block.text;
+    if (block.text.trim() || !block.ocr) return block.text;
+    const node = reflowSourceElement(host, block.id);
+    return node ? sentenceNodes(node).map(sentenceText).join("") : "";
+  }
   const passages = (location.sourceAnchors ?? []).flatMap((anchor) => {
     const candidates = blocks.filter(
       (block) =>
         block.page === anchor.page &&
-        compact(
-          block.image && !block.ocr
-            ? (block.caption ?? block.text)
-            : block.text,
-        ).includes(compact(anchor.source)),
+        compact(anchorText(block)).includes(compact(anchor.source)),
     );
     const block =
       candidates.find((block) => block.id === anchor.blockId) ??
       (candidates.length === 1 ? candidates[0] : undefined);
-    return block
-      ? [{ blockId: block.id, sources: [anchor.source], anchor }]
-      : [];
+    if (!block) return [];
+    const native = anchorText(block);
+    const { start, end, text, source } = anchor;
+    const offset =
+      text === native &&
+      start !== undefined &&
+      end !== undefined &&
+      start >= 0 &&
+      end <= native.length &&
+      passageText(native.slice(start, end)) === passageText(source)
+        ? passageText(native.slice(0, start)).length
+        : undefined;
+    return [
+      { blockId: block.id, sources: [source], sourceOffset: offset, anchor },
+    ];
   });
   if (!passages.length) {
     // A text-layer mark: find its quote in the reflowed paragraphs under the
@@ -59,13 +83,12 @@ export function pdfSourceMarkRanges(
     );
     return reflowMarkRanges(host, covered, location.quote);
   }
-  const reflowed = passages.filter((p) => hasReflowSource(host, p.blockId));
-  // A reflow mark shown in the PDF view is found in the text layer.
-  if (!reflowed.length) return engine.sentenceRanges?.(passages) ?? [];
-  return reflowed.flatMap(({ blockId, anchor }) => {
+  const pdf = showPDF ? (engine.sentenceRanges?.(passages) ?? []) : [];
+  const rendered = passages.flatMap(({ blockId, anchor }) => {
     const node = reflowSourceElement(host, blockId);
+    if (!node) return [];
     const { text, start, end } = anchor;
-    if (node && text && start !== undefined && end !== undefined) {
+    if (text && start !== undefined && end !== undefined) {
       const exact =
         text === node.textContent ? textRange(node, start, end) : undefined;
       if (exact) return [exact];
@@ -84,4 +107,5 @@ export function pdfSourceMarkRanges(
     }
     return reflowQuoteRanges(host, blockId, anchor.source);
   });
+  return [...pdf, ...rendered];
 }

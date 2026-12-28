@@ -3,7 +3,7 @@ import { lcsMatches } from "../text-align";
 /**
  * One rendered piece of a restored sentence, a character or an atomic span,
  * with the span [from, to) of extracted-text characters (spaces removed) it
- * stands for. An unmatched piece has an empty span at its position. Spans
+ * stands for. Uncertain pieces have no projection. Spans
  * count UTF-16 code units, as `compact` text does, and never split a
  * character.
  */
@@ -13,8 +13,7 @@ interface Unit {
   /** Code units the rendered character takes. */
   length: number;
   atomic?: Element;
-  from: number;
-  to: number;
+  span?: Span;
 }
 
 interface Key {
@@ -42,110 +41,136 @@ function foldedKeys(text: string) {
   const dense = text.replace(/\s/g, "");
   for (const { key: ch, start, end } of characterKeys(dense)) {
     for (const key of ch.normalize("NFKC").toLowerCase())
-      if (!/\s/.test(key)) keys.push({ key, start, end });
+      if (!/\s/.test(key))
+        keys.push({ key: /[.!?。！？]/u.test(key) ? "." : key, start, end });
   }
   return keys;
 }
-/**
- * Aligns a restored sentence's rendered text with its extracted text: plain
- * characters by longest common subsequence, and each formula to the extracted
- * characters left between its matched neighbours.
- */
+// Literals are compared in document order. An undefined token is one
+// indivisible formula, regardless of the length of its TeX or rendered DOM.
+type Token = string | undefined;
+type Span = { from: number; to: number };
+
+// Find both extremal placements. Most OCR prose is a subsequence with the
+// PDF's math glyphs omitted. Only edits require a bounded LCS comparison.
+function orderedMatches(keys: string[], source: string[]) {
+  const hits: (number | undefined)[] = [];
+  let at = 0;
+  for (const key of keys) {
+    const next = source.indexOf(key, at);
+    if (next < 0) {
+      if (keys.length * source.length <= 1 << 20)
+        return lcsMatches(keys, source);
+      // Above the diff budget retain the ordered matches that both scans
+      // can still prove, without allocating a paragraph-sized matrix.
+      hits.push(undefined);
+      continue;
+    }
+    hits.push(next);
+    at = next + 1;
+  }
+  return hits;
+}
+
+export function projectUnits(source: string, tokens: Token[]) {
+  const keys: string[] = [],
+    owners: number[] = [];
+  tokens.forEach((token, i) => {
+    if (token)
+      for (const { key } of foldedKeys(token)) {
+        keys.push(key);
+        owners.push(i);
+      }
+  });
+  const anchor = foldedKeys(source);
+  const raw = anchor.map((a) => a.key);
+  const left = orderedMatches(keys, raw);
+  const right = orderedMatches(keys.reverse(), raw.reverse());
+  const spans = Array<Span | undefined>(tokens.length).fill(undefined);
+  left.forEach((j, i) => {
+    if (
+      j === undefined ||
+      right[owners.length - 1 - i] !== anchor.length - 1 - j
+    )
+      return;
+    const k = owners[i];
+    spans[k] = { from: spans[k]?.from ?? anchor[j].start, to: anchor[j].end };
+  });
+  // Only a single atom bounded by reliable neighbours can own a gap.
+  // Missing punctuation does not invalidate the surrounding literal runs.
+  const dense = source.replace(/\s/g, "");
+  for (let i = 0; i < tokens.length;) {
+    if (spans[i]) {
+      i++;
+      continue;
+    }
+    const first = i;
+    const from = spans[i - 1]?.to ?? 0;
+    let atom: number | undefined,
+      ambiguous = false;
+    while (i < tokens.length && !spans[i]) {
+      const token = tokens[i];
+      if (token === undefined) {
+        if (atom !== undefined) ambiguous = true;
+        atom = i;
+      } else if (!/^\p{P}$/u.test(token)) ambiguous = true;
+      i++;
+    }
+    const to = spans[i]?.from ?? dense.length;
+    if (ambiguous || from >= to) continue;
+    if (atom !== undefined) {
+      spans[atom] = { from, to };
+      continue;
+    }
+    // Punctuation substitutions are bounded by the same two literal
+    // neighbours. Never project across omitted prose or guess a split.
+    const gap = dense.slice(from, to);
+    if (!/^\p{P}+$/u.test(gap)) continue;
+    const marks = Array.from(gap);
+    if (marks.length !== i - first) continue;
+    let cursor = from;
+    for (const [j, mark] of marks.entries()) {
+      spans[first + j] = { from: cursor, to: cursor + mark.length };
+      cursor += mark.length;
+    }
+  }
+  return spans;
+}
+
 function sentenceUnits(sentence: HTMLElement): Unit[] {
-  const source = sentence.dataset.anchor ?? "";
-  const units: Unit[] = [];
-  // Rendered keys, and the unit each comes from.
-  const keys: string[] = [];
-  const owners: number[] = [];
+  const units: Unit[] = [],
+    tokens: Token[] = [];
   const walker = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT);
   let node: Node | null;
   while ((node = walker.nextNode())) {
     const span = node.parentElement?.closest<HTMLElement>("[data-tex]");
     if (span) {
       if (units.at(-1)?.atomic === span) continue;
-      units.push({
-        node: span,
-        offset: 0,
-        length: 0,
-        atomic: span,
-        from: 0,
-        to: 0,
-      });
+      tokens.push(undefined);
+      units.push({ node: span, offset: 0, length: 0, atomic: span });
       continue;
     }
-    const text = node.textContent ?? "";
     let offset = 0;
-    for (const ch of text) {
+    for (const ch of node.textContent ?? "") {
       if (!/\s/.test(ch)) {
-        for (const { key } of foldedKeys(ch)) {
-          keys.push(key);
-          owners.push(units.length);
-        }
-        units.push({ node, offset, length: ch.length, from: 0, to: 0 });
+        tokens.push(ch);
+        units.push({ node, offset, length: ch.length });
       }
       offset += ch.length;
     }
   }
-  const anchor = foldedKeys(source);
-  const size = source.replace(/\s/g, "").length;
-  // The extracted span each unit's matched keys cover.
-  const spans: ([number, number] | undefined)[] = units.map(() => undefined);
-  // Layout-only formatting normally preserves every key. Avoid a quadratic
-  // comparison for those paragraphs, including long unsplit PDF lines.
-  const exact =
-    keys.length === anchor.length &&
-    keys.every((key, i) => key === anchor[i].key);
-  const matches = exact
-    ? keys.map((_, i) => i)
-    : lcsMatches(
-        keys,
-        anchor.map((a) => a.key),
-      );
-  matches.forEach((j, i) => {
-    if (j === undefined) return;
-    const { start, end } = anchor[j];
-    const span = spans[owners[i]];
-    spans[owners[i]] = span
-      ? [Math.min(span[0], start), Math.max(span[1], end)]
-      : [start, end];
-  });
-  units.forEach((u, k) => {
-    const own = spans[k];
-    if (own) {
-      [u.from, u.to] = own;
-      return;
-    }
-    // Between the matched neighbours: a formula covers that gap, an unmatched
-    // character sits at its start.
-    let before = 0,
-      after = size;
-    for (let j = k - 1; j >= 0; j--)
-      if (spans[j]) {
-        before = spans[j]![1];
-        break;
-      }
-    for (let j = k + 1; j < units.length; j++)
-      if (spans[j]) {
-        after = spans[j]![0];
-        break;
-      }
-    u.from = before;
-    u.to = u.atomic ? Math.max(before, after) : before;
-  });
+  const spans = projectUnits(sentence.dataset.anchor ?? "", tokens);
+  units.forEach((unit, i) => (unit.span = spans[i]));
   return units;
 }
-
-// Whether a unit lies in the extracted span [s, e). A formula overlapping it
-// counts whole; an empty span counts when the text on both sides does.
-const unitIn = (u: Unit, s: number, e: number) =>
-  u.to > u.from ? u.from < e && u.to > s : s < u.from && u.from < e;
 
 /** Ranges of a restored sentence that stand for its extracted span [s, e). */
 function restoredRanges(sentence: HTMLElement, s: number, e: number) {
   const ranges: Range[] = [];
   let run: Range | undefined;
-  for (const u of sentenceUnits(sentence)) {
-    if (!unitIn(u, s, e)) {
+  const units = sentenceUnits(sentence);
+  for (const u of units) {
+    if (!u.span || u.span.from >= e || u.span.to <= s) {
       run = undefined;
       continue;
     }
@@ -174,16 +199,27 @@ function restoredRanges(sentence: HTMLElement, s: number, e: number) {
  * characters, and any touched formula whole.
  */
 export function restoredSelection(sentence: HTMLElement, range: Range) {
-  const touched = sentenceUnits(sentence).filter((u) =>
-    u.atomic
-      ? range.intersectsNode(u.atomic)
-      : range.comparePoint(u.node, u.offset) === 0 &&
-        range.comparePoint(u.node, u.offset + u.length) === 0,
-  );
-  if (!touched.length) return "";
-  const s = Math.min(...touched.map((u) => u.from)),
-    e = Math.max(...touched.map((u) => Math.max(u.to, u.from)));
-  return compactSlice(sentence.dataset.anchor ?? "", s, e);
+  let s: number | undefined, e: number | undefined;
+  for (const unit of sentenceUnits(sentence)) {
+    if (!unit.span) continue;
+    const touched = unit.atomic
+      ? range.intersectsNode(unit.atomic)
+      : range.comparePoint(unit.node, unit.offset) === 0 &&
+        range.comparePoint(unit.node, unit.offset + unit.length) === 0;
+    if (touched) {
+      s ??= unit.span.from;
+      e = unit.span.to;
+    }
+  }
+  if (s === undefined || e === undefined || s >= e) return;
+  const text = sentence.dataset.anchor ?? "";
+  let at = 0,
+    start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (/\s/.test(text[i])) continue;
+    if (at === s) start = i;
+    if (++at === e) return { start, end: i + 1 };
+  }
 }
 
 /** Ranges of the span [start, end) of text without spaces across sentences. */
@@ -229,20 +265,4 @@ function plainRanges(sentence: HTMLElement, a: number, b: number) {
     ranges.push(range);
   }
   return ranges;
-}
-
-// The text between non-space code units `a` and `b`, spaces inside kept; the
-// same count `compact` and unit spans use.
-function compactSlice(text: string, a: number, b: number) {
-  let n = 0,
-    out = "";
-  for (const ch of text) {
-    if (/\s/.test(ch)) {
-      if (n > a && n < b) out += ch;
-      continue;
-    }
-    if (n >= a && n < b) out += ch;
-    n += ch.length;
-  }
-  return out;
 }

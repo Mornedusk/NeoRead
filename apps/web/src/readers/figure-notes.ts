@@ -1,3 +1,4 @@
+import { blockAsset } from "../block-content";
 import type {
   Annotation,
   ImageAttachment,
@@ -40,7 +41,7 @@ export function figureBlock<B extends PDFBlock>(
   if (!rect || location.translation || location.sourceAnchors) return;
   return blocks.find(
     (block) =>
-      block.image &&
+      blockAsset(block) &&
       block.page === location.page &&
       sameBox(block.bounds, rect),
   );
@@ -50,7 +51,7 @@ export function figureBlock<B extends PDFBlock>(
 function imageCandidates<B extends PDFBlock>(blocks: B[]) {
   const byPage = new Map<number, B[]>();
   for (const block of blocks) {
-    if (!block.image) continue;
+    if (!blockAsset(block)) continue;
     const page = byPage.get(block.page);
     if (page) page.push(block);
     else byPage.set(block.page, [block]);

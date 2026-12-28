@@ -1,3 +1,4 @@
+import { blockAsset } from "../block-content";
 import {
   memo,
   useCallback,
@@ -80,7 +81,7 @@ export const PDFTranslationRow = memo(function PDFTranslationRow({
       ref={register}
       data-reader-row={block.id}
       data-reflow-block={reflow ? block.id : undefined}
-      data-block-kind={block.image ? "image" : "text"}
+      data-block-kind={blockAsset(block) ? "image" : "text"}
       data-label={block.label}
       data-focused={focused || undefined}
       data-search-hit={searchHit || undefined}

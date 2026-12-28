@@ -1,3 +1,4 @@
+import { blockAsset } from "../block-content";
 import { reducedMotion } from "../motion";
 import { animatePDFScroll } from "./pdf-scroll";
 import { PDFSentenceLayer } from "./pdf-sentence-layer";
@@ -312,7 +313,7 @@ export class PDFReadingNavigation {
     const cssWidth = viewport.width * (96 / 72) * block.bounds.width;
     const cssHeight = viewport.height * (96 / 72) * block.bounds.height;
     const widthScale = (this.host.clientWidth - 32) / cssWidth;
-    const heightScale = block.image
+    const heightScale = blockAsset(block)
       ? (this.host.clientHeight - 32) / cssHeight
       : Infinity;
     const fitScale = Math.floor(Math.min(widthScale, heightScale) * 100) / 100;
@@ -321,7 +322,8 @@ export class PDFReadingNavigation {
     const initialScale = this.viewer.currentScale;
     const fitsCurrentScale =
       cssWidth * initialScale <= this.host.clientWidth - 8 &&
-      (!block.image || cssHeight * initialScale <= this.host.clientHeight - 8);
+      (!blockAsset(block) ||
+        cssHeight * initialScale <= this.host.clientHeight - 8);
     // Within 5% of the target zoom, keep the current scale: a PDF.js resize
     // re-renders every visible page, which flashes blur for no visible gain.
     const panOnly =
