@@ -1470,3 +1470,33 @@ it.each([false, true])(
     }
   },
 );
+
+it("anchors an isolated OCR semicolon to just the native period", async () => {
+  const block = { ...nativeMath, text: "Alpha. Beta." };
+  const row = { ...pendingMath, ocrText: "Alpha; Beta." };
+  await render(block, row);
+  const root = host.querySelector("[data-source-sentence]")!;
+  const text = document
+    .createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    .nextNode()!;
+  const range = document.createRange();
+  range.setStart(text, 5);
+  range.setEnd(text, 6);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  const selection = reflowSourceSelection(host, range, [block])!;
+  expect(selection.location.sourceAnchors).toEqual([
+    expect.objectContaining({
+      source: ".",
+      start: 5,
+      end: 6,
+      text: block.text,
+    }),
+  ]);
+  const mark = {
+    kind: "highlight",
+    location: selection.location,
+  } as Annotation;
+  expect(
+    pdfSourceMarkRanges(host, mark, [block], {} as ReaderAdapter).map(String),
+  ).toEqual([";"]);
+});

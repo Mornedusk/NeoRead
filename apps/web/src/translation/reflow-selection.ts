@@ -74,7 +74,8 @@ function selectedSource(node: HTMLElement, range: Range) {
           ? restoredSelection(sentence, range)
           : { start: from, end: from + clipped.toString().length };
         if (!span) {
-          if (clipped.toString().trim()) return { source: text };
+          // Inserted punctuation with no native counterpart has no anchor.
+          if (/[^\s\p{P}]/u.test(clipped.toString())) return { source: text };
         } else {
           start ??= offset + span.start;
           end = offset + span.end;

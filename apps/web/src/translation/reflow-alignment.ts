@@ -104,6 +104,7 @@ export function projectUnits(source: string, tokens: Token[]) {
       i++;
       continue;
     }
+    const first = i;
     const from = spans[i - 1]?.to ?? 0;
     let atom: number | undefined,
       ambiguous = false;
@@ -116,8 +117,22 @@ export function projectUnits(source: string, tokens: Token[]) {
       i++;
     }
     const to = spans[i]?.from ?? dense.length;
-    if (atom !== undefined && !ambiguous && from < to)
+    if (ambiguous || from >= to) continue;
+    if (atom !== undefined) {
       spans[atom] = { from, to };
+      continue;
+    }
+    // Punctuation substitutions are bounded by the same two literal
+    // neighbours. Never project across omitted prose or guess a split.
+    const gap = dense.slice(from, to);
+    if (!/^\p{P}+$/u.test(gap)) continue;
+    const marks = Array.from(gap);
+    if (marks.length !== i - first) continue;
+    let cursor = from;
+    for (const [j, mark] of marks.entries()) {
+      spans[first + j] = { from: cursor, to: cursor + mark.length };
+      cursor += mark.length;
+    }
   }
   return spans;
 }
