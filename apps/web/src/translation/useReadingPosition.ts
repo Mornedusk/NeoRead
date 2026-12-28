@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 
 import type {
   Document as ReaderDocument,
@@ -9,8 +9,7 @@ import type {
 } from "@neoread/core";
 
 import type { useReadingSession } from "./useReadingSession";
-/** A jump pins the chapter until scrolling settles. */
-const pinHold = 800;
+
 export function useReadingPosition({
   readingSession,
   doc,
@@ -33,27 +32,14 @@ export function useReadingPosition({
     pane,
     targetNode,
     cancelTranslationMotion,
-  } = readingSession; // The page whose chapter the book toolbar describes. A click or jump pins
-  // it; afterwards scrolling moves it to the paragraph mid-view.
+  } = readingSession;
   const [chapterPage, setChapterPage] = useState(
     doc.progress?.type === "pdf" ? doc.progress.page : 1,
   );
-  const pinnedAt = useRef(0);
-  const pageTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const pinPage = (page: number) => {
-    pinnedAt.current = performance.now();
-    clearTimeout(pageTimer.current);
-    setChapterPage(page);
-  };
-  const driftPage = (page: number) => {
-    if (performance.now() - pinnedAt.current < pinHold) return;
-    clearTimeout(pageTimer.current);
-    pageTimer.current = setTimeout(() => setChapterPage(page), 200);
-  };
-  useEffect(() => () => clearTimeout(pageTimer.current), []);
+
   const recordReading = (anchor: PDFReadingAnchor) => {
     const block = state.current.blockById.get(anchor.blockId);
-    if (block) driftPage(block.page);
+    if (block) setChapterPage(block.page);
     reading.current = anchor;
     progressSeeded.current = true;
   };
@@ -112,8 +98,7 @@ export function useReadingPosition({
   }, [mode, doc.id, active, reflow]);
   return {
     chapterPage,
-    pinPage,
-    driftPage,
+    setChapterPage,
     recordReading,
     blockLocation,
     publishLocation,

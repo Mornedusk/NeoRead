@@ -108,3 +108,41 @@ it("keeps all sentences and annotation ranges when a selection crosses paragraph
     ),
   ).toEqual(["第二句。", "第三句。"]);
 });
+
+it("recovers a fully selected virtual paragraph when it mounts again", () => {
+  const host = document.createElement("div");
+  const row = (id: string) =>
+    '<section data-reader-row="' +
+    id +
+    '"><div data-translation-block="' +
+    id +
+    '"><span data-sentence="0">' +
+    id +
+    "</span></div></section>";
+  host.innerHTML = row("a") + row("c");
+  const range = document.createRange();
+  range.selectNodeContents(host);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  const blocks = ["a", "b", "c"].map((id) => ({
+    id,
+    page: 1,
+    label: "text",
+    text: id,
+    bounds: { x: 0, y: 0, width: 1, height: 1 },
+  }));
+  const translations = blocks.map(({ id }) => ({
+    blockId: id,
+    sourceHash: id,
+    status: "complete" as const,
+    sentences: [{ source: id, target: id }],
+  }));
+  const { selection } = translatedSelection(host, range, blocks, translations)!;
+  expect(selection.text).toBe("abc");
+  host.innerHTML = row("b");
+  const marks = translatedAnnotationRanges(
+    host,
+    [{ location: selection.location } as Annotation],
+    translations,
+  );
+  expect(marks.map((m) => m.range.toString())).toEqual(["b"]);
+});

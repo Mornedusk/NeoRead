@@ -36,8 +36,6 @@ export class ScrollGeometry {
     rows: HTMLElement[],
     options: {
       presentation?: HTMLElement;
-      measured?: (boxes: ReadonlyMap<HTMLElement, Row>) => void;
-      beforeResize?: () => void;
     } = {},
   ) {
     this.disconnect();
@@ -55,12 +53,9 @@ export class ScrollGeometry {
       }
       const view = host.getBoundingClientRect();
       if (!view.width || !view.height) {
-        if (this.snapshot) options.beforeResize?.();
         this.snapshot = undefined;
         return;
       }
-      if (this.snapshot && this.snapshot.width !== view.width)
-        options.beforeResize?.();
       const boxes = new Map<HTMLElement, Row>();
       const x = host.scrollLeft - view.left,
         y = host.scrollTop - view.top;
@@ -72,7 +67,6 @@ export class ScrollGeometry {
         boxes,
         rows,
       };
-      options.measured?.(boxes);
     };
     this.measure = measure;
     const observer = new ResizeObserver(measure);
@@ -136,18 +130,16 @@ export function firstRowBelow<T>(
 
 export class ReadingSync {
   private owner: "source" | "translation" = "source";
-  private until = 0;
+
   private blocked: "source" | "translation" | undefined;
   input(side: "source" | "translation") {
     this.owner = side;
     this.blocked = undefined;
-    this.until = 0;
   }
-  canFollow(side: "source" | "translation", now = performance.now()) {
-    return this.owner === side && !(this.blocked === side && now < this.until);
+  canFollow(side: "source" | "translation") {
+    return this.owner === side && this.blocked !== side;
   }
-  following(side: "source" | "translation", now = performance.now()) {
+  following(side: "source" | "translation") {
     this.blocked = side;
-    this.until = now + 700;
   }
 }

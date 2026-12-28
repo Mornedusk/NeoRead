@@ -4,14 +4,19 @@ import type { PDFBlock } from "@neoread/core";
 export function formulaNumbers(blocks: PDFBlock[]) {
   const byFormula = new Map<string, string>();
   const pairedIds = new Set<string>();
-  const formulas = blocks.filter((b) => b.label === "display_formula");
+  const pages = new Map<number, PDFBlock[]>();
+  for (const b of blocks)
+    if (b.label === "display_formula") {
+      let page = pages.get(b.page);
+      if (!page) pages.set(b.page, (page = []));
+      page.push(b);
+    }
   for (const number of blocks) {
     if (number.label !== "formula_number" || !number.text.trim()) continue;
     const n = number.bounds;
-    const candidates = formulas
+    const candidates = (pages.get(number.page) ?? [])
       .flatMap((formula) => {
-        if (formula.page !== number.page || byFormula.has(formula.id))
-          return [];
+        if (byFormula.has(formula.id)) return [];
         const f = formula.bounds;
         const overlap =
           Math.min(f.y + f.height, n.y + n.height) - Math.max(f.y, n.y);

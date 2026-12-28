@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { TranslationStore, useTranslations } from "./useTranslations";
 
 import type {
@@ -58,7 +58,7 @@ export function useTranslationContent({
     theme: string;
     cache: ReturnType<typeof blockImageCache>;
   }>();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!engine?.renderBlockImage) return;
     const imageThemeSnapshot = { ...theme };
     const cache = blockImageCache((id, signal, width) =>

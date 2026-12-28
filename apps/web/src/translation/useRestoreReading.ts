@@ -68,11 +68,10 @@ export function useRestoreReading({
     selection,
     state,
     pane,
-    targetNode,
   } = readingSession;
   const { locationBlock, input, followTranslation } = readingSync;
   const { hoverOwner, paragraphHover } = paragraphTools;
-  const { pinPage, publishReading, recordReading } = readingPosition;
+  const { setChapterPage, publishReading, recordReading } = readingPosition;
   const { visibleBlocks } = translationContent;
   useLayoutEffect(() => {
     if (progressSeeded.current || reading.current) return;
@@ -82,7 +81,19 @@ export function useRestoreReading({
     }
     const block = locationBlock(doc.progress);
     if (!block) return;
-    reading.current = { blockId: block.id, fraction: 0.5 };
+    reading.current = {
+      blockId: block.id,
+      fraction:
+        doc.progress.y === undefined
+          ? 0.5
+          : Math.max(
+              0,
+              Math.min(
+                1,
+                (doc.progress.y - block.bounds.y) / (block.bounds.height || 1),
+              ),
+            ),
+    };
     progressSeeded.current = true;
   }, [blocks, doc.id]);
   useLayoutEffect(() => {
@@ -96,8 +107,7 @@ export function useRestoreReading({
     scrollFrame.current = 0;
     pendingRestore.current = true;
     reflowRestored.current = false;
-    if (reading.current)
-      reading.current = { ...reading.current, fraction: 0.5 };
+
     engine?.cancelBlockFocus?.();
     setPopup(undefined);
     return () => {
@@ -155,9 +165,10 @@ export function useRestoreReading({
             const current = saved.changedFrom ? anchor : saved.anchor;
             reading.current = current;
             pendingRestore.current = false;
-            const block = blocks.find((block) => block.id === current?.blockId);
+            const block =
+              current && state.current.blockById.get(current.blockId);
             if (block && current) {
-              pinPage(block.page);
+              setChapterPage(block.page);
               publishReading(current);
             }
             return;
@@ -170,8 +181,7 @@ export function useRestoreReading({
           if (stale()) return;
         }
       }
-      if (anchor && !blocks.some((block) => block.id === anchor.blockId))
-        return;
+      if (anchor && !state.current.blockById.has(anchor.blockId)) return;
       if (!anchor && doc.progress?.type === "pdf" && !progressSeeded.current)
         return;
       if (mode !== "translation" && anchor) {
@@ -181,8 +191,8 @@ export function useRestoreReading({
       pendingRestore.current = false;
       if (anchor) {
         if (mode !== "source") followTranslation(anchor);
-        const block = blocks.find((block) => block.id === anchor.blockId);
-        if (block) pinPage(block.page);
+        const block = state.current.blockById.get(anchor.blockId);
+        if (block) setChapterPage(block.page);
         publishReading(anchor);
       }
     };
@@ -219,7 +229,7 @@ export function useRestoreReading({
     )
       return;
     const anchor = reading.current;
-    if (anchor && !targetNode(anchor.blockId)) return;
+    if (anchor && !readingSync.geometry.has(anchor.blockId)) return;
     if (!anchor && doc.progress?.type === "pdf" && !progressSeeded.current)
       return;
     if (!anchor && !visibleBlocks.length) {
@@ -230,8 +240,8 @@ export function useRestoreReading({
     if (anchor) {
       reading.current = anchor;
       followTranslation(anchor);
-      const block = blocks.find((block) => block.id === anchor.blockId);
-      if (block) pinPage(block.page);
+      const block = state.current.blockById.get(anchor.blockId);
+      if (block) setChapterPage(block.page);
       pendingRestore.current = false;
       publishReading(anchor);
     } else {

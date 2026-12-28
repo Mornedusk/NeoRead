@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { referenceBlock } from "../readers/pdf-blocks";
 import { figureTarget } from "../readers/figure-references";
 
@@ -63,6 +64,7 @@ function sourceCommands(
     setBlocks: pdf.setBlocks?.bind(pdf),
     setSearchBlocks: pdf.setSearchBlocks?.bind(pdf),
     hoverBlock: pdf.hoverBlock?.bind(pdf),
+    pageAspectRatio: pdf.pageAspectRatio?.bind(pdf),
     renderBlockImage: pdf.renderBlockImage?.bind(pdf),
     followBlock: pdf.followBlock?.bind(pdf),
     previewCitation: pdf.previewCitation?.bind(pdf),
@@ -156,8 +158,13 @@ export function useReadingAdapter({
         await centerBlock(jump, block, "translation");
         return;
       }
-      // A merged bibliography has a different line layout in each pane.
-      // Preserve the original PDF destination and align the text to its own entry.
+      // A citation can address an individual entry in a distant merged row.
+      // Materialize just that row before deriving the entry's exact fraction.
+      const numbered = numberedReference(blocks, label);
+      const candidate = numbered && locationBlock(numbered);
+      if (pane.current && candidate && !targetNode(candidate.id)) {
+        flushSync(() => readingSession.setFocusedBlock(candidate.id));
+      }
       const reference = referenceTarget(
         pane.current,
         label,
@@ -168,8 +175,7 @@ export function useReadingAdapter({
           ? undefined
           : await engine?.resolveCitation?.(blockId, label);
       if (jump.token.cancelled) return;
-      const target =
-        reference?.location ?? resolved ?? numberedReference(blocks, label);
+      const target = reference?.location ?? resolved ?? numbered;
       if (!target) throw new Error(`未找到参考论文 [${label}] 的位置`);
       if (facade.current) events.internalLink?.(facade.current.getLocation());
       await move(jump, target, { sourceLocation: resolved });

@@ -11,18 +11,61 @@ import { sentenceAnchor } from "@neoread/core";
 import { texText } from "../chat/tex-text";
 import { clipRange, sentenceIndexesIn, textOffset } from "./dom-ranges";
 
+/** Range endpoints stay mounted. Resolve fully selected rows between them
+ * from the same reading order even if they have already left the DOM. */
+export function* selectedRows(
+  host: HTMLElement,
+  range: Range,
+  blocks: PDFBlock[],
+  selector: string,
+) {
+  const nodes = [...host.querySelectorAll<HTMLElement>(selector)].filter(
+    (node) => range.intersectsNode(node),
+  );
+  const byId = new Map(
+    nodes.map((node) => [
+      node.dataset.translationBlock ?? node.dataset.reflowSource,
+      node,
+    ]),
+  );
+  const first = nodes[0],
+    last = nodes.at(-1);
+  if (!first || !last) return;
+  const start = blocks.findIndex((b) => byId.get(b.id) === first);
+  if (start < 0) return;
+  const mounted = new Set(
+    Array.from(
+      host.querySelectorAll<HTMLElement>("[data-reader-row]"),
+      (row) => row.dataset.readerRow,
+    ),
+  );
+  for (let i = start; i < blocks.length; i++) {
+    const block = blocks[i],
+      node = byId.get(block.id);
+    if (node || !mounted.has(block.id)) yield { block, node };
+    if (node === last) break;
+  }
+}
 /** The selected text on one side of an interleaved reflow view. */
 export function selectedSideText(
   host: HTMLElement,
   range: Range,
   selector: string,
+  blocks: PDFBlock[],
+  byId: ReadonlyMap<string, TranslationBlock>,
 ) {
-  return Array.from(host.querySelectorAll<HTMLElement>(selector))
-    .flatMap((node) => {
-      if (!range.intersectsNode(node)) return [];
-      const text = texText(clipRange(node, range)).trim();
-      return text ? [text] : [];
-    })
+  return [...selectedRows(host, range, blocks, selector)]
+    .map(({ block, node }) =>
+      node
+        ? texText(clipRange(node, range)).trim()
+        : selector === "[data-reflow-source]"
+          ? block.text
+          : byId
+              .get(block.id)
+              ?.sentences.map((s) => s.target)
+              .join(""),
+    )
+    .filter(Boolean)
     .join("\n\n");
 }
 
@@ -30,51 +73,58 @@ export function translatedSelection(
   host: HTMLElement,
   range: Range,
   blocks: PDFBlock[],
-  translations: TranslationBlock[],
+  translations: TranslationBlock[] | ReadonlyMap<string, TranslationBlock>,
 ) {
   const text: string[] = [];
   const ranges: NonNullable<TranslationLocation["ranges"]> = [];
   const passages: PDFPassage[] = [],
     links: PDFSentenceLink[] = [];
-  for (const node of host.querySelectorAll<HTMLElement>(
+  const byId = Array.isArray(translations)
+    ? new Map(translations.map((t) => [t.blockId, t]))
+    : translations;
+  for (const { block, node } of selectedRows(
+    host,
+    range,
+    blocks,
     "[data-translation-block]",
   )) {
-    if (!range.intersectsNode(node)) continue;
-    const block = blocks.find((b) => b.id === node.dataset.translationBlock),
-      translation = translations.find(
-        (t) => t.blockId === block?.id && t.status === "complete",
-      );
-    if (!block || !translation) continue;
-    const clipped = clipRange(node, range);
-    const quote = clipped.toString().trim();
+    const translation = byId.get(block.id);
+    if (translation?.status !== "complete") continue;
+    const clipped = node ? clipRange(node, range) : undefined;
+    const targetText = translation.sentences.map((s) => s.target).join("");
+    const raw = clipped?.toString() ?? targetText;
+    const quote = raw.trim();
     if (!quote) continue;
-    const sentenceIndexes = sentenceIndexesIn(node, clipped);
+    const sentenceIndexes =
+      node && clipped
+        ? sentenceIndexesIn(node, clipped)
+        : translation.sentences.map((_, i) => i);
     if (!sentenceIndexes.length) continue;
-    text.push(texText(clipped));
-    const start = textOffset(node, clipped);
+    text.push(clipped ? texText(clipped) : quote);
+    const start = node && clipped ? textOffset(node, clipped) : 0;
     ranges.push({
       blockId: block.id,
       sourceHash: translation.sourceHash,
       sentenceIndexes,
+      recovered: node ? undefined : true,
       wholeSentence:
+        !node ||
         quote ===
-        sentenceIndexes
-          .map(
-            (i) =>
-              node.querySelector(`[data-sentence="${i}"]`)?.textContent ?? "",
-          )
-          .join("")
-          .trim(),
+          sentenceIndexes
+            .map(
+              (i) =>
+                node.querySelector(`[data-sentence="${i}"]`)?.textContent ?? "",
+            )
+            .join("")
+            .trim(),
       sourceText: sentenceIndexes
         .map((i) => sentenceAnchor(translation.sentences[i]))
         .join(""),
       // Offsets are paragraph-relative: an earlier sentence can move this mark.
-      targetText: translation.sentences
-        .map((sentence) => sentence.target)
-        .join(""),
-      renderedText: node.textContent ?? "",
+      targetText,
+      renderedText: node?.textContent ?? undefined,
       start,
-      end: start + clipped.toString().length,
+      end: start + raw.length,
       quote,
     });
     passages.push({

@@ -1,9 +1,5 @@
 import { useMemo } from "react";
-import {
-  isPDFPageDecoration,
-  type PDFBlock,
-  type ReaderEvents,
-} from "@neoread/core";
+import { type PDFBlock, type ReaderEvents } from "@neoread/core";
 import type { useReadingSession } from "./useReadingSession";
 import type { useReadingSync } from "./useReadingSync";
 import type { useReadingPosition } from "./useReadingPosition";
@@ -35,7 +31,7 @@ export function useSourceEvents(
     selecting,
   } = session;
   const { events, mode, reflow } = state.current;
-  const { driftPage, recordReading, publishReading } = position;
+  const { setChapterPage, recordReading, publishReading } = position;
   const { focusBlock, followTranslation } = sync;
   const overrides = useStableHandlers({
     selection: sourceSelection,
@@ -53,16 +49,11 @@ export function useSourceEvents(
         return;
       if (
         location.type === "pdf" &&
-        !state.current.blocks.some(
-          (b) =>
-            b.page === location.page &&
-            !isPDFPageDecoration(b) &&
-            (b.image || b.text.trim()),
-        )
+        !sync.pages.get(location.page)?.some((b) => b.image || b.text.trim())
       ) {
         reading.current = undefined;
         progressSeeded.current = true;
-        driftPage(location.page);
+        setChapterPage(location.page);
         events.location(location, percentage);
       }
     },
@@ -95,9 +86,7 @@ export function useSourceEvents(
       // The page shows extracted text; copying gives the source
       // with the repairs its translation made.
       if (action === "copy" && !block.image) {
-        const translation = state.current.translations.find(
-          (t) => t.blockId === block.id,
-        );
+        const translation = state.current.translationById.get(block.id);
         void copyText(restoredSource(block.text, translation));
         return;
       }

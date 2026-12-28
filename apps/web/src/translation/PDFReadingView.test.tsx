@@ -128,14 +128,28 @@ beforeEach(async () => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      constructor(private notify: () => void) {}
+      constructor(private notify: ResizeObserverCallback) {}
+      unobserve(element: Element) {
+        if (element.firstElementChild)
+          rowResizes.delete(element.firstElementChild);
+      }
       observe(element: Element) {
-        if (element.tagName === "SECTION") rowResizes.set(element, this.notify);
+        if (element.hasAttribute("data-virtual-row")) {
+          const row = element.firstElementChild!;
+          rowResizes.set(row, () =>
+            this.notify(
+              [
+                {
+                  target: element,
+                  contentRect: row.getBoundingClientRect(),
+                } as ResizeObserverEntry,
+              ],
+              this as unknown as ResizeObserver,
+            ),
+          );
+        }
       }
-      disconnect() {
-        for (const [row, fn] of rowResizes)
-          if (fn === this.notify) rowResizes.delete(row);
-      }
+      disconnect() {}
     },
   );
   vi.stubGlobal("matchMedia", () => ({
@@ -266,6 +280,7 @@ afterEach(async () => {
   host.remove();
   window.getSelection()?.removeAllRanges();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 async function click(label: string) {
@@ -460,6 +475,9 @@ it("renders an incoming paragraph while the subscription remains open", async ()
   expect(host.textContent).toContain("翻译中");
   expect(host.textContent).not.toContain("优先翻译");
   await act(async () => fixture.push!({ event: "translation", data: block }));
+  await act(async () => {
+    await new Promise(requestAnimationFrame);
+  });
   expect(host.textContent).toContain("第一句。");
   expect(fixture.signal!.aborted).toBe(false);
 });
@@ -681,9 +699,7 @@ it.each(["重排", "对照", "译文"])(
     const layout = () => {
       rowResizes.get(block)!();
       const body = block.querySelector<HTMLElement>(".translation-body")!;
-      expect(body.style.containIntrinsicBlockSize || "").toBe(
-        label === "对照" ? height + "px" : "",
-      );
+      expect(body.style.contentVisibility || "").toBe("");
     };
     layout();
     const burst = async (top: number) => {
@@ -729,6 +745,8 @@ function translationGeometry(height = 200) {
     scrollHeight: { value: 2400, configurable: true },
   });
   pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  block.parentElement!.parentElement!.getBoundingClientRect = () =>
+    new DOMRect(0, 600 - pane.scrollTop, 600, 2400);
   block.getBoundingClientRect = () =>
     new DOMRect(40, 600 - pane.scrollTop, 520, height);
   return { pane, block };
@@ -1892,7 +1910,7 @@ it("returns to the latest reflow paragraph after switching modes or tabs", async
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       );
     });
-    expect(restored.scrollTop).toBe(1000);
+    expect(restored.scrollTop).toBe(900);
   } finally {
     rect.mockRestore();
   }
@@ -1943,12 +1961,12 @@ it.each(["原文", "对照", "译文"])(
       if (destination !== "译文")
         expect(adapter.followBlock).toHaveBeenLastCalledWith({
           blockId: "p1-b2",
-          fraction: 0.5,
+          fraction: 0,
         });
       if (destination !== "原文")
         expect(
           host.querySelector<HTMLElement>(".translation-document")!.scrollTop,
-        ).toBe(1300);
+        ).toBe(1200);
       const button = host.querySelector<HTMLButtonElement>(
         '[aria-label="开启同步滚动"]',
       )!;
@@ -2008,7 +2026,7 @@ it("waits for the current original paragraph on first reflow entry instead of re
         bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.1 },
       },
     ]);
-    expect(pane.scrollTop).toBe(1300);
+    expect(pane.scrollTop).toBe(1250);
     expect(fixture.ready!.getLocation()).toMatchObject({
       type: "pdf",
       page: 4,
@@ -2098,13 +2116,13 @@ it("captures an outgoing reflow scroll before its animation frame and centers th
   expect(adapter.restoreSourceZoom).toHaveBeenCalledWith("paragraph");
   expect(adapter.followBlock).toHaveBeenLastCalledWith({
     blockId: later.id,
-    fraction: 0.5,
+    fraction: 0.25,
   });
   expect(events.location).toHaveBeenLastCalledWith(
     expect.objectContaining({
       page: 3,
       x: 0.15,
-      y: 0.5,
+      y: 0.45,
       reflowPosition: { page: 3, blockId: later.id },
     }),
     expect.any(Number),
@@ -2223,7 +2241,7 @@ it("restores a late parsed paragraph in native mode without reviving an older pa
   ]);
   expect(adapter.followBlock).toHaveBeenLastCalledWith({
     blockId: "p4-b1",
-    fraction: 0.5,
+    fraction: 0.1,
   });
   expect(events.location).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -2263,7 +2281,7 @@ it("keeps a newer explicit navigation when an older native navigation finishes a
   await click("对照");
   expect(adapter.followBlock).toHaveBeenLastCalledWith({
     blockId: later.id,
-    fraction: 0.5,
+    fraction: 0,
   });
   expect(events.location).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -2777,6 +2795,9 @@ it.each(["parallel", "reflow"] as const)(
         },
       }),
     );
+    await act(async () => {
+      await new Promise(requestAnimationFrame);
+    });
     expect(host.textContent).toContain("相邻段落");
     fixture.renderMarkdown.mockClear();
     await act(async () =>
@@ -2788,6 +2809,9 @@ it.each(["parallel", "reflow"] as const)(
         },
       }),
     );
+    await act(async () => {
+      await new Promise(requestAnimationFrame);
+    });
     expect(fixture.renderMarkdown.mock.calls).toEqual([["更新段落"]]);
   },
 );
@@ -2996,6 +3020,9 @@ it.each(["对照", "译文"])(
       new DOMRect(0, 1000 - pane.scrollTop, 600, 400);
     entry.getBoundingClientRect = () =>
       new DOMRect(0, 1200 - pane.scrollTop, 600, 200);
+    block.getBoundingClientRect = () =>
+      new DOMRect(0, 600 - pane.scrollTop, 600, 400);
+    rowResizes.get(block)!();
     rowResizes.get(row)!();
     const flash = vi.fn();
     entry.animate = flash;
@@ -3224,5 +3251,38 @@ it("leaves the translated viewport and progress to the reader after an annotatio
   } finally {
     delete adapter.jumpToAnnotation;
     layout.mockRestore();
+  }
+});
+
+it("mounts a bounded window when jumping through a thousand pages", async () => {
+  const blocks = Array.from({ length: 15000 }, (_, i) => ({
+    id: "row-" + i,
+    page: 1 + Math.floor(i / 15),
+    label: "text",
+    text: "paragraph " + i,
+    bounds: { x: 0.1, y: (i % 15) / 15, width: 0.8, height: 0.05 },
+  }));
+  await renderView(defaultTheme, blocks);
+  await click("重排");
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 1280, 1440);
+  for (const page of [42, 500, 1000, 42]) {
+    const id = "row-" + (page - 1) * 15;
+    await act(async () =>
+      fixture.ready!.goTo({ type: "pdf", page, reflowBlockId: id }),
+    );
+    const row = pane.querySelector<HTMLElement>(
+      '[data-reader-row="' + id + '"]',
+    )!;
+    expect(row).toBeTruthy();
+    expect(
+      Number.parseFloat(row.parentElement!.style.top) - pane.scrollTop,
+    ).toBeCloseTo(720);
+
+    expect(pane.querySelectorAll("[data-reader-row]").length).toBeLessThan(120);
+    expect(fixture.ready!.getLocation()).toMatchObject({
+      page,
+      reflowBlockId: id,
+    });
   }
 });

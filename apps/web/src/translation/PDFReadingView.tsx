@@ -165,13 +165,13 @@ export function PDFReadingView({
     onReadingModeChange,
     popup,
   });
-  const { input, translatedScroll, changeMode, activePopup } = readingSync;
+  const { geometry, input, translatedScroll, changeMode, activePopup } =
+    readingSync;
   const translationSelection = useTranslationSelection({
     readingSession,
     translationContent,
     events,
     reflow,
-    blocks,
     sourceOnly,
   });
   const { sourceSelection, translatedSelection, bindPane } =
@@ -427,24 +427,40 @@ export function PDFReadingView({
                     : "正在识别正文，完成后会显示在这里。"}
                 </p>
               )}
-              {visibleBlocks.map((block) => (
-                <PDFTranslationRow
-                  key={block.id}
-                  block={block}
-                  translation={byId.get(block.id)}
-                  policy={policy}
-                  focused={focusedBlock === block.id}
-                  searchHit={searchHits.has(block.id)}
-                  annotated={annotatedIds.has(block.id)}
-                  figureNotes={figures.get(block.id)?.join(" ")}
-                  formulaNumber={equationNumbers.byFormula.get(block.id)}
-                  documentId={doc.id}
-                  pageRatio={engine?.pageAspectRatio?.(block.page)}
-                  renderImage={blockImages?.url}
-                  imageTheme={imageKey}
-                  events={rowEvents}
-                />
-              ))}
+              <div
+                ref={geometry.track}
+                style={{ position: "relative", height: geometry.height }}
+              >
+                {geometry.items.map(({ block, top, overscan }) => (
+                  <div
+                    key={block.id}
+                    data-virtual-row={block.id}
+                    data-overscan={overscan || undefined}
+                    style={{
+                      position: "absolute",
+                      insetInline: 0,
+                      top,
+                      display: "flow-root",
+                    }}
+                  >
+                    <PDFTranslationRow
+                      block={block}
+                      translation={byId.get(block.id)}
+                      policy={policy}
+                      focused={focusedBlock === block.id}
+                      searchHit={searchHits.has(block.id)}
+                      annotated={annotatedIds.has(block.id)}
+                      figureNotes={figures.get(block.id)?.join(" ")}
+                      formulaNumber={equationNumbers.byFormula.get(block.id)}
+                      documentId={doc.id}
+                      pageRatio={engine?.pageAspectRatio?.(block.page)}
+                      renderImage={blockImages?.url}
+                      imageTheme={imageKey}
+                      events={rowEvents}
+                    />
+                  </div>
+                ))}
+              </div>
             </div>
           )
         }

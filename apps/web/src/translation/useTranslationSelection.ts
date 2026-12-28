@@ -1,6 +1,6 @@
 import { useCallback, useEffect, type RefObject } from "react";
 
-import type { PDFBlock, ReaderEvents, ReaderSelection } from "@neoread/core";
+import type { ReaderEvents, ReaderSelection } from "@neoread/core";
 
 import { reflowSourceSelection } from "./reflow-selection";
 
@@ -17,18 +17,17 @@ export function useTranslationSelection({
   translationContent,
   events,
   reflow,
-  blocks,
   sourceOnly,
 }: {
   readingSession: ReturnType<typeof useReadingSession>;
   translationContent: ReturnType<typeof useTranslationContent>;
   events: ReaderEvents;
   reflow: boolean;
-  blocks: PDFBlock[];
+
   sourceOnly: boolean;
 }) {
   const { pane, selecting, side, settled, selection } = readingSession;
-  const { translations } = translationContent;
+  const { byId: translations, visibleBlocks: blocks } = translationContent;
   const bindPane = useTranslationPane(pane);
   useEffect(() => {
     const release = () => {
@@ -70,6 +69,8 @@ export function useTranslationSelection({
                     pane.current,
                     range,
                     "[data-reflow-source]",
+                    blocks,
+                    translations,
                   ),
                 },
                 {
@@ -78,6 +79,8 @@ export function useTranslationSelection({
                     pane.current,
                     range,
                     "[data-translation-block]",
+                    blocks,
+                    translations,
                   ),
                 },
               ],
