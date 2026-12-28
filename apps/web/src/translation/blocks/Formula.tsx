@@ -4,7 +4,13 @@ import { splitFormulaTag } from "../formulaNumbers";
 import { ReadingMarkdown } from "./Sentences";
 import type { RendererProps } from "./registry";
 
-export function Formula({ block, view, image, formulaNumber }: RendererProps) {
+export function Formula({
+  block,
+  view,
+  image,
+  formulaNumber,
+  ratio = 1,
+}: RendererProps) {
   const tagged = view.latex ? splitFormulaTag(view.latex) : undefined;
   // A merged tag is already visible in the original crop.
   const number =
@@ -18,9 +24,7 @@ export function Formula({ block, view, image, formulaNumber }: RendererProps) {
       {tagged && !view.original ? (
         <FormulaFragment
           content={tagged.markdown}
-          ratio={
-            block.bounds?.height ? block.bounds.width / block.bounds.height : 1
-          }
+          ratio={ratio}
           fallback={fallback}
           number={number}
         />

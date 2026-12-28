@@ -439,6 +439,7 @@ export function PDFReadingView({
                   figureNotes={figures.get(block.id)?.join(" ")}
                   formulaNumber={equationNumbers.byFormula.get(block.id)}
                   documentId={doc.id}
+                  pageRatio={engine?.pageAspectRatio?.(block.page)}
                   renderImage={blockImages?.url}
                   imageTheme={imageKey}
                   events={rowEvents}
@@ -471,6 +472,7 @@ export function PDFReadingView({
                 }
                 formulaNumber={equationNumbers.byFormula.get(popup.block.id)}
                 translation={activePopup}
+                pageRatio={engine?.pageAspectRatio?.(popup.block.page)}
                 documentId={doc.id}
                 renderImage={blockImages?.url}
                 imageTheme={imageKey}

@@ -98,6 +98,7 @@ export interface ReaderAdapter {
   setBlocks?(blocks: PDFBlock[]): void;
   setSearchBlocks?(blockIds: string[]): void;
   hoverBlock?(blockId: string | null): void;
+  pageAspectRatio?(page: number): number | undefined;
   /** Re-renders a PDF block from vectors; `width` targets device pixels. */
   renderBlockImage?(
     blockId: string,

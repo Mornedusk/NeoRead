@@ -41,7 +41,7 @@ beforeEach(() => {
   );
 });
 function loadCrop(image: HTMLImageElement) {
-  image.dispatchEvent(new Event("load"));
+  Object.defineProperty(image, "clientWidth", { value: 300 });
   nearby.get(image)!(true);
   vi.advanceTimersByTime(150);
 }
@@ -384,15 +384,14 @@ it.each(["text", "display_formula"])(
   },
 );
 
-it("replaces a loaded layout crop with a display-sized render", async () => {
-  vi.useFakeTimers();
-  host.className = "translation-document";
+it("reserves page-correct bounds and requests sharp pixels before scrolling settles", async () => {
   vi.stubGlobal("devicePixelRatio", 2);
   const renderImage = vi.fn(async () => "blob:sharp");
   await act(async () =>
     root.render(
       <TranslationText
         block={base}
+        pageRatio={0.75}
         documentId="doc"
         retry={() => {}}
         renderImage={renderImage}
@@ -400,30 +399,12 @@ it("replaces a loaded layout crop with a display-sized render", async () => {
     ),
   );
   const image = host.querySelector("img")!;
-  expect(image.getAttribute("src")).toContain("assets/p1-b1.png");
-  Object.defineProperty(image, "naturalWidth", { value: 480 });
-  Object.defineProperty(image, "naturalHeight", { value: 360 });
+  expect(image.hasAttribute("src")).toBe(false);
+  expect(image.style.aspectRatio).toBe("0.75");
   Object.defineProperty(image, "clientWidth", { value: 300 });
-  await act(async () => {
-    image.dispatchEvent(new Event("load"));
-    nearby.get(image)!(false);
-    expect(renderImage).not.toHaveBeenCalled();
-    nearby.get(image)!(true);
-    vi.advanceTimersByTime(100);
-    host.dispatchEvent(new Event("scroll"));
-    vi.advanceTimersByTime(100);
-    expect(renderImage).not.toHaveBeenCalled();
-    nearby.get(image)!(false);
-    vi.advanceTimersByTime(150);
-    expect(renderImage).not.toHaveBeenCalled();
-    nearby.get(image)!(true);
-    vi.advanceTimersByTime(150);
-  });
+  await act(async () => nearby.get(image)!(true));
   expect(renderImage).toHaveBeenCalledWith("p1-b1", 600);
   expect(image.getAttribute("src")).toBe("blob:sharp");
-  // Keeps the crop's layout width so small figures are not enlarged.
-  expect(image.getAttribute("width")).toBe("480");
-  expect(image.style.aspectRatio).toBe("480 / 360");
   await act(async () => {
     image.dispatchEvent(new Event("load"));
   });
@@ -452,9 +433,7 @@ it("replaces an old sharp image after a full layout reparse", async () => {
   await draw("assets/0123456789abcdef0123456789abcdef_p1-b1.png");
   const image = host.querySelector("img")!;
   expect(image).not.toBe(old);
-  expect(image.getAttribute("src")).toContain(
-    "?v=assets%2F0123456789abcdef0123456789abcdef_p1-b1.png",
-  );
+  expect(image.hasAttribute("src")).toBe(false);
 });
 
 it("renders the image again after the reading theme changes", async () => {

@@ -1,54 +1,75 @@
-import { useEffect, useRef, useState } from "react";
-import { whenImageSettles } from "../block-images";
+import { useLayoutEffect, useRef, useState } from "react";
+import type { ImageRenderer } from "../block-images";
 
-/**
- * Layout crops are rasterized with the whole page, so figures look soft once
- * shown at full width. Load the local crop for its intrinsic dimensions, but
- * rasterize from vectors only as the image approaches the viewport.
- */
 export function BlockImage({
   src,
   alt,
   render,
+  id,
+  ratio,
 }: {
   src: string;
   alt: string;
-  render?: (width: number) => Promise<string>;
+  render?: ImageRenderer;
+  id: string;
+  ratio: number;
 }) {
-  const [sharp, setSharp] = useState<{
-    url: string;
-    width: number;
-    height: number;
-  }>();
-  const pending = useRef<(() => void) | null>(null);
-  useEffect(
-    () => () => {
-      pending.current?.();
-      pending.current = null;
-    },
-    [],
-  );
+  const ref = useRef<HTMLImageElement>(null);
+  const [sharp, setSharp] = useState<string>();
+  useLayoutEffect(() => {
+    const image = ref.current;
+    if (!render || !image) return;
+    let width = 0,
+      live = true;
+    const draw = () => {
+      const pixels = Math.ceil(
+        image.clientWidth * (window.devicePixelRatio || 1),
+      );
+      if (!pixels || pixels <= width) return;
+      width = pixels;
+      const cached = render.peek?.(id, width);
+      if (cached) setSharp(cached);
+      render(id, width).then(
+        (url) => {
+          if (live && pixels === width) setSharp(url);
+        },
+        () => {
+          if (live && pixels === width) setSharp(src);
+        },
+      );
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.at(-1)?.isIntersecting) draw();
+      },
+      { root: image.closest(".translation-document"), rootMargin: "100% 0px" },
+    );
+    observer.observe(image);
+    const resize =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(draw)
+        : undefined;
+    resize?.observe(image);
+    draw();
+    return () => {
+      live = false;
+      observer.disconnect();
+      resize?.disconnect();
+      render.release?.(id);
+    };
+  }, [id, render, src]);
   return (
     <img
       className="translation-image"
-      src={sharp?.url ?? src}
-      width={sharp?.width}
-      style={sharp && { aspectRatio: sharp.width + " / " + sharp.height }}
+      ref={ref}
+      src={render ? sharp : src}
+      style={{
+        aspectRatio: ratio,
+        width: "100%",
+        visibility: render && !sharp ? "hidden" : undefined,
+      }}
       alt={alt}
       decoding="async"
-      onLoad={(event) => {
-        if (sharp || !render || pending.current) return;
-        const image = event.currentTarget;
-        const { naturalWidth: width, naturalHeight: height } = image;
-        pending.current = whenImageSettles(image, () => {
-          const pixels = Math.min(width, image.clientWidth || width);
-          render(Math.ceil(pixels * (window.devicePixelRatio || 1)))
-            .then((url) => {
-              if (pending.current) setSharp({ url, width, height });
-            })
-            .catch(() => {});
-        });
-      }}
     />
   );
 }

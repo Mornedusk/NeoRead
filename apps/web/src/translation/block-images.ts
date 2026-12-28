@@ -1,67 +1,112 @@
-/** A page render can register new PDF fonts, invalidating the entire document.
- * Keep the local crop while the reader scrolls past it. Only upgrade images
- * that stay in the viewport through a quiet interval. */
-export function whenImageSettles(image: HTMLImageElement, draw: () => void) {
-  const pane = image.closest(".translation-document");
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const cancel = () => {
-    clearTimeout(timer);
-    pane?.removeEventListener("scroll", schedule);
-  };
-  const schedule = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      dispose();
-      draw();
-    }, 120);
-  };
-  const observer = new IntersectionObserver((entries) => {
-    if (!entries.at(-1)?.isIntersecting) return cancel();
-    pane?.addEventListener("scroll", schedule, { passive: true });
-    schedule();
-  });
-  const dispose = () => {
-    cancel();
-    observer.takeRecords();
-    observer.disconnect();
-  };
-  observer.observe(image);
-  return dispose;
+import type { PDFBlock } from "@neoread/core";
+export function blockRatio(bounds?: PDFBlock["bounds"], pageRatio = 1) {
+  return bounds?.height && bounds.width
+    ? (pageRatio * bounds.width) / bounds.height
+    : 1;
 }
-
-type Render = (
-  blockId: string,
-  signal: AbortSignal,
-  width: number,
-) => Promise<Blob>;
-
-/** Sharp PDF block images, rendered once per block and reused across panes. */
+type Render = (id: string, signal: AbortSignal, width: number) => Promise<Blob>;
+export type ImageRenderer = ((id: string, width: number) => Promise<string>) & {
+  peek?: (id: string, width: number) => string | undefined;
+  release?: (id: string) => void;
+};
+type Entry = {
+  width: number;
+  result: Promise<string>;
+  image?: HTMLImageElement;
+  url?: string;
+  controller: AbortController;
+  pixels: number;
+};
 export function blockImageCache(render: Render) {
-  const controller = new AbortController();
-  const entries = new Map<string, { width: number; url: Promise<string> }>();
-  const urls: string[] = [];
-  return {
-    url(blockId: string, width: number) {
-      // Coarse steps keep pane resizes from re-rendering every figure.
-      width = Math.ceil(width / 256) * 256;
-      const entry = entries.get(blockId);
-      if (entry && entry.width >= width) return entry.url;
-      const url = render(blockId, controller.signal, width).then((blob) => {
-        const url = URL.createObjectURL(blob);
-        if (controller.signal.aborted) URL.revokeObjectURL(url);
-        else urls.push(url);
-        return url;
+  const entries = new Map<string, Entry>();
+  const waiting = new Set<() => void>();
+  let busy = 0,
+    pixels = 0;
+  function discard(id: string) {
+    const entry = entries.get(id);
+    if (!entry) return;
+    entries.delete(id);
+    entry.controller.abort();
+    pixels -= entry.pixels;
+    if (entry.url) URL.revokeObjectURL(entry.url);
+  }
+  async function draw(id: string, entry: Entry) {
+    const { signal } = entry.controller;
+    if (busy >= 2)
+      await new Promise<void>((resolve, reject) => {
+        waiting.add(resolve);
+        signal.addEventListener(
+          "abort",
+          () => {
+            waiting.delete(resolve);
+            reject(signal.reason);
+          },
+          { once: true },
+        );
       });
-      url.catch(() => {
-        if (entries.get(blockId)?.url === url) entries.delete(blockId);
-      });
-      entries.set(blockId, { width, url });
+    signal.throwIfAborted();
+    busy++;
+    try {
+      const blob = await render(id, signal, entry.width);
+      signal.throwIfAborted();
+      const url = (entry.url = URL.createObjectURL(blob));
+      if (typeof Image !== "undefined" && Image.prototype.decode) {
+        const image = (entry.image = new Image());
+        image.src = url;
+        await image.decode();
+        signal.throwIfAborted();
+        entry.pixels = image.naturalWidth * image.naturalHeight;
+        pixels += entry.pixels;
+      }
+      for (const [key, item] of entries) {
+        if (entries.size <= 64 && pixels <= 24_000_000) break;
+        if (key !== id && item.url) discard(key);
+      }
       return url;
-    },
+    } finally {
+      busy--;
+      const next = waiting.values().next().value;
+      if (next) {
+        waiting.delete(next);
+        next();
+      }
+    }
+  }
+  const url: ImageRenderer = (id, width) => {
+    width = Math.ceil(width / 256) * 256;
+    const existing = entries.get(id);
+    if (existing && existing.width >= width) {
+      entries.delete(id);
+      entries.set(id, existing);
+      return existing.result;
+    }
+    discard(id);
+    const entry: Entry = {
+      width,
+      controller: new AbortController(),
+      pixels: 0,
+      result: Promise.resolve(""),
+    };
+    entries.set(id, entry);
+    entry.result = draw(id, entry).catch((error) => {
+      if (entries.get(id) === entry) discard(id);
+      throw error;
+    });
+    return entry.result;
+  };
+  url.peek = (id, width) => {
+    const entry = entries.get(id);
+    return entry && entry.width >= width && entry.pixels
+      ? entry.url
+      : undefined;
+  };
+  url.release = (id) => {
+    if (!entries.get(id)?.url) discard(id);
+  };
+  return {
+    url,
     dispose() {
-      controller.abort();
-      urls.splice(0).forEach((url) => URL.revokeObjectURL(url));
-      entries.clear();
+      for (const id of entries.keys()) discard(id);
     },
   };
 }

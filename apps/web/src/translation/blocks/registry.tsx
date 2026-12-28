@@ -17,6 +17,7 @@ export interface RendererProps {
   onCitation?: (blockId: string, label: string) => void;
   formulaNumber?: string;
   image: ReactNode;
+  ratio?: number;
 }
 
 function Title(props: RendererProps) {

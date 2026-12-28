@@ -1,3 +1,4 @@
+import { blockRatio, type ImageRenderer } from "./block-images";
 import { memo } from "react";
 import { blockImageURL } from "@neoread/api";
 import { BlockActions } from "../BlockActions";
@@ -18,7 +19,8 @@ type TranslationTextProps = Omit<RendererProps, "view" | "image"> & {
   documentId: string;
   retry: () => void;
   convertAsset?: () => void;
-  renderImage?: (blockId: string, width: number) => Promise<string>;
+  renderImage?: ImageRenderer;
+  pageRatio?: number;
   imageTheme?: string;
   /** Reading panes use their shared hover capsule instead. */
   inlineTools?: boolean;
@@ -29,6 +31,7 @@ export const TranslationText = memo(function TranslationText({
   policy = defaultPolicy,
   documentId,
   renderImage,
+  pageRatio,
   imageTheme,
   retry,
   convertAsset,
@@ -40,12 +43,15 @@ export const TranslationText = memo(function TranslationText({
     ? paragraphTools(view, { retry, convertAsset })
     : [];
   const Renderer = renderers[view.kind];
+  const ratio = blockRatio(block.bounds, pageRatio);
   const image = view.image ? (
     <BlockImage
       key={`${block.id}:${view.image}:${imageTheme ?? ""}`}
       src={blockImageURL(documentId, block.id, view.image)}
       alt={view.caption || block.text || block.label}
-      render={renderImage && ((width) => renderImage(block.id, width))}
+      render={renderImage}
+      id={block.id}
+      ratio={ratio}
     />
   ) : null;
   return (
@@ -63,7 +69,7 @@ export const TranslationText = memo(function TranslationText({
           />
         </div>
       )}
-      <Renderer {...props} view={view} image={image} />
+      <Renderer {...props} ratio={ratio} view={view} image={image} />
     </ErrorBoundary>
   );
 });
