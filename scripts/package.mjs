@@ -1,5 +1,7 @@
+import { buildTarget } from "./build-target.mjs";
+import { checkSource } from "./release-source.mjs";
 import { spawnSync } from "node:child_process";
-import { cp, mkdir, readFile, readdir, rm } from "node:fs/promises";
+import { cp, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { paddleDir, preparePaddleVL } from "./prepare-paddle-vl.mjs";
@@ -8,10 +10,8 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const desktop = join(root, "apps/desktop");
 const staging = join(desktop, "staging");
 const processor = join(staging, "processor");
-if (process.platform !== "win32" || process.arch !== "x64")
-  throw new Error(
-    `Unsupported native target: ${process.platform}/${process.arch}`,
-  );
+const target = buildTarget("package");
+checkSource();
 const pnpm = process.env.npm_execpath;
 if (!pnpm) throw new Error("Run with pnpm package or pnpm package:dir.");
 function run(command, args, cwd = root) {
@@ -24,20 +24,13 @@ function run(command, args, cwd = root) {
   if (result.status !== 0)
     throw new Error(`${command} failed (${result.status ?? result.signal})`);
 }
-const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-const app = JSON.parse(await readFile(join(desktop, "package.json"), "utf8"));
-if (manifest.version !== app.version)
-  throw new Error("Root and desktop versions must match.");
-
 run(process.execPath, [pnpm, "build"]);
 await rm(staging, { recursive: true, force: true });
 await mkdir(staging, { recursive: true });
-if (process.platform === "win32") {
-  const files = await preparePaddleVL();
-  const target = join(staging, "paddle-vl");
-  await mkdir(target);
-  for (const file of files) await cp(join(paddleDir, file), join(target, file));
-}
+const files = await preparePaddleVL();
+const paddle = join(staging, "paddle-vl");
+await mkdir(paddle);
+for (const file of files) await cp(join(paddleDir, file), join(paddle, file));
 run(process.execPath, [
   pnpm,
   "--filter",
@@ -59,18 +52,17 @@ await cp(join(root, "apps/web/dist"), join(staging, "web"), {
   recursive: true,
 });
 await mkdir(join(staging, "bin"));
-for (const name of ["neoread-server", "neoread"]) {
-  const binary = `${name}.exe`;
+for (const binary of [target.server, target.cli]) {
   await cp(join(desktop, "bin", binary), join(staging, "bin", binary));
 }
 // onnxruntime-node ships other platforms too. Keep the native runner's ABI only.
 const nativeRoot = join(processor, "node_modules/onnxruntime-node/bin/napi-v6");
 for (const platform of await readdir(nativeRoot)) {
-  if (platform !== process.platform)
+  if (platform !== target.platform)
     await rm(join(nativeRoot, platform), { recursive: true });
   else
     for (const arch of await readdir(join(nativeRoot, platform))) {
-      if (arch !== process.arch)
+      if (arch !== target.arch)
         await rm(join(nativeRoot, platform, arch), { recursive: true });
     }
 }

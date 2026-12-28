@@ -1,3 +1,4 @@
+import { nativeTarget } from "../native-target";
 import { app } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import { join, resolve } from "node:path";
@@ -52,7 +53,8 @@ export function createServerManager({
   const bin = app.isPackaged
     ? join(process.resourcesPath, "bin")
     : join(root, "desktop", "bin");
-  const binary = join(bin, "neoread-server.exe");
+  const target = nativeTarget();
+  const binary = join(bin, target.server);
   const web = app.isPackaged
     ? join(process.resourcesPath, "web")
     : join(root, "web", "dist");
@@ -148,12 +150,14 @@ export function createServerManager({
             "harness-bindings",
           ),
           NEOREAD_NODE: process.execPath,
-          NEOREAD_PADDLE_VL: app.isPackaged
-            ? join(process.resourcesPath, "paddle-vl")
-            : resolve(
-                childEnv.NEOREAD_PADDLE_VL_DIR ||
-                  join(root, "../.cache/paddle-vl"),
-              ),
+          NEOREAD_PADDLE_VL: !target.paddle
+            ? undefined
+            : app.isPackaged
+              ? join(process.resourcesPath, "paddle-vl")
+              : resolve(
+                  childEnv.NEOREAD_PADDLE_VL_DIR ||
+                    join(root, "../.cache/paddle-vl"),
+                ),
           NEOREAD_PROCESSOR: app.isPackaged
             ? join(process.resourcesPath, "processor", "main.mjs")
             : join(root, "processor", "dist", "main.mjs"),

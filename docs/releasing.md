@@ -17,7 +17,9 @@
 2. 同一个版本的公开 Release 与 Pro 发布使用相同的 `v<version>` 标签名。公开标签只指向公开仓库历史中的提交，不指向 Pro 源码。GitHub 自动生成的 `Source code (zip)` 和 `Source code (tar.gz)` 只归档该标签的公开仓库内容，不包含 Pro 源码或作为附件提供的安装包。
 3. 公开正式版的说明标明附件来自官方 NeoRead Pro 发布，不是该公开提交的构建结果。待适用平台的安装包和 `SHA256SUMS.txt` 均就绪后，才将该正式版设为 **Latest**，供仍查询公开 Release 的旧客户端发现。公开 CI 不需要也不配置访问非公开源码或发布系统的凭据。
 
-维护公开源码版本时，根目录与 `apps/desktop/package.json` 的版本应保持一致，并为该版本维护开源版的 `docs/release-notes.json`；可运行 `node scripts/release-source.mjs` 校验。不要移动已经发布的标签。
+准备公开源码版本时，运行 `node scripts/release-source.mjs` 或 `pnpm check:release`。本地打包共用这项校验，CI 也可独立执行。根目录与 `apps/desktop/package.json` 的版本必须一致。设置了 `RELEASE_TAG` 时，它应等于 `v<version>`。不要移动已发布的标签。
+
+在 `docs/release-notes.json` 中用不带 v 的版本号保存非空条目数组。每条需有中文标题 `title`，可选的 `body` 和 `topic` 若填写也须非空。0.x 系列内的补丁版本保留上次说明并追加本次变更，切换系列时重新开始。缺少当前版本说明会阻止打包，普通开发构建可继续运行。目前这份文件用于源码发版校验，当前应用没有读取它的展示入口。
 
 ## 从旧开源版升级
 
@@ -27,45 +29,43 @@
 
 ## 本地构建
 
-在目标平台、目标架构上安装 Go（版本见 `apps/server/go.mod`）、Node.js 22 和 pnpm 10.30.3，然后执行：
+本仓库目前提供 Windows x64 桌面打包。Linux x64 可运行 Web、Go 与处理器构建和测试。处理器可用平台由 `apps/processor/pdfium.json` 决定。保留了 macOS 窗口布局，但当前没有配套的原生处理器和打包目标。不要跨平台或跨架构打包，设置的 `GOOS`、`GOARCH` 必须与本机目标一致（例如 Windows x64 对应 `windows/amd64`）。
+
+安装 Go（版本见 `apps/server/go.mod`）、Node.js 22.18 或更高版本和 pnpm 10.30.3，然后执行以下命令。
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm test
+pnpm build
+# 以下两步仅限 Windows x64，打包前需通过 pnpm check:release
 pnpm package:dir  # 构建未封装应用，并检查包内运行时
-pnpm package      # 构建 DMG 或 NSIS 安装包，并执行相同检查
+pnpm package      # 构建 NSIS 安装包，并执行相同检查
 ```
 
 产物在根目录 `release/`。脚本不上传任何文件，本地打包也不会生成官方 Pro 安装包。暂不支持交叉打包、Linux 安装包或 Windows ARM64。
 
-安装包包含 Electron、Go 服务、Web 资源、PDF 处理器的生产依赖、约 8 MB 的原生 PDFium 渲染库及约 67 MB 的 PP-DocLayoutV3 FP16 版面权重。终端用户无需安装 Node.js、Go、Python 或 PaddlePaddle；首次版面解析即可离线运行。AI 翻译需要另外安装本机 CLI 并完成终端配置。
+安装包包含 Electron、Go 服务、Web 资源、PDF 处理器的生产依赖、PDFium 原生库、PP-DocLayoutV4 版面权重和 PaddleOCR-VL-1.8 离线识别资源。可通过 `NEOREAD_PADDLE_VL_DIR` 复用已校验的模型和 Vulkan 运行时。终端用户无需安装 Node.js、Go、Python 或 PaddlePaddle；首次版面解析即可离线运行。AI 翻译需要另外安装本机 CLI 并完成终端配置。
 
 `pnpm package` 会先执行完整 `pnpm build`。PDF 处理器使用 workspace 锁文件部署为独立依赖目录，再裁剪其他平台的 ONNX 二进制；所有原生依赖必须来自当前 runner。临时 staging 和产物被 Git 忽略。
 
-处理器构建先按 `apps/processor/model.json` 的固定 revision 获取权重，并核对 67,372,587 字节的大小和 SHA256。通过校验后才将临时文件发布到 `apps/processor/models/` 构建缓存；网络中断、大小或哈希不符会清理临时文件并停止构建；进程被强制终止时可能留下 `.part` 文件，但不会作为模型使用。已有缓存每次校验，损坏时需删除该缓存文件后重建；不静默覆盖。构建将当前模型和 `model-license/` 下的许可、来源说明复制到 `dist/models/`，打包时放入应用资源的 `processor/models/`，不放进 `app.asar`。权重、构建缓存和安装包均不进入 Git，Git 只管理模型规格、脚本与许可说明。
+处理器构建先按 `apps/server/internal/neoread/local_models.json` 的固定 revision 获取权重，并核对 136,832,715 字节的大小和 SHA256。通过校验后才将临时文件发布到 `apps/processor/models/` 构建缓存；网络中断、大小或哈希不符会清理临时文件并停止构建；进程被强制终止时可能留下 `.part` 文件，但不会作为模型使用。已有缓存每次校验，损坏时需删除该缓存文件后重建；不静默覆盖。构建将当前模型和 `model-license/` 下的许可、来源说明复制到 `dist/models/`，打包时放入应用资源的 `processor/models/`，不放进 `app.asar`。权重、构建缓存和安装包均不进入 Git，Git 只管理模型规格、脚本与许可说明。
 
 构建机器首次需要联网，之后可复用已校验的缓存。完全离线构建时，将环境变量 `NEOREAD_BUILD_LAYOUT_MODEL` 设为已有权重的绝对路径；该文件必须与固定模型的大小和 SHA256 一致，校验失败不会回退下载。`pnpm dev`、`pnpm desktop` 和单独的处理器构建使用同一流程；`pnpm install`、类型检查和普通单元测试不获取权重。
 
-处理器构建还按 `apps/processor/pdfium.json` 获取当前平台的 PDFium 动态库，来源是 [bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries) 的固定 release。压缩包核对大小和 SHA256 后缓存到 `apps/processor/pdfium/`，每次构建重新校验，再把动态库和许可文本解到 `dist/pdfium/`；打包时放入应用资源的 `processor/pdfium/`，与其他原生文件一起签名。缓存损坏时停止构建，不静默覆盖。离线构建将 `NEOREAD_BUILD_PDFIUM` 设为已下载压缩包的绝对路径。koffi 的原生模块随 npm 依赖安装，只装当前平台的一份。升级 PDFium 时同时修改该文件的 `release` 和四个平台的 `sha256`、`bytes`。渲染测试需要这份库：CI 在测试前运行 `node apps/processor/prepare-pdfium.mjs`，本机尚未获取时相关测试跳过。
+处理器构建还按 `apps/processor/pdfium.json` 获取当前平台的 PDFium 动态库，来源是 [bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries) 的固定 release。压缩包核对大小和 SHA256 后缓存到 `apps/processor/pdfium/`，每次构建重新校验，再把动态库和许可文本解到 `dist/pdfium/`；打包时放入应用资源的 `processor/pdfium/`。缓存损坏时停止构建，不静默覆盖。离线构建将 `NEOREAD_BUILD_PDFIUM` 设为已下载压缩包的绝对路径。koffi 的原生模块随 npm 依赖安装，只装当前平台的一份。升级 PDFium 时同时修改该文件的 `release` 和支持平台的 `sha256`、`bytes`。渲染测试需要这份库：CI 在测试前运行 `node apps/processor/prepare-pdfium.mjs`，本机尚未获取时相关测试跳过。
 
 运行时从处理器旁的 `models/` 读取模型并核对完整性，不联网获取，也不在每个书库复制权重。缺失或损坏时解析失败，需要重新构建或安装应用。旧版书库里的模型缓存保留，但不再使用或自动删除。
 
-### 本地 macOS 签名
-
-本地打包默认使用 ad-hoc 签名。验证 Squirrel.Mac 原地更新时，可用 `scripts/create-mac-sign-cert.sh ~/neoread-mac-sign` 生成独立测试证书（输出目录必须不存在）；按脚本提示向本地打包进程提供证书和密码，给两次测试构建使用同一张证书。自签名不是可信开发者签名或 Apple 公证，也不能替代官方 Pro 安装包的签名。离线保管测试私钥和密码，不提交到仓库。
-
-`apps/desktop/mac-sign.cjs` 会将提供的证书导入临时钥匙串，由 electron-builder 签名应用及嵌套二进制后删除该钥匙串，不修改登录钥匙串或信任设置。
-
 ## 代理设置与连接检测
 
-macOS 和 Windows 桌面版在“设置 → 诊断”提供三种模式，默认“跟随系统”：
+Windows 桌面版在“设置 → 诊断”提供三种模式，默认“跟随系统”：
 
 - **跟随系统**：启动时读取系统代理，传给 Go 服务。
 - **手动 HTTP 代理**：填写主机地址与端口，例如 `127.0.0.1` 和 `7890`；使用 Clash 的 HTTP 或 Mixed 端口，不能填写纯 SOCKS 端口。支持 IPv4、IPv6 和主机名，不支持账号密码。
 - **直连**：清除 NeoRead 子进程继承的显式代理环境；系统 TUN、VPN 或透明路由仍由操作系统管理。
 
-点击“保存代理设置”后，配置原子写入用户数据目录的 `proxy-settings.json`，与书库分开保存，不修改操作系统设置。重启后 Go 服务 和 Electron 应用内更新使用新配置，本机 loopback 请求始终绕过手动代理。点击“重启 NeoRead”会先照常保存阅读数据；保存失败并选择“返回阅读”会取消这次重启。保存本身不触发退出或重启。重新打开设置会等待正在进行的保存完成，显示最新配置。
+点击“保存代理设置”后，配置原子写入用户数据目录的 `proxy-settings.json`，与书库分开保存，不修改操作系统设置。重启后 Go 服务和 Electron 使用新配置，本机 loopback 请求始终绕过手动代理。点击“重启 NeoRead”会先照常保存阅读数据；保存失败并选择“返回阅读”会取消这次重启。保存本身不触发退出或重启。重新打开设置会等待正在进行的保存完成，显示最新配置。
 
 “连接检测”固定访问 `https://chatgpt.com/robots.txt`。使用同域名的公开文本资源可减少首页浏览器验证对检测的干扰；它只验证网络可达性，不代表登录或模型调用可用。跟随系统模式检测当前 Go 服务已生效的启动配置，切换系统代理后可直接点击重启再检测；手动及直连配置可先检测草稿，再保存并重启。检测不影响正在进行的模型请求。独立的包内 Go 进程使用与 API 请求相同的环境代理规则，发出不带 API Key 或登录信息的 HEAD 请求；不跟随重定向、不读取正文、不打开书库。网络请求最多 12 秒，检测子进程有 15 秒上限；系统代理读取另有超时，Windows 不显示控制台，退出 NeoRead 时取消检测。
 
@@ -73,11 +73,11 @@ macOS 和 Windows 桌面版在“设置 → 诊断”提供三种模式，默认
 
 桌面应用启动时尝试将手动系统代理转换为 Go 服务的代理环境。Windows 支持 Clash 默认绕过列表中的 IPv4 前缀通配符，例如 `127.*`、`192.168.*`、`10.*` 和 `172.16.*` 至 `172.31.*`，分别生成 CIDR 和 IP 范围写法供 Go、Node HTTP 使用；`*.local` 保留域名后缀绕过。`<local>` 加入 localhost、本机名称及其短名称；环境变量无法完整表达“任意不含点的内网主机名”，这部分仍取决于客户端运行时或额外列出的主机名。
 
-代理读取失败、输出无效，或遇到无法转换的 PAC 时，应用保留原来的启动环境并继续启动，仅输出不含原始配置的控制台提示，不弹出启动错误窗口。Windows 在没有可用手动代理但 `autoDetect: true` 时，也会触发该回退（有手动代理时会应用手动代理）；macOS 的自动发现由系统脚本处理。该回退不保证联网请求成功；实际 模型请求失败仍由对应功能显示错误。NeoRead 不修改操作系统代理设置，也不要求开启 TUN。
+代理读取失败、输出无效，或遇到无法转换的 PAC 时，应用保留原来的启动环境并继续启动，仅输出不含原始配置的控制台提示，不弹出启动错误窗口。Windows 在没有可用手动代理但 `autoDetect: true` 时，也会触发该回退（有手动代理时会应用手动代理）。其他平台沿用启动环境中的代理变量，不调用 PowerShell。该回退不保证联网请求成功；实际 模型请求失败仍由对应功能显示错误。NeoRead 不修改操作系统代理设置，也不要求开启 TUN。
 
 系统代理绕过列表中的单条无法转换规则（如部分通配符 `172.2*`、不规范通配符 `foo*bar` 等）会被跳过，其余有效规则与代理地址仍正常应用；该行为不会在诊断中显示警告。完整回退（整份配置无法读取或包含 PAC / 需要依赖自动发现）会在”设置 → 诊断”显示提示，连接检测展示实际使用的回退结果。Electron 的”跟随系统”仍由 Chromium 处理；PAC 可能只对 Electron 有效。保存的配置损坏时回退到系统模式，并在设置里提示；可以重新保存有效配置。
 
-人工检查：分别在 Mac 和 Windows 打开“设置 → 诊断”，填写本机 Clash 的 HTTP / Mixed 端口，检测 ChatGPT，确认状态与路由；换成未监听的端口应失败。保存后确认应用仍能阅读，点击重启后确认地址与端口保留、阅读位置恢复，再测试实际 Agent / API 功能。切回跟随系统并重启，确认 Windows Clash 默认绕过列表仍可使用；关闭代理或切换直连后再次检测。ChatGPT 可能对无登录的检测请求返回 403，需要结合页面提示及实际功能判断。
+人工检查时，在 Windows 打开“设置 → 诊断”，填写本机 Clash 的 HTTP / Mixed 端口，检测 ChatGPT，确认状态与路由；换成未监听的端口应失败。保存后确认应用仍能阅读，点击重启后确认地址与端口保留、阅读位置恢复，再测试实际 Agent / API 功能。切回跟随系统并重启，确认 Windows Clash 默认绕过列表仍可使用；关闭代理或切换直连后再次检测。ChatGPT 可能对无登录的检测请求返回 403，需要结合页面提示及实际功能判断。
 
 ## 旧开源版的应用内更新机制
 
@@ -99,16 +99,15 @@ macOS 原地更新需要可写的应用目录、匹配架构的更新 ZIP，以�
 
 公开 PR 与手动 CI 保留 Ubuntu 的 TypeScript、Go 和共享测试，以及 Windows 的代理、命令行安装、书库迁移和附件检查。CI 验证公开源码，不打包桌面应用；部分检查会构建 Go 服务以运行测试。
 
-本地打包会将应用复制到仓库之外的临时目录，并启动包内 Electron 的 Node 模式，避免意外使用源码目录的依赖。检查 PDF.js、包内 PDFium 渲染、原生 canvas、真实 ONNX 推理，以及包内 Go 服务的 SQLite 初始化、loopback 绑定、API 鉴权和 Web 资源；macOS 还检查签名完整性。这些检查不启动 GUI，不代替 DMG 挂载、Gatekeeper、Windows 安装/卸载、SmartScreen 和真实用户文档的人工验收。
+本地打包会将应用复制到仓库之外的临时目录，并启动包内 Electron 的 Node 模式，避免意外使用源码目录的依赖。检查 PDF.js、包内 PDFium 渲染、原生 canvas、真实 ONNX 推理，以及包内 Go 服务的 SQLite 初始化、loopback 绑定、API 鉴权和 Web 资源。这些检查不启动 GUI，不代替 Windows 安装/卸载、SmartScreen 和真实用户文档的人工验收。
 
-版面检查使用包内真实 PP-DocLayoutV3 权重，核对大小、SHA256 和许可文件后，在全新的临时目录中启动完整 PDF 处理器。检查通过预加载脚本禁用 Node `fetch` 和 TCP 连接，不传入 `--model`，也不提供书库模型缓存；两页原创样例必须生成非空版面区域、正文、`paper.md` 和完整 `manifest.json`，并且不创建模型缓存目录。它验证包内模型加载和离线首次解析链路，不评价其他文档的版面准确率。
+版面检查使用包内真实 PP-DocLayoutV4 权重，核对大小、SHA256 和许可文件后，在全新的临时目录中启动完整 PDF 处理器。检查通过预加载脚本禁用 Node `fetch` 和 TCP 连接，不传入 `--model`，也不提供书库模型缓存；两页原创样例必须生成非空版面区域、正文、`paper.md` 和完整 `manifest.json`，并且不创建模型缓存目录。它验证包内模型加载和离线首次解析链路，不评价其他文档的版面准确率。
 
 ## 相关文件与依据
 
 - `.github/workflows/ci.yml`：公开 PR 与手动源码验证。
-- `scripts/release-source.mjs`：本地校验公开源码版本与内置更新说明。
+- `scripts/release-source.mjs`：校验公开源码版本与更新说明。
 - `apps/desktop/builder.config.cjs`：安装包格式、资源路径和签名策略。
-- `apps/desktop/mac-sign.cjs`、`scripts/create-mac-sign-cert.sh`：本地 macOS 签名与测试证书生成。
 - `scripts/package.mjs`、`scripts/package-smoke.mjs`、`scripts/processor-smoke.mjs`：资源部署与包内运行验证。
 - [GitHub Release 与源码归档](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)。
-- [electron-builder macOS 签名配置](https://www.electron.build/v26/docs/mac/)、[安装包资源配置](https://www.electron.build/v26/docs/configuration/)。
+- [electron-builder 安装包资源配置](https://www.electron.build/v26/docs/configuration/)。

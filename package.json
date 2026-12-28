@@ -7,7 +7,7 @@
     "dev": "node scripts/prepare-assets.mjs && node scripts/dev.mjs",
     "dev:web": "pnpm --filter @neoread/web dev",
     "dev:server": "cd apps/server && go run ./cmd/neoread-server",
-    "build": "node scripts/prepare-assets.mjs && pnpm build:processor && pnpm build:server && pnpm --filter @neoread/web build && pnpm --filter @neoread/desktop build",
+    "build": "node scripts/build-target.mjs processor && node scripts/prepare-assets.mjs && pnpm build:processor && pnpm build:server && pnpm --filter @neoread/web build && pnpm --filter @neoread/desktop build",
     "build:server": "node scripts/build-server.mjs",
     "desktop": "pnpm build && pnpm --filter @neoread/desktop start",
     "typecheck": "tsc --noEmit",
@@ -22,6 +22,7 @@
     "format": "prettier --write apps/web/src apps/desktop packages docs scripts",
     "postinstall": "node scripts/prepare-assets.mjs",
     "build:processor": "pnpm --filter @neoread/processor build",
+    "check:release": "node scripts/release-source.mjs",
     "package": "node scripts/package.mjs",
     "package:dir": "node scripts/package.mjs --dir"
   },

@@ -1,3 +1,4 @@
+import { nativeTarget } from "../native-target";
 import { renderMarkdownPDF, cancelMarkdownPDF } from "./markdown-pdf";
 import { saveExportFile } from "./export-file";
 import { writeClipboardImage, writeClipboardText } from "./clipboard";
@@ -36,7 +37,7 @@ export function registerIpcHandlers({
   const { url, activeLibrary, libraryWarning } = connection;
   const commandLineHost = {
     packaged: app.isPackaged,
-    binary: join(server.bin, "neoread.exe"),
+    binary: join(server.bin, nativeTarget().cli),
     env: process.env,
   };
 

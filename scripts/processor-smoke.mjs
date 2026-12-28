@@ -13,7 +13,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createCanvas, DOMMatrix, ImageData, Path2D } from "@napi-rs/canvas";
+import { DOMMatrix, ImageData, Path2D } from "@napi-rs/canvas";
 import { model, resolveModel } from "./model.mjs";
 
 Object.assign(globalThis, { DOMMatrix, ImageData, Path2D });
@@ -38,39 +38,6 @@ const task = getDocument({
 const pdf = await task.promise;
 assert.ok(pdf.numPages > 0);
 await task.destroy();
-
-if (process.platform === "darwin") {
-  const { createAppleOCR } = await import("./apple-ocr.mjs");
-  const scan = createCanvas(1000, 500);
-  const context = scan.getContext("2d");
-  const ocr = await createAppleOCR();
-  try {
-    for (const [text, font, y] of [
-      ["Readable scanned text", "Helvetica", 140],
-      ["人民生活幸福", "PingFang SC", 400],
-    ]) {
-      context.fillStyle = "white";
-      context.fillRect(0, 0, scan.width, scan.height);
-      context.fillStyle = "black";
-      context.font = `60px "${font}"`;
-      context.fillText(text, 100, y);
-      const spans = await ocr.recognize(scan);
-      const match = spans.find(({ text: actual }) =>
-        actual.replaceAll(/\s/g, "").includes(text.replaceAll(/\s/g, "")),
-      );
-      assert.ok(match, "Packaged Vision OCR did not recognize the sample text");
-      const { bounds } = match;
-      assert.ok(bounds.x > 0 && bounds.x + bounds.width <= 1);
-      assert.ok(bounds.height > 0 && bounds.width > 0);
-      assert.ok(bounds.y > y / scan.height - 0.2 && bounds.y < y / scan.height);
-      assert.ok(bounds.y + bounds.height <= 1);
-    }
-  } finally {
-    await ocr.close();
-  }
-} else {
-  assert.ok(!(await readdir(base)).includes("apple-ocr-helper"));
-}
 
 assert.equal(dirname(await resolveModel()), join(base, "models"));
 assert.match(

@@ -1,8 +1,10 @@
+import { buildTarget } from "./build-target.mjs";
 import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import { paddleDir, preparePaddleVL } from "./prepare-paddle-vl.mjs";
+const target = buildTarget("processor");
 const pnpm = process.env.npm_execpath;
 if (!pnpm) throw new Error("Start development with pnpm dev");
 execFileSync(
@@ -12,29 +14,22 @@ execFileSync(
     stdio: "inherit",
   },
 );
-if (process.platform === "win32") await preparePaddleVL();
+if (target.paddle) await preparePaddleVL();
 const token = randomBytes(32).toString("hex");
 execFileSync(
   process.execPath,
   [fileURLToPath(new URL("./build-server.mjs", import.meta.url))],
   { stdio: "inherit" },
 );
-const binary =
-  process.platform === "win32" ? "neoread-server.exe" : "neoread-server";
 const server = spawn(
-  `../desktop/bin/${binary}`,
-  [
-    "--data",
-    "../../.neoread",
-    "--port",
-    "17840",
-  ],
+  `../desktop/bin/${target.server}`,
+  ["--data", "../../.neoread", "--port", "17840"],
   {
     cwd: new URL("../apps/server/", import.meta.url),
     env: {
       ...process.env,
       NEOREAD_TOKEN: token,
-      NEOREAD_PADDLE_VL: paddleDir,
+      ...(target.paddle && { NEOREAD_PADDLE_VL: paddleDir }),
       NEOREAD_NODE: process.execPath,
       NEOREAD_PROCESSOR: fileURLToPath(
         new URL("../apps/processor/dist/main.mjs", import.meta.url),

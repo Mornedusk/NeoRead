@@ -1,3 +1,4 @@
+import { nativeTarget } from "../native-target";
 import { execFile } from "node:child_process";
 import { win32 } from "node:path";
 import { promisify } from "node:util";
@@ -85,6 +86,7 @@ async function windowsUserPath(
 }
 
 export interface CommandLineHost {
+  platform?: NodeJS.Platform;
   packaged: boolean;
   /** The bundled `neoread` executable. */
   binary: string;
@@ -94,7 +96,7 @@ export interface CommandLineHost {
 export async function commandLineStatus(
   host: CommandLineHost,
 ): Promise<CommandLineStatus> {
-  if (!host.packaged)
+  if (!host.packaged || !nativeTarget(host.platform).pathInstaller)
     return { supported: false, installed: false, location: host.binary };
   const directory = win32.dirname(host.binary);
   const raw = await windowsUserPath(host.env);
@@ -110,6 +112,8 @@ export async function setCommandLine(
   installed: boolean,
 ): Promise<CommandLineStatus> {
   if (!host.packaged) throw new Error("开发版不安装命令行工具");
+  if (!nativeTarget(host.platform).pathInstaller)
+    throw new Error("当前系统不支持安装命令行工具");
   const location = win32.dirname(host.binary);
   const raw = await windowsUserPath(host.env);
   const next = installed ? pathWith(raw, location) : pathWithout(raw, location);

@@ -54,3 +54,21 @@ describe("development builds", () => {
     await expect(setCommandLine(host, true)).rejects.toThrow("开发版");
   });
 });
+
+it.each(["linux", "darwin"] as const)(
+  "disables PATH installation on %s",
+  async (platform) => {
+    const host = {
+      platform,
+      packaged: true,
+      binary: "/opt/bin/neoread",
+      env: {},
+    };
+    expect(await commandLineStatus(host)).toEqual({
+      supported: false,
+      installed: false,
+      location: host.binary,
+    });
+    await expect(setCommandLine(host, true)).rejects.toThrow("不支持");
+  },
+);

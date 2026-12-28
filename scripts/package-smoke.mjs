@@ -1,3 +1,4 @@
+import { buildTarget } from "./build-target.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -8,6 +9,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
+const target = buildTarget("package");
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const source = join(root, "release/win-unpacked");
 const temporary = await mkdtemp(join(tmpdir(), "neoread-package-smoke-"));
@@ -34,7 +36,7 @@ try {
   assert.equal(native.status, 0, "Packaged native processor smoke failed");
   const token = randomBytes(32).toString("hex");
   child = spawn(
-    join(resources, "bin", "neoread-server.exe"),
+    join(resources, "bin", target.server),
     [
       "--port",
       "0",
@@ -106,7 +108,7 @@ try {
   assert.equal((await request("/samples/reading-notes.pdf")).status, 200);
   // The command line finds the running service through the library directory.
   const cli = spawnSync(
-    join(resources, "bin", "neoread.exe"),
+    join(resources, "bin", target.cli),
     ["status", "--json"],
     {
       cwd: temporary,

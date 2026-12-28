@@ -1,3 +1,4 @@
+import { nativeTarget } from "../native-target";
 import { readWindowsProxySettings } from "./windows-proxy";
 
 export function systemProxyEnvironment(
@@ -65,7 +66,9 @@ export function systemProxyEnvironment(
 
 export async function resolveSystemProxyEnvironment(
   inherited: NodeJS.ProcessEnv,
+  platform = process.platform,
 ): Promise<{ env: NodeJS.ProcessEnv; warning?: string }> {
+  if (!nativeTarget(platform).systemProxy) return { env: { ...inherited } };
   try {
     return {
       env: systemProxyEnvironment(

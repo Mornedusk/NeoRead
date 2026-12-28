@@ -1,3 +1,4 @@
+import { buildTarget } from "./build-target.mjs";
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,11 +6,12 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { randomBytes } from "node:crypto";
+const target = buildTarget("processor");
 const temporary = await mkdtemp(join(tmpdir(), "neoread-smoke-"));
 const data = join(temporary, "library");
 const token = randomBytes(32).toString("hex");
 const child = spawn(
-  `./apps/desktop/bin/neoread-server${process.platform === "win32" ? ".exe" : ""}`,
+  `./apps/desktop/bin/${target.server}`,
   ["--port", "0", "--data", data, "--web", "apps/web/dist"],
   {
     env: {
