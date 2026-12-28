@@ -2,17 +2,18 @@ package vision
 
 import (
 	"context"
-	"neoread.local/server/internal/vision/internal/llama"
+	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
-	"sync"
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestPaddleVLClose(t *testing.T) {
 	s := New(nil, nil)
-	if s.runtime.cmd != nil {
+	if s.runtime.current != nil {
 		t.Fatal("started without recognition request")
 	}
 	s.Close()
@@ -24,54 +25,385 @@ func TestPaddleVLClose(t *testing.T) {
 func TestPaddleCommand(t *testing.T) {
 	dir := t.TempDir()
 	weights := Weights{t.TempDir(), "model.gguf", "projection.gguf"}
-	cmd := paddleCommand(dir, weights, "1234", "key")
+	cmd := paddleCommand(dir, weights, "1234", "key", slotPlan{slots: 4, device: "Vulkan1"})
 	if cmd.Dir != dir || cmd.Path != filepath.Join(dir, "llama-server.exe") || cmd.Args[2] != filepath.Join(weights.Directory, weights.Model) || cmd.Args[4] != filepath.Join(weights.Directory, weights.Projection) {
 		t.Fatal(cmd)
 	}
 }
 
-func TestSingleSlotAfterAbortedStream(t *testing.T) {
-	dir := t.TempDir()
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, "llama-server.exe"), "./testdata/slot.go")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatal(err, string(out))
+func TestPlans(t *testing.T) {
+	igpu := "  Vulkan0: AMD Radeon(TM) 610M (16280 MiB, 15466 MiB free)"
+	for input, want := range map[string]int{
+		"Available devices:": 1, igpu: 2,
+		igpu + "\n Vulkan1: NVIDIA GeForce RTX 5070 Laptop GPU (7802 MiB, 7034 MiB free)": 8,
+		igpu + "\n Vulkan1: AMD Radeon RX 6500 XT (4096 MiB, 3100 MiB free)":              4,
+		"Vulkan0: Intel(R) Iris Graphics (12000 MiB, 9000 MiB free)":                      2,
+		"Vulkan0: Intel(R) Arc(TM) A770 Graphics (16000 MiB, 3000 MiB free)":              8,
+		"Vulkan0: NVIDIA GTX (2048 MiB, 1900 MiB free)":                                   2,
+	} {
+		if n := selectDevice(input).slots; n != want {
+			t.Errorf("%q: %d", input, n)
+		}
 	}
-	t.Setenv("NEOREAD_PADDLE_VL", dir)
-	r := New(func() (Weights, error) { return Weights{dir, "fake", "fake"}, nil }, nil)
-	defer r.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	if _, err := r.RecognizeText(ctx, nil, nil); ErrorCode(err) != "repetition" {
-		t.Fatal(err)
-	}
-	if got, err := r.RecognizeFormula(ctx, nil, "", false, nil); err != nil || got != "$$\nx=1\n$$\n" {
-		t.Fatal(got, err)
+	for value, want := range map[string]int{"0": 1, "13": 1, "-1": 1, "+4": 1, "4x": 1, "12": 12, "3": 3} {
+		t.Setenv("NEOREAD_PADDLE_VL_SLOTS", value)
+		if got := detectSlotPlan("").slots; got != want {
+			t.Fatal(value, got)
+		}
 	}
 }
 
-func TestUnconfirmedExitBlocksReplacement(t *testing.T) {
-	r := New(func() (Weights, error) { t.Fatal("started second instance"); return Weights{}, nil }, nil)
-	p := r.runtime
-	cmd := exec.Command("go", "version")
-	if err := cmd.Run(); err != nil {
-		t.Fatal(err)
+func TestEngine(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "llama-server.exe")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", exe, "./testdata/slot.go")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
 	}
-	// Delay publication of the wait result even though the OS process exited.
-	p.cmd = cmd
-	p.exited = make(chan struct{})
-	p.client = llama.New(0, "", nil)
-	killed := 0
-	p.killGroup = sync.OnceFunc(func() { killed++ })
-	p.stopWithin(0)
-	if killed != 1 || p.cmd != cmd || !p.stopping || p.client == nil {
-		t.Fatal("lost ownership before Wait")
+	setup := func(t *testing.T, slots string, barrier string) (*Recognizer, context.Context, string) {
+		dir := t.TempDir()
+		if err := os.Link(exe, filepath.Join(dir, "llama-server.exe")); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("NEOREAD_PADDLE_VL", dir)
+		t.Setenv("NEOREAD_PADDLE_VL_SLOTS", slots)
+		t.Setenv("BARRIER", barrier)
+		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+		t.Cleanup(cancel)
+		r := New(func() (Weights, error) { return Weights{dir, "fake", "fake"}, nil }, nil)
+		t.Cleanup(r.Close)
+		return r, ctx, dir
 	}
-	if _, err := r.RecognizeText(t.Context(), nil, nil); ErrorCode(err) != "engine_stopping" {
-		t.Fatal(err)
+	waitFull := func(t *testing.T, ctx context.Context, dir string) {
+		for {
+			if _, err := os.Stat(filepath.Join(dir, "full")); err == nil {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("HTTP concurrency barrier timed out")
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
 	}
-	close(p.exited)
-	r.Close()
-	if killed != 1 || p.cmd != nil || p.client != nil || p.stopping {
-		t.Fatal("did not reap process exactly once")
+	resume := func(t *testing.T, dir string) {
+		if err := os.WriteFile(filepath.Join(dir, "resume"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
+	starts := func(t *testing.T, dir, want string) {
+		data, err := os.ReadFile(filepath.Join(dir, "starts"))
+		if err != nil || strings.Join(strings.Fields(string(data)), ",") != want {
+			t.Fatal(string(data), err)
+		}
+	}
+	t.Run("downgrade", func(t *testing.T) {
+		t.Setenv("FAIL_MULTI", "1")
+		r, ctx, dir := setup(t, "", "")
+		if r.Slots() != 8 {
+			t.Fatal(r.Slots())
+		}
+		if _, err := r.RecognizeText(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		starts(t, dir, "8,4,2,1")
+		for n, want := range map[string]string{"8": "Vulkan1 99", "4": "Vulkan1 99", "2": "Vulkan1 99", "1": "none 0"} {
+			got, err := os.ReadFile(filepath.Join(dir, "device-"+n))
+			if err != nil || string(got) != want {
+				t.Fatal(n, string(got), err)
+			}
+		}
+		if r.Slots() != 1 {
+			t.Fatal(r.Slots())
+		}
+	})
+	t.Run("formula", func(t *testing.T) {
+		r, ctx, dir := setup(t, "8", "1")
+		crop := numberedFormula(t)
+		results := make(chan error, 8)
+		for range 8 {
+			go func() {
+				got, err := r.RecognizeFormula(ctx, crop, "", true, nil)
+				if err == nil && !strings.Contains(got, "\\tag*{(7.1)}") {
+					err = errors.New(got)
+				}
+				results <- err
+			}()
+		}
+		waitFull(t, ctx, dir)
+		resume(t, dir)
+		for range 8 {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+		starts(t, dir, "8")
+	})
+	for _, mode := range []string{"cancel", "timeout", "loop", "refresh", "close"} {
+		t.Run(mode, func(t *testing.T) {
+			r, ctx, dir := setup(t, "4", "1")
+			healthy := make(chan error, 3)
+			for range 3 {
+				go func() { _, err := r.RecognizeText(ctx, nil, nil); healthy <- err }()
+			}
+			one, cancel := context.WithCancel(ctx)
+			defer cancel()
+			if mode == "timeout" {
+				var stop context.CancelFunc
+				one, stop = context.WithTimeout(one, 2*time.Second)
+				defer stop()
+			}
+			special := make(chan error, 1)
+			go func() { _, err := r.RecognizeText(one, []byte(mode), nil); special <- err }()
+			waitFull(t, ctx, dir)
+			queued, stop := context.WithTimeout(ctx, 40*time.Millisecond)
+			defer stop()
+			if _, err := r.RecognizeText(queued, nil, func() { t.Error("overbooked") }); err != context.DeadlineExceeded {
+				t.Fatal(err)
+			}
+			switch mode {
+			case "cancel":
+				cancel()
+			case "refresh":
+				r.RefreshWeights("new")
+				waiting, stop := context.WithTimeout(ctx, 50*time.Millisecond)
+				defer stop()
+				if _, err := r.RecognizeText(waiting, nil, nil); err != context.DeadlineExceeded {
+					t.Fatal(err)
+				}
+				starts(t, dir, "4")
+				resume(t, dir)
+			case "close":
+				r.Close()
+			case "loop":
+				resume(t, dir)
+			}
+
+			err := <-special
+			switch mode {
+			case "loop":
+				if ErrorCode(err) != "repetition" {
+					t.Fatal(err)
+				}
+			case "timeout":
+				if err != context.DeadlineExceeded {
+					t.Fatal(err)
+				}
+			case "refresh":
+				if err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err != context.Canceled {
+					t.Fatal(err)
+				}
+			}
+			if mode == "timeout" || mode == "cancel" {
+				resume(t, dir)
+			}
+			for range 3 {
+				err := <-healthy
+				if mode == "close" {
+					if err != context.Canceled {
+						t.Fatal(err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "close" {
+				starts(t, dir, "4")
+				return
+			}
+			m := &Metrics{}
+			_, _ = r.RecognizeTable(WithMetrics(ctx, m), nil, nil)
+			if m.MaxTokens != 3072 {
+				t.Fatal(m)
+			}
+			if mode == "refresh" {
+				starts(t, dir, "4,4")
+			} else {
+				starts(t, dir, "4")
+			}
+		})
+	}
+	t.Run("idle", func(t *testing.T) {
+		r, ctx, dir := setup(t, "1", "1")
+		if r.runtime.idleDelay != 5*time.Minute {
+			t.Fatal("idle delay")
+		}
+		r.runtime.idleDelay = 100 * time.Millisecond
+		done := make(chan error, 1)
+		go func() { _, err := r.RecognizeText(ctx, nil, nil); done <- err }()
+		waitFull(t, ctx, dir)
+		p := r.runtime
+		p.stateMu.Lock()
+		g := p.current
+		p.stateMu.Unlock()
+		select {
+		case <-g.retired:
+			t.Fatal("premature eviction")
+		case <-time.After(200 * time.Millisecond):
+		}
+		resume(t, dir)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-g.done:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	})
+
+	for _, mode := range []string{"healthy_500", "stale_probe", "dead_timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			r, ctx, dir := setup(t, "4", "")
+			r.runtime.budget = func(prompt string, number bool) (int, time.Duration) {
+				limit, _ := budget(prompt, number)
+				return limit, 300 * time.Millisecond
+			}
+			request := func(input string) error { _, err := r.RecognizeText(ctx, []byte(input), nil); return err }
+			if err := request(""); err != nil {
+				t.Fatal(err)
+			}
+			mark := func(name string) {
+				if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			clear := func(name string) {
+				if err := os.Remove(filepath.Join(dir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mark("check")
+			mark("hold")
+			if mode != "healthy_500" {
+				mark("dead")
+			}
+			input, code := "fail", "transport"
+			if mode == "dead_timeout" {
+				input, code = "hang", "timeout"
+			}
+			for range 2 {
+				if err := request("fail"); ErrorCode(err) != "transport" {
+					t.Fatal(err)
+				}
+			}
+			if err := request(""); err != nil {
+				t.Fatal(err)
+			}
+			// Three simultaneous failures must produce just one health request.
+			results := make(chan error, 3)
+			for range 3 {
+				go func() { results <- request(input) }()
+			}
+			for range 2 {
+				if err := <-results; ErrorCode(err) != code {
+					t.Fatal(err)
+				}
+			}
+			for {
+				data, _ := os.ReadFile(filepath.Join(dir, "probes"))
+				if len(data) > 0 {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			// Failures while the probe is blocked must never start a second probe.
+			for range 3 {
+				if err := request("fail"); ErrorCode(err) != "transport" {
+					t.Fatal(err)
+				}
+			}
+			if mode == "stale_probe" {
+				if err := request(""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			clear("hold")
+			if err := <-results; ErrorCode(err) != code {
+				t.Fatal(err)
+			}
+			clear("check")
+			if data, err := os.ReadFile(filepath.Join(dir, "probes")); err != nil || string(data) != "x" {
+				t.Fatal(string(data), err)
+			}
+			if err := request(""); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "dead_timeout" {
+				starts(t, dir, "4,4")
+			} else {
+				starts(t, dir, "4")
+			}
+		})
+	}
+
+	t.Run("startup_and_exit", func(t *testing.T) {
+		r, ctx, dir := setup(t, "2", "")
+		p := r.runtime
+		entered, proceed := make(chan struct{}, 1), make(chan struct{})
+		p.resolve = func() (Weights, error) {
+			select {
+			case entered <- struct{}{}:
+			case <-ctx.Done():
+			}
+			select {
+			case <-proceed:
+			case <-ctx.Done():
+			}
+			return Weights{dir, "fake", "fake"}, nil
+		}
+		first, cancel := context.WithCancel(ctx)
+		defer cancel()
+		result := make(chan error, 1)
+		go func() { _, err := r.RecognizeText(first, nil, nil); result <- err }()
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		cancel()
+		select {
+		case err := <-result:
+			if err != context.Canceled {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		close(proceed)
+		if _, err := r.RecognizeText(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		starts(t, dir, "2")
+		p.stateMu.Lock()
+		g := p.current
+		p.stateMu.Unlock()
+		if g.generation != 1 {
+			t.Fatal("startup restarted")
+		}
+		if err := g.cmd.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-g.done:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		select {
+		case <-g.exited:
+		default:
+			t.Fatal("ownership released before Wait")
+		}
+		if _, err := r.RecognizeText(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		starts(t, dir, "2,2")
+	})
 }
