@@ -7,7 +7,7 @@ const jobs = new Map<string, Job>();
 const cache = new Map<string, Result>();
 let size = 0;
 let worker: Worker | undefined;
-let disabled = false;
+
 let running: Job | undefined;
 export const mathKey = ({ value, display }: Expression) =>
   (display ? "D" : "I") + value;
@@ -41,26 +41,43 @@ function pump() {
     for (const notify of job.listeners.keys()) notify(html);
     queueMicrotask(pump);
   };
-  const local = () => finish(compileMath(job.expression));
-  if (disabled || typeof Worker === "undefined") return local();
-  const fail = () => {
-    worker?.terminate();
-    worker = undefined;
-    disabled = true;
-    reportDiagnostic({ event: "math.worker.failed", level: "warn" });
-    local();
-  };
-  try {
-    worker ??= new Worker(new URL("./math.worker.ts", import.meta.url), {
-      type: "module",
-    });
-    worker.onmessage = ({ data }: MessageEvent<Result>) => finish(data);
-    worker.onerror = fail;
-    worker.onmessageerror = fail;
-    worker.postMessage(job.expression);
-  } catch {
-    fail();
+  if (typeof Worker === "undefined") return finish(compileMath(job.expression));
+  let generation = 0;
+  function attempt() {
+    const current = ++generation;
+    const timeout = setTimeout(fail, 4000);
+    function fail() {
+      if (current !== generation || running !== job) return;
+      clearTimeout(timeout);
+      worker?.terminate();
+      worker = undefined;
+      reportDiagnostic({ event: "math.worker.failed", level: "warn" });
+      if (current < 2 && job.listeners.size) attempt();
+      else {
+        // Transport failures aren't syntax failures. A remount can try again.
+        jobs.delete(key);
+        running = undefined;
+        for (const notify of job.listeners.keys()) notify(null);
+        queueMicrotask(pump);
+      }
+    }
+    try {
+      worker ??= new Worker(new URL("./math.worker.ts", import.meta.url), {
+        type: "module",
+      });
+      worker.onmessage = ({ data }: MessageEvent<Result>) => {
+        if (current !== generation || running !== job) return;
+        clearTimeout(timeout);
+        finish(data);
+      };
+      worker.onerror = fail;
+      worker.onmessageerror = fail;
+      worker.postMessage(job.expression);
+    } catch {
+      fail();
+    }
   }
+  attempt();
 }
 export function requestMath(
   expression: Expression,
