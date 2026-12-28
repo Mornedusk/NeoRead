@@ -90,10 +90,7 @@ type translationPlan struct {
 }
 
 func (s *translationService) submitTranslation(req translationRequest) (result translationRange, err error) {
-	s.queue.control.Lock()
-	defer s.queue.control.Unlock()
-	s.queue.mu.Lock()
-	defer s.queue.mu.Unlock()
+	defer s.queue.control.lock(req.document)()
 	started := time.Now()
 	phase := "validation"
 	defer func() {
@@ -116,14 +113,16 @@ func (s *translationService) submitTranslation(req translationRequest) (result t
 			s.diagnosticEvent(level, "translation.block_queue_failed", "documentId", req.document, "errorCode", "save")
 		}
 	}()
-	if req.chapter != nil && s.queue.active[req.document] != nil {
+	if req.chapter != nil && s.queue.activeTask(req.document) != nil {
 		var plan translationPlan
+		unlock := s.Store.processingLocks.lock(req.document)
 		plan, err = s.planTranslation(req, false)
+		unlock()
 		if err != nil {
 			return result, err
 		}
 		if plan.preempt {
-			// The queue's blocked set prevents a new claim while mu is released.
+			// Document control excludes replacement claims during the join.
 			// Keep the durable scope until the new one commits, even across a crash.
 			phase = "join"
 			s.diagnosticEvent(slog.LevelInfo, "translation.paragraph_preempt.start", "documentId", req.document)
@@ -134,18 +133,15 @@ func (s *translationService) submitTranslation(req translationRequest) (result t
 				}
 				s.diagnosticEvent(level, "translation.paragraph_preempt.finish", "documentId", req.document, "outcome", outcome, "durationMs", time.Since(started).Milliseconds())
 			}()
-			s.queue.joinLocked(req.document)
+			s.queue.join(req.document)
 		}
 	}
 	phase = "enqueue"
 	return s.enqueueTranslationLocked(req, false)
 }
 
-// queue.mu is held. A chapter finishing layout enters here too. Nothing
-// waits for a worker while feed.mu, the document lock or a transaction is held.
+// A chapter worker also enters here. Never join while holding the document lock.
 func (s *translationService) enqueueTranslationLocked(req translationRequest, afterLayout bool) (translationRange, error) {
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
 	defer s.Store.processingLocks.lock(req.document)()
 	plan, err := s.planTranslation(req, afterLayout)
 	if err != nil {
@@ -175,7 +171,7 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 	} else if err != nil {
 		return plan, err
 	}
-	if p.Retranslating || s.queue.blocked[d.ID] {
+	if p.Retranslating {
 		return plan, translationRejection{409, "正文正在重新解析，请稍后再试"}
 	}
 	m, err := s.readLayout(d.ID)
@@ -210,7 +206,7 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 			return plan, translationRejection{409, "本章解析任务已变更"}
 		}
 		plan.preempt = len(p.TranslationBlocks) > 0 && p.TranslationScopeKind != "chapter"
-		if !afterLayout && ((plan.result.Parsing && s.queue.active[d.ID] != nil && !plan.preempt) || p.Chapter != nil) {
+		if !afterLayout && ((plan.result.Parsing && s.queue.activeTask(d.ID) != nil && !plan.preempt) || p.Chapter != nil) {
 			return plan, translationRejection{409, "正在处理其他章节，请稍后再试"}
 		}
 	} else {
@@ -303,8 +299,8 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 		p.TranslationScopeKind = "paragraph"
 	}
 	if p.TranslationScopeKind != "" {
-		if plan.newTranslation {
-			p.TranslationsDone = 0
+		if len(p.TranslationBlocks) == 0 {
+			p.TranslationsDone, p.TranslationsTotal = 0, 0
 		}
 		seen := map[string]bool{}
 		for _, id := range p.TranslationBlocks {
@@ -313,13 +309,14 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 		for _, block := range scope {
 			if !seen[block] {
 				p.TranslationBlocks = append(p.TranslationBlocks, block)
+				p.TranslationsTotal++
 			}
 		}
 	}
-	if len(p.TranslationBlocks) > 0 {
-		p.TranslationsTotal = len(p.TranslationBlocks)
-	}
-	if p.Translating == nil || p.Translating.Status != "running" {
+
+	if p.Translating != nil && p.Translating.Status == "running" {
+		p.Translating.Detail = translationProgressDetail(p)
+	} else {
 		p.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译正文"}
 		p.WaitReason = ""
 	}

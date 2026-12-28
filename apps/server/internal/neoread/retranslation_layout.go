@@ -95,7 +95,7 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 		}
 		work := filepath.Join(filepath.Dir(dir), "retranslation-layout-work")
 		p.Detail = "正在重新解析全文版面"
-		if err = s.Store.updateProcessing(*p, translationProgress); err != nil {
+		if err = s.Store.updateProcessing(*p, reparseLayoutProgress); err != nil {
 			return err
 		}
 		finish, stageErr := s.startUsageStage(d.ID, "learning")

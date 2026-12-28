@@ -11,10 +11,8 @@ import (
 	"time"
 )
 
-// Text edits coordinate with annotation reconciliation via mu. Each stream
-// serializes its initial snapshot with delivery for just that document.
+// Document locks serialize snapshots and delivery with writes and annotation recovery.
 type translationFeed struct {
-	mu          sync.Mutex
 	registry    sync.Mutex
 	subscribers map[string]map[*translationSubscription]struct{}
 }

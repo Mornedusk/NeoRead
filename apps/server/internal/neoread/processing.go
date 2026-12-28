@@ -263,7 +263,7 @@ func (s *processingService) processingViews() ([]processingView, error) {
 			view.BookLayout = &job
 		}
 		if t := s.Store.publishedTelemetry(p.DocumentID); t != nil {
-			snapshot := t.snapshot(time.Now(), !book || job.Status == "complete")
+			snapshot := t.snapshot(time.Now(), !book || !bookLayoutActive(job.Status))
 			view.Telemetry = &snapshot
 		}
 		out = append(out, view)
@@ -275,14 +275,11 @@ func (s *processingService) retryProcessing(w http.ResponseWriter, r *http.Reque
 	respondProcessing(w, p, err)
 }
 func (s *processingService) retryDocument(id string) (Processing, error) {
-	s.queue.control.Lock()
-	defer s.queue.control.Unlock()
+	defer s.queue.control.lock(id)()
 	d, e := s.Store.ActiveDocument(id)
 	if e != nil {
 		return Processing{}, e
 	}
-	s.queue.mu.Lock()
-	defer s.queue.mu.Unlock()
 	p, e := s.Store.processing(d.ID)
 	if errors.Is(e, sql.ErrNoRows) {
 		e = s.Store.enqueueDocument(d)
@@ -312,7 +309,9 @@ func (s *processingService) documentBlocks(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if d.ByChapter {
-		_ = s.Store.prioritizeBookLayout(d.ID)
+		if err := s.prioritizeBookLayout(d.ID); err != nil {
+			s.diagnosticEvent(slog.LevelWarn, "book.layout.progress_failed", "documentId", d.ID)
+		}
 	}
 	manifest, e := s.readLayout(d.ID)
 	if e != nil {
@@ -380,6 +379,9 @@ func (s *processingService) start(parent context.Context, background ...func(con
 	}
 	if err := s.Store.recoverPausedPaperParsing(); err != nil {
 		log.Printf("cannot recover paper parsing: %v", err)
+	}
+	if _, err := s.Store.DB.Exec("UPDATE book_layout_jobs SET status='queued' WHERE status IN ('running','failed')"); err != nil {
+		s.diagnosticEvent(slog.LevelWarn, "book.layout.recover_failed", "errorCode", fault.KindOf(err))
 	}
 	s.recoverConversions()
 	var workers sync.WaitGroup

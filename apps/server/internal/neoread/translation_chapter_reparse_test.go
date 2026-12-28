@@ -109,11 +109,11 @@ func TestChapterRequestsReadSourceAfterProcessingLock(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler := s.Handler()
 	done := make(chan struct{})
-	s.processing.queue.mu.Lock()
+	unlock := s.Store.processingLocks.lock("doc")
 	locked := true
 	defer func() {
 		if locked {
-			s.processing.queue.mu.Unlock()
+			unlock()
 		}
 		<-done
 	}()
@@ -123,8 +123,12 @@ func TestChapterRequestsReadSourceAfterProcessingLock(t *testing.T) {
 	}()
 	// The request owns the control lock and is waiting for the source update.
 	deadline := time.Now().Add(5 * time.Second)
-	for s.processing.queue.control.TryLock() {
-		s.processing.queue.control.Unlock()
+	for {
+		release := s.processing.queue.control.tryLock("doc")
+		if release == nil {
+			break
+		}
+		release()
 		if time.Now().After(deadline) {
 			t.Fatal("chapter request did not acquire the processing control lock")
 		}
@@ -133,7 +137,7 @@ func TestChapterRequestsReadSourceAfterProcessingLock(t *testing.T) {
 	if err := os.WriteFile(filename, replacement, 0600); err != nil {
 		t.Fatal(err)
 	}
-	s.processing.queue.mu.Unlock()
+	unlock()
 	locked = false
 	<-done
 	if w.Code != 202 {

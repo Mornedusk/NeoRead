@@ -70,8 +70,6 @@ func newTranslation(b PDFBlock) TranslationBlock {
 
 // Retry makes failed rows runnable together with their processing stage.
 func (s *translationService) resumeTranslation(p Processing, op processingUpdate) error {
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
 	defer s.Store.processingLocks.lock(p.DocumentID)()
 	current, err := s.Store.processing(p.DocumentID)
 	if err != nil {
@@ -102,8 +100,6 @@ func (s *translationService) resumeTranslation(p Processing, op processingUpdate
 
 func (s *translationService) saveTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
 	save := func() error {
-		s.feed.mu.Lock()
-		defer s.feed.mu.Unlock()
 		defer s.Store.processingLocks.lock(documentID)()
 		return s.writeTranslation(documentID, t, source...)
 	}
@@ -113,7 +109,7 @@ func (s *translationService) saveTranslation(documentID string, t TranslationBlo
 	return save()
 }
 
-// writeTranslation saves one record. Callers hold feed.mu, and
+// writeTranslation saves one record. Callers hold the document lock, and
 // annotationMu when the record is complete.
 func (s *translationService) writeTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
 	tx, err := s.Store.DB.Begin()

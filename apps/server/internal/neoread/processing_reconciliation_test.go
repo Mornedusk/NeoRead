@@ -211,8 +211,6 @@ func TestProcessingSnapshotsDoNotBlockOtherDocuments(t *testing.T) {
 	defer unlock()
 	s.processing.queue.mu.Lock()
 	defer s.processing.queue.mu.Unlock()
-	s.processing.feed.mu.Lock()
-	defer s.processing.feed.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

@@ -96,11 +96,12 @@ func (s *annotationService) recoverAnnotations(w http.ResponseWriter, r *http.Re
 		return
 	}
 	defer s.annotationMu.Unlock()
-	if !s.feed.mu.TryLock() {
+	unlock := s.Store.processingLocks.tryLock(document)
+	if unlock == nil {
 		fail(w, 409, "正在更新译文，请稍后重试")
 		return
 	}
-	defer s.feed.mu.Unlock()
+	defer unlock()
 	if err = readCheck(); err != nil {
 		fail(w, 500, "无法读取批注检查状态")
 		return

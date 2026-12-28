@@ -16,7 +16,7 @@ func TestIndexedLibraryQueries(t *testing.T) {
 		{"translations_document_status", "SELECT body FROM translations WHERE document_id=? AND status='pending'", []any{"doc"}},
 		{"translations_queue", conversionCandidates + conversionOrder, []any{conversionFormula, conversionTable, conversionOCR}},
 		{"sqlite_autoindex_translations_1", conversionProgressSQL, []any{`[["p1-b2","hash"]]`, "doc"}},
-		{"processing_queue", claimProcessingSQL, []any{"learning"}},
+		{"processing_queue", claimProcessingSQL, []any{"learning", 0}},
 		{"processing_usage_document", "SELECT body FROM processing_usage WHERE document_id=?", []any{"doc"}},
 		{"processing_intervals_document", "SELECT stage FROM processing_intervals WHERE document_id=?", []any{"doc"}},
 		{"chat_agent_runs_document", "SELECT body FROM chat_agent_runs WHERE document_id=?", []any{"doc"}},

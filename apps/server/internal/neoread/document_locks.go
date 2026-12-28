@@ -13,7 +13,10 @@ type documentLock struct {
 	users int
 }
 
-func (l *documentLocks) lock(doc string) func() {
+func (l *documentLocks) lock(doc string) func()    { return l.acquire(doc, true) }
+func (l *documentLocks) tryLock(doc string) func() { return l.acquire(doc, false) }
+
+func (l *documentLocks) acquire(doc string, wait bool) func() {
 	l.mu.Lock()
 	if l.entries == nil {
 		l.entries = make(map[string]*documentLock)
@@ -22,6 +25,10 @@ func (l *documentLocks) lock(doc string) func() {
 	if entry == nil {
 		entry = &documentLock{}
 		l.entries[doc] = entry
+	}
+	if !wait && entry.users > 0 {
+		l.mu.Unlock()
+		return nil
 	}
 	entry.users++
 	l.mu.Unlock()

@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -373,7 +372,7 @@ func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 	s, _, _ := completedTranslationFixture(t)
 	recoveryRequest(t, s)
 	s.annotation.annotationMu.Lock()
-	s.processing.feed.mu.Lock()
+	unlock := s.Store.processingLocks.lock("doc")
 	// Release after a deadline even if the handler regresses to blocking locks.
 	done := make(chan struct{})
 	out := httptest.NewRecorder()
@@ -386,7 +385,7 @@ func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 	case <-time.After(time.Second):
 		waited = true
 	}
-	s.processing.feed.mu.Unlock()
+	unlock()
 	s.annotation.annotationMu.Unlock()
 	<-done
 	if waited || out.Code != 200 {
@@ -396,8 +395,11 @@ func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, lock := range []*sync.Mutex{&s.annotation.annotationMu, &s.processing.feed.mu} {
-		lock.Lock()
+	for _, acquire := range []func() func(){
+		func() func() { s.annotation.annotationMu.Lock(); return s.annotation.annotationMu.Unlock },
+		func() func() { return s.Store.processingLocks.lock("doc") },
+	} {
+		release := acquire()
 		out = httptest.NewRecorder()
 		done = make(chan struct{})
 		r = httptest.NewRequest("POST", "http://127.0.0.1:17840/api/documents/doc/annotations/recover", strings.NewReader(`{}`))
@@ -409,7 +411,7 @@ func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 		case <-time.After(time.Second):
 			waited = true
 		}
-		lock.Unlock()
+		release()
 		<-done
 		if waited || out.Code != 409 {
 			t.Fatal("busy lock queued check", out.Code)

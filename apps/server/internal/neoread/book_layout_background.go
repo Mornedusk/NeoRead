@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"neoread.local/server/internal/fault"
 	"neoread.local/server/internal/runtimeenv"
 )
 
@@ -68,15 +67,26 @@ func (s *Store) queueBookLayout() error {
 
 // prioritizeBookLayout moves an opened book ahead of the others and retries a
 // failed parse.
-func (s *Store) prioritizeBookLayout(id string) error {
-	_, err := s.DB.Exec("UPDATE book_layout_jobs SET priority=?,status=CASE WHEN status='failed' THEN 'queued' ELSE status END WHERE document_id=? AND status!='complete'", now(), id)
+func (s *processingService) prioritizeBookLayout(doc string) error {
+	defer s.Store.processingLocks.lock(doc)()
+	var status string
+	err := s.Store.DB.QueryRow("SELECT status FROM book_layout_jobs WHERE document_id=?", doc).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) || status == "complete" {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if status == "failed" {
+		return s.transitionBookLayoutLocked(doc, status, "queued", bookLayoutProgress{})
+	}
+	_, err = s.Store.DB.Exec("UPDATE book_layout_jobs SET priority=? WHERE document_id=?", now(), doc)
 	return err
 }
 
+func bookLayoutActive(status string) bool { return status == "queued" || status == "running" }
+
 func (s *processingService) bookLayoutWorker(ctx context.Context) {
-	if _, err := s.Store.DB.Exec("UPDATE book_layout_jobs SET status='queued' WHERE status IN ('running','failed')"); err != nil {
-		s.diagnosticEvent(slog.LevelWarn, "book.layout.recover_failed", "errorCode", fault.KindOf(err))
-	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -166,26 +176,40 @@ func (s *processingService) runBookLayoutBatch(ctx context.Context, documentID s
 
 func (s *processingService) finishBookLayout(documentID, status string, progress bookLayoutProgress) {
 	defer s.Store.processingLocks.lock(documentID)()
-	const query = "UPDATE book_layout_jobs SET status=?,pages_done=max(pages_done,?),pages_total=max(pages_total,?) WHERE document_id=?"
-	var err error
-	if status == "complete" {
-		var m layoutManifest
-		m, err = s.cachedLayout(documentID)
-		if err == nil {
-			err = s.reconcileConversionsLocked(documentID, m, func(tx *sql.Tx, p *Processing) error {
-				_, err := tx.Exec(query, status, progress.PagesDone, progress.PagesTotal, documentID)
-				return err
-			})
-		}
-		if err == nil {
-			s.Store.editTelemetry(documentID, func(t *processingTelemetry) { observe(&t.Layout, progress.PagesDone, false, true, time.Now()) })
-		}
-	} else {
-		_, err = s.Store.DB.Exec(query, status, progress.PagesDone, progress.PagesTotal, documentID)
-	}
-	if err != nil {
+	if err := s.transitionBookLayoutLocked(documentID, "running", status, progress); err != nil {
 		s.diagnosticEvent(slog.LevelError, "book.layout.progress_failed", "documentId", documentID)
 	}
+}
+
+// Only a queued or running producer can supply more blocks. Commit a change
+// of that boundary and the consumer's derived state in the same transaction.
+func (s *processingService) transitionBookLayoutLocked(doc, previous, status string, progress bookLayoutProgress) error {
+	const query = `UPDATE book_layout_jobs SET status=?,pages_done=max(pages_done,?),pages_total=max(pages_total,?),
+ priority=CASE WHEN status='failed' AND ?='queued' THEN ? ELSE priority END WHERE document_id=?`
+	update := func(db processingWriter) error {
+		_, err := db.Exec(query, status, progress.PagesDone, progress.PagesTotal, status, now(), doc)
+		return err
+	}
+	if bookLayoutActive(previous) == bookLayoutActive(status) {
+		return update(s.Store.DB)
+	}
+	m, err := s.cachedLayout(doc)
+	if err != nil {
+		if status == "complete" {
+			return err
+		}
+		// A failed first batch (or a damaged manifest) leaves no addressable
+		// conversion keys. Reconcile the empty set as well, retaining stored rows
+		// for the next successful publication.
+		m = layoutManifest{}
+	}
+	if err = s.reconcileConversionsLocked(doc, m, func(tx *sql.Tx, _ *Processing) error { return update(tx) }); err != nil {
+		return err
+	}
+	if status == "complete" {
+		s.Store.editTelemetry(doc, func(t *processingTelemetry) { observe(&t.Layout, progress.PagesDone, false, true, time.Now()) })
+	}
+	return nil
 }
 
 // bookLayoutBatch locates a background batch for diagnostics: its pages and

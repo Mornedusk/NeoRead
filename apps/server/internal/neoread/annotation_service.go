@@ -7,7 +7,6 @@ import (
 
 type annotationService struct {
 	*documentAccess
-	feed                  *translationFeed
 	annotationMu          sync.Mutex
 	annotationRevisions   map[string]string
 	annotationSubscribers map[string]map[chan struct{}]struct{}

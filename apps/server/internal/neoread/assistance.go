@@ -53,14 +53,11 @@ func (s *processingService) controlAssistance(id, action string) (Processing, er
 	if action != "start" && action != "pause" && action != "resume" {
 		return Processing{}, translationRejection{400, "无效的辅助阅读操作"}
 	}
-	s.queue.control.Lock()
-	defer s.queue.control.Unlock()
+	defer s.queue.control.lock(id)()
 	d, e := s.Store.ActiveDocument(id)
 	if e != nil {
 		return Processing{}, e
 	}
-	s.queue.mu.Lock()
-	defer s.queue.mu.Unlock()
 	p, e := s.Store.processing(id)
 	if errors.Is(e, sql.ErrNoRows) {
 		p = initialProcessing(id)
@@ -87,8 +84,8 @@ func (s *processingService) controlAssistance(id, action string) (Processing, er
 		}
 		return p, nil
 	}
-	if s.queue.active[id] != nil {
-		s.queue.joinLocked(id)
+	if s.queue.activeTask(id) != nil {
+		s.queue.join(id)
 		if p, e = s.Store.processing(id); e != nil {
 			return p, e
 		}

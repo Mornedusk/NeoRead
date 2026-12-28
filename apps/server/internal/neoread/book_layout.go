@@ -210,7 +210,7 @@ func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work 
 			return nil
 		}
 		if p.Retranslating {
-			saveErr = s.Store.updateProcessing(*p, translationProgress)
+			saveErr = s.Store.updateProcessing(*p, reparseLayoutProgress)
 		} else if p.Chapter != nil {
 			saveErr = s.Store.updateProcessing(*p, chapterLayoutProgress)
 		} else {
@@ -372,12 +372,10 @@ func (s *processingService) learnBookChapter(ctx context.Context, d Document, p 
 			end = min(end, m.Pages)
 		}
 	}
-	s.queue.mu.Lock()
 	_, err := s.translation.enqueueTranslationLocked(translationRequest{document: d.ID, chapter: p.Chapter}, true)
 	if err == nil {
 		*p, err = s.Store.processing(d.ID)
 	}
-	s.queue.mu.Unlock()
 	if err != nil {
 		return err
 	}

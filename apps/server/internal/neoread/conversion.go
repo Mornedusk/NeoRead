@@ -395,12 +395,12 @@ func readConversionProgress(db conversionReader, p *Processing, m layoutManifest
 			p.Converting = &ProcessingStage{Status: "queued", Detail: "等待本地识别"}
 		}
 	default:
-		var sealed bool
-		if err := db.QueryRow("SELECT d.by_chapter=0 OR COALESCE(j.status,'')='complete' FROM documents d LEFT JOIN book_layout_jobs j ON j.document_id=d.id WHERE d.id=?", p.DocumentID).Scan(&sealed); err != nil {
+		var layoutStatus string
+		if err := db.QueryRow("SELECT CASE WHEN d.by_chapter=1 THEN COALESCE(j.status,'') ELSE '' END FROM documents d LEFT JOIN book_layout_jobs j ON j.document_id=d.id WHERE d.id=?", p.DocumentID).Scan(&layoutStatus); err != nil {
 			return err
 		}
 		switch {
-		case !sealed:
+		case bookLayoutActive(layoutStatus):
 			p.Converting = waitingForLayout()
 		case failed > 0:
 			p.Converting = &ProcessingStage{Status: "complete", Detail: "部分内容识别失败"}

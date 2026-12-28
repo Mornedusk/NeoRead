@@ -11,7 +11,6 @@ import (
 type processingService struct {
 	*documentAccess
 	queue             *processingQueue
-	feed              *translationFeed
 	translation       *translationService
 	resolveLocalModel func(string) modelStatus
 	processingReady   <-chan struct{}
