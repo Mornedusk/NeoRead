@@ -12,7 +12,7 @@ export function pageMarkdown(
 ) {
   const sections = [`<!-- page:${page} -->`];
   for (const { id, label, image, text } of blocks) {
-    if (image) {
+    if (image && !(label === "text" && text)) {
       sections.push(
         `<!-- block:${id} type:${label} -->\n[${label}: ${id}](${image})`,
       );

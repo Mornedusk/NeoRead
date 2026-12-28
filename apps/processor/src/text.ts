@@ -1,6 +1,7 @@
 import { pdfFontVerticalMetrics } from "@neoread/core/pdf";
 import type { OPS as PDFOps, PDFPageProxy, Util as PDFUtil } from "pdfjs-dist";
 import type { TextSpan } from "./layout";
+import { illegalControl } from "./layout-text";
 
 // PDF.js extracts the whole source page of a cropped figure. Its operator list
 // carries the Form XObject clip, while text items only identify the font.
@@ -88,7 +89,11 @@ export async function extractTextSpans(
   const spans: TextSpan[] = [];
   const rows = new Map<number, TextSpan[]>();
   for (const item of content.items) {
-    if (!("str" in item) || !item.str.trim()) continue;
+    if (
+      !("str" in item) ||
+      (!item.str.trim() && !illegalControl.test(item.str))
+    )
+      continue;
     const transform = Util.transform(viewport.transform, item.transform);
     const em = Math.hypot(transform[2], transform[3]);
     const { ascent, heightFactor } = pdfFontVerticalMetrics(
@@ -139,6 +144,8 @@ export async function extractTextSpans(
     if (overprinted) continue;
     const span: TextSpan = {
       text: item.str,
+      baseline: transform[5] / height,
+      emWidth: em / width,
       bounds,
     };
     if (heightFactor !== 1) span.em = em / height;

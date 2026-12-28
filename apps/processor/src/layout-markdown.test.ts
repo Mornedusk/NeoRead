@@ -8,7 +8,7 @@ it("serializes page, headings, crops and unmatched text in reading order", () =>
       [
         { id: "a", label: "doc_title", text: "Title" },
         { id: "b", label: "paragraph_title", text: "Section" },
-        { id: "c", label: "text", text: "Body" },
+        { id: "c", label: "text", text: "Body", image: "assets/c.png" },
         { id: "d", label: "table", text: "A", image: "assets/d.png" },
         { id: "e", label: "text", text: "" },
       ],

@@ -1,13 +1,18 @@
-import { isPDFDelimiterAssembly } from "@neoread/core/pdf";
+import { union, isPDFDelimiterAssembly } from "@neoread/core/pdf";
+import { hasVisualMath } from "./visual-math-gate";
+import { constrainCrop } from "./crop-bounds";
 import { attachFormulaNumbers } from "./formula-numbers";
 import { groupFigures } from "./layout-figures";
 import {
   bibliographies,
+  minimumConfidence,
+  spanCoverage,
   partitionText,
   type Region,
   type TextSpan,
 } from "./layout-regions";
 import {
+  illegalControl,
   cleanTextSpans,
   fixedText,
   readingBlocks,
@@ -106,6 +111,7 @@ function splitFormula(region: Region, group: TextSpan[]): Region[] {
 export function readingRegions(raw: Region[], input: TextSpan[]) {
   // Inline symbols belong to their paragraph. The first assignment identifies
   // captions and keeps deliberately discarded labels separate from loose text.
+  const inline = raw.filter((r) => r.label === "inline_formula");
   const regions = raw.filter((r) => r.label !== "inline_formula");
   const rawSpans = cleanTextSpans(input);
   const initial = partitionText(regions, rawSpans);
@@ -133,8 +139,43 @@ export function readingRegions(raw: Region[], input: TextSpan[]) {
   const boxes = split.length === grouped.length ? grouped : split;
   const ownership = boxes === grouped ? assigned : partitionText(boxes, spans);
   const composed = attachFormulaNumbers(boxes, ownership, spans);
-  return readingBlocks(
-    composed,
-    composed === boxes ? ownership : partitionText(composed, spans),
-  );
+  const final = composed === boxes ? ownership : partitionText(composed, spans);
+  // Construction pieces without a display owner and stripped control codes
+  // still have visible geometry. Neither should change the reading text.
+  const extra = [
+    ...final.unmatched.filter((s) => isPDFDelimiterAssembly(s.text)),
+    ...input.filter((s) => illegalControl.test(s.text)),
+  ];
+  // Each piece has one owner, including non-advancing glyphs. On equal
+  // coverage retain the first block in reading order.
+  const evidence = composed.map((): Region["bounds"][] => []);
+  for (const item of [
+    ...extra,
+    ...inline.filter((r) => r.confidence >= minimumConfidence),
+  ]) {
+    let best = -1,
+      score = 0;
+    composed.forEach((r, i) => {
+      if (r.label !== "text") return;
+      const coverage = spanCoverage(r.bounds, item.bounds);
+      if (coverage > score) {
+        score = coverage;
+        best = i;
+      }
+    });
+    if (best >= 0 && (!("label" in item) || score >= 0.5))
+      evidence[best].push(item.bounds);
+  }
+  const routed = composed.map((region, i) => {
+    if (region.label !== "text") return region;
+    const group = final.groups[i];
+    if (!evidence[i].length && !hasVisualMath(group)) return region;
+    const cropBounds = constrainCrop(
+      region.bounds,
+      union([region.bounds, ...group.map((s) => s.bounds), ...evidence[i]]),
+      composed,
+    );
+    return { ...region, ocr: true as const, cropBounds };
+  });
+  return readingBlocks(routed, final);
 }

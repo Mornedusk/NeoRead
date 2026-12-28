@@ -44,6 +44,9 @@ export interface TextSpan {
   bounds: Box;
   /** Font size in page-height units when the glyph covers less than a full em. */
   em?: number;
+  /** PDF text origin and horizontal em, normalized on their respective axes. */
+  baseline?: number;
+  emWidth?: number;
 }
 export const isAsset = (label: string) =>
   [
@@ -55,6 +58,8 @@ export const isAsset = (label: string) =>
     "inline_formula",
   ].includes(label);
 export interface ReadingRegion extends Region {
+  ocr?: true;
+  cropBounds?: Box;
   text: string;
   members?: number[];
   caption?: string;
@@ -190,7 +195,7 @@ export interface TextPartition {
 
 // PDF.js gives non-advancing combining glyphs a real origin but zero
 // width. Their coverage is the fraction of the vertical segment in the box.
-function spanCoverage(region: Box, span: Box) {
+export function spanCoverage(region: Box, span: Box) {
   if (!span.height) return 0;
   if (span.width)
     return intersection(region, span) / (span.width * span.height);
