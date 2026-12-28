@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { Processing, PDFBlock } from "@neoread/core";
+import { toast } from "sonner";
+vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 import { api } from "@neoread/api";
 import { useWorkspaceBlocks } from "./useWorkspaceBlocks";
 vi.mock("@neoread/api", () => ({ api: { blocks: vi.fn() } }));
@@ -11,9 +13,14 @@ it("aborts stale requests and folds inactive layout changes into one refresh", a
   const host = document.createElement("div"),
     root = createRoot(host);
   const resolve: ((blocks: PDFBlock[]) => void)[] = [];
-  const fetch = vi
-    .mocked(api.blocks)
-    .mockImplementation(() => new Promise((done) => resolve.push(done)));
+  const reject: ((err: Error) => void)[] = [];
+  const fetch = vi.mocked(api.blocks).mockImplementation(
+    () =>
+      new Promise((done, fail) => {
+        resolve.push(done);
+        reject.push(fail);
+      }),
+  );
   function View({ active, pages }: { active: boolean; pages: number }) {
     const blocks = useWorkspaceBlocks("doc", active, {
       bookLayout: { pagesDone: pages },
@@ -33,6 +40,8 @@ it("aborts stale requests and folds inactive layout changes into one refresh", a
   await render(true, 4);
   await act(async () => resolve[2]([{ id: "latest" } as PDFBlock]));
   await act(async () => resolve[0]([{ id: "old" } as PDFBlock]));
+  await act(async () => reject[1](new DOMException("Aborted", "AbortError")));
+  expect(toast.error).not.toHaveBeenCalled();
   expect(host.textContent).toBe("latest");
   await render(false, 4);
   await render(true, 4);
