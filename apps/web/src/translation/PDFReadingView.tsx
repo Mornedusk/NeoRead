@@ -454,7 +454,7 @@ export function PDFReadingView({
                       formulaNumber={equationNumbers.byFormula.get(block.id)}
                       documentId={doc.id}
                       pageRatio={engine?.pageAspectRatio?.(block.page)}
-                      renderImage={blockImages?.url}
+                      renderImage={blockImages?.subscribe}
                       imageTheme={imageKey}
                       events={rowEvents}
                     />
@@ -490,7 +490,7 @@ export function PDFReadingView({
                 translation={activePopup}
                 pageRatio={engine?.pageAspectRatio?.(popup.block.page)}
                 documentId={doc.id}
-                renderImage={blockImages?.url}
+                renderImage={blockImages?.subscribe}
                 imageTheme={imageKey}
                 policy={policy}
                 retry={() => void translate(popup.block.id)}

@@ -389,7 +389,12 @@ it.each(["text", "display_formula"])(
 
 it("reserves page-correct bounds and requests sharp pixels before scrolling settles", async () => {
   vi.stubGlobal("devicePixelRatio", 2);
-  const renderImage = vi.fn(async () => "blob:sharp");
+  const renderImage = vi.fn(
+    (_id: string, _width: number, receive: (url: string) => void) => {
+      receive("blob:sharp");
+      return () => {};
+    },
+  );
   await act(async () =>
     root.render(
       <TranslationText
@@ -406,7 +411,7 @@ it("reserves page-correct bounds and requests sharp pixels before scrolling sett
   expect(image.style.aspectRatio).toBe("0.75");
   Object.defineProperty(image, "clientWidth", { value: 300 });
   await act(async () => nearby.get(image)!(true));
-  expect(renderImage).toHaveBeenCalledWith("p1-b1", 600);
+  expect(renderImage).toHaveBeenCalledWith("p1-b1", 600, expect.any(Function));
   expect(image.getAttribute("src")).toBe("blob:sharp");
   await act(async () => {
     image.dispatchEvent(new Event("load"));
@@ -416,7 +421,12 @@ it("reserves page-correct bounds and requests sharp pixels before scrolling sett
 
 it("replaces an old sharp image after a full layout reparse", async () => {
   vi.useFakeTimers();
-  const renderImage = vi.fn(async () => "blob:old-sharp");
+  const renderImage = vi.fn(
+    (_id: string, _width: number, receive: (url: string) => void) => {
+      receive("blob:old-sharp");
+      return () => {};
+    },
+  );
   const draw = async (image: string) =>
     act(async () =>
       root.render(
@@ -441,7 +451,12 @@ it("replaces an old sharp image after a full layout reparse", async () => {
 
 it("renders the image again after the reading theme changes", async () => {
   vi.useFakeTimers();
-  const renderImage = vi.fn(async () => "blob:sharp");
+  const renderImage = vi.fn(
+    (_id: string, _width: number, receive: (url: string) => void) => {
+      receive("blob:sharp");
+      return () => {};
+    },
+  );
   const draw = async (imageTheme: string) =>
     act(async () =>
       root.render(
@@ -1347,4 +1362,32 @@ it("never paints raw inline TeX during cold mount and preserves the source ancho
   const sentence = host.querySelector(".reflow-sentence")!;
   expect(sentence.getAttribute("data-anchor")).toBe(source);
   expect(sentence.textContent).not.toContain("^{");
+});
+
+it("requests new device pixels when only the monitor changes", async () => {
+  let change!: () => void;
+  vi.stubGlobal("devicePixelRatio", 1);
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: (_: string, fn: () => void) => (change = fn),
+    removeEventListener: () => {},
+  }));
+  const render = vi.fn(() => () => {});
+  await act(async () =>
+    root.render(
+      <TranslationText
+        block={base}
+        documentId="doc"
+        retry={() => {}}
+        renderImage={render}
+      />,
+    ),
+  );
+  const image = host.querySelector("img")!;
+  Object.defineProperty(image, "clientWidth", { value: 360 });
+  nearby.get(image)!(true);
+  expect(render).toHaveBeenLastCalledWith(base.id, 360, expect.any(Function));
+  vi.stubGlobal("devicePixelRatio", 2);
+  change();
+  expect(render).toHaveBeenLastCalledWith(base.id, 720, expect.any(Function));
 });

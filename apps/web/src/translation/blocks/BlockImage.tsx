@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ImageRenderer } from "../block-images";
+import { watchResolution, type ImageRenderer } from "../block-images";
 
 export function BlockImage({
   src,
@@ -19,25 +19,22 @@ export function BlockImage({
   useLayoutEffect(() => {
     const image = ref.current;
     if (!render || !image) return;
-    let width = 0,
-      live = true;
+    let width = 0;
+    let release: (() => void) | undefined;
     const draw = () => {
       const pixels = Math.ceil(
         image.clientWidth * (window.devicePixelRatio || 1),
       );
-      if (!pixels || pixels <= width) return;
+      if (!pixels || pixels === width) return;
       width = pixels;
-      const cached = render.peek?.(id, width);
-      if (cached) setSharp(cached);
-      render(id, width).then(
-        (url) => {
-          if (live && pixels === width) setSharp(url);
-        },
-        () => {
-          if (live && pixels === width) setSharp(src);
-        },
-      );
+      const previous = release;
+      release = render(id, pixels, (url) => {
+        if (!url) width = 0;
+        setSharp(url ?? src);
+      });
+      previous?.();
     };
+    const unwatch = watchResolution(draw);
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.at(-1)?.isIntersecting) draw();
@@ -52,10 +49,10 @@ export function BlockImage({
     resize?.observe(image);
     draw();
     return () => {
-      live = false;
+      unwatch();
+      release?.();
       observer.disconnect();
       resize?.disconnect();
-      render.release?.(id);
     };
   }, [id, render, src]);
   return (

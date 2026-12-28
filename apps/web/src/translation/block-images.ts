@@ -5,108 +5,163 @@ export function blockRatio(bounds?: PDFBlock["bounds"], pageRatio = 1) {
     : 1;
 }
 type Render = (id: string, signal: AbortSignal, width: number) => Promise<Blob>;
-export type ImageRenderer = ((id: string, width: number) => Promise<string>) & {
-  peek?: (id: string, width: number) => string | undefined;
-  release?: (id: string) => void;
+
+type Listener = (url: string | undefined) => void;
+export type ImageRenderer = (
+  id: string,
+  width: number,
+  receive: Listener,
+) => () => void;
+type Resource = {
+  width: number;
+  url: string;
+  image?: HTMLImageElement;
+  pixels: number;
 };
 type Entry = {
-  width: number;
-  result: Promise<string>;
-  image?: HTMLImageElement;
-  url?: string;
-  controller: AbortController;
-  pixels: number;
+  id: string;
+  subscribers: Map<symbol, { width: number; receive: Listener }>;
+  resource?: Resource;
+  active?: AbortController;
 };
 export function blockImageCache(render: Render) {
   const entries = new Map<string, Entry>();
-  const waiting = new Set<() => void>();
+  const queue = new Set<Entry>();
   let busy = 0,
     pixels = 0;
-  function discard(id: string) {
-    const entry = entries.get(id);
-    if (!entry) return;
-    entries.delete(id);
-    entry.controller.abort();
-    pixels -= entry.pixels;
-    if (entry.url) URL.revokeObjectURL(entry.url);
+  const demand = (entry: Entry) =>
+    Math.max(0, ...Array.from(entry.subscribers.values(), (s) => s.width));
+  function free(resource?: Resource) {
+    if (!resource) return;
+    pixels -= resource.pixels;
+    URL.revokeObjectURL(resource.url);
   }
-  async function draw(id: string, entry: Entry) {
-    const { signal } = entry.controller;
-    if (busy >= 2)
-      await new Promise<void>((resolve, reject) => {
-        waiting.add(resolve);
-        signal.addEventListener(
-          "abort",
-          () => {
-            waiting.delete(resolve);
-            reject(signal.reason);
-          },
-          { once: true },
-        );
+  function trim() {
+    for (const [id, entry] of entries) {
+      if (entries.size <= 64 && pixels <= 24_000_000) break;
+      if (entry.subscribers.size) continue;
+      entries.delete(id);
+      free(entry.resource);
+    }
+  }
+  function pump() {
+    while (busy < 2 && queue.size) {
+      const entry = queue.values().next().value!;
+      queue.delete(entry);
+      const width = demand(entry);
+      if (entry.active || width <= (entry.resource?.width ?? 0)) continue;
+      const controller = (entry.active = new AbortController());
+      busy++;
+      void draw(entry, width, controller.signal).finally(() => {
+        busy--;
+        entry.active = undefined;
+        if (!controller.signal.aborted && demand(entry) > width)
+          queue.add(entry);
+        trim();
+        pump();
       });
-    signal.throwIfAborted();
-    busy++;
+    }
+  }
+  async function draw(entry: Entry, width: number, signal: AbortSignal) {
+    let pending: string | undefined;
     try {
-      const blob = await render(id, signal, entry.width);
+      const blob = await render(entry.id, signal, width);
       signal.throwIfAborted();
-      const url = (entry.url = URL.createObjectURL(blob));
-      if (typeof Image !== "undefined" && Image.prototype.decode) {
-        const image = (entry.image = new Image());
-        image.src = url;
+      pending = URL.createObjectURL(blob);
+      const image =
+        typeof Image !== "undefined" && Image.prototype.decode
+          ? new Image()
+          : undefined;
+      if (image) {
+        image.src = pending;
         await image.decode();
         signal.throwIfAborted();
-        entry.pixels = image.naturalWidth * image.naturalHeight;
-        pixels += entry.pixels;
       }
-      for (const [key, item] of entries) {
-        if (entries.size <= 64 && pixels <= 24_000_000) break;
-        if (key !== id && item.url) discard(key);
-      }
-      return url;
+      const resource = {
+        width,
+        url: pending,
+        image,
+        pixels: image ? image.naturalWidth * image.naturalHeight : 0,
+      };
+      pending = undefined;
+      free(entry.resource);
+      entry.resource = resource;
+      pixels += resource.pixels;
+      if (demand(entry) <= width)
+        for (const { receive } of entry.subscribers.values())
+          receive(resource.url);
+    } catch {
+      if (!signal.aborted && demand(entry) <= width)
+        for (const { receive } of entry.subscribers.values())
+          receive(entry.resource?.url);
     } finally {
-      busy--;
-      const next = waiting.values().next().value;
-      if (next) {
-        waiting.delete(next);
-        next();
-      }
+      if (pending) URL.revokeObjectURL(pending);
     }
   }
-  const url: ImageRenderer = (id, width) => {
-    width = Math.ceil(width / 256) * 256;
-    const existing = entries.get(id);
-    if (existing && existing.width >= width) {
-      entries.delete(id);
-      entries.set(id, existing);
-      return existing.result;
-    }
-    discard(id);
-    const entry: Entry = {
-      width,
-      controller: new AbortController(),
-      pixels: 0,
-      result: Promise.resolve(""),
-    };
+  const subscribe: ImageRenderer = (id, width, receive) => {
+    const entry: Entry = entries.get(id) ?? { id, subscribers: new Map() };
+    entries.delete(id);
     entries.set(id, entry);
-    entry.result = draw(id, entry).catch((error) => {
-      if (entries.get(id) === entry) discard(id);
-      throw error;
-    });
-    return entry.result;
-  };
-  url.peek = (id, width) => {
-    const entry = entries.get(id);
-    return entry && entry.width >= width && entry.pixels
-      ? entry.url
-      : undefined;
-  };
-  url.release = (id) => {
-    if (!entries.get(id)?.url) discard(id);
+    const key = Symbol();
+    width = Math.ceil(width / 256) * 256;
+    entry.subscribers.set(key, { width, receive });
+    if (entry.resource && entry.resource.width >= width)
+      receive(entry.resource.url);
+    else {
+      queue.add(entry);
+      pump();
+    }
+    return () => {
+      entry.subscribers.delete(key);
+      if (entry.subscribers.size) return;
+      queue.delete(entry);
+      if (entry.active) {
+        entry.active.abort();
+        // A subsequent subscription must never join an aborted generation.
+        if (entries.get(id) === entry) {
+          entries.delete(id);
+          if (entry.resource)
+            entries.set(id, {
+              id,
+              resource: entry.resource,
+              subscribers: new Map(),
+            });
+        }
+      }
+      trim();
+    };
   };
   return {
-    url,
+    subscribe,
     dispose() {
-      for (const id of entries.keys()) discard(id);
+      queue.clear();
+      for (const entry of entries.values()) {
+        entry.active?.abort();
+        entry.subscribers.clear();
+        free(entry.resource);
+      }
+      entries.clear();
     },
+  };
+}
+const listeners = new Set<() => void>();
+let media: MediaQueryList | undefined;
+function listen() {
+  media?.removeEventListener("change", changed);
+  media = listeners.size
+    ? window.matchMedia("(resolution: " + window.devicePixelRatio + "dppx)")
+    : undefined;
+  media?.addEventListener("change", changed);
+}
+function changed() {
+  listen();
+  for (const listener of listeners) listener();
+}
+export function watchResolution(listener: () => void) {
+  listeners.add(listener);
+  if (listeners.size === 1) listen();
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) listen();
   };
 }
