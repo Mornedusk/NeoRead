@@ -554,157 +554,12 @@ it("keeps nested inline and display scripts entirely in KaTeX in chat and reflow
   expect(host.querySelector(".katex-error, sup, sub, a")).toBeNull();
 });
 
-it("renders layout scripts in both columns and links only prose citations", async () => {
-  const text =
-    "f_{RMF} = 0.7 MHz ( I_{RMF} = 55 A_{pp} ) 10^{13} cm^{-3} m^{2} 10^{4} mm^{2} x_{i}^{2} ^{1,a)} ^{a)} ^{◦}";
-  const citations =
-    "analysis.^{13} 1.26.^{27,28} method,^{8–10} 离子速度。^{27,28} plasma^{1,3,5-7}";
-  const visit = vi.fn();
-  const translation = {
-    ...complete,
-    sentences: [text, citations].map((source) => ({ source, target: source })),
-  };
-  await act(async () =>
-    root.render(
-      <TranslationText
-        block={paragraph}
-        translation={translation}
-        documentId="doc"
-        retry={vi.fn()}
-        policy={{ ...defaultPolicy, reflow: true }}
-        onCitation={visit}
-      />,
-    ),
-  );
-  for (const side of host.querySelectorAll(
-    "[data-reflow-source], [data-translation-block]",
-  )) {
-    const [physics, prose] = side.children;
-    expect(
-      Array.from(physics.querySelectorAll("sub"), (n) => n.textContent),
-    ).toEqual(["RMF", "RMF", "pp", "i"]);
-    expect(
-      Array.from(physics.querySelectorAll("sup"), (n) => n.textContent),
-    ).toEqual(["13", "-3", "2", "4", "2", "2", "1,a)", "a)", "◦"]);
-    expect(physics.querySelector("a")).toBeNull();
-    expect(side.textContent).not.toMatch(/[{}]/);
-    const links = prose.querySelectorAll<HTMLAnchorElement>("sup a");
-    expect(Array.from(links, (n) => n.textContent)).toEqual([
-      "13",
-      "27",
-      "28",
-      "8",
-      "9",
-      "10",
-      "27",
-      "28",
-      "1",
-      "3",
-      "5",
-      "6",
-      "7",
-    ]);
-    links[4].click();
-    expect(visit).toHaveBeenLastCalledWith(paragraph.id, "9");
-  }
-  expect(visit).toHaveBeenCalledTimes(2);
-});
-
-it("anchors even an inserted citation number to its original PDF range", async () => {
-  const block = {
-    ...paragraph,
-    text: "Method, 8–10 validated.",
-    mathText: "Method,^{8–10} validated.",
-  };
-  await act(async () =>
-    root.render(<ReflowSource block={block} onCitation={vi.fn()} />),
-  );
-  const range = document.createRange();
-  range.selectNodeContents(host.querySelectorAll("sup a")[1]);
-  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
-  const selection = reflowSourceSelection(host, range, [block])!;
-  expect(selection.text).toBe("9");
-  expect(selection.location.quote).toBe("8–10");
-});
-
-it.each(["˜ b", "b ˜", "\u0303 b", "b \u0303"])(
-  "round-trips %s and its subscript between reflow and PDF offsets",
-  async (raw) => {
-    const text = `📚 Read ${raw} ⊥ here.`;
-    const mathText = "📚 Read b\u0303_{⊥} here.";
-    const block = { ...paragraph, text, mathText };
-    const translation = {
-      ...complete,
-      sentences: [{ source: text, target: "读 b\u0303_{⊥}。" }],
-    };
-    for (const t of [undefined, translation]) {
-      await act(async () =>
-        root.render(
-          <TranslationText
-            block={block}
-            translation={t}
-            documentId="doc"
-            retry={vi.fn()}
-            policy={{ ...defaultPolicy, reflow: true }}
-          />,
-        ),
-      );
-      const source = host.querySelector<HTMLElement>("[data-source-sentence]")!;
-      expect(source.dataset.anchor).toBe(text);
-      expect(source.textContent).toBe("📚 Read b\u0303⊥ here.");
-      expect(host.querySelector("em, i")).toBeNull();
-      const sub = source.querySelector("sub")!;
-      expect(sub.textContent).toBe("⊥");
-      if (t)
-        expect(
-          host.querySelector("[data-translation-block] sub")?.textContent,
-        ).toBe("⊥");
-      const letter = sub.previousSibling!;
-      const range = document.createRange();
-      range.setStart(letter, letter.textContent!.lastIndexOf("b"));
-      range.setEnd(sub.firstChild!, 1);
-      Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
-      const selection = reflowSourceSelection(host, range, [block])!;
-      expect(selection.text).toBe("b\u0303⊥");
-      expect(selection.location.quote).toBe(raw + " ⊥");
-      expect(selection.location.sourceAnchors?.[0].source).toBe(raw + " ⊥");
-      const replay = (location: Annotation["location"]) =>
-        pdfSourceMarkRanges(
-          host,
-          {
-            id: "x",
-            documentId: "doc",
-            kind: "highlight",
-            note: "",
-            color: "yellow",
-            quote: selection.text,
-            createdAt: "",
-            location,
-          },
-          [block],
-          {} as ReaderAdapter,
-        )
-          .map(String)
-          .join("");
-      expect(replay(selection.location)).toBe(selection.text);
-      for (const [quote, rendered] of [
-        [raw + " ⊥", "b\u0303⊥"],
-        ["b", "b\u0303"],
-        ["⊥", "⊥"],
-        ["here", "here"],
-      ])
-        expect(replay({ type: "pdf", page: 1, quote })).toBe(rendered);
-    }
-  },
-);
-
-it("preserves source and translated UTF-16 selections before and after typesetting scripts", async () => {
+it("preserves source and translated UTF-16 selections at repeated words", async () => {
   const text = "📚 repeated b ˜ ⊥ and f RMF probe, 13 repeated.";
-  const marked = "📚 repeated b ˜_{⊥} and f_{RMF} probe,^{13} repeated.";
-  const block = { ...paragraph, text, mathText: marked };
+  const block = { ...paragraph, text };
   const translation = {
     ...complete,
-    sentences: [{ source: marked, anchor: text, target: marked }],
+    sentences: [{ source: text, target: text }],
   };
   const mark: Annotation = {
     id: "x",
@@ -730,16 +585,19 @@ it("preserves source and translated UTF-16 selections before and after typesetti
       ),
     );
     const source = host.querySelector<HTMLElement>("[data-reflow-source]")!;
-    expect(
-      source.querySelector("[data-anchor]")?.getAttribute("data-anchor"),
-    ).toBe(text);
     const range = document.createRange();
-    range.setStart(source.querySelector("sub")!.firstChild!, 0);
-    range.setEnd(source.querySelector("sup a")!.firstChild!, 2);
+    const select = (node: Element) => {
+      const child = document
+        .createTreeWalker(node, NodeFilter.SHOW_TEXT)
+        .nextNode()!;
+      range.setStart(child, text.lastIndexOf("repeated"));
+      range.setEnd(child, text.length - 1);
+    };
+    select(source);
     Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
     const selection = reflowSourceSelection(host, range, [block])!;
-    expect(selection.text).toBe("⊥ and fRMF probe,13");
-    expect(selection.location.quote).toBe("⊥ and f RMF probe, 13");
+    expect(selection.text).toBe("repeated");
+    expect(selection.location.quote).toBe("repeated");
     const replay = (location: Annotation["location"]) =>
       pdfSourceMarkRanges(
         host,
@@ -748,38 +606,15 @@ it("preserves source and translated UTF-16 selections before and after typesetti
         {} as ReaderAdapter,
       );
     expect(replay(selection.location).map(String)).toEqual([selection.text]);
-    for (const old of [text, marked]) {
-      const start = old.lastIndexOf("repeated");
-      const ranges = replay({
-        ...mark.location,
-        sourceAnchors: [
-          {
-            ...selection.location.sourceAnchors![0],
-            source: "repeated",
-            text: old,
-            start,
-            end: start + 8,
-          },
-        ],
-      });
-      expect(ranges.map(String)).toEqual(["repeated"]);
-      expect(ranges[0].startContainer.previousSibling?.nodeName).toBe("SUP");
-    }
+    expect(replay(selection.location)[0].startOffset).toBe(
+      text.lastIndexOf("repeated"),
+    );
     if (!t) continue;
     const target = host.querySelector("[data-translation-block]")!;
-    range.setStart(target.querySelector("sub")!.firstChild!, 0);
-    range.setEnd(target.querySelector("sup a")!.firstChild!, 2);
+    select(target);
     const fresh = translatedSelection(host, range, [block], [t])!.selection;
     const saved = fresh.location.translation!;
     const part = saved.ranges![0];
-    const start = marked.lastIndexOf("repeated");
-    const old = {
-      ...part,
-      quote: "repeated",
-      renderedText: marked,
-      start,
-      end: start + 8,
-    };
     const translated = (p: typeof part) =>
       translatedAnnotationRanges(
         host,
@@ -795,18 +630,15 @@ it("preserves source and translated UTF-16 selections before and after typesetti
         [t],
       )[0]?.range;
     expect(translated(part).toString()).toBe(selection.text);
-    expect(translated(old).startContainer.previousSibling?.nodeName).toBe(
-      "SUP",
-    );
-    expect(translated({ ...old, targetText: "changed" })).toBeUndefined();
-    expect(
-      translated({
-        ...old,
-        start: marked.indexOf("˜_"),
-        end: marked.indexOf(" repeated."),
-        quote: "˜_{⊥} and f_{RMF} probe,^{13}",
-      }).toString(),
-    ).toBe("˜⊥ and fRMF probe,13");
+    const prefix = "Status ";
+    const shifted = {
+      ...part,
+      renderedText: prefix + text,
+      start: part.start + prefix.length,
+      end: part.end + prefix.length,
+    };
+    expect(translated(shifted).toString()).toBe(selection.text);
+    expect(translated({ ...shifted, targetText: "changed" })).toBeUndefined();
   }
 });
 
@@ -1353,15 +1185,13 @@ it("replays UTF-16 caption selections in both directions across reflow, recognit
 });
 
 it("never paints raw inline TeX during cold mount and preserves the source anchor", async () => {
-  const source = "😀 Rn";
+  const source = "😀 $R^{n}$";
   await act(async () =>
-    root.render(
-      <ReflowSource block={{ ...base, text: source, mathText: "😀 R^{n}" }} />,
-    ),
+    root.render(<ReflowSource block={{ ...base, text: source }} />),
   );
   const sentence = host.querySelector(".reflow-sentence")!;
   expect(sentence.getAttribute("data-anchor")).toBe(source);
-  expect(sentence.textContent).not.toContain("^{");
+  expect(sentence.querySelector(".katex-html")?.textContent).toBe("Rn");
 });
 
 it("requests new device pixels when only the monitor changes", async () => {

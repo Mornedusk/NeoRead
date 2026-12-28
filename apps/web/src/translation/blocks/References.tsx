@@ -35,7 +35,7 @@ export function referenceTarget(
 
 export function References({ block, image }: RendererProps) {
   if (image) return image;
-  const entries = referenceEntries(block.mathText ?? block.text);
+  const entries = referenceEntries(block.text);
   if (!entries.length) return null;
   return (
     <ol className="translation-references">

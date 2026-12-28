@@ -23,10 +23,6 @@ it("reflows the bundled merged bibliography without reparsing the paper", () => 
 
 it.each([
   ["[1] One, 2016.[2] Two, 2017.", ["[1]", "[2]"]],
-  [
-    "^{15} R. D. Milroy, Phys. Plasmas 6 , 2771 (1999). ^{16} J. Smith.",
-    ["15", "16"],
-  ],
   ["15 R. D. Milroy, Vol. 16 New Series, 2016. 16 J. Smith.", ["15", "16"]],
   ["15 R. D. Milroy, 16 AIP (1999). 18 Unrelated.", ["15"]],
   ["15 R. D. Milroy\n16 J. Smith.", ["15", "16"]],

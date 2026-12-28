@@ -68,7 +68,6 @@ it("only falls back to numbered bibliography blocks, preserving references withi
 
 it.each([
   ["14", "15"],
-  ["^{14}", "^{15}"],
   ["(14)", "(15)"],
   ["14.", "15."],
   ["[14]", "[15]"],
@@ -78,8 +77,7 @@ it.each([
     const refs = {
       ...block,
       label: "reference",
-      text: "plain extraction",
-      mathText:
+      text:
         first +
         " First.\n" +
         second +
@@ -89,8 +87,7 @@ it.each([
     expect(numberedReference([refs], "6")).toBeUndefined();
     const merged = {
       ...refs,
-      text: refs.mathText.replace("\n", " "),
-      mathText: undefined,
+      text: refs.text.replace("\n", " "),
     };
     expect(numberedReference([merged], "15")?.y).toBeGreaterThan(
       block.bounds.y,

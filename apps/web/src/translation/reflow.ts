@@ -1,19 +1,14 @@
 import { sentenceDOM } from "./sentence-dom";
-import { accentKeys } from "./reflow-alignment";
 import type { TranslationBlock, TranslationSentence } from "@neoread/core";
 import { sentenceAnchor } from "@neoread/core";
 import { lcsMatches } from "../text-align";
-import {
-  layoutText,
-  markdownSource,
-  protectedSpans,
-} from "../chat/markdown-syntax";
+import { markdownSource, protectedSpans } from "../chat/markdown-syntax";
 
 /** One reflowed source sentence. */
 export interface ReflowPart {
   /** Extracted text, which quotes and PDF locations use. */
   text: string;
-  /** The layout or model's repaired sentence, mapped back to `text`. */
+  /** The model’s repaired sentence, mapped back to text. */
   display?: string;
 }
 // Unescaped inline KaTeX, as the translation prompt asks for.
@@ -49,54 +44,11 @@ function showsRepair(sentence: TranslationSentence) {
 // Compatibility forms fold math italic letters into plain ones.
 const repairChars = (text: string) =>
   Array.from(
-    layoutText(text)
-      .plain.normalize("NFKC")
+    text
+      .normalize("NFKC")
       .toLowerCase()
       .replace(/[\s\u00ad]/g, ""),
   );
-// Segment only the extracted paragraph. A period followed by a raised
-// citation can split differently once the intervening space disappears.
-// Advance by non-space UTF-16 units and never split a script across sentences.
-function layoutParts(plain: ReflowPart[], mathText?: string): ReflowPart[] {
-  if (!mathText) return plain;
-  const dense = (s: string) => s.replace(/\s/g, "");
-  const layout = layoutText(mathText);
-  const content = dense(layout.plain);
-  let offset = 0;
-  let scriptIndex = 0;
-  let at = 0;
-  const parts: ReflowPart[] = [];
-  for (const part of plain) {
-    const start = at;
-    const extracted = dense(part.text);
-    const visible = content.slice(offset, offset + extracted.length);
-    if (extracted !== visible && !accentKeys(extracted, visible)) return plain;
-    offset += extracted.length;
-    let count = extracted.length;
-    while (count > 0 && at < mathText.length) {
-      const next = layout.scripts[scriptIndex];
-      if (next?.start === at) {
-        count -= dense(next.body).length;
-        at = next.end;
-        scriptIndex++;
-      } else if (!/\s/.test(mathText[at++])) count--;
-    }
-    if (count !== 0) return plain;
-    while (at < mathText.length && /\s/.test(mathText[at])) at++;
-    const display = mathText.slice(start, at);
-    // A model's formula or textual repair has priority. A flattened version
-    // of the same layout can recover its physical scripts.
-    const model =
-      part.display &&
-      dense(
-        extracted === visible ? part.display : layoutText(part.display).plain,
-      );
-    const repaired = model && model !== extracted && model !== visible;
-    parts.push(repaired || display === part.text ? part : { ...part, display });
-  }
-  return offset === content.length ? parts : plain;
-}
-
 /**
  * Sentence parts shown for a reflowed source paragraph. A completed
  * translation supplies the extracted text of each sentence, so part `i`
@@ -108,26 +60,21 @@ function layoutParts(plain: ReflowPart[], mathText?: string): ReflowPart[] {
 export function reflowSourceParts(
   text: string,
   translation?: TranslationBlock,
-  mathText?: string,
 ): ReflowPart[] {
   const sentences =
     translation?.status === "complete" && translation.sentences.length
       ? translation.sentences
       : undefined;
   if (!sentences)
-    return layoutParts(
-      segmentSentences(text).map((s) => ({ text: s.source })),
-      mathText,
-    );
+    return segmentSentences(text).map((s) => ({ text: s.source }));
   const anchors = sentences.map(sentenceAnchor);
-  const parts = anchors.map((part, i) => {
+  return anchors.map((part, i) => {
     const next = anchors[i + 1] ?? "";
     const space = next && needsSpace(part, next) ? " " : "";
     return showsRepair(sentences[i])
       ? { text: part + space, display: sentences[i].source + space }
       : { text: part + space };
   });
-  return layoutParts(parts, mathText);
 }
 
 /**

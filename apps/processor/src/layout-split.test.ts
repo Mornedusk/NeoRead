@@ -60,21 +60,14 @@ it("keeps the wrapped number in its own column", () => {
       formula,
       { ...formula, label: "formula_number", order: 1, bounds: number.bounds },
     ],
-    [
-      { ...span("1. x=1", 0.07), mathText: "1. x²=1" },
-      { ...span("2. y=2", 0.65), mathText: "2. y²=2" },
-      number,
-    ],
+    [span("1. x=1", 0.07), span("2. y=2", 0.65), number],
   );
   expect(blocks).toHaveLength(2);
   const [left, right] = blocks;
   expect(left.bounds.x + left.bounds.width).toBeLessThanOrEqual(right.bounds.x);
   expect(left.text).toBe("1. x=1");
-  expect(left.mathText).toBe("1. x²=1");
   expect(right.text).toContain("2. y=2");
   expect(right.text).toContain("(2.1)");
-  expect(right.mathText).toContain("2. y²=2");
-  expect(right.mathText).not.toContain("x");
 });
 
 it("preserves both rows of matrices and systems with a central gutter", () => {

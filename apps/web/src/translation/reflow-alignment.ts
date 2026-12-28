@@ -1,4 +1,3 @@
-import { pdfOverAccents } from "@neoread/core/pdf";
 import { lcsMatches } from "../text-align";
 
 /**
@@ -32,66 +31,16 @@ function characterKeys(text: string) {
     return { key, start, end: at };
   });
 }
-const isCombining = (ch: string) => pdfOverAccents.get(ch) === ch;
-
-// Only the layout can establish an overlay. Match its explicit combining
-// marks to the original spacing glyphs, preserving every other character
-// (including literal operators) and the UTF-16 interval of each PDF glyph.
-// The mark may have been painted before or after a multi-letter text item.
-export function accentKeys(source: string, layout: string) {
-  if (source.length !== layout.length) return;
-  const target = Array.from(layout);
-  if (!target.some(isCombining)) return;
-  const body: Key[] = [];
-  const marks = new Map<string, Key[]>();
-  // A literal operator outside an overlay keeps its offset, even if it
-  // immediately follows an identical glyph used as a mark (v → → x).
-  for (const glyph of characterKeys(source)) {
-    const accent = pdfOverAccents.get(glyph.key);
-    if (
-      !accent ||
-      (accent !== glyph.key && layout[glyph.start] === glyph.key)
-    ) {
-      body.push(glyph);
-      continue;
-    }
-    const queue = marks.get(accent) ?? [];
-    queue.push(glyph);
-    marks.set(accent, queue);
-  }
-  const projected: Key[] = [];
-  let i = 0;
-  for (const ch of target) {
-    if (!isCombining(ch)) {
-      if (body[i]?.key !== ch) return;
-      projected.push(body[i++]);
-      continue;
-    }
-    const mark = marks.get(ch)?.shift();
-    const base = projected.at(-1);
-    if (!base || !mark) return;
-    const key = { ...mark, key: ch };
-    projected.push(key);
-    // Treat an adjacent pair as one grapheme in either direction, including
-    // a saved PDF highlight that touched just the letter.
-    if (mark.end === base.start || base.end === mark.start) {
-      key.start = base.start = Math.min(base.start, mark.start);
-      key.end = base.end = Math.max(base.end, mark.end);
-    }
-  }
-  return projected;
-}
 /**
  * Non-space characters of `text` as comparison keys, each with the span
  * [start, end) of code units it comes from among non-space code units.
  * Compatibility forms fold, so a math italic letter or a ligature from the
  * extraction matches the plain letters a repair writes.
  */
-function foldedKeys(text: string, display?: string) {
+function foldedKeys(text: string) {
   const keys: Key[] = [];
   const dense = text.replace(/\s/g, "");
-  const projected = display && accentKeys(dense, display);
-  for (const { key: ch, start, end } of projected || characterKeys(dense)) {
+  for (const { key: ch, start, end } of characterKeys(dense)) {
     for (const key of ch.normalize("NFKC").toLowerCase())
       if (!/\s/.test(key)) keys.push({ key, start, end });
   }
@@ -104,7 +53,6 @@ function foldedKeys(text: string, display?: string) {
  */
 function sentenceUnits(sentence: HTMLElement): Unit[] {
   const source = sentence.dataset.anchor ?? "";
-  let display = "";
   const units: Unit[] = [];
   // Rendered keys, and the unit each comes from.
   const keys: string[] = [];
@@ -112,19 +60,9 @@ function sentenceUnits(sentence: HTMLElement): Unit[] {
   const walker = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT);
   let node: Node | null;
   while ((node = walker.nextNode())) {
-    const span = node.parentElement?.closest<HTMLElement>(
-      "[data-tex],[data-script]",
-    );
-    // In an expanded range (8–10 → 8, 9, 10), even the inserted 9 must
-    // anchor to real PDF text. Ordinary scripts retain character precision.
-    const body = span?.dataset.script?.slice(2, -1);
-    if (span && (body === undefined || body !== span.textContent)) {
+    const span = node.parentElement?.closest<HTMLElement>("[data-tex]");
+    if (span) {
       if (units.at(-1)?.atomic === span) continue;
-      display += body?.replace(/\s/g, "") ?? "";
-      for (const { key } of foldedKeys(body ?? "")) {
-        keys.push(key);
-        owners.push(units.length);
-      }
       units.push({
         node: span,
         offset: 0,
@@ -139,7 +77,6 @@ function sentenceUnits(sentence: HTMLElement): Unit[] {
     let offset = 0;
     for (const ch of text) {
       if (!/\s/.test(ch)) {
-        display += ch;
         for (const { key } of foldedKeys(ch)) {
           keys.push(key);
           owners.push(units.length);
@@ -149,7 +86,7 @@ function sentenceUnits(sentence: HTMLElement): Unit[] {
       offset += ch.length;
     }
   }
-  const anchor = foldedKeys(source, display);
+  const anchor = foldedKeys(source);
   const size = source.replace(/\s/g, "").length;
   // The extracted span each unit's matched keys cover.
   const spans: ([number, number] | undefined)[] = units.map(() => undefined);

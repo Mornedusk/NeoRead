@@ -95,7 +95,6 @@ it("keeps the bottom corners of Eq. (2) with the formula on extraction and repai
   const expected = ["\uf8f0 \uf8fb", "Here, n e (0)"];
   for (const scale of [1, 2]) {
     const spans = await extractTextSpans(page, scale);
-    expect(spans[0].baseline).toBeCloseTo(0.4635, 8);
     expect(spans[0].bounds.y).toBeCloseTo(0.4635 - 0.8 * 0.0126, 8);
     expect(spans[0].bounds.height).toBeCloseTo(0.0126, 8);
     expect(readingRegions(regions, spans).blocks.map((b) => b.text)).toEqual(
@@ -105,10 +104,9 @@ it("keeps the bottom corners of Eq. (2) with the formula on extraction and repai
   const pdf = { getPage: async () => page } as unknown as PDFDocumentProxy;
   const repaired = await repairTextBlocks(
     pdf,
-    regions.map((r) => ({ ...r, text: "old", mathText: "old" })),
+    regions.map((r) => ({ ...r, text: "old" })),
   );
   expect(repaired.blocks.map((b) => b.text)).toEqual(expected);
-  expect(repaired.blocks.every((b) => !b.mathText)).toBe(true);
   expect(repaired.unmatched.size).toBe(0);
 });
 
@@ -128,45 +126,6 @@ it("clips and deduplicates using the hanging glyph's actual extent", async () =>
     expect(em).toBeCloseTo(0.0126, 8);
     expect(bounds.y).toBeCloseTo(0.095 - 0.0126 * 0.042, 8);
     expect(bounds.y + bounds.height).toBeCloseTo(0.095 + 0.0126 * 0.6, 8);
-  }
-});
-
-it("retains a 0.24 em lift lost in a PDF.js prose run, including on text repair", async () => {
-  const task = documentWithForm(
-    "BT /F1 10 Tf 40 350 Td (of) Tj 12 2.4 Td (~) Tj /F2 10 Tf -0.7 -2.4 Td (b) Tj /F1 7 Tf 5 -1.5 Td (i) Tj ET",
-  );
-  try {
-    const pdf = await task.promise;
-    const page = await pdf.getPage(1);
-    const layer = (await page.getTextContent()).items.flatMap((i) =>
-      "str" in i ? [i.str] : [],
-    );
-    expect(layer[0]).toBe("of ~");
-    const region = {
-      label: "text",
-      order: 0,
-      confidence: 1,
-      bounds: { x: 0, y: 0, width: 1, height: 1 },
-    };
-    for (const scale of [1, 2]) {
-      const spans = await extractTextSpans(page, scale);
-      expect(spans.map((s) => s.text)).toEqual(["of", "~", "b", "i"]);
-      expect(spans[2].baseline! - spans[1].baseline!).toBeCloseTo(2.4 / 400, 6);
-      const block = readingRegions([region], spans).blocks[0];
-      expect(block.text.replace(/\s/g, "")).toBe(
-        layer.join("").replace(/\s/g, ""),
-      );
-      expect(block.mathText).toBe("of b\u0303_{i}");
-    }
-    const repaired = await repairTextBlocks(pdf, [
-      { ...region, id: "p1-b1", page: 1, text: "old" },
-    ]);
-    expect(repaired.blocks[0]).toMatchObject({
-      text: "of ~ b i",
-      mathText: "of b\u0303_{i}",
-    });
-  } finally {
-    await task.destroy();
   }
 });
 

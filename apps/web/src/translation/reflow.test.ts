@@ -72,101 +72,19 @@ it("follows translated sentences, showing close repairs", () => {
   ).toEqual([{ text: "A. " }, { text: "B." }]);
 });
 
-it("compares script contents without counting their delimiters as rewrites", () => {
-  const anchor = "See Ref. 27,28.";
-  const source = "See Ref.^{27,28}.";
-  const parts = (s: string) =>
-    reflowSourceParts(
-      anchor,
-      translated([{ anchor, source: s, target: "见文献。" }]),
-    );
-  expect(parts(source)).toEqual([{ text: anchor, display: source }]);
-  expect(parts("Different work.^{27,28}")).toEqual([{ text: anchor }]);
-});
-
-it("projects layout scripts onto the extracted sentence boundaries without losing digits", () => {
-  const text = "Probe f RMF. 13 Next. 离子速度。 27,28";
-  const layout = "Probe f_{RMF}.^{13} Next. 离子速度。^{27,28}";
-  const plain = reflowSourceParts(text);
-  const parts = reflowSourceParts(text, undefined, layout);
-  expect(parts.map((p) => p.text)).toEqual(plain.map((p) => p.text));
-  expect(parts.map((p) => p.display ?? p.text).join("")).toBe(layout);
-  expect(
-    reflowSourceParts(text, undefined, layout.replace("13", "14")),
-  ).toEqual(plain);
-});
-
-it("projects only geometry-confirmed accents, respecting sentence and operator boundaries", () => {
-  const text = "Use a ~ b → c and ˜ b ⊥. Then of 𝑏v ˜.";
-  const layout = "Use a ~ b → c and b\u0303_{⊥}. Then of 𝑏\u0303v.";
-  const parts = [
-    {
-      text: "Use a ~ b → c and ˜ b ⊥. ",
-      display: "Use a ~ b → c and b\u0303_{⊥}. ",
-    },
-    { text: "Then of 𝑏v ˜.", display: "Then of 𝑏\u0303v." },
-  ];
-  expect(reflowSourceParts(text, undefined, layout)).toEqual(parts);
-  for (const source of [
-    "Use a ~ b → c and ˜ b ⊥.",
-    "Use a ~ b → c and b\u0303⊥.",
-    "Use a ~ b → c and ˜ b_{⊥}.",
-  ]) {
-    const t = translated([
-      { source, anchor: parts[0].text.trim(), target: "一" },
-      { source: parts[1].text, target: "二" },
-    ]);
-    expect(reflowSourceParts(text, t, layout)).toEqual(parts);
-  }
-  expect(
-    reflowSourceParts(text, undefined, layout.replace("\u0303", "\u0302")),
-  ).toEqual(reflowSourceParts(text));
-  expect(reflowSourceParts("a ~ b", undefined, "a ~ b")).toEqual([
-    { text: "a ~ b" },
-  ]);
-});
-
-it("preserves literal operators beside overlays and reorders only the marks in a multi-letter span", () => {
-  const text = "˜ b → c ˙ ˆ and \u20d7 𝑣 or b \u0303.";
-  const display = "b\u0303 → c\u0302\u0307 and 𝑣\u20d7 or b\u0303.";
-  expect(reflowSourceParts(text, undefined, display)).toEqual([
-    { text, display },
-  ]);
-});
-
-it("does not include the following infix arrow in a selected vector", () => {
-  const host = document.createElement("div");
-  host.innerHTML =
-    '<div data-reflow-source="a"><span data-source-sentence="0" data-anchor="v → → x">v\u20d7 → x</span></div>';
-  expect(reflowQuoteRanges(host, "a", "v →").map(String)).toEqual(["v\u20d7"]);
-  expect(reflowQuoteRanges(host, "a", "→ x").map(String)).toEqual(["→ x"]);
-});
-
-it("recovers flattened citations without replacing a model's KaTeX or changing its sentence indexes", () => {
+it("keeps model KaTeX and sentence indexes", () => {
   const translation = translated([
     { source: "Probe, 13", target: "探针" },
     { source: "$f_{RMF}$.", anchor: "f RMF.", target: "频率。" },
   ]);
-  expect(
-    reflowSourceParts("Probe, 13 f RMF.", translation, "Probe,^{13} f_{RMF}."),
-  ).toEqual([
-    { text: "Probe, 13 ", display: "Probe,^{13} " },
+  expect(reflowSourceParts("Probe, 13 f RMF.", translation)).toEqual([
+    { text: "Probe, 13 " },
     { text: "f RMF.", display: "$f_{RMF}$." },
   ]);
 });
 
-it("projects only prose scripts, keeping literal code and math in the extracted text", () => {
-  const text = "Use `a_{b}` and $x^{2}$ with f RMF.";
-  const display = "Use `a_{b}` and $x^{2}$ with f_{RMF}.";
-  expect(reflowSourceParts(text, undefined, display)).toEqual([
-    { text, display },
-  ]);
-});
-
-it("keeps sentence breaks inside scripts, code and math out of reflow segmentation", () => {
+it("keeps sentence breaks inside code and math out of reflow segmentation", () => {
   for (const text of [
-    "a_{One. Two} end.",
-    "a^{甲。乙} end.",
     "```text\n^{1}\n_{x}\n```",
     "`a_{b}. Next.`",
     "$x^{2}. Next.$",

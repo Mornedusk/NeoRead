@@ -1,7 +1,7 @@
 import { figureReferences } from "./readers/figure-references";
 import { createContext } from "react";
 import { toast } from "sonner";
-import type { Link, Nodes, PhrasingContent, Root, Text } from "mdast";
+import type { Link, PhrasingContent, Root, Text } from "mdast";
 import { SKIP, visit } from "unist-util-visit";
 
 export const ReadingLinkNavigation = createContext<
@@ -24,28 +24,15 @@ export function citationHref(blockId: string, label: string) {
 
 const numbers = /\d+(?:\s*[–-]\s*\d+)?(?:\s*[,，]\s*\d+(?:\s*[–-]\s*\d+)?)*/;
 const citationPattern = new RegExp("\\[(" + numbers.source + ")\\]", "g");
-const citationNumbers = new RegExp("^" + numbers.source + "$");
 // Longer spans are more likely years or misreads than citation runs.
 const maxExpandedRange = 20;
 
-// Only a reading block can turn a superscript into a citation.
 export function remarkReadingCitations({ blockId }: { blockId?: string }) {
   return (tree: Root) => {
     if (!blockId) return;
     visit(tree, (node, index, parent) => {
       if (node.type === "link" || node.type === "linkReference") return SKIP;
       if (!parent || index === undefined) return;
-      if (node.type === "layoutScript") {
-        const body = node.children[0];
-        if (
-          node.data.hName === "sup" &&
-          body.type === "text" &&
-          citationNumbers.test(body.value) &&
-          !powerBase(parent.children[index - 1])
-        )
-          node.children = citationList(body.value, blockId);
-        return SKIP;
-      }
       if (node.type !== "text") return;
       const parts = linkedParts(node.value, blockId);
       if (!parts) return;
@@ -55,23 +42,6 @@ export function remarkReadingCitations({ blockId }: { blockId?: string }) {
     });
   };
 }
-// A numeric power follows a number, variable, grouped expression or unit.
-// Match the whole symbol so words such as "plasma" can still carry citations.
-const unit =
-  /^(?:[YZEPTGMkhdcmunpfazyµμ]?(?:m|g|s|A|K|mol|cd|Hz|N|Pa|J|W|C|V|F|Ω|S|Wb|T|H|L|eV|rad|sr)|min|atm|bar)$/;
-function powerBase(node: Nodes | undefined) {
-  // A preceding script closes a group, even when its body is a word (f_{RMF}).
-  while (node && "children" in node) {
-    if (node.type === "layoutScript") return true;
-    node = node.children.at(-1);
-  }
-  if (node?.type !== "text") return false;
-  const before = node.value.slice(-8);
-  if (/[\p{N})\]}]$/u.test(before)) return true;
-  const symbol = /[A-Za-zµ\p{Script=Greek}]+$/u.exec(before)?.[0];
-  return !!symbol && (symbol.length === 1 || unit.test(symbol));
-}
-
 function linkedParts(value: string, blockId: string) {
   const figures = figureReferences(value);
   if (!figures.length) return citationParts(value, blockId);

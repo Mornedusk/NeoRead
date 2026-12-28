@@ -1,5 +1,5 @@
 const marker =
-  /\[(?<bracket>\d{1,3}|[A-Za-z][A-Za-z+-]{0,15}\d{2,4}[a-z]?)\]|\((?<paren>\d{1,3})\)|(?<dot>\d{1,3})\.(?=\s+[\p{L}"“‘'])|\^\{(?<sup>\d{1,3})\}|(?<bare>\d{1,3})(?=\s+[\p{Lu}"“‘'])/gu;
+  /\[(?<bracket>\d{1,3}|[A-Za-z][A-Za-z+-]{0,15}\d{2,4}[a-z]?)\]|\((?<paren>\d{1,3})\)|(?<dot>\d{1,3})\.(?=\s+[\p{L}"“‘'])|(?<bare>\d{1,3})(?=\s+[\p{Lu}"“‘'])/gu;
 
 function clean(text: string) {
   return text
@@ -47,7 +47,7 @@ export function referenceEntries(raw: string) {
       previous.text = clean(text.slice(start, at));
     }
     entries.push({
-      marker: style === "sup" ? label : match[0],
+      marker: match[0],
       label,
       text: "",
       offset: at,

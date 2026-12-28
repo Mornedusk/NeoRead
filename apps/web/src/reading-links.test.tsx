@@ -4,9 +4,6 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MessageMarkdown } from "./chat/MessageMarkdown";
 import type { Root } from "mdast";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
-import { markdownSyntax } from "./chat/markdown-syntax";
 import {
   ReadingLinkNavigation,
   readingLinkTokens,
@@ -121,7 +118,6 @@ it("renders citation-linked text containing inline math", async () => {
   }
 });
 
-const parser = unified().use(remarkParse).use(markdownSyntax);
 const paragraph = (...children: unknown[]) =>
   ({
     type: "root",
@@ -152,33 +148,6 @@ it("links only the ends of descending or very long ranges", () => {
   const tree = run(paragraph({ type: "text", value: "[1-100] [9–7]" }));
   expect(plain(tree)).toBe("[1-100] [9–7]");
   expect(citations(tree)).toEqual(["1", "100", "9", "7"]);
-});
-it("links numeric superscripts in reading prose while keeping scripts atomic", () => {
-  const tree = run(
-    parser.parse(
-      "plasma^{1} 速度^{2} probe,^{3} ^{4} 2^{5} cm^{6} N^{7} x_{8}^{9} ^{10-11-12} ^{13,a)}",
-    ),
-  );
-  expect(citations(tree)).toEqual(["1", "2", "3", "4"]);
-  expect(plain(tree)).toBe(
-    "plasma1 速度2 probe,3 4 25 cm6 N7 x89 10-11-12 13,a)",
-  );
-});
-it("checks the adjacent base across scripts and emphasis before linking superscripts", () => {
-  const tree = run(
-    parser.parse(
-      "10^{13} cm^{-3} (x)^{2} x^{2} *x*^{2} f_{RMF}^{13} Fig. 3(b)^{2} plasma^{13} analysis.^{13} 1.26.^{27,28} 速度。^{27,28} _{[42]}",
-    ),
-  );
-  expect(citations(tree)).toEqual([
-    "figure:3",
-    "13",
-    "13",
-    "27",
-    "28",
-    "27",
-    "28",
-  ]);
 });
 it("finds citations inside emphasis but leaves math, code and links alone", () => {
   const math = { type: "inlineMath", value: "x_[1]" };

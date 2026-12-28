@@ -136,7 +136,7 @@ export function referenceCandidates(blocks: PDFBlock[], label: string) {
   const candidates: { block: PDFBlock; location: PDFLocation }[] = [];
   for (const block of blocks) {
     if (!["reference", "reference_content"].includes(block.label)) continue;
-    const text = (block.mathText ?? block.text).trim();
+    const text = block.text.trim();
     const entry = referenceEntries(text).find((item) => item.label === label);
     if (!entry) continue;
     // Preserve line positions when available. A merged run without line

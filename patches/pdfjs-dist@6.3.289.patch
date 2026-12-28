@@ -257,7 +257,7 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..0a05e66447e9ae302acb25eb7a52eb9d
        return;
      }
 diff --git a/legacy/build/pdf.mjs b/legacy/build/pdf.mjs
-index 993f35056cbb76d09d83c25dccd96fe1916ee372..1e80ac6ea04e94461bf2f5172c4f5b8903335f0b 100644
+index 993f35056cbb76d09d83c25dccd96fe1916ee372..c4a23c5711f4cad4efe640265cc8742b871eaf0a 100644
 --- a/legacy/build/pdf.mjs
 +++ b/legacy/build/pdf.mjs
 @@ -16323,12 +16323,24 @@ class WebGPU {
@@ -514,119 +514,6 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..1e80ac6ea04e94461bf2f5172c4f5b89
      if (!this.contentVisible) {
        return;
      }
-@@ -22552,6 +22632,7 @@ class PDFPageProxy {
-   }
-   streamTextContent({
-     includeMarkedContent = false,
-+    raisedGlyphs,
-     disableNormalization = false
-   } = {}) {
-     const TEXT_CONTENT_CHUNK_SIZE = 100;
-@@ -22559,6 +22640,7 @@ class PDFPageProxy {
-       pageId: this.#pagesMapper.getPageId(this._pageIndex + 1) - 1,
-       pageIndex: this._pageIndex,
-       includeMarkedContent: includeMarkedContent === true,
-+      raisedGlyphs,
-       disableNormalization: disableNormalization === true
-     }, {
-       highWaterMark: TEXT_CONTENT_CHUNK_SIZE,
-diff --git a/legacy/build/pdf.worker.mjs b/legacy/build/pdf.worker.mjs
-index c4b622a51f092f4765ffd9dbf2989c2662944f30..d52a3a84dd52262866badefcf1ba698392556f71 100644
---- a/legacy/build/pdf.worker.mjs
-+++ b/legacy/build/pdf.worker.mjs
-@@ -41830,6 +41830,7 @@ class PartialEvaluator {
-     viewBox,
-     lang = null,
-     disableNormalization = false,
-+    raisedGlyphs,
-     keepWhiteSpace = false,
-     prevRefs = null,
-     intersector = null
-@@ -42029,7 +42030,7 @@ class PartialEvaluator {
-       const scale = Math.hypot(matrix[0], matrix[1]);
-       return [(matrix[0] * x + matrix[1] * y) / scale, (matrix[2] * x + matrix[3] * y) / scale];
-     }
--    function compareWithLastPosition(glyphWidth) {
-+    function compareWithLastPosition(glyphWidth, unicode) {
-       const currentTransform = getCurrentTextTransform();
-       let posX = currentTransform[4];
-       let posY = currentTransform[5];
-@@ -42135,6 +42136,13 @@ class PartialEvaluator {
-         appendEOL();
-         return true;
-       }
-+      // Preserve a raised glyph's own transform before ordinary in-flow
-+      // spacing folds it into a neighbouring run (up to 0.25 em).
-+      if (raisedGlyphs && (advanceY > 0 && raisedGlyphs.has(unicode) || advanceY < 0 && raisedGlyphs.has(textContentItem.str.at(-1)))) {
-+        resetLastChars();
-+        flushTextContentItem();
-+        return true;
-+      }
-       if (advanceX <= textOrientation * textContentItem.notASpace) {
-         resetLastChars();
-       }
-@@ -42218,7 +42226,7 @@ class PartialEvaluator {
-           saveLastChar(" ");
-           continue;
-         }
--        if (!category.isZeroWidthDiacritic && !compareWithLastPosition(scaledDim)) {
-+        if (!category.isZeroWidthDiacritic && !compareWithLastPosition(scaledDim, glyph.unicode)) {
-           if (!font.vertical) {
-             textState.translateTextMatrix(scaledDim * textState.textHScale, 0);
-           } else {
-@@ -42545,6 +42553,7 @@ class PartialEvaluator {
-                 viewBox,
-                 lang,
-                 disableNormalization,
-+                raisedGlyphs,
-                 keepWhiteSpace,
-                 prevRefs: seenRefs
-               }).then(function () {
-@@ -65892,6 +65901,7 @@ class Page {
-     task,
-     includeMarkedContent,
-     disableNormalization,
-+    raisedGlyphs,
-     sink,
-     intersector = null
-   }) {
-@@ -65907,6 +65917,7 @@ class Page {
-       resources,
-       includeMarkedContent,
-       disableNormalization,
-+      raisedGlyphs,
-       sink,
-       viewBox: this.view,
-       lang,
-@@ -71385,6 +71396,7 @@ class WorkerMessageHandler {
-       pageId,
-       pageIndex,
-       includeMarkedContent,
-+      raisedGlyphs,
-       disableNormalization
-     }, sink) {
-       pdfManager.getPage(pageId).then(function (page) {
-@@ -71396,6 +71408,7 @@ class WorkerMessageHandler {
-           task,
-           sink,
-           includeMarkedContent,
-+          raisedGlyphs,
-           disableNormalization
-         }).then(() => {
-           if (start) {
-diff --git a/types/src/display/api.d.ts b/types/src/display/api.d.ts
-index 2cec950729f254f6697b9d8096fc36702c2a414a..4c6101ead73829ea493f8ae9ece311a26bd89b4a 100644
---- a/types/src/display/api.d.ts
-+++ b/types/src/display/api.d.ts
-@@ -283,6 +283,8 @@ export type getTextContentParameters = {
-      * normalized in the worker-thread. The default is `false`.
-      */
-     disableNormalization?: boolean | undefined;
-+    /** Legacy processor only. Preserve separate text items for these raised glyphs. */
-+    raisedGlyphs?: Set<string>;
- };
- /**
-  * Page text content.
 diff --git a/web/pdf_viewer.mjs b/web/pdf_viewer.mjs
 index 29b3492cd9cb0869a906785739c34fc364ec1c17..f742ae6f8de984de586b073411a1a543fad7102f 100644
 --- a/web/pdf_viewer.mjs

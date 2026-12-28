@@ -29,8 +29,6 @@ const task = getDocument({
   cMapPacked: true,
   standardFontDataUrl: join(assets, "standard_fonts") + "/",
   wasmUrl: join(assets, "wasm") + "/",
-  // Glyph names identify renumbered math-font codes.
-  fontExtraProperties: true,
 });
 try {
   const pdf = await task.promise;

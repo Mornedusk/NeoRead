@@ -14,12 +14,7 @@ it.each(["˜ b", "b ˜"])(
   "maps %s in reflow to the original layer's exact sentence and quote",
   (raw) => {
     const text = `First. Read ${raw} ⊥ now. Last.`;
-    const parts = reflowSourceParts(
-      text,
-      undefined,
-      "First. Read b\u0303_{⊥} now. Last.",
-    );
-    expect(parts[1].display).toBe("Read b\u0303_{⊥} now. ");
+    const parts = reflowSourceParts(text);
     const block = normalized(text);
     const layer = "📚" + block + "tail";
     const start = "📚first.".length;

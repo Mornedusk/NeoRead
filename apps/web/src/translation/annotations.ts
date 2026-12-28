@@ -1,7 +1,7 @@
 import { formulaCoordinates } from "./formula-coordinates";
 import { sentenceDOM } from "./sentence-dom";
 import { completedTranslations } from "./sentence-links";
-import { sentenceIndexesIn, textOffset } from "./dom-ranges";
+import { sentenceIndexesIn } from "./dom-ranges";
 import type {
   Annotation,
   TranslationBlock,
@@ -30,52 +30,6 @@ export function textRange(
     }
     offset += size;
   }
-}
-
-// Before layout scripts were typeset, their delimiters counted towards saved
-// UTF-16 offsets. Reconstruct that exact snapshot from the actual AST output
-// (including the unexpanded citation range), never by searching for the quote.
-export function scriptRange(
-  root: HTMLElement,
-  saved: string,
-  start: number,
-  end: number,
-) {
-  const current = root.textContent ?? "";
-  let raw = "",
-    at = 0;
-  const spans = Array.from(
-    root.querySelectorAll<HTMLElement>("[data-script]"),
-    (node) => {
-      const range = document.createRange();
-      range.selectNode(node);
-      const offset = textOffset(root, range);
-      raw += current.slice(at, offset);
-      const from = raw.length;
-      raw += node.dataset.script!;
-      at = offset + range.toString().length;
-      return { from, to: raw.length, offset, after: at };
-    },
-  );
-  raw += current.slice(at);
-  if (!spans.length || !saved.endsWith(raw)) return;
-  const map = (index: number, right: boolean) => {
-    const pos = index - (saved.length - raw.length);
-    for (const { from, to, offset, after } of spans) {
-      if (pos <= from) return offset - (from - pos);
-      if (pos >= to) continue;
-      if (pos <= from + 2) return offset;
-      if (pos === to - 1) return after;
-      // An expanded citation is one source span.
-      return to - from - 3 === after - offset
-        ? offset + pos - from - 2
-        : right
-          ? after
-          : offset;
-    }
-    return current.length - (raw.length - pos);
-  };
-  return textRange(root, map(start, false), map(end, true));
 }
 
 // Source hashes prevent old marks from being attached to unrelated regenerated text.
@@ -148,9 +102,8 @@ function savedRange(
     )
       return;
     const shift = saved.length - current.length;
-    range = saved.endsWith(current)
-      ? textRange(node, part.start - shift, part.end - shift)
-      : scriptRange(node, saved, part.start, part.end);
+    if (!saved.endsWith(current)) return;
+    range = textRange(node, part.start - shift, part.end - shift);
     if (!range) return;
     const indexes = sentenceIndexesIn(node, range);
     if (
