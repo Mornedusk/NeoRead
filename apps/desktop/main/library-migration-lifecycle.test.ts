@@ -366,6 +366,10 @@ it("waits for flushed reading data, then copies once despite repeated quit event
   expect(migrate).toHaveBeenCalledOnce();
   expect(app.relaunch).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(complete).toBeTypeOf("function"));
+  vi.useFakeTimers();
+  window.emit("unresponsive");
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(window.destroyed).toBe(false);
   complete();
   expect(await result).toBe(true);
   expect(migrate).toHaveBeenCalledWith(
@@ -976,6 +980,7 @@ it.each([
       throw new Error("gone");
     });
   expect(window.destroyed).toBe(false);
+  const destroy = vi.spyOn(window, "destroy");
   window.close();
   app.quit();
   if (scenario === "hangs during flush") window.emit("unresponsive");
@@ -986,6 +991,8 @@ it.each([
   expect(showMessageBox).not.toHaveBeenCalled();
   ipc.emit("neoread:flushed", event(), "late");
   await vi.runAllTimersAsync();
+  expect(destroy).toHaveBeenCalledOnce();
+  expect(ipc.listenerCount("neoread:flush-ack")).toBe(0);
   expect(stop).toHaveBeenCalledOnce();
 });
 
@@ -1047,3 +1054,41 @@ it.runIf(process.platform === "win32")(
     expect(taskkill).toHaveBeenCalledOnce();
   },
 );
+
+it("allows slow saves after dispatch and rejects foreign acknowledgements", async () => {
+  vi.useFakeTimers();
+  app.quit();
+  ipc.emit("neoread:flush-ack", { ...event(), senderFrame: {} });
+  expect(ipc.listenerCount("neoread:flush-ack")).toBe(1);
+  ipc.emit("neoread:flush-ack", event());
+  expect(ipc.listenerCount("neoread:flush-ack")).toBe(0);
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(stop).not.toHaveBeenCalled();
+  expect(window.destroyed).toBe(false);
+  ipc.emit("neoread:flushed", event(), null);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+it("shows save failures immediately despite stalled placement and waits for a decision", async () => {
+  vi.useFakeTimers();
+  savePlacement.mockReturnValueOnce(new Promise(() => {}));
+  let dismiss!: () => void;
+  showMessageBox.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        dismiss = () => resolve({ response: 0 });
+      }),
+  );
+  window.close();
+  ipc.emit("neoread:flush-ack", event());
+  ipc.emit("neoread:flushed", event(), "write failed");
+  expect(showMessageBox).toHaveBeenCalledOnce();
+  app.quit();
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(stop).not.toHaveBeenCalled();
+  dismiss();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(window.destroyed).toBe(false);
+  expect(window.focus).toHaveBeenCalled();
+});

@@ -136,9 +136,16 @@ export function installLifecycle(
       // Close the visible UI immediately, but keep its renderer and local
       // server alive until the final save acknowledges completion.
       if (!pendingLibraryMove) window.hide();
-      const timer = setTimeout(() => forceClose?.("timeout"), 2000);
-      const cleanup = () => {
+      const ipc = appIPC(window, origin);
+      // The deadline measures dispatch only. Saving can include slow writes.
+      const timer = setTimeout(() => forceClose?.("ack_timeout"), 2000);
+      const acknowledge = () => {
         clearTimeout(timer);
+        ipcMain.removeListener("neoread:flush-ack", ack);
+      };
+      const ack = ipc.listen(acknowledge);
+      const cleanup = () => {
+        acknowledge();
         forceClose = undefined;
         ipcMain.removeListener("neoread:flushed", handler);
       };
@@ -156,7 +163,7 @@ export function installLifecycle(
         // Leave the native close / before-quit stack before quitting again.
         queueMicrotask(() => app.quit());
       };
-      const handler = appIPC(window, origin).listen(
+      const handler = ipc.listen(
         (error: string | null, noteSaveDiscarded?: boolean) => {
           void finish(error, noteSaveDiscarded === true);
         },
@@ -165,8 +172,6 @@ export function installLifecycle(
         error: string | null,
         noteSaveDiscarded = false,
       ) => {
-        ipcMain.removeListener("neoread:flushed", handler);
-        await savingPlacement;
         cleanup();
         if (phase !== "flushing") return;
         if (error) {
@@ -201,6 +206,15 @@ export function installLifecycle(
         }
 
         if (phase !== "flushing") return;
+        // Placement is a cache. Give it a bounded drain after all user decisions.
+        await new Promise<void>((resolve) => {
+          const deadline = setTimeout(resolve, 500);
+          void savingPlacement.then(() => {
+            clearTimeout(deadline);
+            resolve();
+          });
+        });
+        if (phase !== "flushing") return;
         if (pendingLibraryMove) {
           const move = pendingLibraryMove;
           pendingLibraryMove = undefined;
@@ -221,6 +235,7 @@ export function installLifecycle(
         phase = "flushed";
         app.quit();
       };
+      ipcMain.on("neoread:flush-ack", ack);
       ipcMain.on("neoread:flushed", handler);
       if (unresponsive) return forceClose("unresponsive");
       try {

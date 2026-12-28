@@ -60,15 +60,19 @@ const bridge: DesktopBridge = {
     ipcRenderer.invoke("neoread:clipboard-write-image", data, text),
   onBeforeClose: (callback) => {
     const listener = () => {
-      void callback().then(
-        (result) =>
-          ipcRenderer.send(
-            "neoread:flushed",
-            null,
-            result?.noteSaveDiscarded === true,
-          ),
-        (error) => ipcRenderer.send("neoread:flushed", String(error)),
-      );
+      // Acknowledge dispatch before any application code or storage I/O.
+      ipcRenderer.send("neoread:flush-ack");
+      void Promise.resolve()
+        .then(callback)
+        .then(
+          (result) =>
+            ipcRenderer.send(
+              "neoread:flushed",
+              null,
+              result?.noteSaveDiscarded === true,
+            ),
+          (error) => ipcRenderer.send("neoread:flushed", String(error)),
+        );
     };
     ipcRenderer.on("neoread:flush", listener);
     return () => ipcRenderer.removeListener("neoread:flush", listener);
