@@ -17,11 +17,12 @@ function position(element: HTMLElement, x: number, y: number): Row {
   };
 }
 
-/** Content coordinates survive scrolling and movement of the entire pane.
- * Resizing any row can move all later rows. Read the column once after
- * layout, before paint; never alternate DOM writes and measurements. */
+/** Each layout generation memoizes only pages requested by binary search or
+ * navigation. A resize invalidates the map in O(1), without reading page boxes. */
 export class ScrollGeometry {
   private snapshot?: {
+    left: number;
+    top: number;
     width: number;
     height: number;
     clientHeight: number;
@@ -56,15 +57,13 @@ export class ScrollGeometry {
         this.snapshot = undefined;
         return;
       }
-      const boxes = new Map<HTMLElement, Row>();
-      const x = host.scrollLeft - view.left,
-        y = host.scrollTop - view.top;
-      for (const element of rows) boxes.set(element, position(element, x, y));
       this.snapshot = {
+        left: view.left,
+        top: view.top,
         width: view.width,
         height: view.height,
         clientHeight: host.clientHeight,
-        boxes,
+        boxes: new Map(),
         rows,
       };
     };
@@ -101,7 +100,14 @@ export class ScrollGeometry {
       rows: snapshot?.rows,
       rect: (element: HTMLElement | undefined): Row | undefined => {
         if (!element) return;
-        if ("boxes" in view) return view.boxes.get(element);
+        if ("boxes" in view) {
+          let box = view.boxes.get(element);
+          if (!box) {
+            box = position(element, left - view.left, top - view.top);
+            view.boxes.set(element, box);
+          }
+          return box;
+        }
         return position(element, left - view.left, top - view.top);
       },
     };
