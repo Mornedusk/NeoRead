@@ -22,12 +22,16 @@ export default function MathFormula({
       setResult({ key, html }),
     );
   }, [value, display, key]);
-  if (html === null)
-    return fallback ?? <span aria-label="公式无法显示">�</span>;
   const props = {
     className: display ? "markdown-math display" : "markdown-math",
     "data-tex": value,
   };
+  if (html === null)
+    return (
+      <span {...props}>
+        {fallback ?? <span aria-label="公式无法显示">�</span>}
+      </span>
+    );
   if (html === undefined)
     return (
       <span {...props} ref={ref} aria-busy="true">

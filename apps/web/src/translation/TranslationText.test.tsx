@@ -214,21 +214,24 @@ it("inserts the formula-only Markdown at the formula block", async () => {
   expect(host.querySelector(".katex-error")).toBeNull();
   expect(host.querySelector("img")).toBeNull();
 });
-it("retains the original formula image for invalid LaTeX", async () => {
-  await render(
-    { ...base, label: "display_formula" },
-    {
-      blockId: base.id,
-      sourceHash: "formula",
-      status: "complete",
-      sentences: [],
-      formulaMarkdown: "$$\n\\unknowncommand{x}\n$$\n",
-    },
-  );
-  expect(host.querySelector("img")).not.toBeNull();
-  expect(host.querySelector(".katex-error")).toBeNull();
-  expect(host.querySelector(".translation-formula")).toBeNull();
-});
+it.each(["$   $", "$\n\\unknowncommand{x}\n$\n"])(
+  "retains the original formula image for invalid LaTeX %s",
+  async (formulaMarkdown) => {
+    await render(
+      { ...base, label: "display_formula" },
+      {
+        blockId: base.id,
+        sourceHash: "formula",
+        status: "complete",
+        sentences: [],
+        formulaMarkdown,
+      },
+    );
+    expect(host.querySelector("img")).not.toBeNull();
+    expect(host.querySelector(".katex-error")).toBeNull();
+    expect(host.querySelector(".translation-formula")).toBeNull();
+  },
+);
 
 it.each(["$$\n x=1\n$$", "$$\n\\unknowncommand{x}\n$$", ""])(
   "keeps the equation number in the formula row: %s",

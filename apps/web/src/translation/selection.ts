@@ -1,3 +1,4 @@
+import { formulaCoordinates } from "./formula-coordinates";
 import { selectionContext } from "../readers/selection-context";
 import type {
   PDFBlock,
@@ -9,7 +10,7 @@ import type {
 } from "@neoread/core";
 import { sentenceAnchor } from "@neoread/core";
 import { texText } from "../chat/tex-text";
-import { clipRange, sentenceIndexesIn, textOffset } from "./dom-ranges";
+import { clipRange, sentenceIndexesIn } from "./dom-ranges";
 
 /** Range endpoints stay mounted. Resolve fully selected rows between them
  * from the same reading order even if they have already left the DOM. */
@@ -92,8 +93,11 @@ export function translatedSelection(
     if (translation?.status !== "complete") continue;
     const clipped = node ? clipRange(node, range) : undefined;
     const targetText = translation.sentences.map((s) => s.target).join("");
-    const raw = clipped?.toString() ?? targetText;
-    const quote = raw.trim();
+    const coordinates = node && formulaCoordinates(node);
+    const { start, end, quote } =
+      coordinates && clipped
+        ? coordinates.project(clipped)
+        : { start: 0, end: targetText.length, quote: targetText.trim() };
     if (!quote) continue;
     const sentenceIndexes =
       node && clipped
@@ -101,7 +105,6 @@ export function translatedSelection(
         : translation.sentences.map((_, i) => i);
     if (!sentenceIndexes.length) continue;
     text.push(clipped ? texText(clipped) : quote);
-    const start = node && clipped ? textOffset(node, clipped) : 0;
     ranges.push({
       blockId: block.id,
       sourceHash: translation.sourceHash,
@@ -109,7 +112,7 @@ export function translatedSelection(
       recovered: node ? undefined : true,
       wholeSentence:
         !node ||
-        quote ===
+        clipped?.toString().trim() ===
           sentenceIndexes
             .map(
               (i) =>
@@ -122,9 +125,9 @@ export function translatedSelection(
         .join(""),
       // Offsets are paragraph-relative: an earlier sentence can move this mark.
       targetText,
-      renderedText: node?.textContent ?? undefined,
+      renderedText: coordinates?.text,
       start,
-      end: start + raw.length,
+      end,
       quote,
     });
     passages.push({

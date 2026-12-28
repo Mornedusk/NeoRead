@@ -9,7 +9,7 @@ export function compileMath({ value, display }: Expression) {
       strict: "ignore",
       maxExpand: 100,
       maxSize: 20,
-      output: "html",
+      output: "htmlAndMathml",
     });
   } catch {
     return null;

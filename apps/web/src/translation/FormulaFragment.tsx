@@ -15,7 +15,7 @@ export default function FormulaFragment({
   const match = /^\s*\$\$([\s\S]+?)\$\$\s*$/.exec(content);
   return (
     <FormulaRow number={number}>
-      {match ? (
+      {match?.[1].trim() ? (
         <MathFormula
           value={match[1].trim()}
           display
