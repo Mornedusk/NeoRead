@@ -5405,7 +5405,7 @@ export interface components {
             translation?: components["schemas"]["ProcessingStageTelemetry"];
         };
         Processing: {
-            enabled?: boolean;
+            enabled: boolean;
             readonly manualTranslation?: boolean;
             readonly retranslating?: boolean;
             /**
@@ -5441,7 +5441,7 @@ export interface components {
             detail: string;
             warning?: string;
             updatedAt: string;
-            incomplete?: boolean;
+            incomplete: boolean;
             startedAt?: string;
             completedAt?: string;
             usageTracked?: boolean;

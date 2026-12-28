@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -70,26 +71,6 @@ func (s *Store) queueBookLayout() error {
 func (s *Store) prioritizeBookLayout(id string) error {
 	_, err := s.DB.Exec("UPDATE book_layout_jobs SET priority=?,status=CASE WHEN status='failed' THEN 'queued' ELSE status END WHERE document_id=? AND status!='complete'", now(), id)
 	return err
-}
-
-// bookLayoutJobs keeps finished jobs with their final page count, so a poll
-// that missed the whole run still sees the count change and refreshes blocks.
-func (s *Store) bookLayoutJobs() (map[string]bookLayoutProgress, error) {
-	rows, err := s.DB.Query("SELECT document_id,status,pages_done,pages_total FROM book_layout_jobs")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]bookLayoutProgress{}
-	for rows.Next() {
-		var id string
-		var p bookLayoutProgress
-		if err = rows.Scan(&id, &p.Status, &p.PagesDone, &p.PagesTotal); err != nil {
-			return nil, err
-		}
-		out[id] = p
-	}
-	return out, rows.Err()
 }
 
 func (s *processingService) bookLayoutWorker(ctx context.Context) {
@@ -184,15 +165,26 @@ func (s *processingService) runBookLayoutBatch(ctx context.Context, documentID s
 }
 
 func (s *processingService) finishBookLayout(documentID, status string, progress bookLayoutProgress) {
-	s.queue.mu.Lock()
-	defer s.queue.mu.Unlock()
-	if _, err := s.Store.DB.Exec("UPDATE book_layout_jobs SET status=?,pages_done=max(pages_done,?),pages_total=max(pages_total,?) WHERE document_id=?", status, progress.PagesDone, progress.PagesTotal, documentID); err != nil {
-		s.diagnosticEvent(slog.LevelError, "book.layout.progress_failed", "documentId", documentID)
-		return
-	}
+	defer s.Store.processingLocks.lock(documentID)()
+	const query = "UPDATE book_layout_jobs SET status=?,pages_done=max(pages_done,?),pages_total=max(pages_total,?) WHERE document_id=?"
+	var err error
 	if status == "complete" {
-		s.Store.recordLayout(documentID, progress.PagesDone, false, true)
-		s.updateConversionLocked(documentID, false)
+		var m layoutManifest
+		m, err = s.cachedLayout(documentID)
+		if err == nil {
+			err = s.reconcileConversionsLocked(documentID, m, func(tx *sql.Tx, p *Processing) error {
+				_, err := tx.Exec(query, status, progress.PagesDone, progress.PagesTotal, documentID)
+				return err
+			})
+		}
+		if err == nil {
+			s.Store.editTelemetry(documentID, func(t *processingTelemetry) { observe(&t.Layout, progress.PagesDone, false, true, time.Now()) })
+		}
+	} else {
+		_, err = s.Store.DB.Exec(query, status, progress.PagesDone, progress.PagesTotal, documentID)
+	}
+	if err != nil {
+		s.diagnosticEvent(slog.LevelError, "book.layout.progress_failed", "documentId", documentID)
 	}
 }
 
@@ -256,10 +248,9 @@ func (s *processingService) parseBookBatch(ctx context.Context, documentID strin
 			return progress, bookLayoutFailed("manifest", "manifest_unreadable", "save", err)
 		}
 		known = &m
-		if err = s.queueConversions(d.ID, m.Blocks, false); err != nil {
+		if err = s.admitBookConversions(d.ID); err != nil {
 			return progress, bookLayoutFailed("publish", "conversion_queue_failed", "store", err)
 		}
-		s.updateConversionProgress(d.ID, false)
 		if err = s.translation.publishParsedTranslations(d.ID, m, from, to); err != nil {
 			return progress, bookLayoutFailed("publish", "publish_failed", "store", err)
 		}
@@ -276,13 +267,24 @@ func (s *processingService) parseBookBatch(ctx context.Context, documentID strin
 	return progress, nil
 }
 
+func (s *processingService) admitBookConversions(doc string) error {
+	defer s.Store.processingLocks.lock(doc)()
+	m, err := s.cachedLayout(doc)
+	if err != nil {
+		return err
+	}
+	if err = s.queueConversionsLocked(doc, m.Blocks, false); err != nil {
+		return err
+	}
+	return s.reconcileConversionsLocked(doc, m, nil)
+}
+
 // publishParsedTranslations tells open readers about the blocks of newly
 // parsed pages. Their records stay synthesized idle states: nothing is saved
 // or queued, so parsing never starts translation.
 func (s *translationService) publishParsedTranslations(id string, m layoutManifest, from, to int) error {
 	pages := m.inRange(PageRange{from, to})
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
+	defer s.Store.processingLocks.lock(id)()
 	return s.publishBlocks(id, pages, nil)
 }
 

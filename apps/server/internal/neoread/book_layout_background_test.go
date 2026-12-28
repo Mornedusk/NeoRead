@@ -70,11 +70,11 @@ func TestBookImportParsesChaptersInTheBackgroundWithoutTranslating(t *testing.T)
 	before, _ := s.Store.processing(d.ID)
 	for range 10 {
 		s.processing.runBookLayoutBatch(context.Background(), d.ID)
-		jobs, err := s.Store.bookLayoutJobs()
+		views, err := s.processing.processingViews()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if jobs[d.ID].Status == "complete" {
+		if len(views) > 0 && views[0].DocumentID == d.ID && views[0].BookLayout != nil && views[0].BookLayout.Status == "complete" {
 			break
 		}
 	}

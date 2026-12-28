@@ -142,12 +142,11 @@ func (s *translationService) submitTranslation(req translationRequest) (result t
 }
 
 // queue.mu is held. A chapter finishing layout enters here too. Nothing
-// waits for a worker while feed.mu, processingWriteMu or a transaction is held.
+// waits for a worker while feed.mu, the document lock or a transaction is held.
 func (s *translationService) enqueueTranslationLocked(req translationRequest, afterLayout bool) (translationRange, error) {
 	s.feed.mu.Lock()
 	defer s.feed.mu.Unlock()
-	s.Store.processingWriteMu.Lock()
-	defer s.Store.processingWriteMu.Unlock()
+	defer s.Store.processingLocks.lock(req.document)()
 	plan, err := s.planTranslation(req, afterLayout)
 	if err != nil {
 		return translationRange{}, err
@@ -263,7 +262,7 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 
 func (plan translationPlan) queueText(req translationRequest, p Processing, input layoutManifest, rows translationRows, afterLayout bool) (translationPlan, error) {
 	active := p.Translating != nil && (p.Translating.Status == "running" || p.Translating.Status == "queued")
-	plan.newTranslation = req.replace || p.Translating != nil && p.Translating.Status == "complete"
+	plan.newTranslation = !active || plan.preempt
 	var scope []string
 	for _, para := range input.translationParagraphs() {
 		key := translationKey{para.BlockID, para.SourceHash}
@@ -304,6 +303,9 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 		p.TranslationScopeKind = "paragraph"
 	}
 	if p.TranslationScopeKind != "" {
+		if plan.newTranslation {
+			p.TranslationsDone = 0
+		}
 		seen := map[string]bool{}
 		for _, id := range p.TranslationBlocks {
 			seen[id] = true
@@ -313,6 +315,9 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 				p.TranslationBlocks = append(p.TranslationBlocks, block)
 			}
 		}
+	}
+	if len(p.TranslationBlocks) > 0 {
+		p.TranslationsTotal = len(p.TranslationBlocks)
 	}
 	if p.Translating == nil || p.Translating.Status != "running" {
 		p.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译正文"}

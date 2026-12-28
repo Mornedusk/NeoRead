@@ -69,29 +69,30 @@ func TestTelemetryBookConversionSeal(t *testing.T) {
 		return v[0]
 	}
 	for i, b := range m.Blocks {
-		if err := s.processing.queueConversions("doc", []PDFBlock{b}, false); err != nil {
-			t.Fatal(err)
+		if code, message := s.processing.enqueueConversion("doc", b.ID); code != 202 {
+			t.Fatal(code, message)
 		}
-		s.processing.updateConversionProgress("doc", false)
 		p = view().Processing
 		if p.ConversionsTotal != i+1 || p.Converting.Status != "queued" {
 			t.Fatal(p)
 		}
-		p.Converting.Status = "running"
-		if err := s.Store.updateProcessing(p, conversionProgress); err != nil {
+		_, _, claim, ok := s.processing.claimConversion(t.Context())
+		if !ok {
+			t.Fatal("missing claim")
+		}
+		if err := s.processing.conversionReady("doc", claim); err != nil {
 			t.Fatal(err)
 		}
-		row, _ := conversionItem(b)
+		row := claim.TranslationBlock
 		row.Status = "complete"
 		if i == 1 {
 			row.Status = "failed"
 		}
-		if err := s.processing.saveConversionRow("doc", row); err != nil {
+		if err := s.processing.finishConversion("doc", claim, row); err != nil {
 			t.Fatal(err)
 		}
-		s.processing.updateConversionProgress("doc", true)
 		v := view()
-		if v.Converting.Status != "waiting" || v.Telemetry.Vision.TotalFinalized || v.LayoutRevision == p.LayoutRevision {
+		if v.Converting.Status != "waiting" || v.Telemetry.Vision.TotalFinalized {
 			t.Fatalf("premature completion %+v", v)
 		}
 	}
@@ -114,7 +115,7 @@ func TestTelemetryConcurrentStagesAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
-	for _, op := range []processingUpdate{translationProgress, scanTextProgress} {
+	for _, op := range []processingUpdate{translationProgress, conversionProgress} {
 		wg.Go(func() {
 			q := p
 			for i := 1; i <= 30; i++ {
@@ -175,7 +176,6 @@ func TestTelemetryScopedTranslationAndPause(t *testing.T) {
 	for _, status := range []string{"running", "queued", "running", "complete"} {
 		p.Status = status
 		if status == "complete" {
-			p.TranslationsDone = 500
 			p.Translating = &ProcessingStage{Status: "complete"}
 		}
 		if err := s.Store.updateProcessing(p, translationProgress); err != nil {
@@ -201,14 +201,14 @@ func TestTelemetryScopedTranslationAndPause(t *testing.T) {
 func TestTelemetryRetainsWaitingBookAtCapacity(t *testing.T) {
 	var store Store
 	at := time.Unix(100, 0)
-	waiting := store.telemetryFor("waiting")
+	waiting := &processingTelemetry{waiting: true}
 	observe(&waiting.Vision, 0, true, false, at)
 	observe(&waiting.Vision, 1, false, false, at.Add(time.Second))
+	store.editTelemetry("waiting", func(t *processingTelemetry) { *t = *waiting })
 	for range 256 {
-		entry := store.telemetryFor(id())
-		entry.Translation = &stageTelemetry{finished: true}
+		store.editTelemetry(id(), func(t *processingTelemetry) { t.Translation = &stageTelemetry{finished: true} })
 	}
-	if len(store.telemetry) != 128 || store.telemetry["waiting"] != waiting {
+	if len(store.telemetry) != 128 || store.telemetry["waiting"] == nil {
 		t.Fatal("unexpected eviction")
 	}
 }

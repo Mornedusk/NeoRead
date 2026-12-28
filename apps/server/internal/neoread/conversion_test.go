@@ -11,6 +11,29 @@ import (
 	"neoread.local/server/internal/vision"
 )
 
+func (s *processingService) queueConversions(documentID string, blocks []PDFBlock, explicit bool) error {
+	defer s.Store.processingLocks.lock(documentID)()
+	return s.queueConversionsLocked(documentID, blocks, explicit)
+}
+
+// Seed a row independently of the worker to simulate interrupted commits.
+func (s *processingService) saveConversionRow(doc string, row TranslationBlock) error {
+	defer s.Store.processingLocks.lock(doc)()
+	tx, err := s.Store.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = writeConversionRow(tx, doc, row); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.translation.publishChanges(doc, []TranslationBlock{row})
+	return nil
+}
+
 func drainConversions(t *testing.T, s *Server) {
 	t.Helper()
 	for i := 0; i < 10; i++ {

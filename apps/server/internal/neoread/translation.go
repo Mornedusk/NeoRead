@@ -72,15 +72,12 @@ func newTranslation(b PDFBlock) TranslationBlock {
 func (s *translationService) resumeTranslation(p Processing, op processingUpdate) error {
 	s.feed.mu.Lock()
 	defer s.feed.mu.Unlock()
-	s.Store.processingWriteMu.Lock()
-	defer s.Store.processingWriteMu.Unlock()
-	if op != replaceProcessing {
-		current, err := s.Store.processing(p.DocumentID)
-		if err != nil {
-			return err
-		}
-		p = mergeProcessing(current, p, op)
+	defer s.Store.processingLocks.lock(p.DocumentID)()
+	current, err := s.Store.processing(p.DocumentID)
+	if err != nil {
+		return err
 	}
+	p = mergeProcessing(current, p, op)
 	plan := translationPlan{state: p}
 	m, err := s.readLayout(p.DocumentID)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -107,6 +104,7 @@ func (s *translationService) saveTranslation(documentID string, t TranslationBlo
 	save := func() error {
 		s.feed.mu.Lock()
 		defer s.feed.mu.Unlock()
+		defer s.Store.processingLocks.lock(documentID)()
 		return s.writeTranslation(documentID, t, source...)
 	}
 	if t.Status == "complete" {

@@ -1,9 +1,6 @@
 package neoread
 
-import (
-	"database/sql"
-	"time"
-)
+import "database/sql"
 
 // Project the exact rows that would remain after withdrawing a paragraph
 // scope. The resulting view is also the input to chapter eligibility checks.
@@ -85,7 +82,7 @@ func (plan translationPlan) write(tx *sql.Tx) error {
 	return writeProcessing(tx, plan.state)
 }
 
-// Caller holds feed.mu and processingWriteMu until every committed change
+// Caller holds feed.mu and the document lock until every committed change
 // has been published. A failure at any row leaves the old scope intact.
 func (s *translationService) commitTranslationPlan(plan translationPlan) error {
 	tx, err := s.Store.DB.Begin()
@@ -99,13 +96,7 @@ func (s *translationService) commitTranslationPlan(plan translationPlan) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	t := s.Store.telemetryFor(plan.state.DocumentID)
-	if plan.restart != nil {
-		*t = processingTelemetry{reparsing: true}
-	} else if plan.newTranslation {
-		t.Translation = nil
-	}
-	t.record(plan.state, time.Now())
+	s.Store.recordProcessing(plan.state, &plan)
 	s.publishChanges(plan.state.DocumentID, append(plan.restore, plan.pending...))
 	return nil
 }

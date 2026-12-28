@@ -160,10 +160,13 @@ func (s *translationService) queueRetranslation(p Processing, m translationInput
 	options.LayoutRun, options.LayoutReady = id(), false
 	s.feed.mu.Lock()
 	defer s.feed.mu.Unlock()
-	s.Store.processingWriteMu.Lock()
-	defer s.Store.processingWriteMu.Unlock()
+	defer s.Store.processingLocks.lock(p.DocumentID)()
+	current, err := s.Store.processing(p.DocumentID)
+	if err != nil {
+		return err
+	}
+	p = mergeProcessing(current, p, controlProgress)
 	var previousItems []TranslationBlock
-	var err error
 	if m != nil {
 		previousItems, err = s.translations(p.DocumentID, m)
 		if err != nil {

@@ -214,7 +214,7 @@ func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work 
 		} else if p.Chapter != nil {
 			saveErr = s.Store.updateProcessing(*p, chapterLayoutProgress)
 		} else {
-			saveErr = s.Store.saveProcessing(*p)
+			saveErr = s.Store.updateProcessing(*p, controlProgress)
 		}
 		return saveErr
 	})

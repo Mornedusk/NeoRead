@@ -6,13 +6,14 @@ import (
 	"time"
 )
 
-// Store.processingWriteMu guards both committed counters and their clocks.
+// Writers hold the document lock. Published clocks and sample slices are immutable.
 // Only the list endpoint projects these process-local clocks onto the wire.
 type processingTelemetry struct {
 	Layout      *stageTelemetry `json:"layout,omitempty"`
 	Vision      *stageTelemetry `json:"vision,omitempty"`
 	Translation *stageTelemetry `json:"translation,omitempty"`
 	reparsing   bool
+	waiting     bool
 	updated     time.Time
 }
 type rateSample struct {
@@ -42,40 +43,85 @@ type stageTelemetry struct {
 	window [6]rateBucket
 }
 
-func (s *Store) telemetryFor(doc string) *processingTelemetry {
-	if s.telemetry == nil {
-		s.telemetry = make(map[string]*processingTelemetry)
-	}
-	if s.telemetry[doc] == nil {
-		// Retain recent completed documents. Never evict an active, paused or
-		// between-batches run in order to make room for a different document.
-		if len(s.telemetry) >= 128 {
-			var oldest string
-			for key, entry := range s.telemetry {
-				if entry.finished() && (oldest == "" || entry.updated.Before(s.telemetry[oldest].updated)) {
-					oldest = key
-				}
-			}
-			if oldest != "" {
-				delete(s.telemetry, oldest)
-			}
-		}
-		s.telemetry[doc] = &processingTelemetry{}
-	}
-	s.telemetry[doc].updated = time.Now()
+const telemetryCapacity = 128
+
+func (s *Store) publishedTelemetry(doc string) *processingTelemetry {
+	s.telemetryMu.RLock()
+	defer s.telemetryMu.RUnlock()
 	return s.telemetry[doc]
 }
 
-func (t *processingTelemetry) finished() bool {
-	if t.reparsing {
-		return false
-	}
-	for _, stage := range []*stageTelemetry{t.Layout, t.Vision, t.Translation} {
-		if stage != nil && !stage.finished {
-			return false
+// Clone on write, never on the polling path. The registry lock only protects
+// pointer publication and eviction, never a document operation or a query.
+func (s *Store) editTelemetry(doc string, change func(*processingTelemetry)) {
+	next := &processingTelemetry{}
+	if old := s.publishedTelemetry(doc); old != nil {
+		*next = *old
+		for _, slot := range []**stageTelemetry{&next.Layout, &next.Vision, &next.Translation} {
+			if *slot != nil {
+				stage := **slot
+				stage.Samples = slices.Clone(stage.Samples)
+				*slot = &stage
+			}
 		}
 	}
-	return true
+	change(next)
+	next.updated = time.Now()
+	s.telemetryMu.Lock()
+	defer s.telemetryMu.Unlock()
+	if s.telemetry == nil {
+		s.telemetry = make(map[string]*processingTelemetry)
+	}
+	if s.telemetry[doc] == nil && len(s.telemetry) >= telemetryCapacity {
+		var victim string
+		for key, entry := range s.telemetry {
+			if victim == "" || entry.retention() < s.telemetry[victim].retention() || entry.retention() == s.telemetry[victim].retention() && entry.updated.Before(s.telemetry[victim].updated) {
+				victim = key
+			}
+		}
+		if next.retention() < s.telemetry[victim].retention() {
+			return
+		}
+		delete(s.telemetry, victim)
+	}
+	s.telemetry[doc] = next
+}
+
+// Retire terminal runs first, then paused runs. Preserve an open book
+// between batches ahead of both; active workers have the highest priority.
+func (t *processingTelemetry) retention() int {
+	if t.reparsing {
+		return 3
+	}
+	priority := 0
+	for _, stage := range []*stageTelemetry{t.Layout, t.Vision, t.Translation} {
+		if stage == nil || stage.finished {
+			continue
+		}
+		if !stage.activeSince.IsZero() {
+			return 3
+		}
+		priority = max(priority, 1)
+	}
+	if t.waiting {
+		priority = 2
+	}
+	return priority
+}
+
+func (s *Store) recordProcessing(p Processing, plan *translationPlan) {
+	s.editTelemetry(p.DocumentID, func(t *processingTelemetry) {
+		if plan != nil {
+			if plan.restart != nil {
+				*t = processingTelemetry{}
+				return
+			}
+			if plan.newTranslation {
+				t.Translation = nil
+			}
+		}
+		t.record(p, time.Now())
+	})
 }
 
 func (t *stageTelemetry) project(now time.Time) *stageTelemetry {
@@ -149,8 +195,22 @@ func (t *stageTelemetry) sample(p rateSample) {
 	if len(t.Samples) <= 96 {
 		return
 	}
+	low, high := 1, 1
+	// The initial baseline and latest point are always retained. Protect the
+	// interior extrema independently of timestamp resolution.
+	for i := 2; i < len(t.Samples)-1; i++ {
+		if t.Samples[i].Rate < t.Samples[low].Rate {
+			low = i
+		}
+		if t.Samples[i].Rate > t.Samples[high].Rate {
+			high = i
+		}
+	}
 	index, best := 1, math.Inf(1)
 	for i := 1; i < len(t.Samples)-24; i++ {
+		if i == low || i == high {
+			continue
+		}
 		a, b, c := t.Samples[i-1], t.Samples[i], t.Samples[i+1]
 		area := math.Abs(float64(c.ElapsedMs-a.ElapsedMs)*(b.Rate-a.Rate) - float64(b.ElapsedMs-a.ElapsedMs)*(c.Rate-a.Rate))
 		// Prefer denser regions when the rates are collinear.
@@ -166,6 +226,7 @@ func (t *processingTelemetry) record(p Processing, now time.Time) {
 	if t.reparsing {
 		return
 	}
+	t.waiting = p.Converting != nil && p.Converting.Status == "waiting"
 	if c := p.Converting; c != nil || t.Vision != nil {
 		finished := c == nil || c.Status == "complete"
 		observe(&t.Vision, p.ConversionsDone, c != nil && c.Status == "running", finished, now)
@@ -174,15 +235,9 @@ func (t *processingTelemetry) record(p Processing, now time.Time) {
 		}
 	}
 	if tr := p.Translating; tr != nil || t.Translation != nil {
-		done := p.TranslationsDone
-		// Explicit scopes contain only pending IDs at admission. The persisted
-		// row still carries whole-document counts until the first scoped batch.
-		if t.Translation == nil && len(p.TranslationBlocks) > 0 {
-			done = 0
-		}
-		observe(&t.Translation, done, tr != nil && tr.Status == "running" && p.Status == "running", true, now)
+		observe(&t.Translation, p.TranslationsDone, tr != nil && tr.Status == "running" && p.Status == "running", true, now)
 		if t.Translation != nil {
-			t.Translation.finished = tr != nil && tr.Status == "complete"
+			t.Translation.finished = tr == nil || tr.Status == "complete" || tr.Status == "failed"
 		}
 	}
 }
@@ -192,20 +247,15 @@ func (t *processingTelemetry) snapshot(now time.Time, sealed bool) processingTel
 	if v.Vision != nil {
 		v.Vision.TotalFinalized = sealed
 	}
-	for _, stage := range []*stageTelemetry{v.Layout, v.Vision, v.Translation} {
-		if stage != nil {
-			stage.Samples = slices.Clone(stage.Samples)
-		}
-	}
 	return v
 }
 
 func (s *Store) recordLayout(doc string, done int, running, finalized bool) {
-	s.processingWriteMu.Lock()
-	defer s.processingWriteMu.Unlock()
-	t := s.telemetryFor(doc)
-	observe(&t.Layout, done, running, finalized, time.Now())
-	if t.Layout != nil {
-		t.Layout.finished = !running && finalized
-	}
+	defer s.processingLocks.lock(doc)()
+	s.editTelemetry(doc, func(t *processingTelemetry) {
+		observe(&t.Layout, done, running, finalized, time.Now())
+		if t.Layout != nil {
+			t.Layout.finished = !running
+		}
+	})
 }

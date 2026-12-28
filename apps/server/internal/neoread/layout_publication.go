@@ -285,6 +285,10 @@ func installCrop(root *os.Root, work, src, name string) error {
 // The manifest rename is the only commit point. An interrupted attempt may
 // leave unreferenced crops, but cannot overwrite any previously published crop.
 func (s *processingService) publishLayout(ctx context.Context, documentID, work string, target layoutTarget) (err error) {
+	defer s.Store.processingLocks.lock(documentID)()
+	return s.publishLayoutLocked(ctx, documentID, work, target)
+}
+func (s *processingService) publishLayoutLocked(ctx context.Context, documentID, work string, target layoutTarget) (err error) {
 	phase := "validation"
 	defer func() {
 		if err != nil && ctx.Err() == nil {
@@ -350,16 +354,10 @@ func (s *processingService) publishLayout(ctx context.Context, documentID, work 
 			}
 		}()
 	}
-	// Serialize the manifest swap with conversion read/count/commit.
-	s.queue.mu.Lock()
-	err = atomicFile(filepath.Join(dir, "manifest.json"), draft.data)
-	if err == nil {
-		s.manifests.invalidate(documentID)
-	}
-	s.queue.mu.Unlock()
-	if err != nil {
+	if err = atomicFile(filepath.Join(dir, "manifest.json"), draft.data); err != nil {
 		return err
 	}
+	s.manifests.invalidate(documentID)
 	if os.RemoveAll(work) != nil {
 		s.diagnosticEvent(slog.LevelWarn, "pdf.publish.cleanup_failed", "documentId", documentID)
 	}

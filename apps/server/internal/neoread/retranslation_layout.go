@@ -50,6 +50,19 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 	if err != nil {
 		return err
 	}
+	// Parsing itself runs unlocked. On all exits, clear the transition before
+	// allowing a ready callback for the newly published generation.
+	unlock := s.Store.processingLocks.lock(d.ID)
+	s.Store.editTelemetry(d.ID, func(t *processingTelemetry) { t.reparsing = true })
+	unlock()
+	unlock = nil
+	defer func() {
+		if unlock == nil {
+			unlock = s.Store.processingLocks.lock(d.ID)
+		}
+		defer unlock()
+		s.Store.editTelemetry(d.ID, func(t *processingTelemetry) { t.reparsing = false })
+	}()
 	started := time.Now()
 	units := 0
 	phase := "parsing"
@@ -100,10 +113,13 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 			return err
 		}
 		phase = "publishing"
-		if err = s.publishLayout(ctx, d.ID, work, layoutTarget{run: options.LayoutRun, pages: p.PagesTotal}); err != nil {
+		unlock = s.Store.processingLocks.lock(d.ID)
+		if err = s.publishLayoutLocked(ctx, d.ID, work, layoutTarget{run: options.LayoutRun, pages: p.PagesTotal}); err != nil {
 			return err
 		}
 		m, err = s.readLayout(p.DocumentID)
+	} else {
+		unlock = s.Store.processingLocks.lock(d.ID)
 	}
 	if err != nil {
 		return err
@@ -132,10 +148,6 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 	if p.ConversionsTotal > 0 {
 		p.Converting = &ProcessingStage{Status: "queued", Detail: "等待本地识别"}
 	}
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
-	s.Store.processingWriteMu.Lock()
-	defer s.Store.processingWriteMu.Unlock()
 	tx, err := s.Store.DB.Begin()
 	if err != nil {
 		return err
@@ -190,7 +202,6 @@ ON CONFLICT(document_id) DO UPDATE SET status='queued'`, p.DocumentID); err != n
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.Store.telemetryFor(d.ID).reparsing = false
 	units = len(items)
 	*p = prepared
 	return nil

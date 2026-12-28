@@ -80,7 +80,7 @@ func (s *processingService) controlAssistance(id, action string) (Processing, er
 			}
 			p.Enabled, p.Status, p.Detail = true, "queued", "等待解析 PDF"
 			p.CompletedAt = ""
-			if e = s.Store.saveProcessing(p); e != nil {
+			if e = s.Store.updateProcessing(p, controlProgress); e != nil {
 				return p, e
 			}
 			return s.Store.processing(id)
@@ -131,9 +131,9 @@ func (s *processingService) controlAssistance(id, action string) (Processing, er
 	}
 
 	if p.Enabled {
-		e = s.translation.resumeTranslation(p, replaceProcessing)
+		e = s.translation.resumeTranslation(p, controlProgress)
 	} else {
-		e = s.Store.saveProcessing(p)
+		e = s.Store.updateProcessing(p, controlProgress)
 	}
 	if e != nil {
 		return p, e

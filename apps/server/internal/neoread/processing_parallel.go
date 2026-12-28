@@ -11,10 +11,10 @@ type processingUpdate uint8
 
 const (
 	replaceProcessing processingUpdate = iota
+	controlProgress
 	chapterLayoutProgress
 	translationProgress
 	conversionProgress
-	scanTextProgress
 	retryFailed
 	wakeWaiting
 	recoverRunning
@@ -25,13 +25,17 @@ const (
 // Store so lane progress and queue requests never overwrite each other.
 func mergeProcessing(current, update Processing, op processingUpdate) Processing {
 	switch op {
+	case controlProgress:
+		// Queue and assistance commands own the text policy, never the concurrent
+		// conversion counters or the revision published by OCR.
+		update.Converting = current.Converting
+		update.ConversionsDone, update.ConversionsTotal = current.ConversionsDone, current.ConversionsTotal
+		update.LayoutRevision = current.LayoutRevision
+		return update
 	case chapterLayoutProgress:
 		current.PagesDone, current.PagesTotal, current.Detail = update.PagesDone, update.PagesTotal, update.Detail
 		return current
-	case conversionProgress, scanTextProgress:
-		if op == scanTextProgress {
-			current.LayoutRevision = id()
-		}
+	case conversionProgress:
 		current.Converting = update.Converting
 		current.ConversionsDone, current.ConversionsTotal = update.ConversionsDone, update.ConversionsTotal
 		return current
@@ -123,9 +127,11 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 	work.Phase, work.Status = "translating", "running"
 	work.Warning = ""
 	var m, source layoutManifest
-	runErr := s.Store.updateProcessing(work, translationProgress)
-	if runErr == nil && work.Retranslating {
+	var runErr error
+	if work.Retranslating {
 		runErr = s.refreshRetranslationLayout(ctx, &work)
+	} else {
+		runErr = s.Store.updateProcessing(work, translationProgress)
 	}
 	if runErr == nil && !work.Enabled && len(work.TranslationBlocks) == 0 {
 		latest, err := s.Store.processing(p.DocumentID)
@@ -174,7 +180,7 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 			runErr = err
 			work.Status, work.Detail = "failed", err.Error()
 		} else {
-			work.TranslationsDone, work.TranslationsTotal = translationCounts(items)
+			// Other scopes determine availability only. Keep this run’s counters.
 			stage := &ProcessingStage{Status: "complete", Detail: "已完成"}
 			for _, item := range items {
 				if item.Conversion != "" {

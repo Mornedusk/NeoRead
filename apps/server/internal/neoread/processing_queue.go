@@ -95,7 +95,7 @@ func (s *processingQueue) claim(ctx context.Context, phase string) (Processing, 
 		p.StartedAt = now()
 	}
 	p.CompletedAt = ""
-	if err := s.Store.saveProcessing(p); err != nil {
+	if err := s.Store.updateProcessing(p, controlProgress); err != nil {
 		return p, nil, nil, err
 	}
 	work, cancel := context.WithCancel(ctx)

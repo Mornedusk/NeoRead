@@ -11,9 +11,11 @@ import (
 	"time"
 )
 
-// Snapshot and subscription share the lock with all writes and publications.
+// Text edits coordinate with annotation reconciliation via mu. Each stream
+// serializes its initial snapshot with delivery for just that document.
 type translationFeed struct {
 	mu          sync.Mutex
+	registry    sync.Mutex
 	subscribers map[string]map[*translationSubscription]struct{}
 }
 type translationSubscription struct {
@@ -23,8 +25,7 @@ type translationSubscription struct {
 }
 
 func (s *translationService) subscribeTranslations(id string) ([]TranslationBlock, <-chan TranslationBlock, func(), error) {
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
+	defer s.Store.processingLocks.lock(id)()
 	m, err := s.readLayout(id)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, nil, err
@@ -33,11 +34,9 @@ func (s *translationService) subscribeTranslations(id string) ([]TranslationBloc
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return s.feed.subscribe(id, m, d.ByChapter, func() ([]TranslationBlock, error) { return s.visibleTranslations(id, m) })
-}
-
-func (s *translationFeed) subscribe(id string, m layoutManifest, byChapter bool, snapshot func() ([]TranslationBlock, error)) ([]TranslationBlock, <-chan TranslationBlock, func(), error) {
-	items, err := snapshot()
+	items, err := s.visibleTranslations(id, m)
+	byChapter := d.ByChapter
+	feed := s.feed
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -45,29 +44,41 @@ func (s *translationFeed) subscribe(id string, m layoutManifest, byChapter bool,
 	for _, b := range m.Blocks {
 		sub.blocks[b.ID] = describeTranslation(b)
 	}
-	if s.subscribers == nil {
-		s.subscribers = map[string]map[*translationSubscription]struct{}{}
+	feed.registry.Lock()
+	if feed.subscribers == nil {
+		feed.subscribers = map[string]map[*translationSubscription]struct{}{}
 	}
-	if s.subscribers[id] == nil {
-		s.subscribers[id] = map[*translationSubscription]struct{}{}
+	if feed.subscribers[id] == nil {
+		feed.subscribers[id] = map[*translationSubscription]struct{}{}
 	}
-	s.subscribers[id][sub] = struct{}{}
+	feed.subscribers[id][sub] = struct{}{}
+	feed.registry.Unlock()
 	unsubscribe := func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		delete(s.subscribers[id], sub)
-		if len(s.subscribers[id]) == 0 {
-			delete(s.subscribers, id)
+		defer s.Store.processingLocks.lock(id)()
+		feed.registry.Lock()
+		defer feed.registry.Unlock()
+		delete(feed.subscribers[id], sub)
+		if len(feed.subscribers[id]) == 0 {
+			delete(feed.subscribers, id)
 		}
 	}
 	return items, sub.ch, unsubscribe, nil
 }
 
+// Registration and delivery are serialized per document. The registry
+// protects only map access, never a snapshot query or a slow subscriber.
+func (f *translationFeed) listeners(id string) map[*translationSubscription]struct{} {
+	f.registry.Lock()
+	defer f.registry.Unlock()
+	return f.subscribers[id]
+}
+
+// Callers hold the document lock from mutation through delivery.
 // Read only affected rows once for all subscribers. A slow reader reconnects
 // for a fresh snapshot. A committed write is never reported as a save failure
 // if a subsequent refresh fails.
 func (s *translationService) publishChanges(id string, changes []TranslationBlock) {
-	if len(changes) == 0 || len(s.feed.subscribers[id]) == 0 {
+	if len(changes) == 0 || len(s.feed.listeners(id)) == 0 {
 		return
 	}
 	ids := make([]string, len(changes))
@@ -84,15 +95,17 @@ func (s *translationService) publishChanges(id string, changes []TranslationBloc
 	}
 	if err != nil {
 		s.diagnosticEvent(slog.LevelError, "translation.stream_refresh_failed", "documentId", id, "phase", "snapshot")
-		for sub := range s.feed.subscribers[id] {
+		for sub := range s.feed.listeners(id) {
 			close(sub.ch)
 		}
+		s.feed.registry.Lock()
 		delete(s.feed.subscribers, id)
+		s.feed.registry.Unlock()
 	}
 }
 
 func (s *translationService) publishBlocks(id string, m layoutManifest, changes []TranslationBlock) error {
-	if len(s.feed.subscribers[id]) == 0 {
+	if len(s.feed.listeners(id)) == 0 {
 		return nil
 	}
 	descriptions := map[string]translationDescription{}
@@ -111,7 +124,7 @@ func (s *translationService) publishBlocks(id string, m layoutManifest, changes 
 		return err
 	}
 subscribers:
-	for sub := range s.feed.subscribers[id] {
+	for sub := range s.feed.listeners(id) {
 		for i, blockID := range ids {
 			d, known := sub.blocks[blockID]
 			// A scan gains a text key only once its crop is recognized.
@@ -140,7 +153,7 @@ subscribers:
 			select {
 			case sub.ch <- item:
 			default:
-				delete(s.feed.subscribers[id], sub)
+				delete(s.feed.listeners(id), sub)
 				close(sub.ch)
 				continue subscribers
 			}
