@@ -1,3 +1,4 @@
+import { isPDFDelimiterAssembly } from "@neoread/core/pdf";
 import {
   horizontalOverlap,
   intersection,
@@ -50,7 +51,10 @@ function numberCandidates(regions: Region[], assigned: TextPartition) {
         : "";
     items.push({ region, label, bounds, text });
   });
-  for (const line of readingLines(assigned.unmatched)) {
+  const loose = assigned.unmatched.filter(
+    (s) => !isPDFDelimiterAssembly(s.text),
+  );
+  for (const line of readingLines(loose)) {
     items.push({
       label: "text",
       bounds: union(line.map((s) => s.bounds)),

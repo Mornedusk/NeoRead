@@ -1,6 +1,6 @@
 import {
   installPDFMathFontText,
-  pdfFontAscent,
+  pdfFontVerticalMetrics,
   pdfItemMathTable,
   pdfOverAccents,
 } from "@neoread/core/pdf";
@@ -100,10 +100,13 @@ export async function extractTextSpans(
   for (const item of content.items) {
     if (!("str" in item) || !item.str.trim()) continue;
     const transform = Util.transform(viewport.transform, item.transform);
-    const h = Math.hypot(transform[2], transform[3]);
-    const ascent = pdfFontAscent(content.styles[item.fontName]);
+    const em = Math.hypot(transform[2], transform[3]);
+    const { ascent, heightFactor } = pdfFontVerticalMetrics(
+      content.styles[item.fontName],
+    );
+    const h = em * heightFactor;
     const x = transform[4];
-    const y = transform[5] - h * ascent;
+    const y = transform[5] - em * ascent;
     const w = Math.abs(item.width * scale);
     const placements = clips.get(item.fontName);
     if (placements) {
@@ -149,6 +152,7 @@ export async function extractTextSpans(
       bounds,
       baseline: transform[5] / height,
     };
+    if (heightFactor !== 1) span.em = em / height;
     if (pdfItemMathTable(page.commonObjs, item.fontName)) span.math = true;
     spans.push(span);
     const existing = rows.get(row);

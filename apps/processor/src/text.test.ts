@@ -1,4 +1,5 @@
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { expect, it } from "vitest";
 import { extractTextSpans } from "./text";
 import { readingRegions } from "./layout";
@@ -28,6 +29,107 @@ function documentWithForm(stream: string, form = "", grouped = false) {
     useSystemFonts: true,
   });
 }
+
+// PDF.js text origins in a 1000-unit page with a downward viewport.
+function metricPage(items: [string, string, number, number][], clip = false) {
+  return {
+    getViewport: ({ scale }: { scale: number }) => ({
+      width: 1000 * scale,
+      height: 1000 * scale,
+      transform: [scale, 0, 0, scale, 0, 0],
+    }),
+    getOperatorList: async () =>
+      clip
+        ? {
+            fnArray: [
+              OPS.paintFormXObjectBegin,
+              OPS.setFont,
+              OPS.showText,
+              OPS.paintFormXObjectEnd,
+            ],
+            argsArray: [[null, [0, 100, 1000, 200]], ["CMEX9", 12.6], [], []],
+          }
+        : { fnArray: [], argsArray: [] },
+    commonObjs: { has: () => false },
+    getTextContent: async () => ({
+      styles: {
+        bar: { ascent: 0.056, descent: 0 },
+        CMEX9: { ascent: 0.042, descent: -0.6 },
+        body: { ascent: 0.7, descent: -0.2 },
+      },
+      items: items.map(([fontName, str, x, y]) => ({
+        fontName,
+        str,
+        transform: [12.6, 0, 0, 12.6, x, y],
+        width: 6,
+      })),
+    }),
+    cleanup() {},
+  } as unknown as PDFPageProxy;
+}
+
+it("keeps the bottom corners of Eq. (2) with the formula on extraction and repair", async () => {
+  const page = metricPage([
+    ["bar", "\uf8f0", 719.7, 463.5],
+    ["bar", "\uf8fb", 798.8, 463.5],
+    ["body", "He\x00re,\x85 n e (0)", 520, 477],
+  ]);
+  const regions = [
+    {
+      id: "p6-b9",
+      page: 6,
+      order: 0,
+      confidence: 1,
+      label: "display_formula",
+      bounds: { x: 0.6262, y: 0.4233, width: 0.3022, height: 0.0405 },
+    },
+    {
+      id: "p6-b10",
+      page: 6,
+      order: 1,
+      confidence: 1,
+      label: "text",
+      bounds: { x: 0.5104, y: 0.4669, width: 0.4209, height: 0.152 },
+    },
+  ];
+  const expected = ["\uf8f0 \uf8fb", "Here, n e (0)"];
+  for (const scale of [1, 2]) {
+    const spans = await extractTextSpans(page, scale);
+    expect(spans[0].baseline).toBeCloseTo(0.4635, 8);
+    expect(spans[0].bounds.y).toBeCloseTo(0.4635 - 0.8 * 0.0126, 8);
+    expect(spans[0].bounds.height).toBeCloseTo(0.0126, 8);
+    expect(readingRegions(regions, spans).blocks.map((b) => b.text)).toEqual(
+      expected,
+    );
+  }
+  const pdf = { getPage: async () => page } as unknown as PDFDocumentProxy;
+  const repaired = await repairTextBlocks(
+    pdf,
+    regions.map((r) => ({ ...r, text: "old", mathText: "old" })),
+  );
+  expect(repaired.blocks.map((b) => b.text)).toEqual(expected);
+  expect(repaired.blocks.every((b) => !b.mathText)).toBe(true);
+  expect(repaired.unmatched.size).toBe(0);
+});
+
+it("clips and deduplicates using the hanging glyph's actual extent", async () => {
+  const page = metricPage(
+    [
+      ["CMEX9", "∑", 20, 90], // A full em would reach the clip at 100.
+      ["CMEX9", "∑", 20, 95],
+      ["CMEX9", "∑", 20.1, 95.1],
+    ],
+    true,
+  );
+  for (const scale of [1, 2]) {
+    const spans = await extractTextSpans(page, scale);
+    expect(spans).toHaveLength(1);
+    const { bounds, em } = spans[0];
+    expect(em).toBeCloseTo(0.0126, 8);
+    expect(bounds.y).toBeCloseTo(0.095 - 0.0126 * 0.042, 8);
+    expect(bounds.y + bounds.height).toBeCloseTo(0.095 + 0.0126 * 0.6, 8);
+  }
+});
 
 it("retains a 0.24 em lift lost in a PDF.js prose run, including on text repair", async () => {
   const task = documentWithForm(

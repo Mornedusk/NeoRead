@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assignText, decodeRegions, isAsset, type TextSpan } from "./layout";
+import { fixedText } from "./layout-text";
+import { labels } from "./layout-regions";
 
 function outputs(rows: number[][]) {
   const count = rows.length;
@@ -106,6 +108,100 @@ describe("PP-DocLayoutV4", () => {
 });
 
 describe("layout boundary", () => {
+  const formula = {
+    label: "display_formula",
+    confidence: 1,
+    order: 0,
+    bounds: { x: 0.2, y: 0.4, width: 0.5, height: 0.06 },
+  };
+  const prose = {
+    label: "text",
+    confidence: 1,
+    order: 1,
+    bounds: { x: 0, y: 0.46, width: 1, height: 0.15 },
+  };
+  const piece = {
+    text: "\uf8f0 ⎦",
+    bounds: { x: 0.3, y: 0.462, width: 0.04, height: 0.012 },
+  };
+
+  it("assigns construction pieces across a small vertical gap only in the formula's column", () => {
+    const spans = [
+      piece,
+      { text: "Here", bounds: { ...piece.bounds, x: 0.35 } },
+      { text: "⎣", bounds: { ...piece.bounds, x: 0.1 } },
+      { text: "\uf8fb", bounds: { ...piece.bounds, y: 0.5 } },
+    ];
+    const regions = [formula, prose];
+    const fresh = readingRegions(regions, spans);
+    const repaired = fixedText(regions, spans);
+    for (const blocks of [fresh.blocks, repaired.fields])
+      expect(blocks.map((b) => b.text)).toEqual([piece.text, "Here"]);
+    expect(fresh.unmatched).toBe("⎣ \uf8fb");
+    expect(repaired.unmatched).toBe(fresh.unmatched);
+    const inline = { ...prose, label: "inline_formula" };
+    expect(assignText([prose, inline], [piece]).texts).toEqual([
+      "",
+      piece.text,
+    ]);
+  });
+
+  it("never assigns isolated construction pieces to non-formula labels", () => {
+    const regions = labels
+      .filter((l) => l !== "display_formula" && l !== "inline_formula")
+      .map((label) => ({ ...prose, label }));
+    const { fields, unmatched } = fixedText(regions, [piece]);
+    expect(fields.every((f) => !f.text && !f.mathText)).toBe(true);
+    expect(unmatched).toBe(piece.text);
+  });
+
+  it("does not expand a formula to capture a distant piece as its equation number", () => {
+    const orphan = { ...piece, bounds: { ...piece.bounds, x: 0.85, y: 0.43 } };
+    const { blocks, unmatched } = readingRegions([formula], [orphan]);
+    expect(blocks[0].bounds).toEqual(formula.bounds);
+    expect(unmatched).toBe(piece.text);
+  });
+
+  it("removes C0 and C1 residue before measuring plain and scripted text", () => {
+    const controls = Array.from({ length: 160 }, (_, i) => i)
+      .filter(
+        (i) => i < 9 || i === 11 || i === 12 || (i > 13 && i < 32) || i >= 127,
+      )
+      .map((i) => String.fromCharCode(i))
+      .join("");
+    const spans = [
+      { text: controls, bounds: piece.bounds },
+      {
+        text: "He" + controls + "re\tis\nx",
+        mathText: "He" + controls + "re\ris\tx",
+        bounds: piece.bounds,
+      },
+      { text: "i", bounds: { x: 0.35, y: 0.466, width: 0.01, height: 0.008 } },
+    ];
+    for (const fields of [
+      fixedText([prose], spans).fields,
+      readingRegions([prose], spans).blocks,
+    ])
+      expect(fields[0]).toMatchObject({
+        text: "Here is x i",
+        mathText: "Here is x_{i}",
+      });
+  });
+
+  it("uses type size to keep a short summation sign out of its own upper limit", () => {
+    const base = { x: 0.1, y: 0.5, width: 0.01, height: 0.02 };
+    const spans = [
+      { text: "q · k =", bounds: base },
+      { text: "∑", em: 0.02, bounds: { ...base, x: 0.2, height: 0.01284 } },
+      { text: "d", bounds: { ...base, x: 0.21, y: 0.495, height: 0.012 } },
+      { text: "i=1", bounds: { ...base, x: 0.22, y: 0.513, height: 0.012 } },
+      { text: "q", bounds: { ...base, x: 0.3 } },
+    ];
+    expect(fixedText([prose], spans).fields[0].mathText).toBe(
+      "q · k = ∑^{d}_{i=1} q",
+    );
+  });
+
   it("rejects invalid boxes, clips coordinates and retains logical reading order", () => {
     const regions = rectangles(
       [

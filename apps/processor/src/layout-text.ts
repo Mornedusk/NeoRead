@@ -1,4 +1,4 @@
-import { pdfOverAccents } from "@neoread/core/pdf";
+import { isPDFDelimiterAssembly, pdfOverAccents } from "@neoread/core/pdf";
 import { union } from "./layout-geometry";
 import {
   partitionText,
@@ -13,6 +13,24 @@ const referenceMarker =
   /^(?:\[([^\]\s]{1,24})\]|\((\d{1,4})\)|(\d{1,4})[.)])(?=\s|$)/u;
 const median = (values: number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+
+// Run after math-font decoding: Distiller uses control codes as glyph slots.
+// Strip residual controls before measuring text, preserving tabs and newlines.
+export function cleanTextSpans(spans: TextSpan[]) {
+  const controls = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g;
+  const clean: TextSpan[] = [];
+  for (const span of spans) {
+    const text = span.text.replace(controls, "");
+    if (!text.trim()) continue;
+    const mathText = span.mathText?.replace(controls, "");
+    clean.push(
+      text === span.text && mathText === span.mathText
+        ? span
+        : { ...span, text, mathText },
+    );
+  }
+  return clean;
+}
 /**
  * A bibliography region's lines grouped per entry. The layout model usually
  * returns a column of references as one region. Entries are told apart by, in
@@ -92,9 +110,11 @@ function spacedStarts(lines: TextSpan[][], height: number) {
   const count = wide.filter(Boolean).length;
   return count && count * 2 < gaps.length ? [true, ...wide] : undefined;
 }
+// The size of the type determines rows and scripts. A short extension
+// glyph at body size is still a full-size operator.
+const fontSize = (s: TextSpan) => s.em ?? s.bounds.height;
 const sameLine = (a: TextSpan, b: TextSpan) =>
-  Math.abs(a.bounds.y - b.bounds.y) <
-  Math.min(a.bounds.height, b.bounds.height) * 0.45;
+  Math.abs(a.bounds.y - b.bounds.y) < Math.min(fontSize(a), fontSize(b)) * 0.45;
 
 // PDF.js boxes cover the font em, not the ink. A full-size AIP tilde
 // overlaps most of its base's box (rise 0.24 em). Require both a raised
@@ -169,10 +189,15 @@ function accentedSpans(spans: TextSpan[]) {
  * end of the line.
  */
 export function readingLines(input: TextSpan[]): TextSpan[][] {
-  const spans = accentedSpans(input);
-  const heights = spans.map((s) => s.bounds.height).sort((a, b) => a - b);
-  const body = heights[Math.floor(heights.length / 2)] ?? 0;
-  const small = (s: TextSpan) => s.bounds.height < body * 0.85;
+  // Construction pieces can straddle several rows. They must never set a
+  // line's origin or attract the scripts of nearby letters.
+  const pieces: TextSpan[] = [],
+    content: TextSpan[] = [];
+  for (const span of input)
+    (isPDFDelimiterAssembly(span.text) ? pieces : content).push(span);
+  const spans = accentedSpans(content);
+  const body = median(spans.map(fontSize));
+  const small = (s: TextSpan) => fontSize(s) < body * 0.85;
   // PDF content streams can list columns out of order. Sort only inside one
   // detected region.
   const lines: TextSpan[][] = [];
@@ -210,13 +235,18 @@ export function readingLines(input: TextSpan[]): TextSpan[][] {
     else lines.push([span]);
   }
   for (const span of spans.filter((s) => small(s) && !radical(s))) {
-    const centre = span.bounds.y + span.bounds.height / 2;
+    const centre = span.bounds.y + fontSize(span) / 2;
     const line = lines.find(
       (l) =>
-        centre >= l[0].bounds.y && centre <= l[0].bounds.y + l[0].bounds.height,
+        centre >= l[0].bounds.y && centre <= l[0].bounds.y + fontSize(l[0]),
     );
     if (line) line.push(span);
     else lines.push([span]);
+  }
+  for (const piece of pieces) {
+    const line = lines.find((l) => sameLine(l[0], piece));
+    if (line) line.push(piece);
+    else lines.push([piece]);
   }
   return lines
     .sort((a, b) => a[0].bounds.y - b[0].bounds.y)
@@ -242,6 +272,7 @@ function splitEnclosing(line: TextSpan[]) {
     const unit = width / span.text.length;
     return tokens.map((text, i) => ({
       text,
+      em: span.em,
       math: true,
       bounds: {
         ...span.bounds,
@@ -259,13 +290,9 @@ function splitEnclosing(line: TextSpan[]) {
  * form that the PDF text layer matches.
  */
 function scriptText(lines: TextSpan[][]) {
-  const heights = lines
-    .flat()
-    .map((s) => s.bounds.height)
-    .sort((a, b) => a - b);
-  const body = heights[Math.floor(heights.length / 2)] ?? 0;
-  const small = (s: TextSpan) => s.bounds.height < body * 0.85;
-  const centre = (s: TextSpan) => s.bounds.y + s.bounds.height / 2;
+  const body = median(lines.flat().map(fontSize));
+  const small = (s: TextSpan) => fontSize(s) < body * 0.85;
+  const centre = (s: TextSpan) => s.bounds.y + fontSize(s) / 2;
   return lines
     .map((line) => {
       const base = line
@@ -362,7 +389,7 @@ export function fixedText(
   regions: Pick<Region, "label" | "bounds">[],
   spans: TextSpan[],
 ) {
-  const { groups, unmatched } = partitionText(regions, spans);
+  const { groups, unmatched } = partitionText(regions, cleanTextSpans(spans));
   return {
     fields: groups.map((group, i) => regionText(regions[i].label, group)),
     unmatched: joinSpans(unmatched),

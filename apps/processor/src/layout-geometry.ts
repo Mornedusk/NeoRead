@@ -63,6 +63,7 @@ export function relation(a: Box, b: Box) {
     height: Math.abs(dy),
   };
   return {
+    dx,
     dy,
     below: b.y - (a.y + a.height),
     distance: Math.hypot(Math.max(0, dx), Math.max(0, dy)),

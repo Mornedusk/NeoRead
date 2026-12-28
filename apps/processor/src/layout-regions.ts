@@ -1,3 +1,4 @@
+import { isPDFDelimiterAssembly } from "@neoread/core/pdf";
 import { readingRanks } from "./d2ro";
 import { intersection, relation, type Box } from "./layout-geometry";
 
@@ -39,6 +40,8 @@ export interface TextSpan {
   bounds: Box;
   /** PDF text origin in the same downward, page-relative coordinates as bounds. */
   baseline?: number;
+  /** Font size in page-height units when the glyph covers less than a full em. */
+  em?: number;
   /** Base with overlaid marks, while text keeps the PDF content order. */
   mathText?: string;
   /** From a math font whose codes were restored to Unicode. */
@@ -207,6 +210,19 @@ function spanCoverage(region: Box, span: Box) {
   return Math.max(0, -relation(region, span).dy) / span.height;
 }
 
+// Delimiter pieces belong only to formulas. A tight crop can cut through
+// the last piece or miss it by a fraction of its height.
+function delimiterScore(
+  region: Pick<Region, "label" | "bounds">,
+  span: Box,
+) {
+  if (region.label !== "display_formula" && region.label !== "inline_formula")
+    return -Infinity;
+  const { dx, dy } = relation(region.bounds, span);
+  if (dx > 0 || dy > span.height * 0.25) return -Infinity;
+  return dy > 0 ? -dy : spanCoverage(region.bounds, span);
+}
+
 // Each span belongs to at most one region. Unmatched spans are retained separately.
 export function partitionText(
   regions: Pick<Region, "label" | "bounds">[],
@@ -216,13 +232,16 @@ export function partitionText(
   const unmatched: TextSpan[] = [];
   const nests = bibliographies(regions);
   for (const span of spans) {
+    const assembly = isPDFDelimiterAssembly(span.text);
     let best = -1,
-      score = 0.2;
+      score = assembly ? -Infinity : 0.2;
     // Entries claim their lines before the box around them.
     for (const outer of [false, true]) {
       regions.forEach((region, i) => {
         if (nests.has(i) !== outer) return;
-        const overlap = spanCoverage(region.bounds, span.bounds);
+        const overlap = assembly
+          ? delimiterScore(region, span.bounds)
+          : spanCoverage(region.bounds, span.bounds);
         if (overlap > score) {
           score = overlap;
           best = i;

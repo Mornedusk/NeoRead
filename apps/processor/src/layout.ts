@@ -6,7 +6,7 @@ import {
   type Region,
   type TextSpan,
 } from "./layout-regions";
-import { fixedText, readingBlocks } from "./layout-text";
+import { cleanTextSpans, fixedText, readingBlocks } from "./layout-text";
 import { orderPageBlocks } from "./reading-order";
 
 export { intersection, type Box } from "./layout-geometry";
@@ -25,10 +25,11 @@ export function assignText(regions: Region[], spans: TextSpan[]) {
   return { texts: fields.map((f) => f.text), unmatched };
 }
 
-export function readingRegions(raw: Region[], rawSpans: TextSpan[]) {
+export function readingRegions(raw: Region[], input: TextSpan[]) {
   // Inline symbols belong to their paragraph. The first assignment identifies
   // captions and keeps deliberately discarded labels separate from loose text.
   const regions = raw.filter((r) => r.label !== "inline_formula");
+  const rawSpans = cleanTextSpans(input);
   const initial = partitionText(regions, rawSpans);
   const { entries, discarded } = groupFigures(regions, initial.groups);
   const spans = discarded.size

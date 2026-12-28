@@ -36,18 +36,34 @@ for (const [start, end] of [
   }
 }
 
-// Some embedded PDF fonts report zero metrics. Zero is not a usable ascent.
-export function pdfFontAscent(style?: { ascent?: number; descent?: number }) {
-  const ascent = style?.ascent,
-    descent = style?.descent;
-  if (typeof ascent === "number" && Number.isFinite(ascent) && ascent > 0)
-    return ascent;
-  if (
-    typeof descent === "number" &&
-    Number.isFinite(descent) &&
-    descent < 0 &&
-    descent > -1
-  )
-    return 1 + descent;
-  return 0.8;
+interface FontStyle {
+  ascent?: number;
+  descent?: number;
+}
+
+// Ordinary fonts use an em box. TeX extension glyphs hang from the origin:
+// their small ascent is meaningful only with a matching downward extent.
+export function pdfFontVerticalMetrics({
+  ascent = 0,
+  descent = 0,
+}: FontStyle = {}) {
+  if (Number.isFinite(ascent) && ascent > 0) {
+    if (ascent >= 0.25) return { ascent, heightFactor: 1 };
+    if (descent > -1 && descent < 0)
+      return { ascent, heightFactor: ascent - descent };
+  }
+  return { ascent: 0.8, heightFactor: 1 };
+}
+
+export function pdfFontAscent(style?: FontStyle) {
+  return pdfFontVerticalMetrics(style).ascent;
+}
+
+// Adobe Symbol construction glyphs and their Unicode technical equivalents.
+export function isPDFDelimiterAssembly(text: string) {
+  const trimmed = text.trim();
+  return (
+    !!trimmed &&
+    /^[\uf8e5-\uf8fe\u239b-\u23b3\u2320-\u2321\u23b7\s]+$/u.test(trimmed)
+  );
 }
