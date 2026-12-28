@@ -95,7 +95,7 @@ Readium 使用 `postMessage` 消息、channel ID 与命令确认在父页面/fra
 | 划词与精确位置     | [selection-locator.ts](../../apps/web/src/readers/selection-locator.ts)                                                                             | 保存两端 CSS 路径、文本节点索引、字符偏移，以及选中文本和前后各 64 个 UTF-16 code unit；支持区分 DOM 中重复句子 |
 | 高亮与下划线       | [epub.ts](../../apps/web/src/readers/epub.ts) 的 `highlight`                                                                                        | 已将批注转换为 Readium Decoration，按 annotation ID 更新同一组；笔记也用高亮表示，书签不绘制                    |
 | 笔记与 AI 选区操作 | [Workspace.tsx](../../apps/web/src/Workspace.tsx) 的 `annotate / SelectionToolbar` 与 notes-list                                                    | 两格式共用创建、列表、删除、点击回原文和选区翻译/解释/引用到对话；不需要另建 EPUB 笔记系统                      |
-| 领域接口           | [neoread-core](../../packages/neoread-core/src/index.ts) 的 `ReaderAdapter / EPUBLocation / Annotation`                                               | EPUB 是 href + locator + progression，PDF 是 page + rects；已有统一业务接口                                     |
+| 领域接口           | [neoread-core](../../packages/neoread-core/package.json) 的 `ReaderAdapter / EPUBLocation / Annotation`                                               | EPUB 是 href + locator + progression，PDF 是 page + rects；已有统一业务接口                                     |
 
 真实调用链如下：
 

@@ -3,7 +3,7 @@ import {
   diagnosticError,
   redact,
   type DiagnosticEvent,
-} from "../../../packages/neoread-core/src/diagnostics";
+} from "@neoread/core/diagnostics";
 import { version } from "../../desktop/package.json";
 
 let pending = Promise.resolve();

@@ -8,7 +8,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 import { Textarea } from "@neoread/ui/components/textarea";
 import { reportDiagnostic } from "./diagnostics";
-import { diagnosticError } from "../../../packages/neoread-core/src/diagnostics";
+import { diagnosticError } from "@neoread/core/diagnostics";
 import "./chat/markdown.css";
 import { toast } from "sonner";
 import { PaperNoteMathEditor } from "./PaperNoteMathEditor";

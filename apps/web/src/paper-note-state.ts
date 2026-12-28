@@ -1,7 +1,7 @@
 import { api } from "@neoread/api";
 import { toast } from "sonner";
 import { reportDiagnostic } from "./diagnostics";
-import { diagnosticError } from "../../../packages/neoread-core/src/diagnostics";
+import { diagnosticError } from "@neoread/core/diagnostics";
 
 type NoteStatus = "loading" | "load-error" | "dirty" | "saving" | "saved";
 type NoteSnapshot = { body: string; status: NoteStatus; error: string };

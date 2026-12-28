@@ -81,6 +81,9 @@ importers:
         specifier: 6.3.289
         version: 6.3.289(patch_hash=3ba972084530d89ffe3b63fd195f0567873b272ea1cc5f2a271f37e26ebbc0f3)
     devDependencies:
+      '@neoread/core':
+        specifier: workspace:*
+        version: link:../../packages/neoread-core
       esbuild:
         specifier: ^0.25.0
         version: 0.25.12

@@ -12,6 +12,7 @@
     "pdfjs-dist": "6.3.289"
   },
   "devDependencies": {
+    "@neoread/core": "workspace:*",
     "esbuild": "^0.25.0"
   },
   "files": [

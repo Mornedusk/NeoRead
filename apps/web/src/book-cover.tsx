@@ -2,7 +2,7 @@ import { useState } from "react";
 import { create } from "zustand";
 import type { Document } from "@neoread/core";
 import { api, coverURL, publicationURL } from "@neoread/api";
-import { diagnosticError } from "../../../packages/neoread-core/src/diagnostics";
+import { diagnosticError } from "@neoread/core/diagnostics";
 import { reportDiagnostic } from "./diagnostics";
 import { pdfCanvasDocument } from "./pdf-canvas-options";
 

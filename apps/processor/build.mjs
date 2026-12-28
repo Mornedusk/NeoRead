@@ -4,6 +4,7 @@ import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import manifest from "./package.json" with { type: "json" };
 import catalog from "../server/internal/neoread/local_models.json" with { type: "json" };
 const model = catalog.models.layout;
 
@@ -51,7 +52,8 @@ await build({
   bundle: true,
   platform: "node",
   format: "esm",
-  packages: "external",
+  // Only production dependencies ship with the worker. Bundle workspace TS.
+  external: Object.keys(manifest.dependencies),
   // Keep the worker lazy so native module errors reach main.ts diagnostics.
   splitting: true,
   outdir: join(root, "dist"),

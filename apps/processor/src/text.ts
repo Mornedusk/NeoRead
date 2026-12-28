@@ -1,8 +1,8 @@
 import {
   installPDFMathFontText,
+  pdfFontAscent,
   pdfItemMathTable,
-} from "../../../packages/neoread-core/src/pdf-math-fonts";
-import { pdfFontAscent } from "../../../packages/neoread-core/src/pdf-text";
+} from "@neoread/core/pdf";
 import type { OPS as PDFOps, PDFPageProxy, Util as PDFUtil } from "pdfjs-dist";
 import type { TextSpan } from "./layout";
 

@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { validateDiagnosticEvent } from "../../../packages/neoread-core/src/diagnostics";
+import { validateDiagnosticEvent } from "@neoread/core/diagnostics";
 import { reportDiagnostic } from "./diagnostics";
 import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
 const editor = vi.hoisted(() => ({

@@ -1,7 +1,18 @@
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { nativeTarget } from "../apps/desktop/native-target.ts";
 import { buildTarget } from "./build-target.mjs";
 import { validateSource } from "./release-source.mjs";
+
+// Run the same suite as CI when invoked directly with Node.
+if (import.meta.main) {
+  const { startVitest } = await import("vitest/node");
+  const run = await startVitest("test", [fileURLToPath(import.meta.url)], {
+    watch: false,
+  });
+  await run.close();
+  process.exit(process.exitCode ?? 0);
+}
 
 describe("native targets", () => {
   it.each([
