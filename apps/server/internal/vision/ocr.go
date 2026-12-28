@@ -50,25 +50,25 @@ func hasOCRFence(text string) bool {
 
 // A dollar following whitespace opens a new span in "$5 and $x$".
 // Stop at Markdown code or another TeX delimiter.
-func inlineDollarEnd(s string) int {
+func hasInlineDollarClose(s string) bool {
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
 		case '\\':
 			if i+1 < len(s) && strings.ContainsRune("()[]", rune(s[i+1])) {
-				return -1
+				return false
 			}
 			i++
 		case '`':
-			return -1
+			return false
 		case '$':
 			prev, _ := utf8.DecodeLastRuneInString(s[:i])
-			if i == 0 || unicode.IsSpace(prev) || strings.HasPrefix(s[i:], "$$") {
-				return -1
+			if i == 0 || unicode.IsSpace(prev) {
+				return false
 			}
-			return i
+			return true
 		}
 	}
-	return -1
+	return false
 }
 
 // Track Markdown code and TeX independently. Consume escapes in pairs so
@@ -141,12 +141,10 @@ func balancedOCR(text string) bool {
 					i += 2
 					continue
 				}
-				tail := line[i+1:]
-				if end := inlineDollarEnd(tail); end >= 0 {
-					if _, err := scanTeX(line[i : i+end+2]); err != nil {
-						return false
-					}
-					i += end + 2
+				tail := text[start+1:]
+				if hasInlineDollarClose(tail) {
+					close = "$"
+					i++
 					continue
 				}
 				next, _ := utf8.DecodeRuneInString(tail)

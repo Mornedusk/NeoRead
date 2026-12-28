@@ -33,7 +33,16 @@ func TestOCRMath(t *testing.T) {
 }
 
 func TestOCRMarkdownBoundaries(t *testing.T) {
-	for _, s := range []string{`$1 + 2$, then $3.50$!`, `Pay $10 or $20 for $x$.`, `$$1 + 2$$ and \(a\)`, "~~~ go title\n$broken\n~~~~\ntext"} {
+	for _, s := range []string{
+		"$x +\ny$",
+		`$x$$y$`,
+		`$50`,
+		`$1 + 2$,`,
+		`$1 + 2$, then $3.50$!`,
+		`Pay $10 or $20 for $x$.`,
+		`$$1 + 2$$ and \(a\)`,
+		"~~~ go title\n$broken\n~~~~\ntext",
+	} {
 		if !balancedOCR(s) {
 			t.Errorf("rejected %q", s)
 		}
