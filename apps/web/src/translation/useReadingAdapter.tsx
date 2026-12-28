@@ -19,6 +19,7 @@ import { flashReflowReference } from "./reflow-reference";
 
 import { installCitationHover } from "../readers/citation-hover";
 import { numberedReference } from "../readers/pdf-citations";
+import { referenceTarget } from "./blocks/References";
 
 import { searchPDFBlocks } from "./pdf-search";
 
@@ -155,12 +156,31 @@ export function useReadingAdapter({
         await centerBlock(jump, block, "translation");
         return;
       }
-      const resolved = await engine?.resolveCitation?.(blockId, label);
+      // A merged bibliography has a different line layout in each pane.
+      // Preserve the original PDF destination and align the text to its own entry.
+      const reference = referenceTarget(
+        pane.current,
+        label,
+        state.current.blockById,
+      );
+      const resolved =
+        reference && (state.current.reflow || mode === "translation")
+          ? undefined
+          : await engine?.resolveCitation?.(blockId, label);
       if (jump.token.cancelled) return;
-      const target = resolved ?? numberedReference(blocks, label);
+      const target =
+        reference?.location ?? resolved ?? numberedReference(blocks, label);
       if (!target) throw new Error(`未找到参考论文 [${label}] 的位置`);
       if (facade.current) events.internalLink?.(facade.current.getLocation());
-      await move(jump, target);
+      await move(jump, target, { sourceLocation: resolved });
+      if (jump.token.cancelled) return;
+      reference?.entry.animate?.(
+        [
+          { backgroundColor: "var(--primary-10)" },
+          { backgroundColor: "var(--primary-10)" },
+        ],
+        2500,
+      );
     }, "translation").catch((e) => toast.error(e.message));
 
   const ready = (target: ReaderAdapter, toc: TOCItem[]) => {

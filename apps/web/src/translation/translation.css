@@ -196,10 +196,7 @@
   section:is([data-label="reference"], [data-label="reference_content"]) {
   margin-bottom: 0.8em;
 }
-.translation-document
-  section:is([data-label="reference"], [data-label="reference_content"]):has(
-    > .translation-body:empty
-  ) {
+.translation-document section[data-empty] {
   margin-bottom: 0;
 }
 .translation-references {

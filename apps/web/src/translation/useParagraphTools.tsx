@@ -1,4 +1,3 @@
-import { toast } from "sonner";
 import { isReaderScrolling } from "../readers/reader-scroll";
 import {
   useEffect,
@@ -27,7 +26,6 @@ import {
   TranslationHover,
   translationBlockAction,
 } from "./translation-block-actions";
-import { referenceTarget } from "./blocks/References";
 import { paragraphTools } from "./paragraph-tools";
 import {
   resolveBlockPresentation,
@@ -174,32 +172,7 @@ export function useParagraphTools({
       if (node) rowNodes.current.set(id, node);
       else rowNodes.current.delete(id);
     },
-    citation: (blockId: string, label: string) => {
-      const target = referenceTarget(
-        pane.current,
-        label,
-        state.current.blockById,
-      );
-      if (target) {
-        // Keep PDF link annotations authoritative when the source is visible.
-        target.entry.animate?.(
-          [
-            { backgroundColor: "var(--primary-10)" },
-            { backgroundColor: "var(--primary-10)" },
-          ],
-          2500,
-        );
-        if (reflow || mode === "translation") {
-          const adapter = readingSession.facade.current;
-          if (adapter) events.internalLink?.(adapter.getLocation());
-          void readingSync
-            .go(target.location)
-            .catch((error) => toast.error(error.message));
-          return;
-        }
-      }
-      void visitCitation(blockId, label);
-    },
+    citation: visitCitation,
     retry: (blockId: string) => void translate(blockId),
     convertAsset: (blockId: string) => void translate(blockId, true),
     figureHover: (target: ReaderAnnotationTarget | null) =>

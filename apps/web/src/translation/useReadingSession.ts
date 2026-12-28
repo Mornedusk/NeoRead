@@ -48,11 +48,6 @@ export function useReadingSession({
   const { translations } = translationContent;
   const rowNodes = useRef(new Map<string, HTMLElement>());
   const targetNode = (id: string) => rowNodes.current.get(id);
-  const blockSelector = reflow
-    ? "[data-reflow-block]"
-    : "[data-translation-block]";
-  const nodeBlockId = (node: HTMLElement) =>
-    reflow ? node.dataset.reflowBlock : node.dataset.translationBlock;
   const [syncEnabled, setSyncEnabled] = useState(true);
   const [focusedBlock, setFocusedBlock] = useState<string>();
   const deferredFocus = useMemo(() => new DeferredBlockFocus(), []);
@@ -125,8 +120,6 @@ export function useReadingSession({
   return {
     rowNodes,
     targetNode,
-    blockSelector,
-    nodeBlockId,
     syncEnabled,
     setSyncEnabled,
     focusedBlock,

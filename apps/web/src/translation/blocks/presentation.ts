@@ -47,6 +47,12 @@ const labels = {
 export type BlockKind = (typeof labels)[keyof typeof labels];
 const kinds = new Map<string, BlockKind>(Object.entries(labels));
 
+export function isEmptyReference(block: DisplayBlock) {
+  return (
+    kinds.get(block.label) === "reference" && !block.image && !block.text.trim()
+  );
+}
+
 function translationState(
   translation: TranslationBlock | undefined,
   paused: boolean,

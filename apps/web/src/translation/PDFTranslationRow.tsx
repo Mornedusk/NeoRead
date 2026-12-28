@@ -14,7 +14,7 @@ import type {
 } from "@neoread/core";
 
 import { TranslationText } from "./TranslationText";
-import type { BlockPolicy } from "./blocks/presentation";
+import { isEmptyReference, type BlockPolicy } from "./blocks/presentation";
 
 import { FigureNoteMarker } from "./FigureNoteMarker";
 
@@ -77,6 +77,7 @@ export const PDFTranslationRow = memo(function PDFTranslationRow({
     <section
       ref={register}
       data-reader-row={block.id}
+      data-empty={isEmptyReference(block) || undefined}
       data-reflow-block={reflow ? block.id : undefined}
       data-block-kind={block.image ? "image" : "text"}
       data-label={block.label}

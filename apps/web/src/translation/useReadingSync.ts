@@ -263,13 +263,16 @@ export function useReadingSync({
   const move = async (
     { token, source }: Jump,
     location: DocumentLocation,
-    annotation = false,
+    {
+      annotation = false,
+      sourceLocation = location,
+    }: { annotation?: boolean; sourceLocation?: DocumentLocation } = {},
   ) => {
     if (token.cancelled) return;
     if (!reflow) {
       await (annotation && source?.jumpToAnnotation
-        ? source.jumpToAnnotation(location)
-        : source?.goTo(location));
+        ? source.jumpToAnnotation(sourceLocation)
+        : source?.goTo(sourceLocation));
       if (token.cancelled) return;
     }
     const block = locationBlock(location);
@@ -304,7 +307,7 @@ export function useReadingSync({
     publishReading(anchor);
   };
   const go = (location: DocumentLocation, annotation = false) =>
-    runJump((jump) => move(jump, location, annotation));
+    runJump((jump) => move(jump, location, { annotation }));
 
   const focus = (location: DocumentLocation) =>
     runJump(async (jump) => {

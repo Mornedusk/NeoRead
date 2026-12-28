@@ -77,14 +77,16 @@ vi.mock("../chat/MessageMarkdown", () => ({
   }) => {
     fixture.renderMarkdown(content);
     const navigate = useContext(ReadingLinkNavigation);
+    const citation =
+      content === "如图三" ? "figure:3" : /^\[(\d+)\]$/.exec(content)?.[1];
     return (
       <p>
-        {content === "如图三" ? (
+        {citation ? (
           <a
-            href="#figure"
+            href={citation.startsWith("figure:") ? "#figure" : "#citation"}
             onClick={(e) => {
               e.preventDefault();
-              navigate?.(citationBlockId!, "figure:3");
+              navigate?.(citationBlockId!, citation);
             }}
           >
             {content}
@@ -2929,6 +2931,85 @@ it("jumps to and highlights a citation within a merged reflow bibliography", asy
   expect(pane.scrollTop).toBeCloseTo(900);
   expect(flash).toHaveBeenCalledOnce();
 });
+
+it.each(["对照", "译文"])(
+  "aligns a merged citation to the outer row in %s",
+  async (mode) => {
+    fixture.translations[0].sentences[0].target = "[2]";
+    const reference = {
+      id: "refs",
+      page: 9,
+      label: "reference_content",
+      text: "[1] First. [2] Second.",
+      bounds: { x: 0.1, y: 0.2, width: 0.8, height: 0.6 },
+    };
+    await renderView(defaultTheme, [
+      reference,
+      { ...reference, id: "empty", label: "reference", text: "  " },
+      { ...reference, id: "crop", text: "", image: "references.png" },
+    ]);
+    await click(mode);
+    const { pane, block } = translationGeometry();
+    const link = block.querySelector<HTMLAnchorElement>(
+      "[data-translation-block] a",
+    )!;
+    expect(
+      block.matches("section[data-reader-row]:not([data-translation-block])"),
+    ).toBe(true);
+    expect(
+      Array.from(
+        pane.querySelectorAll<HTMLElement>("section[data-empty]"),
+        (row) => row.dataset.readerRow,
+      ),
+    ).toEqual(["empty"]);
+    const row = pane.querySelector<HTMLElement>(
+      'section[data-reader-row="refs"]',
+    )!;
+    const entry = row.querySelector<HTMLElement>(
+      '[data-reference-number="2"]',
+    )!;
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, 1000 - pane.scrollTop, 600, 400);
+    entry.getBoundingClientRect = () =>
+      new DOMRect(0, 1200 - pane.scrollTop, 600, 200);
+    rowResizes.get(row)!();
+    const flash = vi.fn();
+    entry.animate = flash;
+    const native = { type: "pdf" as const, page: 9, x: 0.5, y: 0.71 };
+    const resolve = vi.fn(async () => native);
+    adapter.resolveCitation = resolve;
+    try {
+      await act(async () => link.click());
+      expect(pane.scrollTop).toBeCloseTo(900);
+      expect(flash).toHaveBeenCalledOnce();
+      if (mode === "译文") {
+        expect(resolve).not.toHaveBeenCalled();
+        return;
+      }
+      expect(adapter.goTo).toHaveBeenLastCalledWith(native);
+      delete adapter.resolveCitation;
+      pane.scrollTop = 0;
+      await act(async () => link.click());
+      expect(adapter.goTo).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 9, reflowBlockId: "refs", y: 0.5 }),
+      );
+      expect(pane.scrollTop).toBeCloseTo(900);
+      flash.mockClear();
+      vi.mocked(adapter.goTo).mockClear();
+      adapter.resolveCitation = resolve;
+      await act(async () => {
+        link.click();
+        pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+        pane.scrollTop = 42;
+      });
+      expect(adapter.goTo).not.toHaveBeenCalled();
+      expect(flash).not.toHaveBeenCalled();
+      expect(pane.scrollTop).toBe(42);
+    } finally {
+      delete adapter.resolveCitation;
+    }
+  },
+);
 
 for (const stage of ["goTo", "layoutSettled"] as const) {
   it.each(["wheel", "pointerdown", "next", "mode", "unmount", "zoom"])(
