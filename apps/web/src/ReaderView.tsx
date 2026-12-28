@@ -37,7 +37,14 @@ export function ReaderView({
     onReady,
     active,
   });
-  latest.current = { theme, annotations, blocks, events, onReady, active };
+  latest.current = {
+    theme,
+    annotations,
+    blocks,
+    events,
+    onReady,
+    active,
+  };
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -103,15 +110,24 @@ export function ReaderView({
       await engine.open(doc);
       if (disposed) return;
       await engine.setTheme(latest.current.theme);
+      if (disposed) return;
       await engine.highlight(latest.current.annotations).catch((e) => {
         if (!disposed) toast.error(e.message);
       });
-      engine.setBlocks?.(latest.current.blocks);
-      const toc = await engine.getTOC();
       if (disposed) return;
+      engine.setBlocks?.(latest.current.blocks);
       adapter.current = engine;
-      latest.current.onReady(engine, toc);
+      const opened = engine;
+      latest.current.onReady(opened, []);
       setLoading(false);
+      void engine
+        .getTOC()
+        .then((toc) => {
+          if (!disposed && toc.length) latest.current.onReady(opened, toc);
+        })
+        .catch((e) => {
+          if (!disposed) toast.error(e.message);
+        });
     };
     const pending = setup().catch((e) => {
       if (!disposed) {

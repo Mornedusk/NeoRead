@@ -6,10 +6,13 @@ import {
   defaultTheme,
   type Document,
   type PDFBlock,
+  type TOCItem,
   type ReaderEvents,
 } from "@neoread/core";
 
 const engine = vi.hoisted(() => ({
+  toc: vi.fn(async (): Promise<TOCItem[]> => []),
+  blocks: vi.fn(),
   events: undefined as ReaderEvents | undefined,
 }));
 vi.mock("./readers/pdf", () => ({
@@ -20,9 +23,8 @@ vi.mock("./readers/pdf", () => ({
     async open() {}
     async setTheme() {}
     async highlight() {}
-    async getTOC() {
-      return [];
-    }
+    getTOC = engine.toc;
+    setBlocks = engine.blocks;
     async destroy() {}
   },
 }));
@@ -60,5 +62,53 @@ it("forwards the PDF block events the engine emits", async () => {
   expect(events.blockAction).toHaveBeenCalledWith(block, "copy");
   await act(async () => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
+});
+
+it("opens and synchronizes blocks while the outline is pending, ignoring late disposal", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div"),
+    root = createRoot(host);
+  const ready = vi.fn();
+  const render = (blocks: PDFBlock[], id = "doc") =>
+    act(async () =>
+      root.render(
+        <ReaderView
+          document={{ id, type: "pdf" } as Document}
+          theme={defaultTheme}
+          annotations={[]}
+          blocks={blocks}
+          events={{ location: vi.fn(), selection: vi.fn() }}
+          onReady={ready}
+        />,
+      ),
+    );
+  let finish!: (items: TOCItem[]) => void;
+  engine.toc.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await render([]);
+  expect(ready).toHaveBeenCalledTimes(1);
+  expect(host.querySelector(".neoread-loading")).toBeNull();
+  const blocks = [{ id: "new" } as PDFBlock];
+  await render(blocks);
+  expect(engine.blocks).toHaveBeenLastCalledWith(blocks);
+  expect(ready.mock.calls[0][1]).toEqual([]);
+  await act(async () => finish([{ label: "Chapter" } as TOCItem]));
+  expect(ready).toHaveBeenCalledTimes(2);
+  engine.toc.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  expect(ready.mock.calls[1][1][0].label).toBe("Chapter");
+  await render([], "other");
+  await act(async () => root.unmount());
+  await act(async () => finish([{ label: "Chapter" } as TOCItem]));
+  expect(ready).toHaveBeenCalledTimes(3);
   vi.unstubAllGlobals();
 });
