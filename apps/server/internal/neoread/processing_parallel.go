@@ -179,38 +179,22 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 	var dependencies []translationKey
 	agentWaiting := work.Status == "waiting" && runErr == nil
 	if runErr == nil && ctx.Err() == nil && !agentWaiting {
-		items, readErr := s.translations(work.DocumentID, m)
-		if readErr != nil {
-			runErr = readErr
-			work.Status, work.Detail = "failed", readErr.Error()
-		} else {
-			// The document lock orders this decision with finishConversion.
-			pending := make(map[string]bool)
-			for _, item := range items {
-				if item.Conversion == conversionOCR && item.OCRStatus == "failed" {
-					runErr = errors.New("扫描文字识别失败，无法翻译")
-					work.Status, work.Detail = "failed", runErr.Error()
-					break
-				}
-				if item.OCRStatus == "pending" || item.OCRStatus == "running" {
-					pending[item.BlockID] = true
-				}
-				if item.Conversion == "" && (item.Status == "pending" || item.Status == "running") {
-					work.Status, work.Detail = "queued", "等待继续翻译"
-				}
+		scope, err := s.currentTranslationScope(work)
+		switch {
+		case err != nil:
+			runErr = err
+			work.Status, work.Detail = "failed", err.Error()
+		case len(scope.dependencies) > 0:
+			dependencies = scope.dependencies
+			work.Status, work.Detail, work.WaitReason = "waiting", "等待本地文字识别", ocrWaitPrefix
+			if len(dependencies) == 1 {
+				work.WaitReason = ocrWait(dependencies[0].block)
 			}
-			if runErr == nil && len(pending) > 0 {
-				for _, b := range m.Blocks {
-					if pending[b.ID] {
-						item, _ := conversionItem(b)
-						dependencies = append(dependencies, item.key())
-					}
-				}
-				work.Status, work.Detail, work.WaitReason = "waiting", "等待本地文字识别", ocrWaitPrefix
-				if len(dependencies) == 1 {
-					work.WaitReason = ocrWait(dependencies[0].block)
-				}
-			}
+		case scope.failedOCR:
+			runErr = errors.New("扫描文字识别失败，无法翻译")
+			work.Status, work.Detail = "failed", runErr.Error()
+		case scope.pendingText:
+			work.Status, work.Detail = "queued", "等待继续翻译"
 		}
 	}
 	if work.Status == "complete" && len(work.TranslationBlocks) > 0 {
@@ -291,6 +275,63 @@ func (s *Store) dropSettlingState() error {
 		}
 	}
 	return nil
+}
+
+type translationScopeState struct {
+	dependencies           []translationKey
+	failedOCR, pendingText bool
+}
+
+// Admission may extend a running scope. Read the durable selection, immutable
+// manifest and exact work rows together under the document lock. A failed
+// scan is terminal only after the entire selection has settled.
+func (s *processingService) currentTranslationScope(work Processing) (translationScopeState, error) {
+	p, err := s.Store.processing(work.DocumentID)
+	if err != nil {
+		return translationScopeState{}, err
+	}
+	return s.inspectTranslationScope(p, work.TranslationBlocks)
+}
+
+func (s *processingService) inspectTranslationScope(p Processing, claimed []string) (translationScopeState, error) {
+	var state translationScopeState
+	layout, err := s.indexedLayout(p.DocumentID)
+	if err != nil {
+		return state, err
+	}
+	m := layout.layoutManifest
+	var ids []string
+	if len(p.TranslationBlocks) > 0 {
+		ids = p.TranslationBlocks
+		m = layout.selectIDs(ids)
+	}
+	items, err := s.translationRecords(p.DocumentID, m, workRows, ids)
+	if err != nil {
+		return state, err
+	}
+	// Only text owned by this worker can prevent retiring its subset. OCR
+	// dependencies, however, belong to the full durable selection.
+	owned := make(map[string]bool, len(claimed))
+	for _, id := range claimed {
+		owned[id] = true
+	}
+	for _, item := range items {
+		switch item.OCRStatus {
+		case "pending", "running":
+			b := layout.Blocks[layout.index().byID[item.BlockID]]
+			crop, _ := conversionItem(b)
+			state.dependencies = append(state.dependencies, crop.key())
+		case "failed":
+			// Native text remains translatable if its optional OCR failed.
+			if item.Conversion == conversionOCR {
+				state.failedOCR = true
+			}
+		}
+		if (len(owned) == 0 || owned[item.BlockID]) && item.Conversion == "" && (item.Status == "pending" || item.Status == "running") {
+			state.pendingText = true
+		}
+	}
+	return state, nil
 }
 
 func (s *processingService) waitForOCR(work Processing, keys []translationKey) error {

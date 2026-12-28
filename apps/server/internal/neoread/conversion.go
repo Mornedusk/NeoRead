@@ -689,8 +689,27 @@ func (s *processingService) recoverDocumentConversions(doc string) error {
 	if err != nil {
 		return err
 	}
+	current, err := s.Store.processing(doc)
+	if err != nil {
+		return err
+	}
+	waiting := strings.HasPrefix(current.WaitReason, ocrWaitPrefix)
+	var scope translationScopeState
+	if waiting {
+		scope, err = s.inspectTranslationScope(current, nil)
+		if err != nil {
+			return err
+		}
+	}
 	return s.reconcileConversionsLocked(doc, m, func(tx *sql.Tx, p *Processing) error {
 		p.Converting = nil
+		// Pre-index databases and interrupted admissions can have no flags or
+		// obsolete ones. Rebuild the complete selection before deciding to wake.
+		if waiting {
+			if err := markOCRDependencies(tx, doc, scope.dependencies, true); err != nil {
+				return err
+			}
+		}
 		var missing bool
 		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM translations WHERE document_id=? AND conversion_page IS NULL AND json_extract(body,'$.conversion') IS NOT NULL)", doc).Scan(&missing); err != nil {
 			return err
