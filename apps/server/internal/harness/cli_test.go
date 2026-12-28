@@ -88,6 +88,37 @@ func TestCLIFinishRejectsConflictAndFailedSuffix(t *testing.T) {
 	}
 }
 
+func TestDSHStepUsage(t *testing.T) {
+	var snapshots []*TokenCounts
+	s := &cliStream{emit: func(e Event) error {
+		for _, m := range e.Metrics {
+			snapshots = append(snapshots, m.Tokens)
+		}
+		return nil
+	}}
+	p := new(dshParser)
+	for _, line := range []string{
+		`{"type":"status","phase":"step_end","usage":{"inputTokens":989,"outputTokens":39,"cacheReadTokens":5248,"cacheWriteTokens":0,"totalTokens":6276}}`,
+		`{"type":"status","phase":"step_end","usage":{"inputTokens":207,"outputTokens":3,"cacheReadTokens":6144,"cacheWriteTokens":5,"reasoningTokens":2}}`,
+		`{"type":"status","phase":"step_end","usage":{"inputTokens":-1,"outputTokens":1}}`,
+		`{"type":"status","phase":"step_end"}`,
+	} {
+		if err := p.parse(s, []byte(line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(snapshots) != 2 {
+		t.Fatal(len(snapshots))
+	}
+	first, last := snapshots[0], snapshots[1]
+	if first.InputTokens != 6237 || first.TotalTokens != 6276 || *first.CachedInputTokens != 5248 || *first.CacheWriteInputTokens != 0 || first.ReasoningOutputTokens != nil {
+		t.Fatal(first)
+	}
+	if last.InputTokens != 12593 || last.OutputTokens != 42 || last.TotalTokens != 12635 || *last.CachedInputTokens != 11392 || *last.CacheWriteInputTokens != 5 || *last.ReasoningOutputTokens != 2 {
+		t.Fatal(last)
+	}
+}
+
 func TestCLIErrorDetails(t *testing.T) {
 	for _, tc := range []struct {
 		parse       func(*cliStream, []byte) error

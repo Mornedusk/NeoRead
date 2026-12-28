@@ -111,18 +111,11 @@ func claudeMetrics(raw []byte) []ModelTokens {
 	metrics := []ModelTokens{}
 	for _, name := range names {
 		u := event.ModelUsage[name]
-		if u.Input == nil || u.Output == nil || !validOptional(u.CacheRead) || !validOptional(u.CacheWrite) {
+		t := countsWithCache(u.Input, u.Output, u.CacheRead, u.CacheWrite)
+		if t == nil {
 			metrics = append(metrics, ModelTokens{Model: name})
 			continue
 		}
-		input := *u.Input
-		if u.CacheRead != nil {
-			input += *u.CacheRead
-		}
-		if u.CacheWrite != nil {
-			input += *u.CacheWrite
-		}
-		t := &TokenCounts{InputTokens: input, OutputTokens: *u.Output, TotalTokens: input + *u.Output, CachedInputTokens: u.CacheRead, CacheWriteInputTokens: u.CacheWrite}
 		if ValidTokens(t) {
 			metrics = append(metrics, ModelTokens{Model: name, Tokens: t})
 		}

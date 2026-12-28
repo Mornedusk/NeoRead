@@ -192,7 +192,8 @@ func (h dshHarness) Stream(ctx context.Context, r Request, emit func(Event) erro
 // but final.text contains only the answer. Keep the preview until step_end
 // tells us whether it belongs to a tool call.
 type dshParser struct {
-	step *dshStep
+	step   *dshStep
+	tokens TokenCounts
 }
 
 type dshStep struct {
@@ -200,10 +201,39 @@ type dshStep struct {
 	tool, truncated bool
 }
 
+type dshUsage struct {
+	InputTokens, OutputTokens, TotalTokens             *int64
+	CacheReadTokens, CacheWriteTokens, ReasoningTokens *int64
+}
+
+// step_end reports uncached input and separate cache reads/writes. Consumers
+// replace the current usage snapshot, so publish the cumulative turn usage.
+func (p *dshParser) metrics(u *dshUsage) []ModelTokens {
+	if u == nil {
+		return nil
+	}
+	step := countsWithCache(u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens)
+	if step == nil {
+		return nil
+	}
+	step.ReasoningOutputTokens = u.ReasoningTokens
+	if u.TotalTokens != nil {
+		step.TotalTokens = *u.TotalTokens
+	}
+	total := p.tokens
+	total.Add(*step)
+	if !ValidTokens(step) || !ValidTokens(&total) {
+		return nil
+	}
+	p.tokens = total
+	return []ModelTokens{{Tokens: &total}}
+}
+
 func (p *dshParser) parse(s *cliStream, line []byte) error {
 	var e struct {
 		Type, Phase, Text, Message string
 		Truncated                  bool
+		Usage                      *dshUsage
 		Code                       errorCode
 		Error                      errorDetail
 		Reason                     struct {
@@ -225,9 +255,11 @@ func (p *dshParser) parse(s *cliStream, line []byte) error {
 		case "step_end":
 			step := p.step
 			p.step = nil
+			event := Event{Metrics: p.metrics(e.Usage)}
 			if step != nil && !step.tool {
-				return s.send(Event{Text: step.preview.String()})
+				event.Text = step.preview.String()
 			}
+			return s.send(event)
 		}
 	case "tool_call":
 		if p.step != nil {

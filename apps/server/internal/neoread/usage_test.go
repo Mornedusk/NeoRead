@@ -16,7 +16,7 @@ import (
 func TestUsageLedgerKeepsConcurrentFailuresSnapshotsAndRetries(t *testing.T) {
 	s, p := processingFixture(t)
 	sink := s.processingUsageSink(p.DocumentID, "settling", "p1-b1")
-	call := UsageCall{ID: "first", Provider: "codex", StartedAt: now(), Status: "running", Models: []harness.ModelTokens{{Model: "actual", Tokens: &harness.TokenCounts{InputTokens: 10, OutputTokens: 5, TotalTokens: 15, CachedInputTokens: tokenCount(7), ReasoningOutputTokens: tokenCount(2)}}}}
+	call := UsageCall{ID: "first", Provider: "codex", StartedAt: now(), Status: "running", Models: []harness.ModelTokens{{Model: "actual", Tokens: &harness.TokenCounts{InputTokens: 10, OutputTokens: 5, TotalTokens: 15, CachedInputTokens: new(int64(7)), ReasoningOutputTokens: new(int64(2))}}}}
 	if err := sink(call); err != nil {
 		t.Fatal(err)
 	}

@@ -13,9 +13,6 @@ import (
 	"neoread.local/server/internal/harness"
 )
 
-// Input includes cache tokens; output includes reasoning. Subsets are not added twice.
-func tokenCount(n int64) *int64 { return &n }
-
 // Metadata is a cumulative snapshot, never a delta.
 func mergeModelTokens(old, updates []harness.ModelTokens) []harness.ModelTokens {
 	if len(old) == 1 && old[0].Tokens == nil && len(updates) > 0 && updates[0].Model != "" && updates[0].Tokens != nil {
@@ -124,24 +121,6 @@ func elapsedMilliseconds(start, end string) int64 {
 	}
 	return b.Sub(a).Milliseconds()
 }
-func addOptional(a **int64, b *int64) {
-	if b == nil {
-		return
-	}
-	if *a == nil {
-		*a = tokenCount(*b)
-	} else {
-		**a += *b
-	}
-}
-func addTokens(a *harness.TokenCounts, b harness.TokenCounts) {
-	a.InputTokens += b.InputTokens
-	a.OutputTokens += b.OutputTokens
-	a.TotalTokens += b.TotalTokens
-	addOptional(&a.CachedInputTokens, b.CachedInputTokens)
-	addOptional(&a.CacheWriteInputTokens, b.CacheWriteInputTokens)
-	addOptional(&a.ReasoningOutputTokens, b.ReasoningOutputTokens)
-}
 func (s *Store) usageReport(documentID string) (UsageReport, error) {
 	return s.scopedUsageReport(documentID, false)
 }
@@ -224,8 +203,8 @@ func (s *Store) scopedUsageReport(documentID string, chat bool) (UsageReport, er
 				report.Groups[i].UnknownCalls++
 			} else {
 				hasUsage = true
-				addTokens(&report.Groups[i].Tokens, *model.Tokens)
-				addTokens(&report.Total, *model.Tokens)
+				report.Groups[i].Tokens.Add(*model.Tokens)
+				report.Total.Add(*model.Tokens)
 			}
 		}
 		if unknown || len(call.Models) == 0 {
