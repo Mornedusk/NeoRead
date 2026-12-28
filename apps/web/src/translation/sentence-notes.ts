@@ -214,10 +214,7 @@ export function sentenceNotes(host: HTMLElement, pane: HTMLElement | null) {
     anchors.changed();
   }
   return {
-    update(marks: Mark[], annotations: Annotation[]) {
-      const notedIds = new Set(
-        annotations.filter((a) => a.note.trim()).map((a) => a.id),
-      );
+    update(marks: Mark[], notedIds: ReadonlySet<string>) {
       badges.clear();
       if (pane && notedIds.size) {
         for (const badge of pane.querySelectorAll<HTMLElement>(

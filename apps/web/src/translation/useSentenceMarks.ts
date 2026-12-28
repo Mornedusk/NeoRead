@@ -61,7 +61,7 @@ export function useSentenceMarks(
       if (dirty) {
         dirty = false;
         highlights.paint(latest.current);
-        notes.update(index.marks, latest.current.annotations);
+        notes.update(index.marks, index.noted);
       }
       notes.layout();
       pointer.refresh();

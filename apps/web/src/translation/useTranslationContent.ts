@@ -94,18 +94,24 @@ export function useTranslationContent({
   const searchHits = useMemo(() => new Set(searchBlockIds), [searchBlockIds]);
   // Paragraphs whose current translation carries a saved translation mark.
   const annotatedIds = useMemo(() => {
-    const ids = new Set<string>();
+    const hashes = new Map<string, Set<string>>();
     for (const annotation of annotations) {
       const mark = annotation.location.translation;
-      for (const range of mark ? (mark.ranges ?? [mark]) : [])
-        if (
-          range.sentenceIndexes.length &&
-          range.sourceHash === byId.get(range.blockId)?.sourceHash
-        )
-          ids.add(range.blockId);
+      if (!mark) continue;
+      for (const range of mark.ranges ?? [mark]) {
+        if (!range.sentenceIndexes.length) continue;
+        let set = hashes.get(range.blockId);
+        if (!set) hashes.set(range.blockId, (set = new Set()));
+        set.add(range.sourceHash);
+      }
     }
-    return ids;
-  }, [annotations, byId, version]);
+    return {
+      has(id: string) {
+        const row = byId.get(id);
+        return !!row && !!hashes.get(id)?.has(row.sourceHash);
+      },
+    };
+  }, [annotations, byId]);
   const figures = useMemo(
     () => figureNotes(annotations, blocks),
     [annotations, blocks],

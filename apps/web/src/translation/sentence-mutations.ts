@@ -49,6 +49,7 @@ export function observeSentenceText(
       const id = root.dataset.translationBlock ?? root.dataset.reflowSource;
       if (id) index.invalidate(id, root.hasAttribute("data-reflow-source"));
       else {
+        index.trackLayer(root);
         const page = root.closest<HTMLElement>("[data-page-number]");
         if (page) pages.add(Number(page.dataset.pageNumber));
       }
