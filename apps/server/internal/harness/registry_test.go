@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -176,6 +177,46 @@ func TestHarnessLiveImage(t *testing.T) {
 	}
 }
 
+func TestHarnessTextOnlyTools(t *testing.T) {
+	for _, tc := range []struct {
+		req      Request
+		restrict bool
+	}{
+		{Request{}, true},
+		{Request{SourceOnly: true}, true},
+		{Request{Images: [][]byte{{1}}}, false},
+		{Request{WorkDirectory: t.TempDir()}, false},
+		{Request{Chat: true}, false},
+	} {
+		data, err := (dshProfile{}).overlay(tc.req, "windows")
+		if err != nil {
+			t.Fatal(err)
+		}
+		type entry struct {
+			ID     string
+			Config struct{ Allow []string }
+		}
+		var entries []entry
+		if err := yaml.Unmarshal(data, &entries); err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(entries, func(e entry) bool { return e.ID == "tool-registry-native" })
+		if (i >= 0) != tc.restrict || i >= 0 && (entries[i].Config.Allow == nil || len(entries[i].Config.Allow) != 0) {
+			t.Fatal(string(data))
+		}
+		claude, codex := claudeArgs(tc.req), codexArgs(tc.req)
+		for _, check := range []struct{ args, flags []string }{
+			{claude, []string{"--tools", "", "--strict-mcp-config"}},
+			{codex, []string{"--web-search", "disabled", "--no-subagents"}},
+		} {
+			start := slices.Index(check.args, check.flags[0])
+			if (start >= 0) != tc.restrict || start >= 0 && !slices.Equal(check.args[start:], check.flags) {
+				t.Fatal(check.args)
+			}
+		}
+	}
+}
+
 func TestHarnessDSHDesktopProfile(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("DSH_HOME", home)
@@ -239,7 +280,7 @@ func TestHarnessDSHDesktopProfile(t *testing.T) {
 			Disabled *bool
 			Config   yaml.Node
 		}
-		if err := yaml.Unmarshal(data, &entries); err != nil || len(entries) != 5 {
+		if err := yaml.Unmarshal(data, &entries); err != nil || len(entries) != 6 {
 			t.Fatalf("entries: %v", err)
 		}
 		for i, id := range []string{"authorization", "credentials", "deepseek-account"} {

@@ -30,6 +30,11 @@ type Request struct {
 	Model, Effort, WorkDirectory string
 }
 
+// Reader chat can use web tools even without a bound work directory.
+func (r Request) textOnly() bool {
+	return !r.Chat && r.WorkDirectory == "" && len(r.Images) == 0
+}
+
 type Model struct {
 	Provider         string   `json:"provider"`
 	ID               string   `json:"id"`

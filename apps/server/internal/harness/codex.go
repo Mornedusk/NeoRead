@@ -63,14 +63,22 @@ func (codexHarness) Models(context.Context) ([]Model, error) {
 	}
 	return models, nil
 }
-func (h codexHarness) Stream(ctx context.Context, r Request, emit func(Event) error) (Result, error) {
+func codexArgs(r Request) []string {
 	args := []string{"exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox"}
+	if r.textOnly() {
+		args = append(args, "--web-search", "disabled", "--no-subagents")
+	}
 	if r.Model != "" {
 		args = append(args, "-m", r.Model)
 	}
 	if r.Effort != "" {
 		args = append(args, "-c", "model_reasoning_effort="+r.Effort)
 	}
+	return args
+}
+
+func (h codexHarness) Stream(ctx context.Context, r Request, emit func(Event) error) (Result, error) {
+	args := codexArgs(r)
 	files, err := r.stageImages()
 	if err != nil {
 		return Result{}, err

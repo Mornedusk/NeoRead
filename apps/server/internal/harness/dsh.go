@@ -152,6 +152,10 @@ func (p dshProfile) overlay(r Request, platform string) ([]byte, error) {
 	if model.Provider != "" && model.Model != "" {
 		entries = append(entries, map[string]any{"id": "agent-default-model", "config": model})
 	}
+	if r.textOnly() {
+		// The agent requires a mounted registry even when no tools are allowed.
+		entries = append(entries, map[string]any{"id": "tool-registry-native", "config": map[string][]string{"allow": {}}})
+	}
 	return yaml.Marshal(entries)
 }
 

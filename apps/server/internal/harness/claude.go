@@ -16,8 +16,16 @@ func (claudeHarness) Models(context.Context) ([]Model, error) {
 	efforts := []string{"low", "medium", "high", "max"}
 	return []Model{{Name: "CLI 默认", SupportedEfforts: efforts}, {ID: "sonnet", Name: "Sonnet", SupportedEfforts: efforts}, {ID: "opus", Name: "Opus", SupportedEfforts: efforts}, {ID: "haiku", Name: "Haiku"}}, nil
 }
-func (h claudeHarness) Stream(ctx context.Context, r Request, emit func(Event) error) (Result, error) {
+func claudeArgs(r Request) []string {
 	args := r.flags("--dangerously-skip-permissions", "-p", "--output-format", "stream-json", "--verbose")
+	if r.textOnly() {
+		args = append(args, "--tools", "", "--strict-mcp-config")
+	}
+	return args
+}
+
+func (h claudeHarness) Stream(ctx context.Context, r Request, emit func(Event) error) (Result, error) {
+	args := claudeArgs(r)
 	input := r.FullPrompt()
 	if images := r.Images; len(images) > 0 {
 		args = append(args, "--input-format", "stream-json")
