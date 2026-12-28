@@ -256,8 +256,13 @@ func TestBookChapterRetryReusesParsedBatches(t *testing.T) {
 	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &d) != nil {
 		t.Fatal(w.Body.String())
 	}
-	p, _ := s.Store.processing(d.ID)
-	p.Chapter = &PageRange{1, 65}
+	if code, result := requestRangeFor(t, s, d.ID, 1, 65); code != 202 || !result.Parsing {
+		t.Fatal(code, result)
+	}
+	p, err := s.Store.processing(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := s.processing.learnPDF(t.Context(), &p); err == nil {
 		t.Fatal("failed parser batch reported success")
 	}

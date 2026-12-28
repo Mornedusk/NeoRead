@@ -200,6 +200,8 @@ func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work 
 		}
 		if p.Retranslating {
 			saveErr = s.Store.updateProcessing(*p, translationProgress)
+		} else if p.Chapter != nil {
+			saveErr = s.Store.updateProcessing(*p, chapterLayoutProgress)
 		} else {
 			saveErr = s.Store.saveProcessing(*p)
 		}
@@ -260,14 +262,50 @@ func chapterWindow(m *layoutManifest, items []TranslationBlock, from, to int) (s
 	return 0, 0, false
 }
 
-func unparsedPages(m *layoutManifest, start, end int) []int {
-	pages := []int{}
-	for page := start; page <= end; page++ {
-		if !parsedPage(m, page) {
-			pages = append(pages, page)
+// Use an independent total whenever the PDF page tree is readable. Only
+// a first batch with an unknown total may rely on the worker to clamp to EOF.
+func (s *documentAccess) bookPageCount(d Document, known *layoutManifest) int {
+	if known != nil {
+		return known.Pages
+	}
+	total, _ := pdfPageCount(s.Store.File(d))
+	return total
+}
+
+// Counting and choosing the next bounded run need no allocation per page,
+// even when the page tree is missing and the client supplied a large end.
+func (span PageRange) unparsed(m *layoutManifest) int {
+	if m == nil {
+		return span.To - span.From + 1
+	}
+	span.To = min(span.To, m.Pages)
+	if span.From > span.To || len(m.ParsedPages) == 0 {
+		return 0
+	}
+	count := span.To - span.From + 1
+	for _, p := range m.ParsedPages {
+		if p >= span.From && p <= span.To {
+			count--
 		}
 	}
-	return pages
+	return count
+}
+
+func (span PageRange) nextMissing(m *layoutManifest) (PageRange, bool) {
+	for span.From <= span.To && parsedPage(m, span.From) {
+		if span.From == span.To {
+			return PageRange{}, false
+		}
+		span.From++
+	}
+	if span.From > span.To {
+		return PageRange{}, false
+	}
+	last := span.From
+	for last < span.To && last-span.From < bookLayoutPages-1 && !parsedPage(m, last+1) {
+		last++
+	}
+	return PageRange{span.From, last}, true
 }
 
 // learnBookChapter parses the missing pages of a requested chapter, merges
@@ -280,7 +318,8 @@ func (s *processingService) learnBookChapter(ctx context.Context, d Document, p 
 	var items []TranslationBlock
 	if m, err := s.readLayout(d.ID); err == nil {
 		known = &m
-		if items, err = s.translations(d.ID, m); err != nil {
+		chapter := m.inRange(*p.Chapter)
+		if items, err = s.translationRecords(d.ID, chapter, workRows, chapter.blockIDs()); err != nil {
 			return err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -297,22 +336,20 @@ func (s *processingService) learnBookChapter(ctx context.Context, d Document, p 
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		for missing := unparsedPages(known, start, end); len(missing) > 0; missing = unparsedPages(known, start, end) {
+		total := s.bookPageCount(d, known)
+		for {
+			span, ok := (PageRange{start, end}).nextMissing(known)
+			if !ok {
+				break
+			}
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			work := filepath.Join(s.Store.Root, "cache", d.ID, "analysis-work")
-			last := missing[0]
-			for _, page := range missing[1:] {
-				if page != last+1 || page-missing[0] >= bookLayoutPages {
-					break
-				}
-				last = page
-			}
-			if err := s.runLayout(ctx, d, work, missing[0], last, p); err != nil {
+			if err := s.runLayout(ctx, d, work, span.From, span.To, p); err != nil {
 				return err
 			}
-			if err := s.publishLayout(ctx, d.ID, work, layoutTarget{span: PageRange{missing[0], last}}); err != nil {
+			if err := s.publishLayout(ctx, d.ID, work, layoutTarget{pages: total, span: span}); err != nil {
 				return err
 			}
 			m, err := s.readLayout(d.ID)
@@ -320,6 +357,7 @@ func (s *processingService) learnBookChapter(ctx context.Context, d Document, p 
 				return err
 			}
 			known = &m
+			total = m.Pages
 			end = min(end, m.Pages)
 		}
 	}

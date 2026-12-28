@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -112,5 +113,38 @@ func TestLayoutReadErrors(t *testing.T) {
 	}
 	if _, err := readValidatedLayout(dir); err == nil || errors.Is(err, errInvalidLayout) || errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
+	}
+}
+
+func TestFirstChapterRejectsInconsistentDocumentTotal(t *testing.T) {
+	s := testServer(t)
+	s.Token = "test-secret"
+	fakeLayout(t) // Processor reports 80 pages even though the PDF has 81.
+	w := uploadChapterFixture(t, s, "book.pdf", testPDF(81))
+	var d Document
+	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &d) != nil {
+		t.Fatal(w.Body.String())
+	}
+	if code, result := requestRangeFor(t, s, d.ID, 1, 3); code != 202 || !result.Parsing {
+		t.Fatal(code, result)
+	}
+	p, err := s.Store.processing(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.processing.learnPDF(t.Context(), &p); !errors.Is(err, errInvalidLayout) {
+		t.Fatal("inconsistent total accepted", err)
+	}
+	if _, err = s.cachedLayout(d.ID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("invalid first chapter published", err)
+	}
+}
+
+func TestChapterLayoutProgressPreservesNewerConversion(t *testing.T) {
+	current := Processing{LayoutRevision: "scan", ConversionsDone: 4, Converting: &ProcessingStage{Status: "complete"}}
+	stale := Processing{LayoutRevision: "old", ConversionsDone: 1, PagesDone: 8, PagesTotal: 9}
+	got := mergeProcessing(current, stale, chapterLayoutProgress)
+	if got.PagesDone != 8 || got.PagesTotal != 9 || got.ConversionsDone != 4 || got.LayoutRevision != "scan" || got.Converting != current.Converting {
+		t.Fatal(got)
 	}
 }

@@ -80,11 +80,7 @@ func (s *translationService) translationChapterState(w http.ResponseWriter, r *h
 		fail(w, 500, "无法读取版面索引")
 		return
 	}
-	to := req.ToPage
-	if known != nil {
-		to = min(to, known.Pages)
-	}
-	out.Unparsed = len(unparsedPages(known, req.FromPage, to))
+	out.Unparsed = (PageRange{req.FromPage, req.ToPage}).unparsed(known)
 	if p, err := s.Store.processing(d.ID); err == nil && p.Chapter != nil &&
 		p.Phase == "learning" && (p.Status == "queued" || p.Status == "running") &&
 		p.Chapter.From <= req.ToPage && p.Chapter.To >= req.FromPage {

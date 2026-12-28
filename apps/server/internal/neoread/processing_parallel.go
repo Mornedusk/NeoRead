@@ -11,6 +11,7 @@ type processingUpdate uint8
 
 const (
 	replaceProcessing processingUpdate = iota
+	chapterLayoutProgress
 	translationProgress
 	conversionProgress
 	scanTextProgress
@@ -24,6 +25,9 @@ const (
 // Store so lane progress and queue requests never overwrite each other.
 func mergeProcessing(current, update Processing, op processingUpdate) Processing {
 	switch op {
+	case chapterLayoutProgress:
+		current.PagesDone, current.PagesTotal, current.Detail = update.PagesDone, update.PagesTotal, update.Detail
+		return current
 	case conversionProgress, scanTextProgress:
 		if op == scanTextProgress {
 			current.LayoutRevision = id()

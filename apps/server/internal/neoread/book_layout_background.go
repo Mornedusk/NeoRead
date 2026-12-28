@@ -219,12 +219,7 @@ func (s *processingService) parseBookBatch(ctx context.Context, documentID strin
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return progress, bookLayoutFailed("manifest", "manifest_unreadable", "store", err)
 	}
-	total := 0
-	if known != nil {
-		total = known.Pages
-	} else if total, err = pdfPageCount(s.Store.File(d)); err != nil {
-		total = 0
-	}
+	total := s.bookPageCount(d, known)
 	starts := s.bookChapterStarts(ctx, d)
 	from, to, ok := nextBookBatch(known, total, starts, readingPage(d))
 	if p, err := s.Store.processing(documentID); err == nil && p.Retranslating {

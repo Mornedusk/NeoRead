@@ -193,8 +193,8 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 			if !d.ByChapter {
 				return plan, translationRejection{409, "正文仍在解析中"}
 			}
-			pages, err = pdfPageCount(s.Store.File(d))
-			if err != nil {
+			pages = s.bookPageCount(d, nil)
+			if pages == 0 {
 				pages = span.To
 			}
 		}
@@ -202,7 +202,7 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 			return plan, translationRejection{400, "页码范围无效"}
 		}
 		input = m.inRange(*span)
-		plan.result.Parsing = missing || len(unparsedPages(&m, span.From, min(span.To, pages))) != 0
+		plan.result.Parsing = missing || span.unparsed(&m) > 0
 		if req.replace && (!d.ByChapter || plan.result.Parsing) {
 			return plan, translationRejection{409, "请先完成本章解析和翻译"}
 		}
