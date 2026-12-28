@@ -155,3 +155,16 @@ it("uses glyph widths for proportional-font lines and excludes the next line's b
   );
   expect(target).toEqual({ type: "pdf", page: 9, x: 0.12, y: 0.125 });
 });
+
+it("does not infer a first chapter for ambiguous bibliography labels", () => {
+  const ref = {
+    id: "first",
+    page: 2,
+    label: "reference",
+    text: "[7] First.",
+    bounds: { x: 0, y: 0, width: 1, height: 1 },
+  };
+  expect(
+    numberedReference([ref, { ...ref, id: "second", page: 99 }], "7"),
+  ).toBeUndefined();
+});

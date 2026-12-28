@@ -41,7 +41,7 @@ beforeEach(() => {
   );
 });
 function loadCrop(image: HTMLImageElement) {
-  image.dispatchEvent(new Event("load"));
+  Object.defineProperty(image, "clientWidth", { value: 300 });
   nearby.get(image)!(true);
   vi.advanceTimersByTime(150);
 }
@@ -214,21 +214,24 @@ it("inserts the formula-only Markdown at the formula block", async () => {
   expect(host.querySelector(".katex-error")).toBeNull();
   expect(host.querySelector("img")).toBeNull();
 });
-it("retains the original formula image for invalid LaTeX", async () => {
-  await render(
-    { ...base, label: "display_formula" },
-    {
-      blockId: base.id,
-      sourceHash: "formula",
-      status: "complete",
-      sentences: [],
-      formulaMarkdown: "$$\n\\unknowncommand{x}\n$$\n",
-    },
-  );
-  expect(host.querySelector("img")).not.toBeNull();
-  expect(host.querySelector(".katex-error")).toBeNull();
-  expect(host.querySelector(".translation-formula")).toBeNull();
-});
+it.each(["$   $", "$\n\\unknowncommand{x}\n$\n"])(
+  "retains the original formula image for invalid LaTeX %s",
+  async (formulaMarkdown) => {
+    await render(
+      { ...base, label: "display_formula" },
+      {
+        blockId: base.id,
+        sourceHash: "formula",
+        status: "complete",
+        sentences: [],
+        formulaMarkdown,
+      },
+    );
+    expect(host.querySelector("img")).not.toBeNull();
+    expect(host.querySelector(".katex-error")).toBeNull();
+    expect(host.querySelector(".translation-formula")).toBeNull();
+  },
+);
 
 it.each(["$$\n x=1\n$$", "$$\n\\unknowncommand{x}\n$$", ""])(
   "keeps the equation number in the formula row: %s",
@@ -384,15 +387,19 @@ it.each(["text", "display_formula"])(
   },
 );
 
-it("replaces a loaded layout crop with a display-sized render", async () => {
-  vi.useFakeTimers();
-  host.className = "translation-document";
+it("reserves page-correct bounds and requests sharp pixels before scrolling settles", async () => {
   vi.stubGlobal("devicePixelRatio", 2);
-  const renderImage = vi.fn(async () => "blob:sharp");
+  const renderImage = vi.fn(
+    (_id: string, _width: number, receive: (url: string) => void) => {
+      receive("blob:sharp");
+      return () => {};
+    },
+  );
   await act(async () =>
     root.render(
       <TranslationText
         block={base}
+        pageRatio={0.75}
         documentId="doc"
         retry={() => {}}
         renderImage={renderImage}
@@ -400,30 +407,12 @@ it("replaces a loaded layout crop with a display-sized render", async () => {
     ),
   );
   const image = host.querySelector("img")!;
-  expect(image.getAttribute("src")).toContain("assets/p1-b1.png");
-  Object.defineProperty(image, "naturalWidth", { value: 480 });
-  Object.defineProperty(image, "naturalHeight", { value: 360 });
+  expect(image.hasAttribute("src")).toBe(false);
+  expect(image.style.aspectRatio).toBe("0.75");
   Object.defineProperty(image, "clientWidth", { value: 300 });
-  await act(async () => {
-    image.dispatchEvent(new Event("load"));
-    nearby.get(image)!(false);
-    expect(renderImage).not.toHaveBeenCalled();
-    nearby.get(image)!(true);
-    vi.advanceTimersByTime(100);
-    host.dispatchEvent(new Event("scroll"));
-    vi.advanceTimersByTime(100);
-    expect(renderImage).not.toHaveBeenCalled();
-    nearby.get(image)!(false);
-    vi.advanceTimersByTime(150);
-    expect(renderImage).not.toHaveBeenCalled();
-    nearby.get(image)!(true);
-    vi.advanceTimersByTime(150);
-  });
-  expect(renderImage).toHaveBeenCalledWith("p1-b1", 600);
+  await act(async () => nearby.get(image)!(true));
+  expect(renderImage).toHaveBeenCalledWith("p1-b1", 600, expect.any(Function));
   expect(image.getAttribute("src")).toBe("blob:sharp");
-  // Keeps the crop's layout width so small figures are not enlarged.
-  expect(image.getAttribute("width")).toBe("480");
-  expect(image.style.aspectRatio).toBe("480 / 360");
   await act(async () => {
     image.dispatchEvent(new Event("load"));
   });
@@ -432,7 +421,12 @@ it("replaces a loaded layout crop with a display-sized render", async () => {
 
 it("replaces an old sharp image after a full layout reparse", async () => {
   vi.useFakeTimers();
-  const renderImage = vi.fn(async () => "blob:old-sharp");
+  const renderImage = vi.fn(
+    (_id: string, _width: number, receive: (url: string) => void) => {
+      receive("blob:old-sharp");
+      return () => {};
+    },
+  );
   const draw = async (image: string) =>
     act(async () =>
       root.render(
@@ -452,14 +446,17 @@ it("replaces an old sharp image after a full layout reparse", async () => {
   await draw("assets/0123456789abcdef0123456789abcdef_p1-b1.png");
   const image = host.querySelector("img")!;
   expect(image).not.toBe(old);
-  expect(image.getAttribute("src")).toContain(
-    "?v=assets%2F0123456789abcdef0123456789abcdef_p1-b1.png",
-  );
+  expect(image.hasAttribute("src")).toBe(false);
 });
 
 it("renders the image again after the reading theme changes", async () => {
   vi.useFakeTimers();
-  const renderImage = vi.fn(async () => "blob:sharp");
+  const renderImage = vi.fn(
+    (_id: string, _width: number, receive: (url: string) => void) => {
+      receive("blob:sharp");
+      return () => {};
+    },
+  );
   const draw = async (imageTheme: string) =>
     act(async () =>
       root.render(
@@ -1353,4 +1350,44 @@ it("replays UTF-16 caption selections in both directions across reflow, recognit
       translatedSelection(host, range, [block], [current])?.selection.text,
     ).toBe("表 1. 📊ResultsResults");
   }
+});
+
+it("never paints raw inline TeX during cold mount and preserves the source anchor", async () => {
+  const source = "😀 Rn";
+  await act(async () =>
+    root.render(
+      <ReflowSource block={{ ...base, text: source, mathText: "😀 R^{n}" }} />,
+    ),
+  );
+  const sentence = host.querySelector(".reflow-sentence")!;
+  expect(sentence.getAttribute("data-anchor")).toBe(source);
+  expect(sentence.textContent).not.toContain("^{");
+});
+
+it("requests new device pixels when only the monitor changes", async () => {
+  let change!: () => void;
+  vi.stubGlobal("devicePixelRatio", 1);
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: (_: string, fn: () => void) => (change = fn),
+    removeEventListener: () => {},
+  }));
+  const render = vi.fn(() => () => {});
+  await act(async () =>
+    root.render(
+      <TranslationText
+        block={base}
+        documentId="doc"
+        retry={() => {}}
+        renderImage={render}
+      />,
+    ),
+  );
+  const image = host.querySelector("img")!;
+  Object.defineProperty(image, "clientWidth", { value: 360 });
+  nearby.get(image)!(true);
+  expect(render).toHaveBeenLastCalledWith(base.id, 360, expect.any(Function));
+  vi.stubGlobal("devicePixelRatio", 2);
+  change();
+  expect(render).toHaveBeenLastCalledWith(base.id, 720, expect.any(Function));
 });

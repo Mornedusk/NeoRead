@@ -177,7 +177,11 @@ it("shares cached content offsets across scrolls and discards them on resize, zo
   const rows = [0, 1].map((i) => viewer.getPageView(i).div as HTMLElement);
   nav.geometry.observe(host, rows);
   resize();
+  const initial = s.geometryReads();
+  s.nav.anchor();
+  await nav.follow({ blockId: "b", fraction: 0.5 });
   const count = s.geometryReads();
+  expect(count - initial).toBeLessThanOrEqual(2);
   for (let i = 0; i < 60; i++) {
     host.scrollTop = i;
     nav.anchor();
@@ -190,7 +194,7 @@ it("shares cached content offsets across scrolls and discards them on resize, zo
   resize();
   await nav.follow({ blockId: "b", fraction: 0.5 });
   expect(host.scrollTop).toBeCloseTo(1480);
-  expect(s.geometryReads()).toBe(count + 2);
+  expect(s.geometryReads()).toBe(count + 1);
   nav.geometry.invalidate();
   viewer.currentScaleValue = "1";
   await nav.follow({ blockId: "b", fraction: 0.5 });

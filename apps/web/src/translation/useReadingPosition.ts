@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type {
   Document as ReaderDocument,
@@ -9,8 +9,7 @@ import type {
 } from "@neoread/core";
 
 import type { useReadingSession } from "./useReadingSession";
-/** A jump pins the chapter until scrolling settles. */
-const pinHold = 800;
+
 export function useReadingPosition({
   readingSession,
   doc,
@@ -31,29 +30,19 @@ export function useReadingPosition({
     reading,
     progressSeeded,
     pane,
-    targetNode,
+
     cancelTranslationMotion,
-  } = readingSession; // The page whose chapter the book toolbar describes. A click or jump pins
-  // it; afterwards scrolling moves it to the paragraph mid-view.
+  } = readingSession;
   const [chapterPage, setChapterPage] = useState(
     doc.progress?.type === "pdf" ? doc.progress.page : 1,
   );
-  const pinnedAt = useRef(0);
-  const pageTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const pinPage = (page: number) => {
-    pinnedAt.current = performance.now();
-    clearTimeout(pageTimer.current);
-    setChapterPage(page);
-  };
-  const driftPage = (page: number) => {
-    if (performance.now() - pinnedAt.current < pinHold) return;
-    clearTimeout(pageTimer.current);
-    pageTimer.current = setTimeout(() => setChapterPage(page), 200);
-  };
-  useEffect(() => () => clearTimeout(pageTimer.current), []);
+
+  // The PDF can stop on a page with no text counterpart.
+  const nativeLocation = useRef<DocumentLocation | undefined>(undefined);
   const recordReading = (anchor: PDFReadingAnchor) => {
     const block = state.current.blockById.get(anchor.blockId);
-    if (block) driftPage(block.page);
+    if (block) setChapterPage(block.page);
+    nativeLocation.current = undefined;
     reading.current = anchor;
     progressSeeded.current = true;
   };
@@ -93,14 +82,9 @@ export function useReadingPosition({
       // Width-only changes (dragging the parallel divider) leave the inset and
       // the reading block's offset unchanged; skip the block scan and layout reads.
       if (frame.clientHeight === height) return;
-      const initialized = height !== undefined;
+
       height = frame.clientHeight;
-      const id = reading.current?.blockId;
-      const node = id ? targetNode(id) : undefined;
-      const before = node?.getBoundingClientRect().top;
       host.style.setProperty("--translation-inset", `${height / 2}px`);
-      if (initialized && node && before !== undefined)
-        host.scrollTop += node.getBoundingClientRect().top - before;
     };
     resize();
     const observer = new ResizeObserver(resize);
@@ -111,9 +95,10 @@ export function useReadingPosition({
     };
   }, [mode, doc.id, active, reflow]);
   return {
+    parsedPages,
+    nativeLocation,
     chapterPage,
-    pinPage,
-    driftPage,
+    setChapterPage,
     recordReading,
     blockLocation,
     publishLocation,

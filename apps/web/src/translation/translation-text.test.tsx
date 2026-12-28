@@ -30,17 +30,14 @@ const algorithm: PDFBlock = {
   text: "Algorithm 1: Read phase\n1 Function read(txn, record)\n2 latch(record)",
   bounds: { x: 0.5182, y: 0.1071, width: 0.3943, height: 0.2771 },
 };
-async function renderAlgorithm(
-  block = algorithm,
-  renderImage?: (id: string, width: number) => Promise<string>,
-) {
+async function renderAlgorithm(block = algorithm) {
   await act(async () =>
     root.render(
       <TranslationText
         block={block}
         documentId="doc"
         retry={() => {}}
-        renderImage={renderImage}
+
         translation={{
           blockId: block.id,
           sourceHash: "old",

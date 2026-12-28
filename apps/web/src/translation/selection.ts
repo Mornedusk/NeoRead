@@ -1,3 +1,4 @@
+import { formulaCoordinates } from "./formula-coordinates";
 import { selectionContext } from "../readers/selection-context";
 import type {
   PDFBlock,
@@ -8,73 +9,66 @@ import type {
   TranslationLocation,
 } from "@neoread/core";
 import { sentenceAnchor } from "@neoread/core";
-import { texText } from "../chat/tex-text";
-import { clipRange, sentenceIndexesIn, textOffset } from "./dom-ranges";
 
-/** The selected text on one side of an interleaved reflow view. */
-export function selectedSideText(
-  host: HTMLElement,
-  range: Range,
-  selector: string,
-) {
-  return Array.from(host.querySelectorAll<HTMLElement>(selector))
-    .flatMap((node) => {
-      if (!range.intersectsNode(node)) return [];
-      const text = texText(clipRange(node, range)).trim();
-      return text ? [text] : [];
-    })
-    .join("\n\n");
-}
+import { clipRange, sentenceIndexesIn } from "./dom-ranges";
 
+import { logicalSelection, type LogicalSelection } from "./logical-selection";
 export function translatedSelection(
   host: HTMLElement,
   range: Range,
   blocks: PDFBlock[],
-  translations: TranslationBlock[],
+  translations: TranslationBlock[] | ReadonlyMap<string, TranslationBlock>,
+  logical?: LogicalSelection,
 ) {
   const text: string[] = [];
   const ranges: NonNullable<TranslationLocation["ranges"]> = [];
   const passages: PDFPassage[] = [],
     links: PDFSentenceLink[] = [];
-  for (const node of host.querySelectorAll<HTMLElement>(
-    "[data-translation-block]",
-  )) {
-    if (!range.intersectsNode(node)) continue;
-    const block = blocks.find((b) => b.id === node.dataset.translationBlock),
-      translation = translations.find(
-        (t) => t.blockId === block?.id && t.status === "complete",
-      );
-    if (!block || !translation) continue;
-    const clipped = clipRange(node, range);
-    const quote = clipped.toString().trim();
+  const byId = Array.isArray(translations)
+    ? new Map(translations.map((t) => [t.blockId, t]))
+    : translations;
+  for (const { block, node, text: part } of (
+    logical ?? logicalSelection(host, range, blocks, byId)
+  ).target) {
+    const translation = byId.get(block.id);
+    if (translation?.status !== "complete") continue;
+    const clipped = node ? clipRange(node, range) : undefined;
+    const targetText = translation.sentences.map((s) => s.target).join("");
+    const coordinates = node && formulaCoordinates(node);
+    const { start, end, quote } =
+      coordinates && clipped
+        ? coordinates.project(clipped)
+        : { start: 0, end: targetText.length, quote: targetText.trim() };
     if (!quote) continue;
-    const sentenceIndexes = sentenceIndexesIn(node, clipped);
+    const sentenceIndexes =
+      node && clipped
+        ? sentenceIndexesIn(node, clipped)
+        : translation.sentences.map((_, i) => i);
     if (!sentenceIndexes.length) continue;
-    text.push(texText(clipped));
-    const start = textOffset(node, clipped);
+    text.push(part);
     ranges.push({
       blockId: block.id,
       sourceHash: translation.sourceHash,
       sentenceIndexes,
+      recovered: node ? undefined : true,
       wholeSentence:
-        quote ===
-        sentenceIndexes
-          .map(
-            (i) =>
-              node.querySelector(`[data-sentence="${i}"]`)?.textContent ?? "",
-          )
-          .join("")
-          .trim(),
+        !node ||
+        clipped?.toString().trim() ===
+          sentenceIndexes
+            .map(
+              (i) =>
+                node.querySelector(`[data-sentence="${i}"]`)?.textContent ?? "",
+            )
+            .join("")
+            .trim(),
       sourceText: sentenceIndexes
         .map((i) => sentenceAnchor(translation.sentences[i]))
         .join(""),
       // Offsets are paragraph-relative: an earlier sentence can move this mark.
-      targetText: translation.sentences
-        .map((sentence) => sentence.target)
-        .join(""),
-      renderedText: node.textContent ?? "",
+      targetText,
+      renderedText: coordinates?.text,
       start,
-      end: start + clipped.toString().length,
+      end,
       quote,
     });
     passages.push({

@@ -17,11 +17,12 @@ function position(element: HTMLElement, x: number, y: number): Row {
   };
 }
 
-/** Content coordinates survive scrolling and movement of the entire pane.
- * Resizing any row can move all later rows. Read the column once after
- * layout, before paint; never alternate DOM writes and measurements. */
+/** Each layout generation memoizes only pages requested by binary search or
+ * navigation. A resize invalidates the map in O(1), without reading page boxes. */
 export class ScrollGeometry {
   private snapshot?: {
+    left: number;
+    top: number;
     width: number;
     height: number;
     clientHeight: number;
@@ -36,8 +37,6 @@ export class ScrollGeometry {
     rows: HTMLElement[],
     options: {
       presentation?: HTMLElement;
-      measured?: (boxes: ReadonlyMap<HTMLElement, Row>) => void;
-      beforeResize?: () => void;
     } = {},
   ) {
     this.disconnect();
@@ -55,24 +54,18 @@ export class ScrollGeometry {
       }
       const view = host.getBoundingClientRect();
       if (!view.width || !view.height) {
-        if (this.snapshot) options.beforeResize?.();
         this.snapshot = undefined;
         return;
       }
-      if (this.snapshot && this.snapshot.width !== view.width)
-        options.beforeResize?.();
-      const boxes = new Map<HTMLElement, Row>();
-      const x = host.scrollLeft - view.left,
-        y = host.scrollTop - view.top;
-      for (const element of rows) boxes.set(element, position(element, x, y));
       this.snapshot = {
+        left: view.left,
+        top: view.top,
         width: view.width,
         height: view.height,
         clientHeight: host.clientHeight,
-        boxes,
+        boxes: new Map(),
         rows,
       };
-      options.measured?.(boxes);
     };
     this.measure = measure;
     const observer = new ResizeObserver(measure);
@@ -107,7 +100,14 @@ export class ScrollGeometry {
       rows: snapshot?.rows,
       rect: (element: HTMLElement | undefined): Row | undefined => {
         if (!element) return;
-        if ("boxes" in view) return view.boxes.get(element);
+        if ("boxes" in view) {
+          let box = view.boxes.get(element);
+          if (!box) {
+            box = position(element, left - view.left, top - view.top);
+            view.boxes.set(element, box);
+          }
+          return box;
+        }
         return position(element, left - view.left, top - view.top);
       },
     };
@@ -136,18 +136,16 @@ export function firstRowBelow<T>(
 
 export class ReadingSync {
   private owner: "source" | "translation" = "source";
-  private until = 0;
+
   private blocked: "source" | "translation" | undefined;
   input(side: "source" | "translation") {
     this.owner = side;
     this.blocked = undefined;
-    this.until = 0;
   }
-  canFollow(side: "source" | "translation", now = performance.now()) {
-    return this.owner === side && !(this.blocked === side && now < this.until);
+  canFollow(side: "source" | "translation") {
+    return this.owner === side && this.blocked !== side;
   }
-  following(side: "source" | "translation", now = performance.now()) {
+  following(side: "source" | "translation") {
     this.blocked = side;
-    this.until = now + 700;
   }
 }

@@ -40,7 +40,7 @@ import { NoteImage } from "../NoteImage";
 import { ResizableTable } from "./ResizableTable";
 
 const Code = lazy(() => import("./CodeBlock"));
-const MathFormula = lazy(() => import("./MathFormula"));
+import MathFormula from "./MathFormula";
 // Source-mode annotations can contain unsupported HTML. Keep it visible as
 // escaped text without enabling raw HTML rendering or changing stored Markdown.
 function remarkLiteralHtml() {
@@ -240,11 +240,7 @@ const components: Components = {
       className?.includes("math-display")
     ) {
       const display = className.includes("math-display");
-      return (
-        <Suspense fallback={<code>{value}</code>}>
-          <MathFormula value={value} display={display} />
-        </Suspense>
-      );
+      return <MathFormula value={value} display={display} />;
     }
     // remark emits a trailing newline for fenced/indented code, including unlabelled fences.
     const block = Boolean(

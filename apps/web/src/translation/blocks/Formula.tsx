@@ -1,12 +1,16 @@
-import { lazy, Suspense } from "react";
+import FormulaFragment from "../FormulaFragment";
 import { FormulaRow } from "../FormulaRow";
 import { splitFormulaTag } from "../formulaNumbers";
 import { ReadingMarkdown } from "./Sentences";
 import type { RendererProps } from "./registry";
 
-const FormulaFragment = lazy(() => import("../FormulaFragment"));
-
-export function Formula({ block, view, image, formulaNumber }: RendererProps) {
+export function Formula({
+  block,
+  view,
+  image,
+  formulaNumber,
+  ratio = 1,
+}: RendererProps) {
   const tagged = view.latex ? splitFormulaTag(view.latex) : undefined;
   // A merged tag is already visible in the original crop.
   const number =
@@ -18,13 +22,12 @@ export function Formula({ block, view, image, formulaNumber }: RendererProps) {
   return (
     <>
       {tagged && !view.original ? (
-        <Suspense fallback={row}>
-          <FormulaFragment
-            content={tagged.markdown}
-            fallback={fallback}
-            number={number}
-          />
-        </Suspense>
+        <FormulaFragment
+          content={tagged.markdown}
+          ratio={ratio}
+          fallback={fallback}
+          number={number}
+        />
       ) : (
         row
       )}

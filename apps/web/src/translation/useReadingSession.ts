@@ -102,6 +102,7 @@ export function useReadingSession({
     mode,
     blocks,
     translations,
+    translationById: translationContent.byId,
     events,
     theme,
     reflow,

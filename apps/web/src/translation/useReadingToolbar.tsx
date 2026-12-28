@@ -64,7 +64,7 @@ export function useReadingToolbar({
   const { syncEnabled, outline } = readingSession;
   const { toggleSync, changeMode } = readingSync;
   const { chapterPage } = readingPosition;
-  const { translations } = translationContent;
+  const { store } = translationContent;
   const autoCenterButton = (
     <Tooltip>
       <TooltipTrigger
@@ -87,27 +87,24 @@ export function useReadingToolbar({
     </Tooltip>
   );
   const book = doc.byChapter;
-  const pageCount =
-    engine?.getPageCount?.() || Math.max(1, ...blocks.map((b) => b.page));
+  const lastPage = useMemo(
+    () => blocks.reduce((max, b) => Math.max(max, b.page), 1),
+    [blocks],
+  );
+  const pageCount = engine?.getPageCount?.() || lastPage;
+  const headings = useMemo(
+    () => (book ? headingPages(blocks) : undefined),
+    [blocks, book],
+  );
   const bookChapter = useMemo(
     () =>
       book
-        ? chapterRange(
-            outline.current,
-            chapterPage,
-            pageCount,
-            headingPages(blocks),
-          )
+        ? chapterRange(outline.current, chapterPage, pageCount, headings)
         : undefined,
     // The outline ref is filled when the engine becomes ready.
-    [book, chapterPage, pageCount, blocks, engine],
+    [book, chapterPage, pageCount, headings, engine],
   );
-  const chapterRevision = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const t of translations)
-      counts[t.status] = (counts[t.status] ?? 0) + 1;
-    return Object.entries(counts).sort().join();
-  }, [translations]);
+  const chapterRevision = Object.entries(store.counts).sort().join();
   const {
     status: chapterStatus,
     stale: chapterStale,

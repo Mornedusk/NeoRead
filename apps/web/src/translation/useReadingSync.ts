@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { useTranslationGeometry } from "./useTranslationGeometry";
 
 import type {
@@ -6,11 +7,11 @@ import type {
   PDFReadingAnchor,
   ReaderTheme,
 } from "@neoread/core";
-import { isPDFPageDecoration } from "@neoread/core";
+import { useMemo } from "react";
 
 import { toast } from "sonner";
 
-import { firstRowBelow, overlap } from "../readers/pdf-reading";
+import { overlap } from "../readers/pdf-reading";
 import {
   NavigationToken,
   type NavigationCommands,
@@ -82,15 +83,16 @@ export function useReadingSync({
     syncEnabledRef,
     setSyncEnabled,
   } = readingSession;
-  const { pinPage, recordReading, publishLocation, publishReading } =
+  const { setChapterPage, recordReading, publishLocation, publishReading } =
     readingPosition;
-  const { visibleBlocks, byId } = translationContent;
+  const { byId } = translationContent;
   const geometry = useTranslationGeometry(
     readingSession,
     translationContent,
     paneMode,
     reflow,
     theme,
+    engine,
   );
   const followTranslation = (
     anchor: PDFReadingAnchor,
@@ -101,51 +103,46 @@ export function useReadingSync({
       token?: NavigationToken;
     } = {},
   ) => {
+    const requested = state.current.blockById.get(anchor.blockId);
+    const block = requested && readableBlock(requested);
+    if (!block) return;
+    if (block.id !== anchor.blockId) {
+      anchor = { blockId: block.id, fraction: 0 };
+      sentenceIndex = undefined;
+    }
     const node = targetNode(anchor.blockId),
       host = pane.current;
-    if (!node || !host || options.token?.cancelled) return;
+    if (!host || options.token?.cancelled) return;
     control.current.following("translation");
-    const target =
-      sentenceIndex === undefined
-        ? node
-        : (node.querySelector<HTMLElement>(
-            `[data-sentence="${sentenceIndex}"]`,
-          ) ?? node);
     if (
       translationMotion.current?.blockId === anchor.blockId &&
       !options.center
     )
       return;
-    // Only row anchors belong to the scroll index. Direct focus and
-    // sentence jumps need the target's current, possibly nested, box.
-    const v = geometry.read(
-      host,
-      options.center || sentenceIndex !== undefined,
-    );
-    const r = v.rect(target);
-    if (!r) return;
-    const top =
-      r.top -
-      (options.center
-        ? Math.max(0, (v.height - r.height) / 2)
-        : v.height * 0.5 -
-          (sentenceIndex === undefined ? r.height * anchor.fraction : 0));
     cancelTranslationMotion();
-    if (!options.smooth) {
-      host.scrollTop = top;
+    geometry.lock({ anchor, sentence: sentenceIndex, center: options.center });
+    if (!node && options.token) {
+      flushSync(geometry.align);
       return;
     }
+    if (!node || !options.smooth) {
+      geometry.align();
+      return;
+    }
+    const position = geometry.position();
+    if (!position) return;
     const token = options.token ?? new NavigationToken();
     translationMotion.current = { token, blockId: anchor.blockId };
     return animatePDFScroll(
       host,
-      options.center ? r.left + r.width / 2 - host.clientWidth / 2 : v.left,
-      top,
+      position.left,
+      position.top,
       () => token.cancelled || pane.current !== host,
       () => {},
     ).finally(() => {
       if (!token.cancelled) {
         translationMotion.current = undefined;
+        geometry.align();
         // Ignore the last programmatic scroll event; fresh input releases this.
         control.current.following("translation");
       }
@@ -186,10 +183,12 @@ export function useReadingSync({
   };
   const centerBlock = async (
     { token, source }: Jump,
-    block: PDFBlock,
+    requested: PDFBlock,
     origin: Pane,
   ) => {
     if (token.cancelled) return;
+    const block = paneMode === "source" ? requested : readableBlock(requested);
+    if (!block) return;
     setFocusedBlock(block.id);
     const anchor = { blockId: block.id, fraction: 0.5 };
     // Center both panels independently, even if the paragraphs differ in height.
@@ -204,7 +203,6 @@ export function useReadingSync({
     ]);
     if (token.cancelled) return;
     control.current.following(origin);
-    pinPage(block.page);
     recordReading(anchor);
     publishReading(anchor);
   };
@@ -215,11 +213,38 @@ export function useReadingSync({
   const focusTranslation = (block: PDFBlock) => {
     void focusBlock(block, "translation");
   };
+  const readable = translationContent.visibleBlocks;
+  const pages = useMemo(() => {
+    const map = new Map<number, PDFBlock[]>();
+    for (const block of readable) {
+      if (!block.image && !block.text.trim()) continue;
+      let page = map.get(block.page);
+      if (!page) map.set(block.page, (page = []));
+      page.push(block);
+    }
+    return map;
+  }, [readable]);
+  const pageNumbers = useMemo(
+    () => Array.from(pages.keys()).sort((a, b) => a - b),
+    [pages],
+  );
+  function readablePage(page: number, direction: -1 | 0 | 1 = 0) {
+    let lo = 0,
+      hi = pageNumbers.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (pageNumbers[mid] < page) lo = mid + 1;
+      else hi = mid;
+    }
+    if (direction === -1) return pageNumbers[lo - 1];
+    if (direction === 1)
+      return pageNumbers[lo + (pageNumbers[lo] === page ? 1 : 0)];
+    const left = pageNumbers[lo - 1],
+      right = pageNumbers[lo];
+    return right === undefined || page - left < right - page ? left : right;
+  }
   const locationBlock = (location: DocumentLocation) => {
     if (location.type !== "pdf") return;
-    const readable = state.current.blocks.filter(
-      (b) => !isPDFPageDecoration(b),
-    );
     const linked =
       (location.reflowPosition?.page === location.page
         ? location.reflowPosition.blockId
@@ -228,7 +253,7 @@ export function useReadingSync({
       location.translation?.blockId ??
       location.sourceAnchors?.[0]?.blockId ??
       location.sentenceLink?.parts[0]?.blockId;
-    const page = readable.filter((b) => b.page === location.page);
+    const page = pages.get(location.page) ?? [];
     // Saved selections carry rects rather than x/y; the first marked line
     // decides the paragraph, never the page origin.
     const rect = location.rects?.[0] ?? location.sourceAnchors?.[0]?.bounds;
@@ -241,9 +266,9 @@ export function useReadingSync({
     const x = location.x ?? (rect ? rect.x + rect.width / 2 : 0),
       y = location.y ?? (rect ? rect.y + rect.height / 2 : 0);
     return (
-      readable.find((b) => b.id === linked) ??
+      (linked ? page.find((b) => b.id === linked) : undefined) ??
       covering ??
-      page.sort((a, b) => {
+      page.slice().sort((a, b) => {
         const distance = (block: PDFBlock) =>
           Math.max(
             block.bounds.y - y,
@@ -260,6 +285,26 @@ export function useReadingSync({
       })[0]
     );
   };
+  function readableLocation(location: DocumentLocation) {
+    const page = readablePage(location.page);
+    if (page === undefined) return;
+    return page === location.page
+      ? locationBlock(location)
+      : pages.get(page)?.[0];
+  }
+  function readableBlock(block: PDFBlock) {
+    return (
+      pages.get(block.page)?.find((b) => b.id === block.id) ??
+      readableLocation(readingPosition.blockLocation(block))
+    );
+  }
+  function recordNative(location: DocumentLocation) {
+    readingPosition.nativeLocation.current = location;
+    const block = readableLocation(location);
+    reading.current = block && { blockId: block.id, fraction: 0 };
+    progressSeeded.current = true;
+    setChapterPage(location.page);
+  }
   const move = async (
     { token, source }: Jump,
     location: DocumentLocation,
@@ -269,17 +314,19 @@ export function useReadingSync({
     }: { annotation?: boolean; sourceLocation?: DocumentLocation } = {},
   ) => {
     if (token.cancelled) return;
-    if (!reflow) {
+    if (!reflow && mode !== "translation") {
       await (annotation && source?.jumpToAnnotation
         ? source.jumpToAnnotation(sourceLocation)
         : source?.goTo(sourceLocation));
       if (token.cancelled) return;
     }
-    const block = locationBlock(location);
+    const block =
+      paneMode === "translation"
+        ? readableLocation(location)
+        : locationBlock(location);
     if (!block) {
-      pinPage(location.page);
-      reading.current = undefined;
-      progressSeeded.current = true;
+      if (paneMode === "translation") return;
+      recordNative(location);
       publishLocation(location);
       return;
     }
@@ -294,12 +341,14 @@ export function useReadingSync({
         0,
         Math.min(
           1,
-          ((location.y ?? block.bounds.y) - block.bounds.y) /
+          ((block.page === location.page
+            ? (location.y ?? block.bounds.y)
+            : block.bounds.y) -
+            block.bounds.y) /
             (block.bounds.height || 1),
         ),
       ),
     };
-    pinPage(location.page);
     recordReading(anchor);
     followTranslation(anchor, location.translation?.sentenceIndexes[0], {
       token,
@@ -334,6 +383,7 @@ export function useReadingSync({
         engine?.flashReference?.(location, location.quote ?? "");
     });
   const input = (active: typeof side.current, automatic = false) => {
+    geometry.lock();
     if (!automatic && sourceView.current) {
       if (readingMode !== "source") sourceView.current.changedFrom = active;
       else if (sourceReturnToken.current !== undefined) {
@@ -367,17 +417,8 @@ export function useReadingSync({
       !control.current.canFollow("translation")
     )
       return;
-    const v = geometry.read(pane.current),
-      y = v.top + v.height * 0.5;
-    const match = firstRowBelow(visibleBlocks, y, (block) =>
-      v.rect(targetNode(block.id)),
-    );
-    if (!match) return;
-    const { index, rect } = match;
-    const anchor = {
-      blockId: visibleBlocks[index].id,
-      fraction: Math.max(0, Math.min(1, (y - rect.top) / (rect.height || 1))),
-    };
+    const anchor = geometry.capture(pane.current);
+    if (!anchor) return;
     recordReading(anchor);
     return anchor;
   };
@@ -394,6 +435,7 @@ export function useReadingSync({
     },
   });
   const translatedScroll = () => {
+    geometry.refresh();
     if (!scrollFrame.current && control.current.canFollow("translation"))
       scrollFrame.current = requestAnimationFrame(readFrame);
   };
@@ -442,6 +484,12 @@ export function useReadingSync({
     }
   };
   return {
+    geometry,
+    readableLocation,
+    readableBlock,
+    recordNative,
+    readablePage,
+    pages,
     followTranslation,
     focusBlock,
     focusTranslation,

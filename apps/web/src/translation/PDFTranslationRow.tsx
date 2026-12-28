@@ -14,7 +14,7 @@ import type {
 } from "@neoread/core";
 
 import { TranslationText } from "./TranslationText";
-import { isEmptyReference, type BlockPolicy } from "./blocks/presentation";
+import { type BlockPolicy } from "./blocks/presentation";
 
 import { FigureNoteMarker } from "./FigureNoteMarker";
 
@@ -46,6 +46,7 @@ export const PDFTranslationRow = memo(function PDFTranslationRow({
   formulaNumber,
   documentId,
   renderImage,
+  pageRatio,
   imageTheme,
   events,
 }: {
@@ -59,6 +60,7 @@ export const PDFTranslationRow = memo(function PDFTranslationRow({
   figureNotes?: string;
   formulaNumber?: string;
   documentId: string;
+  pageRatio?: number;
   renderImage: ComponentProps<typeof TranslationText>["renderImage"];
   imageTheme: string;
   events: PDFRowEvents;
@@ -77,7 +79,6 @@ export const PDFTranslationRow = memo(function PDFTranslationRow({
     <section
       ref={register}
       data-reader-row={block.id}
-      data-empty={isEmptyReference(block) || undefined}
       data-reflow-block={reflow ? block.id : undefined}
       data-block-kind={block.image ? "image" : "text"}
       data-label={block.label}
@@ -104,6 +105,7 @@ export const PDFTranslationRow = memo(function PDFTranslationRow({
           translation={translation}
           documentId={documentId}
           renderImage={renderImage}
+          pageRatio={pageRatio}
           imageTheme={imageTheme}
           retry={retry}
           convertAsset={convertAsset}

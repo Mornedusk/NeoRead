@@ -1,3 +1,4 @@
+import { SentenceIndex } from "./sentence-index";
 // @vitest-environment jsdom
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -1061,4 +1062,49 @@ it("does not walk unchanged translation bodies again during a streamed update", 
   expect(publish).not.toHaveBeenCalled();
   const mark = [...registry].find(([name]) => name.includes("-highlight-"));
   expect(texts(mark?.[1])).toEqual(["翻译"]);
+});
+
+it("indexes offscreen marks and search hits once across repeated window changes", () => {
+  const rows = new Map([[t.blockId, host]]);
+  const index = new SentenceIndex(host, engine, rows);
+  const read = vi.fn();
+  const annotations = Array.from(
+    { length: 15000 },
+    (_, i) =>
+      ({
+        get location() {
+          read();
+          return { type: "pdf", page: i + 2 };
+        },
+      }) as Annotation,
+  );
+  const searchResults = Array.from(
+    { length: 15000 },
+    (_, i) =>
+      ({
+        get blockId() {
+          read();
+          return "off" + i;
+        },
+      }) as SearchResult,
+  );
+  const data = {
+    blocks,
+    annotations,
+    searchResults,
+    searchQuery: "x",
+    events,
+    translations: [t],
+  };
+  index.update(data);
+  index.search(data);
+  read.mockClear();
+  rows.clear();
+  index.update(data);
+  index.search(data);
+  rows.set(t.blockId, host);
+  index.update(data);
+  index.search(data);
+  expect(read).not.toHaveBeenCalled();
+  index.destroy();
 });

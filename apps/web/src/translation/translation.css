@@ -83,7 +83,7 @@
   scrollbar-gutter: stable;
   background: var(--background);
   color: var(--foreground);
-  overflow-anchor: auto;
+  overflow-anchor: none;
 }
 .pdf-reading[data-theme="dark"] .translation-document {
   background: var(--pdf-dark-paper);
@@ -99,17 +99,7 @@
     background-color 180ms ease-out,
     outline-color 180ms ease-out,
     box-shadow 180ms ease-out;
-  /* Every rendered section remembers its height, so a divider drag can skip
-     offscreen sections without moving the scroll position; they reflow once
-     on release. */
-  contain-intrinsic-size: auto 120px;
 }
-.translation-panes[data-divider-drag] .translation-document section {
-  content-visibility: auto;
-}
-/* Keep actual paragraph heights in the scroll range. Estimating every row
-   until it enters the viewport changes the thumb's scale mid-drag. Isolate
-   layout and paint on the body so actions outside the row remain visible. */
 .translation-body {
   contain: layout paint;
 }
@@ -195,9 +185,6 @@
 .translation-document
   section:is([data-label="reference"], [data-label="reference_content"]) {
   margin-bottom: 0.8em;
-}
-.translation-document section[data-empty] {
-  margin-bottom: 0;
 }
 .translation-references {
   display: grid;

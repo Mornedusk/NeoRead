@@ -927,6 +927,10 @@ export class PDFReaderAdapter implements NavigationEngine {
   ) {
     return this.navigation.matchSentences(location, translations);
   }
+  pageAspectRatio(page: number) {
+    const viewport = this.viewer.getPageView(page - 1)?.viewport;
+    return viewport?.height ? viewport.width / viewport.height : undefined;
+  }
   async renderBlockImage(
     blockId: string,
     signal: AbortSignal,

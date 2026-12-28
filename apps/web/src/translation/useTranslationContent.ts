@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { useTranslations } from "./useTranslations";
+import { isEmptyReference } from "./blocks/presentation";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { TranslationStore, useTranslations } from "./useTranslations";
 
 import type {
   Annotation,
@@ -9,7 +10,6 @@ import type {
   ReaderAdapter,
   ReaderTheme,
   SearchResult,
-  TranslationBlock,
 } from "@neoread/core";
 import { isPDFPageDecoration } from "@neoread/core";
 import { api } from "@neoread/api";
@@ -22,7 +22,7 @@ import { blockImageCache } from "./block-images";
 
 import { figureNotes } from "../readers/figure-notes";
 
-const noTranslations: TranslationBlock[] = [];
+const empty = new TranslationStore();
 export function useTranslationContent({
   processing,
   doc,
@@ -43,26 +43,23 @@ export function useTranslationContent({
   annotations: Annotation[];
 }) {
   const layoutRevision = processing?.layoutRevision;
-  const { translations: streamed, error } = useTranslations(
+  const { store: streamed, error } = useTranslations(
     doc.id,
     active,
     layoutRevision,
   );
   const [blockLayout, setBlockLayout] = useState({ blocks, layoutRevision });
   if (blockLayout.blocks !== blocks) setBlockLayout({ blocks, layoutRevision });
-  const translations =
-    blockLayout.layoutRevision === layoutRevision ? streamed : noTranslations;
-  const byId = useMemo(
-    () => new Map(translations.map((t) => [t.blockId, t])),
-    [translations],
-  );
+  const store =
+    blockLayout.layoutRevision === layoutRevision ? streamed : empty;
+  const { byId, translations, version } = store;
   const equationNumbers = useMemo(() => formulaNumbers(blocks), [blocks]);
   const imageTheme = `${theme.mode}:${theme.pdfDarkContrast ?? "soft"}`;
   const [imageCache, setImageCache] = useState<{
     theme: string;
     cache: ReturnType<typeof blockImageCache>;
   }>();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!engine?.renderBlockImage) return;
     const imageThemeSnapshot = { ...theme };
     const cache = blockImageCache((id, signal, width) =>
@@ -77,7 +74,10 @@ export function useTranslationContent({
   const visibleBlocks = useMemo(
     () =>
       blocks.filter(
-        (b) => !isPDFPageDecoration(b) && !equationNumbers.pairedIds.has(b.id),
+        (b) =>
+          !isPDFPageDecoration(b) &&
+          !isEmptyReference(b) &&
+          !equationNumbers.pairedIds.has(b.id),
       ),
     [blocks, equationNumbers],
   );
@@ -94,17 +94,23 @@ export function useTranslationContent({
   const searchHits = useMemo(() => new Set(searchBlockIds), [searchBlockIds]);
   // Paragraphs whose current translation carries a saved translation mark.
   const annotatedIds = useMemo(() => {
-    const ids = new Set<string>();
+    const hashes = new Map<string, Set<string>>();
     for (const annotation of annotations) {
       const mark = annotation.location.translation;
-      for (const range of mark ? (mark.ranges ?? [mark]) : [])
-        if (
-          range.sentenceIndexes.length &&
-          range.sourceHash === byId.get(range.blockId)?.sourceHash
-        )
-          ids.add(range.blockId);
+      if (!mark) continue;
+      for (const range of mark.ranges ?? [mark]) {
+        if (!range.sentenceIndexes.length) continue;
+        let set = hashes.get(range.blockId);
+        if (!set) hashes.set(range.blockId, (set = new Set()));
+        set.add(range.sourceHash);
+      }
     }
-    return ids;
+    return {
+      has(id: string) {
+        const row = byId.get(id);
+        return !!row && !!hashes.get(id)?.has(row.sourceHash);
+      },
+    };
   }, [annotations, byId]);
   const figures = useMemo(
     () => figureNotes(annotations, blocks),
@@ -123,6 +129,8 @@ export function useTranslationContent({
   };
 
   return {
+    store,
+    version,
     error,
     translations,
     byId,

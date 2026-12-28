@@ -1,3 +1,4 @@
+import { formulaCoordinates } from "./formula-coordinates";
 import { sentenceDOM } from "./sentence-dom";
 import { completedTranslations } from "./sentence-links";
 import { sentenceIndexesIn, textOffset } from "./dom-ranges";
@@ -124,6 +125,15 @@ function savedRange(
   translation: TranslationBlock,
 ) {
   const saved = part.renderedText;
+  if (saved && node.querySelector("[data-tex]")) {
+    const projection = formulaCoordinates(node);
+    if (
+      saved === projection.text &&
+      saved.slice(part.start, part.end).trim() === part.quote.trim()
+    ) {
+      return textRange(node, ...projection.restore(part.start, part.end));
+    }
+  }
   const current = node.textContent ?? "";
   let range: Range | undefined;
   if (saved && saved !== current) {

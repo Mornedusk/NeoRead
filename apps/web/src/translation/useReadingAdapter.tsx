@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { referenceBlock } from "../readers/pdf-blocks";
 import { figureTarget } from "../readers/figure-references";
 
@@ -18,7 +19,10 @@ import { toast } from "sonner";
 import { flashReflowReference } from "./reflow-reference";
 
 import { installCitationHover } from "../readers/citation-hover";
-import { numberedReference } from "../readers/pdf-citations";
+import {
+  numberedReference,
+  referenceCandidates,
+} from "../readers/pdf-citations";
 import { referenceTarget } from "./blocks/References";
 
 import { searchPDFBlocks } from "./pdf-search";
@@ -63,6 +67,7 @@ function sourceCommands(
     setBlocks: pdf.setBlocks?.bind(pdf),
     setSearchBlocks: pdf.setSearchBlocks?.bind(pdf),
     hoverBlock: pdf.hoverBlock?.bind(pdf),
+    pageAspectRatio: pdf.pageAspectRatio?.bind(pdf),
     renderBlockImage: pdf.renderBlockImage?.bind(pdf),
     followBlock: pdf.followBlock?.bind(pdf),
     previewCitation: pdf.previewCitation?.bind(pdf),
@@ -121,6 +126,7 @@ export function useReadingAdapter({
     centerBlock,
     input,
     locationBlock,
+    readablePage: readingSync.readablePage,
   });
   useEffect(() => {
     if (!root.current || !engine) return;
@@ -158,20 +164,26 @@ export function useReadingAdapter({
         await centerBlock(jump, block, "translation");
         return;
       }
-      // A merged bibliography has a different line layout in each pane.
-      // Preserve the original PDF destination and align the text to its own entry.
-      const reference = referenceTarget(
-        pane.current,
-        label,
-        state.current.blockById,
-      );
+      const candidates = referenceCandidates(blocks, label);
+      const unique = candidates.length === 1 ? candidates[0] : undefined;
       const resolved =
-        reference && (state.current.reflow || mode === "translation")
+        unique && (state.current.reflow || mode === "translation")
           ? undefined
           : await engine?.resolveCitation?.(blockId, label);
       if (jump.token.cancelled) return;
-      const target =
-        reference?.location ?? resolved ?? numberedReference(blocks, label);
+      // A native link wins. Only measure an entry after its enclosing block
+      // has been resolved globally, including duplicate numbers across chapters.
+      const linked = resolved && locationBlock(resolved);
+      const candidate = resolved
+        ? candidates.find((c) => c.block.id === linked?.id)
+        : unique;
+      if (pane.current && candidate && !targetNode(candidate.block.id)) {
+        flushSync(() => readingSession.setFocusedBlock(candidate.block.id));
+      }
+      const reference =
+        candidate &&
+        referenceTarget(targetNode(candidate.block.id), label, candidate.block);
+      const target = reference?.location ?? resolved ?? candidate?.location;
       if (!target) throw new Error(`未找到参考论文 [${label}] 的位置`);
       if (facade.current) events.internalLink?.(facade.current.getLocation());
       await move(jump, target, { sourceLocation: resolved });
@@ -205,12 +217,16 @@ export function useReadingAdapter({
           return;
         }
         const page =
+          (!textPane()
+            ? readingPosition.nativeLocation.current?.page
+            : undefined) ??
           currentBlock()?.page ??
           (state.current.reflow ? 1 : target.getLocation().page);
-        await actions.move(jump, {
-          type: "pdf",
-          page: Math.max(1, page + delta),
-        });
+        const next = textPane()
+          ? actions.readablePage(page, delta)
+          : Math.max(1, page + delta);
+        if (next !== undefined)
+          await actions.move(jump, { type: "pdf", page: next });
       });
     // Chat calls flashReference separately after awaiting the visit. Associate
     // that continuation with its original command, even if another jump won.
@@ -267,9 +283,7 @@ export function useReadingAdapter({
         const block = currentBlock();
         return block
           ? blockLocation(block, reading.current?.fraction)
-          : state.current.reflow
-            ? { type: "pdf", page: 1 }
-            : target.getLocation();
+          : target.getLocation();
       },
       isNear(location) {
         if (!textPane()) return target.isNear?.(location) ?? false;

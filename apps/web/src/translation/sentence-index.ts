@@ -14,6 +14,8 @@ import type { AnnotationRange } from "./annotation-hover";
 import { searchRanges } from "./search-ranges";
 
 export interface MarkData {
+  store?: import("./useTranslations").TranslationStore;
+  version?: number;
   blocks: PDFBlock[];
   translations: TranslationBlock[];
   annotations: Annotation[];
@@ -22,7 +24,18 @@ export interface MarkData {
   searchResults: SearchResult[];
 }
 
+function add<K, V>(map: Map<K, V[]>, key: K, value: V) {
+  const values = map.get(key);
+  if (values) values.push(value);
+  else map.set(key, [value]);
+}
 export class SentenceIndex {
+  private byBlock = new Map<string, Annotation[]>();
+  private byPage = new Map<number, Annotation[]>();
+  private hits = new Map<string, SearchResult[]>();
+  private layers = new Map<HTMLElement, number>();
+  private mounted = new Set<string>();
+  readonly noted = new Set<string>();
   blocks = new Map<string, PDFBlock>();
   pages = new Map<number, PDFBlock[]>();
   translations = new Map<string, TranslationBlock>();
@@ -37,8 +50,10 @@ export class SentenceIndex {
   constructor(
     private host: HTMLElement,
     private engine: ReaderAdapter,
-    rows: ReadonlyMap<string, HTMLElement>,
+    private rows: ReadonlyMap<string, HTMLElement>,
   ) {
+    for (const layer of host.querySelectorAll<HTMLElement>(".textLayer"))
+      this.trackLayer(layer);
     this.dom = new SentenceDOM(rows);
     this.detach = this.dom.mount(host);
   }
@@ -50,6 +65,13 @@ export class SentenceIndex {
     this.changed.add(id);
     const page = this.blocks.get(id)?.page;
     if (source && page !== undefined) this.changedPages.add(page);
+  }
+  trackLayer(layer: HTMLElement) {
+    const page = Number(
+      layer.closest<HTMLElement>("[data-page-number]")?.dataset.pageNumber,
+    );
+    if (page && this.host.contains(layer)) this.layers.set(layer, page);
+    else this.layers.delete(layer);
   }
   invalidatePDF(page: number) {
     this.changedPages.add(page);
@@ -66,7 +88,22 @@ export class SentenceIndex {
       this.pdf.clear();
       this.saved.clear();
     }
-    if (this.previous?.translations !== data.translations) {
+    if (
+      data.store &&
+      this.previous?.store === data.store &&
+      this.previous.version === data.store.version - 1
+    ) {
+      for (const id of data.store.changed) {
+        const row = data.store.byId.get(id);
+        if (row?.status === "complete") this.translations.set(id, row);
+        else this.translations.delete(id);
+        this.changed.add(id);
+        this.pdf.delete(id);
+      }
+    } else if (
+      this.previous?.translations !== data.translations ||
+      this.previous.version !== data.version
+    ) {
       const next = completedTranslations(data.translations);
       for (const [id, block] of this.translations)
         if (next.get(id) !== block) this.changed.add(id);
@@ -75,9 +112,58 @@ export class SentenceIndex {
       for (const id of this.changed) this.pdf.delete(id);
       this.translations = next;
     }
+    if (
+      this.previous?.annotations !== data.annotations ||
+      this.previous?.blocks !== data.blocks
+    ) {
+      this.byBlock.clear();
+      this.byPage.clear();
+      this.noted.clear();
+      for (const annotation of data.annotations) {
+        if (annotation.note?.trim()) this.noted.add(annotation.id);
+        const { translation, sourceAnchors, page } = annotation.location;
+        if (translation)
+          for (const part of translation.ranges ?? [translation])
+            add(this.byBlock, part.blockId, annotation);
+        if (sourceAnchors?.length)
+          for (const part of sourceAnchors) {
+            if (this.blocks.has(part.blockId))
+              add(this.byBlock, part.blockId, annotation);
+            else add(this.byPage, part.page, annotation);
+          }
+        else if (!translation) add(this.byPage, page, annotation);
+      }
+    }
+    if (this.previous?.searchResults !== data.searchResults) {
+      this.hits.clear();
+      const found = new Set<string>();
+      for (const hit of data.searchResults) {
+        const { blockId, side } = hit;
+        if (!blockId || !side) continue;
+        const key = blockId + ":" + side;
+        if (found.has(key)) continue;
+        found.add(key);
+        add(this.hits, blockId, hit);
+      }
+    }
+    this.mounted = new Set(this.rows.keys());
+    const pages = new Set(this.layers.values());
+    for (const page of pages)
+      for (const block of this.pages.get(page) ?? [])
+        this.mounted.add(block.id);
+    const visible = new Set<Annotation>();
+    for (const id of this.mounted) {
+      for (const annotation of this.byBlock.get(id) ?? [])
+        visible.add(annotation);
+      const block = this.blocks.get(id);
+      if (block) pages.add(block.page);
+    }
+    for (const page of pages)
+      for (const annotation of this.byPage.get(page) ?? [])
+        visible.add(annotation);
     this.previous = data;
     const saved = new Map<Annotation, AnnotationRange[]>();
-    this.marks = data.annotations.flatMap((annotation) => {
+    this.marks = [...visible].flatMap((annotation) => {
       const marks = this.resolve(annotation);
       saved.set(annotation, marks);
       return marks;
@@ -131,42 +217,40 @@ export class SentenceIndex {
   };
   targetRanges = (id: string, i: number) => this.dom.ranges(id, "target", i);
 
-  search({ searchQuery, searchResults }: MarkData) {
+  search({ searchQuery }: MarkData) {
     const query = searchQuery.trim().toLocaleLowerCase();
     const ranges: Range[] = [];
     if (!query) return ranges;
-    const found = new Set<string>();
-    for (const { blockId, side } of searchResults) {
-      if (!blockId || !side) continue;
-      const key = blockId + ":" + side;
-      if (found.has(key)) continue;
-      found.add(key);
-      const block = this.blocks.get(blockId);
-      if (!block) continue;
-      const t = this.translations.get(blockId);
-      if (t?.sentences.length) {
-        t.sentences.forEach((sentence, i) => {
-          const target = side === "translation";
-          const text = target ? sentence.target : sentence.source;
-          if (text.toLocaleLowerCase().includes(query))
-            ranges.push(
-              ...searchRanges(
-                target
-                  ? this.targetRanges(blockId, i)
-                  : this.sourceRanges(t, i),
-                query,
-              ),
-            );
-        });
-      } else if (side !== "translation") {
-        const source = this.dom.source(blockId)
-          ? this.dom.ranges(blockId, "source")
-          : (this.engine.sentenceRanges?.([
-              { blockId, sources: [block.text] },
-            ]) ?? []);
-        ranges.push(...searchRanges(source, query));
+    for (const id of this.mounted)
+      for (const { blockId, side } of this.hits.get(id) ?? []) {
+        if (!blockId || !side) continue;
+
+        const block = this.blocks.get(blockId);
+        if (!block) continue;
+        const t = this.translations.get(blockId);
+        if (t?.sentences.length) {
+          t.sentences.forEach((sentence, i) => {
+            const target = side === "translation";
+            const text = target ? sentence.target : sentence.source;
+            if (text.toLocaleLowerCase().includes(query))
+              ranges.push(
+                ...searchRanges(
+                  target
+                    ? this.targetRanges(blockId, i)
+                    : this.sourceRanges(t, i),
+                  query,
+                ),
+              );
+          });
+        } else if (side !== "translation") {
+          const source = this.dom.source(blockId)
+            ? this.dom.ranges(blockId, "source")
+            : (this.engine.sentenceRanges?.([
+                { blockId, sources: [block.text] },
+              ]) ?? []);
+          ranges.push(...searchRanges(source, query));
+        }
       }
-    }
     return ranges;
   }
 }

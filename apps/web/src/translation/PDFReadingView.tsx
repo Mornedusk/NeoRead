@@ -142,14 +142,8 @@ export function PDFReadingView({
     processing,
     sourceOnly,
   });
-  const {
-    focusedBlock,
-    root,
-    settled,
-    pressedBlock,
-    selecting,
-    selection,
-  } = readingSession;
+  const { focusedBlock, root, settled, pressedBlock, selecting, selection } =
+    readingSession;
   const readingPosition = useReadingPosition({
     readingSession,
     doc,
@@ -173,16 +167,8 @@ export function PDFReadingView({
     onReadingModeChange,
     popup,
   });
-  const { input, translatedScroll, changeMode, activePopup } = readingSync;
-  const translationSelection = useTranslationSelection({
-    readingSession,
-    translationContent,
-    events,
-    reflow,
-    blocks,
-    sourceOnly,
-  });
-  const { sourceSelection, translatedSelection, bindPane } = translationSelection;
+  const { geometry, input, translatedScroll, changeMode, activePopup } =
+    readingSync;
   const readingAdapter = useReadingAdapter({
     readingSync,
     readingSession,
@@ -216,6 +202,15 @@ export function PDFReadingView({
       theme.tableOriginal,
     ],
   );
+  const translationSelection = useTranslationSelection({
+    readingSession,
+    translationContent,
+    events,
+    reflow,
+    policy,
+  });
+  const { sourceSelection, translatedSelection, bindPane } =
+    translationSelection;
   const paragraphTools = useParagraphTools({
     readingSession,
     translationContent,
@@ -276,6 +271,7 @@ export function PDFReadingView({
     readingSession.rowNodes,
     searchQuery,
     searchResults,
+    translationContent.store,
   );
 
   const sourceAnnotations = useMemo(
@@ -435,23 +431,40 @@ export function PDFReadingView({
                     : "正在识别正文，完成后会显示在这里。"}
                 </p>
               )}
-              {visibleBlocks.map((block) => (
-                <PDFTranslationRow
-                  key={block.id}
-                  block={block}
-                  translation={byId.get(block.id)}
-                  policy={policy}
-                  focused={focusedBlock === block.id}
-                  searchHit={searchHits.has(block.id)}
-                  annotated={annotatedIds.has(block.id)}
-                  figureNotes={figures.get(block.id)?.join(" ")}
-                  formulaNumber={equationNumbers.byFormula.get(block.id)}
-                  documentId={doc.id}
-                  renderImage={blockImages?.url}
-                  imageTheme={imageKey}
-                  events={rowEvents}
-                />
-              ))}
+              <div
+                ref={geometry.track}
+                style={{ position: "relative", height: geometry.height }}
+              >
+                {geometry.items.map(({ block, top, overscan }) => (
+                  <div
+                    key={block.id}
+                    data-virtual-row={block.id}
+                    data-overscan={overscan || undefined}
+                    style={{
+                      position: "absolute",
+                      insetInline: 0,
+                      top,
+                      display: "flow-root",
+                    }}
+                  >
+                    <PDFTranslationRow
+                      block={block}
+                      translation={byId.get(block.id)}
+                      policy={policy}
+                      focused={focusedBlock === block.id}
+                      searchHit={searchHits.has(block.id)}
+                      annotated={annotatedIds.has(block.id)}
+                      figureNotes={figures.get(block.id)?.join(" ")}
+                      formulaNumber={equationNumbers.byFormula.get(block.id)}
+                      documentId={doc.id}
+                      pageRatio={engine?.pageAspectRatio?.(block.page)}
+                      renderImage={blockImages?.subscribe}
+                      imageTheme={imageKey}
+                      events={rowEvents}
+                    />
+                  </div>
+                ))}
+              </div>
             </div>
           )
         }
@@ -479,8 +492,9 @@ export function PDFReadingView({
                 }
                 formulaNumber={equationNumbers.byFormula.get(popup.block.id)}
                 translation={activePopup}
+                pageRatio={engine?.pageAspectRatio?.(popup.block.page)}
                 documentId={doc.id}
-                renderImage={blockImages?.url}
+                renderImage={blockImages?.subscribe}
                 imageTheme={imageKey}
                 policy={policy}
                 retry={() => void translate(popup.block.id)}

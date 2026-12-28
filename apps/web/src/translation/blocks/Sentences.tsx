@@ -6,7 +6,7 @@ import {
   readingLinkTokens,
   ReadingLinkNavigation,
 } from "../../reading-links";
-import { LazyMessageMarkdown } from "../../chat/LazyMessageMarkdown";
+import { MessageMarkdown } from "../../chat/MessageMarkdown";
 import { markdownSource } from "../../chat/markdown-syntax";
 import type { DisplayBlock } from "./presentation";
 import type { RendererProps } from "./registry";
@@ -24,7 +24,7 @@ export function ReadingMarkdown({
 }) {
   return (
     <ReadingLinkNavigation.Provider value={onCitation}>
-      <LazyMessageMarkdown
+      <MessageMarkdown
         content={content}
         citationBlockId={onCitation ? blockId : undefined}
         resizableTables={resizableTables}

@@ -41,6 +41,7 @@ export function texText(range: Range): string {
 /** Copies selections that touch a formula as text with TeX. */
 export function installTeXCopy(document: Document) {
   const copy = (event: ClipboardEvent) => {
+    if (event.defaultPrevented) return;
     const selection = document.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed || !event.clipboardData)
       return;

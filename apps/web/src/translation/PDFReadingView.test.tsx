@@ -131,8 +131,10 @@ import { PDFReadingView } from "./PDFReadingView";
 import { ReflowBlockOverlay } from "../readers/reflow-block-focus";
 let root: Root, host: HTMLDivElement;
 const events = { location: vi.fn(), selection: vi.fn() };
+const batchResize = new Map<Element, ResizeObserverCallback>();
 const rowResizes = new Map<Element, () => void>();
 beforeEach(async () => {
+  batchResize.clear();
   rowResizes.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fixture.setReadingMode = undefined;
@@ -140,14 +142,29 @@ beforeEach(async () => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      constructor(private notify: () => void) {}
+      constructor(private notify: ResizeObserverCallback) {}
+      unobserve(element: Element) {
+        if (element.firstElementChild)
+          rowResizes.delete(element.firstElementChild);
+      }
       observe(element: Element) {
-        if (element.tagName === "SECTION") rowResizes.set(element, this.notify);
+        if (element.hasAttribute("data-virtual-row")) {
+          batchResize.set(element, this.notify);
+          const row = element.firstElementChild!;
+          rowResizes.set(row, () =>
+            this.notify(
+              [
+                {
+                  target: element,
+                  contentRect: row.getBoundingClientRect(),
+                } as ResizeObserverEntry,
+              ],
+              this as unknown as ResizeObserver,
+            ),
+          );
+        }
       }
-      disconnect() {
-        for (const [row, fn] of rowResizes)
-          if (fn === this.notify) rowResizes.delete(row);
-      }
+      disconnect() {}
     },
   );
   vi.stubGlobal("matchMedia", () => ({
@@ -279,6 +296,7 @@ afterEach(async () => {
   host.remove();
   window.getSelection()?.removeAllRanges();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 async function click(label: string) {
@@ -473,6 +491,9 @@ it("renders an incoming paragraph while the subscription remains open", async ()
   expect(host.textContent).toContain("翻译中");
   expect(host.textContent).not.toContain("优先翻译");
   await act(async () => fixture.push!({ event: "translation", data: block }));
+  await act(async () => {
+    await new Promise(requestAnimationFrame);
+  });
   expect(host.textContent).toContain("第一句。");
   expect(fixture.signal!.aborted).toBe(false);
 });
@@ -694,9 +715,7 @@ it.each(["重排", "对照", "译文"])(
     const layout = () => {
       rowResizes.get(block)!();
       const body = block.querySelector<HTMLElement>(".translation-body")!;
-      expect(body.style.containIntrinsicBlockSize || "").toBe(
-        label === "对照" ? height + "px" : "",
-      );
+      expect(body.style.contentVisibility || "").toBe("");
     };
     layout();
     const burst = async (top: number) => {
@@ -742,6 +761,8 @@ function translationGeometry(height = 200) {
     scrollHeight: { value: 2400, configurable: true },
   });
   pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  block.parentElement!.parentElement!.getBoundingClientRect = () =>
+    new DOMRect(0, 600 - pane.scrollTop, 600, 2400);
   block.getBoundingClientRect = () =>
     new DOMRect(40, 600 - pane.scrollTop, 520, height);
   return { pane, block };
@@ -1905,7 +1926,7 @@ it("returns to the latest reflow paragraph after switching modes or tabs", async
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       );
     });
-    expect(restored.scrollTop).toBe(1000);
+    expect(restored.scrollTop).toBe(900);
   } finally {
     rect.mockRestore();
   }
@@ -1956,12 +1977,12 @@ it.each(["原文", "对照", "译文"])(
       if (destination !== "译文")
         expect(adapter.followBlock).toHaveBeenLastCalledWith({
           blockId: "p1-b2",
-          fraction: 0.5,
+          fraction: 0,
         });
       if (destination !== "原文")
         expect(
           host.querySelector<HTMLElement>(".translation-document")!.scrollTop,
-        ).toBe(1300);
+        ).toBe(1200);
       const button = host.querySelector<HTMLButtonElement>(
         '[aria-label="开启同步滚动"]',
       )!;
@@ -2021,7 +2042,7 @@ it("waits for the current original paragraph on first reflow entry instead of re
         bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.1 },
       },
     ]);
-    expect(pane.scrollTop).toBe(1300);
+    expect(pane.scrollTop).toBe(1250);
     expect(fixture.ready!.getLocation()).toMatchObject({
       type: "pdf",
       page: 4,
@@ -2111,13 +2132,13 @@ it("captures an outgoing reflow scroll before its animation frame and centers th
   expect(adapter.restoreSourceZoom).toHaveBeenCalledWith("paragraph");
   expect(adapter.followBlock).toHaveBeenLastCalledWith({
     blockId: later.id,
-    fraction: 0.5,
+    fraction: 0.25,
   });
   expect(events.location).toHaveBeenLastCalledWith(
     expect.objectContaining({
       page: 3,
       x: 0.15,
-      y: 0.5,
+      y: 0.45,
       reflowPosition: { page: 3, blockId: later.id },
     }),
     expect.any(Number),
@@ -2237,7 +2258,7 @@ it("restores a late parsed paragraph in native mode without reviving an older pa
   ]);
   expect(adapter.followBlock).toHaveBeenLastCalledWith({
     blockId: "p4-b1",
-    fraction: 0.5,
+    fraction: 0.1,
   });
   expect(events.location).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -2277,7 +2298,7 @@ it("keeps a newer explicit navigation when an older native navigation finishes a
   await click("对照");
   expect(adapter.followBlock).toHaveBeenLastCalledWith({
     blockId: later.id,
-    fraction: 0.5,
+    fraction: 0,
   });
   expect(events.location).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -2792,6 +2813,9 @@ it.each(["parallel", "reflow"] as const)(
         },
       }),
     );
+    await act(async () => {
+      await new Promise(requestAnimationFrame);
+    });
     expect(host.textContent).toContain("相邻段落");
     fixture.renderMarkdown.mockClear();
     await act(async () =>
@@ -2803,6 +2827,9 @@ it.each(["parallel", "reflow"] as const)(
         },
       }),
     );
+    await act(async () => {
+      await new Promise(requestAnimationFrame);
+    });
     expect(fixture.renderMarkdown.mock.calls).toEqual([["更新段落"]]);
   },
 );
@@ -2998,10 +3025,10 @@ it.each(["对照", "译文"])(
     ).toBe(true);
     expect(
       Array.from(
-        pane.querySelectorAll<HTMLElement>("section[data-empty]"),
+        pane.querySelectorAll<HTMLElement>('section[data-reader-row="empty"]'),
         (row) => row.dataset.readerRow,
       ),
-    ).toEqual(["empty"]);
+    ).toEqual([]);
     const row = pane.querySelector<HTMLElement>(
       'section[data-reader-row="refs"]',
     )!;
@@ -3012,6 +3039,9 @@ it.each(["对照", "译文"])(
       new DOMRect(0, 1000 - pane.scrollTop, 600, 400);
     entry.getBoundingClientRect = () =>
       new DOMRect(0, 1200 - pane.scrollTop, 600, 200);
+    block.getBoundingClientRect = () =>
+      new DOMRect(0, 600 - pane.scrollTop, 600, 400);
+    rowResizes.get(block)!();
     rowResizes.get(row)!();
     const flash = vi.fn();
     entry.animate = flash;
@@ -3311,3 +3341,277 @@ it("keeps reference back navigation and the foreground selection when a hidden o
   expect(adapter.goTo).toHaveBeenCalledWith(origin);
   text.remove();
 });
+
+it("mounts a bounded window when jumping through a thousand pages", async () => {
+  const blocks = Array.from({ length: 15000 }, (_, i) => ({
+    id: "row-" + i,
+    page: 1 + Math.floor(i / 15),
+    label: "text",
+    text: "paragraph " + i,
+    bounds: { x: 0.1, y: (i % 15) / 15, width: 0.8, height: 0.05 },
+  }));
+  await renderView(defaultTheme, blocks);
+  await click("重排");
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 1280, 1440);
+  for (const page of [42, 500, 1000, 42]) {
+    const id = "row-" + (page - 1) * 15;
+    await act(async () =>
+      fixture.ready!.goTo({ type: "pdf", page, reflowBlockId: id }),
+    );
+    const row = pane.querySelector<HTMLElement>(
+      '[data-reader-row="' + id + '"]',
+    )!;
+    expect(row).toBeTruthy();
+    expect(
+      Number.parseFloat(row.parentElement!.style.top) - pane.scrollTop,
+    ).toBeCloseTo(720);
+
+    expect(pane.querySelectorAll("[data-reader-row]").length).toBeLessThan(120);
+    expect(fixture.ready!.getLocation()).toMatchObject({
+      page,
+      reflowBlockId: id,
+    });
+  }
+});
+
+it("skips empty reference runs and navigates only to readable pages", async () => {
+  const bounds = { x: 0, y: 0, width: 1, height: 0.1 };
+  await renderView(defaultTheme, [
+    ...Array.from({ length: 500 }, (_, i) => ({
+      id: "empty" + i,
+      page: 2,
+      label: "reference_content",
+      text: "  ",
+      bounds,
+    })),
+    { id: "last", page: 4, label: "text", text: "Last", bounds },
+  ]);
+  await click("重排");
+  expect(host.querySelectorAll("[data-virtual-row]")).toHaveLength(2);
+  await act(async () => fixture.ready!.goTo({ type: "pdf", page: 3 }));
+  expect(fixture.ready!.getLocation()).toMatchObject({
+    page: 4,
+    reflowBlockId: "last",
+  });
+  await act(async () => fixture.ready!.next());
+  expect(fixture.ready!.getLocation()).toMatchObject({
+    page: 4,
+    reflowBlockId: "last",
+  });
+  await act(async () => fixture.ready!.previous());
+  expect(fixture.ready!.getLocation()).toMatchObject({ page: 1 });
+});
+
+it("preserves the independent translation content center through a divider drag and late resize batch", async () => {
+  const bounds = { x: 0, y: 0, width: 1, height: 1 };
+  await renderView(defaultTheme, [
+    { id: "forty", page: 42, label: "text", text: "forty", bounds },
+    { id: "later", page: 500, label: "text", text: "later", bounds },
+  ]);
+  await click("对照");
+  await click("关闭同步滚动");
+  const { pane, block } = translationGeometry();
+  const first = block.parentElement!,
+    second = pane.querySelector<HTMLElement>('[data-virtual-row="forty"]')!;
+  const entry = (target: Element, width: number, height: number) =>
+    ({
+      target,
+      contentRect: new DOMRect(0, 0, width, height),
+    }) as ResizeObserverEntry;
+  const resize = (entries: ResizeObserverEntry[]) =>
+    batchResize.get(first)!(entries, {} as ResizeObserver);
+  await act(async () =>
+    resize([entry(first, 600, 200), entry(second, 600, 400)]),
+  );
+  await act(async () => {
+    pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    pane.scrollTop = 600;
+    pane.dispatchEvent(new Event("scroll"));
+    await new Promise(requestAnimationFrame);
+  });
+  await act(async () => {
+    host
+      .querySelector(".translation-source")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    fixture.events!.readingAnchor?.({ blockId: "later", fraction: 0.5 });
+  });
+  const original = batchResize.get(first);
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      for (let w = 600; w > 500; w--) resize([entry(pane, w, 600)]);
+      resize([entry(first, 501, 300), entry(second, 501, 800)]);
+    });
+    expect(pane.scrollTop).toBeCloseTo(800);
+    expect(batchResize.get(first)).toBe(original);
+    await act(async () => vi.advanceTimersByTimeAsync(150));
+    await act(async () =>
+      resize([entry(first, 501, 300), entry(second, 501, 800)]),
+    );
+    expect(pane.scrollTop).toBeCloseTo(800);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("resolves duplicate chapter citations before mounting the linked remote entry", async () => {
+  const bounds = { x: 0, y: 0, width: 1, height: 1 };
+  const ref = {
+    id: "first",
+    page: 2,
+    label: "reference_content",
+    text: "[7] First.",
+    bounds,
+  };
+  fixture.translations[0].sentences[0].target = "Prior work [7].";
+  await renderView(defaultTheme, [
+    ref,
+    ...Array.from({ length: 300 }, (_, i) => ({
+      id: "gap" + i,
+      page: i + 3,
+      label: "text",
+      text: "gap",
+      bounds,
+    })),
+    { ...ref, id: "second", page: 500, text: "[7] Second." },
+  ]);
+  await click("译文");
+  expect(host.querySelector('[data-reader-row="second"]')).toBeNull();
+  adapter.resolveCitation = vi.fn(async () => ({
+    type: "pdf" as const,
+    page: 500,
+    x: 0,
+    y: 0,
+  }));
+  try {
+    await act(async () =>
+      host
+        .querySelector<HTMLAnchorElement>("[data-translation-block] a")!
+        .click(),
+    );
+    expect(adapter.resolveCitation).toHaveBeenCalled();
+    expect(fixture.ready!.getLocation()).toMatchObject({
+      page: 500,
+      reflowPosition: { blockId: "second" },
+    });
+    expect(host.querySelector('[data-reader-row="second"]')).toBeTruthy();
+  } finally {
+    delete adapter.resolveCitation;
+  }
+});
+
+it("copies and annotates a virtual bilingual span including a detached caption", async () => {
+  const bounds = { x: 0, y: 0, width: 1, height: 0.1 };
+  const blocks: PDFBlock[] = Array.from({ length: 200 }, (_, i) => ({
+    id: "row" + i,
+    page: i + 2,
+    bounds,
+    label: "text",
+    text: "Source " + i + ".",
+  }));
+  blocks[100] = {
+    ...blocks[100],
+    label: "image",
+    text: "OCR noise",
+    image: "figure.png",
+    caption: "Figure 7. Offscreen caption.",
+  };
+  await renderView(defaultTheme, blocks);
+  await click("重排");
+  await act(async () =>
+    fixture.push!({
+      event: "snapshot",
+      data: [
+        fixture.translations[0],
+        {
+          blockId: "row100",
+          sourceHash: "figure",
+          status: "complete",
+          sentences: [
+            { source: "Figure 7. Offscreen caption.", target: "图七。" },
+          ],
+        },
+      ],
+    }),
+  );
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  const start = pane.querySelector(
+    '[data-translation-block="p1-b1"] [data-sentence]',
+  )!;
+  const selected = window.getSelection()!;
+  const range = document.createRange();
+  range.selectNodeContents(start);
+  selected.removeAllRanges();
+  selected.addRange(range);
+  await act(async () => {
+    pane.scrollTop = 100000;
+    pane.dispatchEvent(new Event("scroll"));
+  });
+  expect(pane.querySelector('[data-reader-row="row100"]')).toBeNull();
+  const end = pane.querySelector(
+    '[data-reflow-source="row199"] [data-source-sentence]',
+  )!;
+  range.setEnd(end.firstChild!, 6);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  const setData = vi.fn();
+  const event = Object.assign(
+    new Event("copy", { bubbles: true, cancelable: true }),
+    { clipboardData: { setData } },
+  );
+  document.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  const text = setData.mock.calls[0][1];
+  expect(text).toContain("Figure 7. Offscreen caption.");
+  expect(text).toContain("图七。");
+  expect(text).not.toContain("OCR noise");
+  expect(text).toContain("Source 98.");
+  await act(async () =>
+    end.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+  );
+  const parts = fixture.ready!.getSelection()!.parts!;
+  expect(
+    parts[0].location.sourceAnchors?.some((a) => a.blockId === "row100"),
+  ).toBe(true);
+  expect(
+    parts[1].location.translation?.ranges?.some((a) => a.blockId === "row100"),
+  ).toBe(true);
+});
+
+it.each(["cold", "switch", "focus"])(
+  "resolves missing text destinations before publishing progress (%s)",
+  async (path) => {
+    const bounds = { x: 0, y: 0, width: 1, height: 0.1 };
+    const blocks = [
+      { id: "empty", page: 41, label: "reference_content", text: "  ", bounds },
+      { id: "next", page: 42, label: "text", text: "Next", bounds },
+    ];
+    const location = { type: "pdf" as const, page: 41, y: 0.8 };
+    if (path === "cold") {
+      await act(async () => root.unmount());
+      root = createRoot(host);
+      await renderReflowView(defaultTheme, blocks, [], undefined, location);
+    } else {
+      await renderView(defaultTheme, blocks);
+      if (path === "switch") {
+        await act(async () => fixture.events!.location(location, 0.5));
+        expect(events.location).toHaveBeenLastCalledWith(location, 0.5);
+      }
+      await click("重排");
+    }
+    await act(async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    });
+    if (path === "focus")
+      await act(async () => fixture.ready!.focusBlock!("empty", "source"));
+    expect(fixture.ready!.getLocation()).toMatchObject({
+      page: 42,
+      reflowBlockId: "next",
+    });
+    expect(events.location).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 42, reflowBlockId: "next" }),
+      expect.any(Number),
+    );
+  },
+);

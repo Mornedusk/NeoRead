@@ -108,3 +108,86 @@ it("keeps all sentences and annotation ranges when a selection crosses paragraph
     ),
   ).toEqual(["第二句。", "第三句。"]);
 });
+
+it("recovers a fully selected virtual paragraph when it mounts again", () => {
+  const host = document.createElement("div");
+  const row = (id: string) =>
+    '<section data-reader-row="' +
+    id +
+    '"><div data-translation-block="' +
+    id +
+    '"><span data-sentence="0">' +
+    id +
+    "</span></div></section>";
+  host.innerHTML = row("a") + row("c");
+  const range = document.createRange();
+  range.selectNodeContents(host);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  const blocks = ["a", "b", "c"].map((id) => ({
+    id,
+    page: 1,
+    label: "text",
+    text: id,
+    bounds: { x: 0, y: 0, width: 1, height: 1 },
+  }));
+  const translations = blocks.map(({ id }) => ({
+    blockId: id,
+    sourceHash: id,
+    status: "complete" as const,
+    sentences: [{ source: id, target: id }],
+  }));
+  const { selection } = translatedSelection(host, range, blocks, translations)!;
+  expect(selection.text).toBe("abc");
+  host.innerHTML = row("b");
+  const marks = translatedAnnotationRanges(
+    host,
+    [{ location: selection.location } as Annotation],
+    translations,
+  );
+  expect(marks.map((m) => m.range.toString())).toEqual(["b"]);
+});
+
+it("keeps B after a pending formula at the same logical offset and restores legacy MathML snapshots", () => {
+  const host = document.createElement("div");
+  host.innerHTML =
+    '<section data-translation-block="a"><span data-sentence="0">A <span data-tex="x^2"> </span> B</span></section>';
+  const block = {
+    id: "a",
+    page: 1,
+    label: "text",
+    text: "a",
+    bounds: { x: 0, y: 0, width: 1, height: 1 },
+  };
+  const t: TranslationBlock = {
+    blockId: "a",
+    sourceHash: "h",
+    status: "complete",
+    sentences: [{ source: "a", target: "A $x^2$ B" }],
+  };
+  const capture = () => {
+    const range = document.createRange();
+    const tail = host.querySelector("[data-sentence]")!.lastChild!;
+    range.setStart(tail, 1);
+    range.setEnd(tail, 2);
+    Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+    return translatedSelection(host, range, [block], [t])!.selection.location;
+  };
+  const location = capture();
+  host.querySelector("[data-tex]")!.innerHTML =
+    "<math>x2x^2</math><span>x2</span>";
+  expect(capture().translation).toEqual(location.translation);
+  const restored = () =>
+    translatedAnnotationRanges(
+      host,
+      [{ location } as Annotation],
+      [t],
+    )[0].range.toString();
+  expect(restored()).toBe("B");
+  const old = host.textContent!;
+  Object.assign(location.translation!.ranges![0], {
+    renderedText: old,
+    start: old.length - 1,
+    end: old.length,
+  });
+  expect(restored()).toBe("B");
+});
