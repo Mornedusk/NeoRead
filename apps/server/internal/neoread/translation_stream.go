@@ -87,12 +87,7 @@ func (s *translationService) publishChanges(id string, changes []TranslationBloc
 	for i, item := range changes {
 		ids[i] = item.BlockID
 	}
-	layout, err := s.indexedLayout(id)
-	var m layoutManifest
-	if err == nil {
-		m = layout.selectIDs(ids)
-		err = s.applyScanText(id, m.Blocks)
-	}
+	m, err := s.readTranslationBlocks(id, ids)
 	if err == nil {
 		err = s.publishBlocks(id, m, changes)
 	}

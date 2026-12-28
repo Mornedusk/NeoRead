@@ -5,9 +5,20 @@ import (
 	"strings"
 )
 
-func selectTranslationBlocks(m layoutManifest, ids []string) layoutManifest {
-	return indexLayout(m).selectIDs(ids)
+// Materialize OCR only for the requested scope. Index positions refer to the
+// immutable disk snapshot, never to the filtered slice.
+func (s *documentAccess) readTranslationBlocks(id string, ids []string) (layoutManifest, error) {
+	if len(ids) == 0 {
+		return s.readLayout(id)
+	}
+	layout, err := s.indexedLayout(id)
+	if err != nil {
+		return layoutManifest{}, err
+	}
+	m := layout.selectIDs(ids)
+	return m, s.applyScanText(id, m.Blocks)
 }
+
 func (m indexedLayout) selectIDs(ids []string) layoutManifest {
 	positions := make([]int, 0, len(ids))
 	for _, id := range ids {

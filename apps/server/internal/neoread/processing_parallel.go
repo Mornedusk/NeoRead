@@ -122,7 +122,7 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 	work := *p
 	work.Phase, work.Status = "translating", "running"
 	work.Warning = ""
-	var m, source layoutManifest
+	var m layoutManifest
 	runErr := s.Store.updateProcessing(work, translationProgress)
 	if runErr == nil && work.Retranslating {
 		runErr = s.refreshRetranslationLayout(ctx, &work)
@@ -135,11 +135,7 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 		return err
 	}
 	if runErr == nil {
-		m, runErr = s.readLayout(work.DocumentID)
-		source = m
-		if runErr == nil && len(work.TranslationBlocks) > 0 {
-			m = selectTranslationBlocks(m, work.TranslationBlocks)
-		}
+		m, runErr = s.readTranslationBlocks(work.DocumentID, work.TranslationBlocks)
 	}
 	if runErr == nil {
 		if work.Retranslating {
@@ -169,7 +165,12 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 		}
 	}
 	if work.Status == "complete" && len(work.TranslationBlocks) > 0 {
-		items, err := s.translations(work.DocumentID, source)
+		// Only completed scoped work needs whole-document totals.
+		source, err := s.readLayout(work.DocumentID)
+		var items []TranslationBlock
+		if err == nil {
+			items, err = s.translations(work.DocumentID, source)
+		}
 		if err != nil {
 			runErr = err
 			work.Status, work.Detail = "failed", err.Error()

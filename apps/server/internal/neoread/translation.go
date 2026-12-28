@@ -82,14 +82,11 @@ func (s *translationService) resumeTranslation(p Processing, op processingUpdate
 		p = mergeProcessing(current, p, op)
 	}
 	plan := translationPlan{state: p}
-	m, err := s.readLayout(p.DocumentID)
+	m, err := s.readTranslationBlocks(p.DocumentID, p.TranslationBlocks)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err == nil {
-		if len(p.TranslationBlocks) > 0 {
-			m = selectTranslationBlocks(m, p.TranslationBlocks)
-		}
 		items, err := s.textTranslations(p.DocumentID, m)
 		if err != nil {
 			return err
