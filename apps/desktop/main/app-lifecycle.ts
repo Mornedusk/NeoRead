@@ -1,6 +1,6 @@
 import { app, dialog, ipcMain } from "electron";
 import { resolve } from "node:path";
-import { LINK_SCHEMES } from "../../../packages/neoread-core/src/neoread-link";
+import { LINK_SCHEMES } from "@neoread/core/neoread-link";
 import { documentArguments } from "./open-files";
 import type { DesktopRuntime } from "./index";
 import type { LibraryMove, ServerManager } from "./server-manager";

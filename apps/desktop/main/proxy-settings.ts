@@ -8,7 +8,7 @@ import type {
   ProxySettings,
   ProxySettingsState,
   ProxyCheckResult,
-} from "../../../packages/neoread-core/src/proxy-settings";
+} from "@neoread/core/proxy-settings";
 import { resolveSystemProxyEnvironment, systemProxyEnvironment } from "./proxy";
 
 const execute = promisify(execFile);

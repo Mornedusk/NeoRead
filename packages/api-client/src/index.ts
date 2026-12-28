@@ -4,10 +4,7 @@ import {
   uploadAttachment,
   type AttachmentUploadOptions,
 } from "./attachment-upload";
-import {
-  diagnosticError,
-  diagnosticRoute,
-} from "../../neoread-core/src/diagnostics";
+import { diagnosticError, diagnosticRoute } from "@neoread/core/diagnostics";
 import {
   consumeTranslationStream,
   type TranslationEvent,

@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { startupAppearanceFromHash } from "../startup-appearance";
-import type { ProxySettings } from "../../../packages/neoread-core/src/proxy-settings";
+import type { ProxySettings } from "@neoread/core/proxy-settings";
 async function proxyRequest(channel: string, ...args: unknown[]) {
   try {
     return await ipcRenderer.invoke(channel, ...args);

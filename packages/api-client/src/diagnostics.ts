@@ -2,7 +2,7 @@ import {
   diagnosticError,
   diagnosticRoute,
   type DiagnosticEvent,
-} from "../../neoread-core/src/diagnostics";
+} from "@neoread/core/diagnostics";
 
 let reporter: ((event: DiagnosticEvent) => void) | undefined;
 export function setDiagnosticReporter(next?: (event: DiagnosticEvent) => void) {

@@ -3,13 +3,15 @@ import { readFile } from "node:fs/promises";
 import { startupAppearance } from "../startup-appearance";
 import type { openStartupCache } from "./startup-appearance-cache";
 import { waitForPaint } from "./startup-exit";
-import { annotationUndoShortcut } from "../../../packages/neoread-core/src/undo-shortcut";
-import { zoomCommand } from "../../../packages/neoread-core/src/zoom-shortcut";
-import { documentTabCommand } from "../../../packages/neoread-core/src/document-tab-shortcut";
+import {
+  annotationUndoShortcut,
+  zoomCommand,
+  documentTabCommand,
+} from "@neoread/core/shortcuts";
 import {
   parseNeoReadLink,
   type NeoReadLinkTarget,
-} from "../../../packages/neoread-core/src/neoread-link";
+} from "@neoread/core/neoread-link";
 import { documentFile } from "./open-files";
 import type { createStartupWindow } from "./startup-window";
 import type { DesktopRuntime } from "./index";

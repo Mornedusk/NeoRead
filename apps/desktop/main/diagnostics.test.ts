@@ -20,7 +20,7 @@ import {
   diagnosticError,
   validateDiagnosticEvent,
   diagnosticRoute,
-} from "../../../packages/neoread-core/src/diagnostics";
+} from "@neoread/core/diagnostics";
 
 const temporary: string[] = [];
 const directory = () => {

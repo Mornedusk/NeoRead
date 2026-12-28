@@ -1,4 +1,4 @@
-import type { PDFBlock } from "./index";
+import type { PDFBlock } from "./processing";
 
 // Keep this classification in sync with the server translation filter.
 export function isPDFPageDecoration(

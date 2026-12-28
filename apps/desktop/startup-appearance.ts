@@ -1,7 +1,4 @@
-import {
-  safeBrandColors,
-  type ReaderTheme,
-} from "../../packages/neoread-core/src/index";
+import { safeBrandColors, type ReaderTheme } from "@neoread/core";
 
 const choices = {
   appearance: ["system", "light", "sepia", "dark"],

@@ -2,5 +2,20 @@
   "name": "@neoread/core",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts"
+  "exports": {
+    ".": "./src/index.ts",
+    "./location": "./src/location.ts",
+    "./library": "./src/library.ts",
+    "./annotations": "./src/annotations.ts",
+    "./processing": "./src/processing.ts",
+    "./assistant": "./src/assistant.ts",
+    "./reader": "./src/reader.ts",
+    "./settings": "./src/settings.ts",
+    "./pdf": "./src/pdf.ts",
+    "./shortcuts": "./src/shortcuts.ts",
+    "./diagnostics": "./src/diagnostics.ts",
+    "./neoread-link": "./src/neoread-link.ts",
+    "./proxy-settings": "./src/proxy-settings.ts",
+    "./command-line": "./src/command-line.ts"
+  }
 }

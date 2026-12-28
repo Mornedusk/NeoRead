@@ -16,7 +16,7 @@ import { DiagnosticLogs, diagnosticSettings } from "./diagnostics";
 import {
   diagnosticError,
   validateDiagnosticEvent,
-} from "../../../packages/neoread-core/src/diagnostics";
+} from "@neoread/core/diagnostics";
 
 declare const NEOREAD_BUILD_COMMIT: string;
 

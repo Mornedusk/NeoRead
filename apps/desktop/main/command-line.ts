@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { win32 } from "node:path";
 import { promisify } from "node:util";
-import type { CommandLineStatus } from "../../../packages/neoread-core/src/command-line";
+import type { CommandLineStatus } from "@neoread/core/command-line";
 const run = promisify(execFile);
 function sameDirectory(a: string, b: string) {
   const normal = (path: string) =>

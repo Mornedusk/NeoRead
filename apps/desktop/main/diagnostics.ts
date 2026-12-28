@@ -19,8 +19,8 @@ import {
   redact,
   redactLog,
   type DiagnosticEvent,
-} from "../../../packages/neoread-core/src/diagnostics";
-import { safeBrandColors } from "../../../packages/neoread-core/src/index";
+} from "@neoread/core/diagnostics";
+import { safeBrandColors } from "@neoread/core";
 
 export const retention = {
   days: 7,
