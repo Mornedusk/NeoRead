@@ -99,19 +99,11 @@ func (s *translationService) resumeTranslation(p Processing, op processingUpdate
 }
 
 func (s *translationService) saveTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
-	save := func() error {
-		defer s.Store.processingLocks.lock(documentID)()
-		return s.writeTranslation(documentID, t, source...)
-	}
+	// Anchor reconciliation shares the document mutation order with undo and recovery.
 	if t.Status == "complete" {
-		return s.annotation.withReconciliation(save)
+		defer s.annotation.annotationWrites.lock(documentID)()
 	}
-	return save()
-}
-
-// writeTranslation saves one record. Callers hold the document lock, and
-// annotationMu when the record is complete.
-func (s *translationService) writeTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
+	defer s.Store.processingLocks.lock(documentID)()
 	tx, err := s.Store.DB.Begin()
 	if err != nil {
 		return err

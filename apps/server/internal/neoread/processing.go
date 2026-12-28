@@ -29,6 +29,7 @@ type Processing struct {
 	Enabled               bool   `json:"enabled"`
 	Retranslating         bool   `json:"retranslating,omitempty"`
 	LayoutRevision        string `json:"layoutRevision,omitempty"`
+	retiredSuccesses      int
 	// TranslationBlocks isolates explicit units from inactive full-document work.
 	TranslationBlocks    []string `json:"translationBlocks,omitempty"`
 	TranslationScopeKind string   `json:"translationScopeKind,omitempty"`
@@ -116,13 +117,21 @@ func normalizeNoTextProcessing(p *Processing) {
 	}
 }
 
+// Keep the successful prefix durable across restarts without exposing queue bookkeeping in the API.
+type processingRecord struct {
+	Processing
+	RetiredSuccesses int `json:"retiredSuccesses,omitempty"`
+}
+
 func (s *Store) processing(id string) (Processing, error) {
-	var p Processing
+	var record processingRecord
 	var body string
 	e := s.DB.QueryRow("SELECT body FROM document_processing WHERE document_id=?", id).Scan(&body)
 	if e == nil {
-		e = json.Unmarshal([]byte(body), &p)
+		e = json.Unmarshal([]byte(body), &record)
 	}
+	p := record.Processing
+	p.retiredSuccesses = record.RetiredSuccesses
 	normalizeNoTextProcessing(&p)
 	return p, e
 }
@@ -156,7 +165,11 @@ type processingWriter interface {
 func writeProcessing(db processingWriter, p Processing) error {
 	normalizeNoTextProcessing(&p)
 	p.UpdatedAt = now()
-	b, e := json.Marshal(p)
+	record := processingRecord{Processing: p}
+	if len(p.TranslationBlocks) > 0 {
+		record.RetiredSuccesses = p.retiredSuccesses
+	}
+	b, e := json.Marshal(record)
 	if e != nil {
 		return e
 	}

@@ -65,6 +65,7 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 				current.Translating = update.Translating
 			}
 			if len(current.TranslationBlocks) > 0 {
+				current.retiredSuccesses = update.TranslationsDone
 				current.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译指定段落"}
 			} else {
 				current.TranslationScopeKind = ""

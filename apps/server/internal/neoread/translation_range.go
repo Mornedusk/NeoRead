@@ -300,7 +300,7 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 	}
 	if p.TranslationScopeKind != "" {
 		if len(p.TranslationBlocks) == 0 {
-			p.TranslationsDone, p.TranslationsTotal = 0, 0
+			p.retiredSuccesses, p.TranslationsDone, p.TranslationsTotal = 0, 0, 0
 		}
 		seen := map[string]bool{}
 		for _, id := range p.TranslationBlocks {

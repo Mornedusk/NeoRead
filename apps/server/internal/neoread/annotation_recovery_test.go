@@ -371,7 +371,7 @@ func TestRecoveryUndoRestoringStaleMarkResetsCheck(t *testing.T) {
 func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 	s, _, _ := completedTranslationFixture(t)
 	recoveryRequest(t, s)
-	s.annotation.annotationMu.Lock()
+	releaseWrites := s.annotation.annotationWrites.lock("doc")
 	unlock := s.Store.processingLocks.lock("doc")
 	// Release after a deadline even if the handler regresses to blocking locks.
 	done := make(chan struct{})
@@ -386,7 +386,7 @@ func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 		waited = true
 	}
 	unlock()
-	s.annotation.annotationMu.Unlock()
+	releaseWrites()
 	<-done
 	if waited || out.Code != 200 {
 		t.Fatal("checked fast path waited for mutation locks", out.Code)
@@ -396,7 +396,7 @@ func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, acquire := range []func() func(){
-		func() func() { s.annotation.annotationMu.Lock(); return s.annotation.annotationMu.Unlock },
+		func() func() { return s.annotation.annotationWrites.lock("doc") },
 		func() func() { return s.Store.processingLocks.lock("doc") },
 	} {
 		release := acquire()

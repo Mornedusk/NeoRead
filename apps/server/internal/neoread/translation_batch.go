@@ -458,9 +458,7 @@ func (s *translationService) refreshTranslationCounts(p *Processing, m translati
 	return s.countTranslationScope(p, items)
 }
 
-// TranslationBlocks contains the outstanding execution scope. Each drained
-// subset leaves the list but remains in the run total. Appending units grows
-// both by the same amount, so the retired prefix is stable during a batch.
+// Drained subsets can contain failures. Only their committed successes carry forward.
 func (s *translationService) countTranslationScope(p *Processing, items []TranslationBlock) error {
 	done, total := translationCounts(items)
 	if len(p.TranslationBlocks) > 0 {
@@ -468,7 +466,7 @@ func (s *translationService) countTranslationScope(p *Processing, items []Transl
 		if err != nil {
 			return err
 		}
-		done += scope.TranslationsTotal - len(scope.TranslationBlocks)
+		done += scope.retiredSuccesses
 		total = scope.TranslationsTotal
 	}
 	p.TranslationsDone, p.TranslationsTotal = done, total

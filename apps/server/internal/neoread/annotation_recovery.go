@@ -89,13 +89,13 @@ func (s *annotationService) recoverAnnotations(w http.ResponseWriter, r *http.Re
 		return
 	}
 	defer lock.Unlock()
-	// Never queue behind another document's recovery. All mutations and
-	// publication still share these existing locks, with bounded execution.
-	if !s.annotationMu.TryLock() {
+	// Recovery yields to interactive mutations and translation on this document.
+	release := s.annotationWrites.tryLock(document)
+	if release == nil {
 		fail(w, 409, "正在修改批注，请稍后重试")
 		return
 	}
-	defer s.annotationMu.Unlock()
+	defer release()
 	unlock := s.Store.processingLocks.tryLock(document)
 	if unlock == nil {
 		fail(w, 409, "正在更新译文，请稍后重试")

@@ -7,11 +7,21 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 )
 
 func TestRunningChapterExtensionKeepsCumulativeProgress(t *testing.T) {
+	checkChapterExtension(t, false)
+}
+func TestFailedChapterDoesNotAdvanceAppendedScope(t *testing.T) { checkChapterExtension(t, true) }
+func checkChapterExtension(t *testing.T, failFirst bool) {
+	var firstRequest sync.Once
+	firstDone, terminal := 1, "complete"
+	if failFirst {
+		firstDone, terminal = 0, "failed"
+	}
 	s, _, _, _ := chapterPreemptionFixture(t)
 	entered := make(chan string, 2)
 	advance := make(chan struct{})
@@ -22,8 +32,13 @@ func TestRunningChapterExtensionKeepsCumulativeProgress(t *testing.T) {
 			return
 		}
 		paragraph := batch.Paragraphs[0]
-		entered <- paragraph.BlockID
-		<-advance
+		gate := func() { entered <- paragraph.BlockID; <-advance }
+		if failFirst && paragraph.BlockID == "p2-b1" {
+			firstRequest.Do(gate)
+			writeTestReply(w, "invalid paragraph")
+			return
+		}
+		gate()
 		writeTestReply(w, translationParagraphLine(paragraph))
 	}))
 	defer provider.Close()
@@ -93,18 +108,18 @@ func TestRunningChapterExtensionKeepsCumulativeProgress(t *testing.T) {
 	if err := <-first; err != nil {
 		t.Fatal(err)
 	}
-	if check(1, 2, "queued") != id {
+	if check(firstDone, 2, "queued") != id {
 		t.Fatal("first completion changed generation")
 	}
 	second := run(3)
-	if check(1, 2, "running") != id {
+	if check(firstDone, 2, "running") != id {
 		t.Fatal("continued worker changed generation")
 	}
 	advance <- struct{}{}
 	if err := <-second; err != nil {
 		t.Fatal(err)
 	}
-	if check(2, 2, "complete") != id {
+	if check(firstDone+1, 2, terminal) != id {
 		t.Fatal("scope did not drain in one generation")
 	}
 }
@@ -164,7 +179,7 @@ func TestBookFailureClosesWaitingVisionUntilRetry(t *testing.T) {
 }
 
 func TestTranslationControlIsolatedAcrossDocuments(t *testing.T) {
-	for _, command := range []string{"enqueue", "resume"} {
+	for _, command := range []string{"enqueue", "resume", "complete"} {
 		t.Run(command, func(t *testing.T) {
 			s, p, m := completedTranslationFixture(t)
 			if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,by_chapter) VALUES('other','pdf','second','',1,?,?,0)", now(), now()); err != nil {
@@ -182,6 +197,12 @@ func TestTranslationControlIsolatedAcrossDocuments(t *testing.T) {
 				t.Fatal(err)
 			}
 			submit := func(doc string) error {
+				if command == "complete" {
+					row := newTranslation(m.Blocks[0])
+					row.Status = "complete"
+					row.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "新译文"}}
+					return s.translation.saveTranslation(doc, row)
+				}
 				_, err := s.translation.submitTranslation(translationRequest{document: doc, block: m.Blocks[0].ID, replace: true})
 				return err
 			}
@@ -203,7 +224,11 @@ func TestTranslationControlIsolatedAcrossDocuments(t *testing.T) {
 			}()
 			deadline := time.Now().Add(3 * time.Second)
 			for {
-				release := s.processing.queue.control.tryLock("doc")
+				locks := &s.processing.queue.control
+				if command == "complete" {
+					locks = &s.annotation.annotationWrites
+				}
+				release := locks.tryLock("doc")
 				if release == nil {
 					break
 				}

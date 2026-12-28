@@ -218,10 +218,11 @@ func (s *annotationService) migrateLegacyDocument(ctx context.Context, document 
 		return 0, pending, nil
 	}
 	defer lock.Unlock()
-	if !s.annotationMu.TryLock() {
+	release := s.annotationWrites.tryLock(document)
+	if release == nil {
 		return 0, pending, nil
 	}
-	defer s.annotationMu.Unlock()
+	defer release()
 	var source translationInput
 	var translations []TranslationBlock
 	if unlock := s.Store.processingLocks.tryLock(document); unlock != nil {
