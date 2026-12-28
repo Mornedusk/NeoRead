@@ -266,9 +266,17 @@ func (s *cliStream) send(e Event) error {
 func (s *cliStream) finish(final string) error {
 	// Some CLIs only signal completion. Others repeat the whole answer,
 	// including any prefix already delivered as bounded previews or deltas.
-	final = cmp.Or(final, s.text.String())
-	suffix, matches := strings.CutPrefix(final, s.text.String())
-	if s.done || final == "" || !matches {
+	sent := s.text.String()
+	final = cmp.Or(final, sent)
+	if s.done || final == "" {
+		return fault.New(fault.ErrorProtocol, "助手回答为空或已结束")
+	}
+	var suffix string
+	if s.text.Len() == 0 {
+		suffix = final
+	} else if delta, ok := strings.CutPrefix(final, sent); ok {
+		suffix = delta
+	} else if strings.TrimSpace(final) != strings.TrimSpace(sent) {
 		return fault.New(fault.ErrorProtocol, "助手最终回答与流式内容不一致")
 	}
 	if suffix != "" {

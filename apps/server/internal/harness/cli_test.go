@@ -45,6 +45,10 @@ func TestCLITerminalText(t *testing.T) {
 			`{"type":"result","subtype":"success","result":"ABCD"}`,
 		}, []string{"A", "B", "C", "D"}},
 		{"claude result only", parseClaude, []string{`{"type":"result","subtype":"success","result":"answer"}`}, []string{"answer"}},
+		{"claude trimmed result", parseClaude, []string{
+			`{"type":"assistant","message":{"content":[{"type":"text","text":"hello\n"}]}}`,
+			`{"type":"result","subtype":"success","result":"hello"}`,
+		}, []string{"hello\n"}},
 		{"codex", parseCodex, []string{
 			`{"type":"item.completed","item":{"type":"agent_message","text":"A"}}`,
 			`{"type":"item.completed","item":{"type":"agent_message","text":"B"}}`,
@@ -72,7 +76,7 @@ func TestCLITerminalText(t *testing.T) {
 }
 
 func TestCLIFinishRejectsConflictAndFailedSuffix(t *testing.T) {
-	for _, final := range []string{"other", "par", " partial", strings.Repeat("partial", cliTextLimit/7+1)} {
+	for _, final := range []string{"other", "par", " partial answer", strings.Repeat("partial", cliTextLimit/7+1)} {
 		s := &cliStream{}
 		if err := s.send(Event{Text: "partial"}); err != nil {
 			t.Fatal(err)
