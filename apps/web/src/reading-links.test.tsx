@@ -149,6 +149,19 @@ it("links only the ends of descending or very long ranges", () => {
   expect(plain(tree)).toBe("[1-100] [9–7]");
   expect(citations(tree)).toEqual(["1", "100", "9", "7"]);
 });
+it("links numeric superscripts in reading prose while keeping scripts atomic", () => {
+  const tree = run(
+    paragraph({
+      type: "text",
+      value:
+        "plasma^{1} 速度^{2} probe,^{3} ^{4} 2^{5} cm^{6} N^{7} x_{8}^{9} ^{10-11-12} ^{13,a)}",
+    }),
+  );
+  expect(citations(tree)).toEqual(["1", "2", "3", "4"]);
+  expect(plain(tree)).toBe(
+    "plasma1 速度2 probe,3 4 25 cm6 N7 x89 10-11-12 13,a)",
+  );
+});
 it("finds citations inside emphasis but leaves math, code and links alone", () => {
   const math = { type: "inlineMath", value: "x_[1]" };
   const tree = run(

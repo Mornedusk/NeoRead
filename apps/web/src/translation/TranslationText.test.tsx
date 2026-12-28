@@ -2,7 +2,15 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Annotation, PDFBlock, TranslationBlock } from "@neoread/core";
+import type {
+  Annotation,
+  PDFBlock,
+  TranslationBlock,
+  ReaderAdapter,
+} from "@neoread/core";
+import { MessageMarkdown } from "../chat/MessageMarkdown";
+import { reflowSourceSelection } from "./reflow-selection";
+import { pdfSourceMarkRanges } from "./pdf-source-marks";
 import { translatedSelection } from "./selection";
 import { translatedAnnotationRanges } from "./annotations";
 import { PDFTranslationRow } from "./PDFTranslationRow";
@@ -520,6 +528,220 @@ const complete: TranslationBlock = {
   status: "complete",
   sentences: [{ source: "A sentence.", target: "一句话。" }],
 };
+it("keeps nested inline and display scripts entirely in KaTeX in chat and reflow", async () => {
+  const formulas = [
+    String.raw`W_i^Q \in \mathbb{R}^{d_{\text{model}} \times d_k}`,
+    String.raw`n_e = 2.5 \times 10^{10}\ \mathrm{cm}^{-3}`,
+  ];
+  const text =
+    formulas.map((f) => "$" + f + "$").join(" and ") +
+    "\n\n$$\n" +
+    formulas[0] +
+    "\n$$";
+  await act(async () =>
+    root.render(
+      <>
+        <MessageMarkdown content={text} citationBlockId="chat" />
+        <ReflowSource block={{ ...paragraph, text }} onCitation={vi.fn()} />
+      </>,
+    ),
+  );
+  expect(
+    Array.from(
+      host.querySelectorAll<HTMLElement>("[data-tex]"),
+      (n) => n.dataset.tex,
+    ),
+  ).toEqual([...formulas, formulas[0], ...formulas, formulas[0]]);
+  expect(host.querySelectorAll(".katex")).toHaveLength(6);
+  expect(host.querySelectorAll(".katex-display")).toHaveLength(2);
+  expect(host.querySelector(".katex-error, sup, sub, a")).toBeNull();
+});
+
+it("renders layout scripts in both columns and links only prose citations", async () => {
+  const text =
+    "f_{RMF} = 0.7 MHz ( I_{RMF} = 55 A_{pp} ) 10^{13} cm^{-3} m^{2} 10^{4} mm^{2} x_{i}^{2} ^{1,a)} ^{a)} ^{◦}";
+  const citations =
+    "analysis.^{13} 1.26.^{27,28} method,^{8–10} 离子速度。^{27,28} plasma^{1,3,5-7}";
+  const visit = vi.fn();
+  const translation = {
+    ...complete,
+    sentences: [text, citations].map((source) => ({ source, target: source })),
+  };
+  await act(async () =>
+    root.render(
+      <TranslationText
+        block={paragraph}
+        translation={translation}
+        documentId="doc"
+        retry={vi.fn()}
+        policy={{ ...defaultPolicy, reflow: true }}
+        onCitation={visit}
+      />,
+    ),
+  );
+  for (const side of host.querySelectorAll(
+    "[data-reflow-source], [data-translation-block]",
+  )) {
+    const [physics, prose] = side.children;
+    expect(
+      Array.from(physics.querySelectorAll("sub"), (n) => n.textContent),
+    ).toEqual(["RMF", "RMF", "pp", "i"]);
+    expect(
+      Array.from(physics.querySelectorAll("sup"), (n) => n.textContent),
+    ).toEqual(["13", "-3", "2", "4", "2", "2", "1,a)", "a)", "◦"]);
+    expect(physics.querySelector("a")).toBeNull();
+    expect(side.textContent).not.toMatch(/[{}]/);
+    const links = prose.querySelectorAll<HTMLAnchorElement>("sup a");
+    expect(Array.from(links, (n) => n.textContent)).toEqual([
+      "13",
+      "27",
+      "28",
+      "8",
+      "9",
+      "10",
+      "27",
+      "28",
+      "1",
+      "3",
+      "5",
+      "6",
+      "7",
+    ]);
+    links[4].click();
+    expect(visit).toHaveBeenLastCalledWith(paragraph.id, "9");
+  }
+  expect(visit).toHaveBeenCalledTimes(2);
+});
+
+it("anchors even an inserted citation number to its original PDF range", async () => {
+  const block = {
+    ...paragraph,
+    text: "Method, 8–10 validated.",
+    mathText: "Method,^{8–10} validated.",
+  };
+  await act(async () =>
+    root.render(<ReflowSource block={block} onCitation={vi.fn()} />),
+  );
+  const range = document.createRange();
+  range.selectNodeContents(host.querySelectorAll("sup a")[1]);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  const selection = reflowSourceSelection(host, range, [block])!;
+  expect(selection.text).toBe("9");
+  expect(selection.location.quote).toBe("8–10");
+});
+
+it("preserves source and translated UTF-16 selections before and after typesetting scripts", async () => {
+  const text = "📚 repeated f RMF probe, 13 repeated.";
+  const marked = "📚 repeated f_{RMF} probe,^{13} repeated.";
+  const block = { ...paragraph, text, mathText: marked };
+  const translation = {
+    ...complete,
+    sentences: [{ source: marked, anchor: text, target: marked }],
+  };
+  const mark: Annotation = {
+    id: "x",
+    documentId: "doc",
+    kind: "highlight",
+    note: "",
+    color: "yellow",
+    quote: "repeated",
+    createdAt: "",
+    location: { type: "pdf", page: 1 },
+  };
+  for (const t of [undefined, translation]) {
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={block}
+          translation={t}
+          documentId="doc"
+          retry={vi.fn()}
+          policy={{ ...defaultPolicy, reflow: true }}
+          onCitation={vi.fn()}
+        />,
+      ),
+    );
+    const source = host.querySelector<HTMLElement>("[data-reflow-source]")!;
+    expect(
+      source.querySelector("[data-anchor]")?.getAttribute("data-anchor"),
+    ).toBe(text);
+    const range = document.createRange();
+    range.setStart(source.querySelector("sub")!.firstChild!, 0);
+    range.setEnd(source.querySelector("sup a")!.firstChild!, 2);
+    Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+    const selection = reflowSourceSelection(host, range, [block])!;
+    expect(selection.text).toBe("RMF probe,13");
+    expect(selection.location.quote).toBe("RMF probe, 13");
+    const replay = (location: Annotation["location"]) =>
+      pdfSourceMarkRanges(
+        host,
+        { ...mark, location },
+        [block],
+        {} as ReaderAdapter,
+      );
+    expect(replay(selection.location).map(String)).toEqual([selection.text]);
+    for (const old of [text, marked]) {
+      const start = old.lastIndexOf("repeated");
+      const ranges = replay({
+        ...mark.location,
+        sourceAnchors: [
+          {
+            ...selection.location.sourceAnchors![0],
+            source: "repeated",
+            text: old,
+            start,
+            end: start + 8,
+          },
+        ],
+      });
+      expect(ranges.map(String)).toEqual(["repeated"]);
+      expect(ranges[0].startContainer.previousSibling?.nodeName).toBe("SUP");
+    }
+    if (!t) continue;
+    const target = host.querySelector("[data-translation-block]")!;
+    range.setStart(target.querySelector("sub")!.firstChild!, 0);
+    range.setEnd(target.querySelector("sup a")!.firstChild!, 2);
+    const fresh = translatedSelection(host, range, [block], [t])!.selection;
+    const saved = fresh.location.translation!;
+    const part = saved.ranges![0];
+    const start = marked.lastIndexOf("repeated");
+    const old = {
+      ...part,
+      quote: "repeated",
+      renderedText: marked,
+      start,
+      end: start + 8,
+    };
+    const translated = (p: typeof part) =>
+      translatedAnnotationRanges(
+        host,
+        [
+          {
+            ...mark,
+            location: {
+              ...mark.location,
+              translation: { ...saved, ranges: [p] },
+            },
+          },
+        ],
+        [t],
+      )[0]?.range;
+    expect(translated(part).toString()).toBe(selection.text);
+    expect(translated(old).startContainer.previousSibling?.nodeName).toBe(
+      "SUP",
+    );
+    expect(translated({ ...old, targetText: "changed" })).toBeUndefined();
+    expect(
+      translated({
+        ...old,
+        start: marked.indexOf("f_"),
+        end: marked.indexOf(" repeated."),
+        quote: "f_{RMF} probe,^{13}",
+      }).toString(),
+    ).toBe("fRMF probe,13");
+  }
+});
+
 it("offers a completed paragraph's retranslation outside its selectable text", async () => {
   const retry = vi.fn();
   await act(async () =>

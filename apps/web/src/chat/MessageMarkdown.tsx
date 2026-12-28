@@ -24,9 +24,7 @@ import {
 import type { Components } from "react-markdown";
 import type { Root } from "mdast";
 import { visit } from "unist-util-visit";
-import remarkCjkFriendly from "remark-cjk-friendly";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
+import { markdownSyntax } from "./markdown-syntax";
 import { ErrorBoundary } from "../ErrorBoundary";
 import remend from "remend";
 import { marked } from "marked";
@@ -36,7 +34,6 @@ import {
   remarkReadingCitations,
 } from "../reading-links";
 import "./markdown.css";
-import { remarkLatex } from "./remark-latex";
 import { useConversationCitations, remarkChatCitations } from "./citations";
 import { isNoteImagePath } from "@neoread/api";
 import { NoteImage } from "../NoteImage";
@@ -44,7 +41,6 @@ import { ResizableTable } from "./ResizableTable";
 
 const Code = lazy(() => import("./CodeBlock"));
 const MathFormula = lazy(() => import("./MathFormula"));
-const plugins = [remarkCjkFriendly, remarkGfm, remarkMath, remarkLatex];
 // Source-mode annotations can contain unsupported HTML. Keep it visible as
 // escaped text without enabling raw HTML rendering or changing stored Markdown.
 function remarkLiteralHtml() {
@@ -277,55 +273,23 @@ const components: Components = {
 };
 export const useMotionPreference = useReducedMotion;
 const markdownOptions = {
-  remarkPlugins: plugins,
   components,
   skipHtml: true,
   urlTransform: (url: string, key: string) =>
     key === "src" && isNoteImagePath(url) ? url : safeMarkdownURL(url),
 };
-const StaticBlock = memo(function StaticBlock({
-  text,
-  citationBlockId,
-  generating,
-  literalHtml,
-}: {
-  text: string;
-  citationBlockId?: string;
-  generating: boolean;
-  literalHtml: boolean;
-}) {
-  const evidence = useConversationCitations();
-  const options = useMemo<
-    Pick<ComponentProps<typeof CachedMarkdown>, "remarkPlugins">
-  >(
-    () => ({
-      remarkPlugins: [
-        ...plugins,
-        ...(literalHtml ? [remarkLiteralHtml] : []),
-        [remarkChatCitations, { sourceIds: evidence?.sourceIds, generating }],
-        [remarkReadingCitations, { blockId: citationBlockId }],
-      ],
-    }),
-    [citationBlockId, evidence?.sourceIds, generating, literalHtml],
-  );
-  return (
-    <CachedMarkdown {...markdownOptions} {...options}>
-      {text}
-    </CachedMarkdown>
-  );
-});
+type MarkdownPlugins = ComponentProps<typeof CachedMarkdown>["remarkPlugins"];
+const StaticBlock = memo(CachedMarkdown);
 function StaticMarkdown({
   content,
   generating,
   global,
-  citationBlockId,
-  literalHtml,
+  remarkPlugins,
 }: {
   content: string;
   generating: boolean;
   global: boolean;
-  citationBlockId?: string;
-  literalHtml: boolean;
+  remarkPlugins: MarkdownPlugins;
 }) {
   const blocks = useMemo(() => {
     const text = generating ? remend(content) : content;
@@ -355,11 +319,11 @@ function StaticMarkdown({
       {blocks.map((text, index) => (
         <StaticBlock
           key={index}
-          text={text}
-          citationBlockId={citationBlockId}
-          generating={generating}
-          literalHtml={literalHtml}
-        />
+          {...markdownOptions}
+          remarkPlugins={remarkPlugins}
+        >
+          {text}
+        </StaticBlock>
       ))}
     </>
   );
@@ -387,15 +351,14 @@ export const MessageMarkdown = memo(function MessageMarkdown({
 }) {
   const reduced = useMotionPreference();
   const evidence = useConversationCitations();
-  const streamingPlugins = useMemo<
-    ComponentProps<typeof CachedMarkdown>["remarkPlugins"]
-  >(
+  const remarkPlugins = useMemo<MarkdownPlugins>(
     () => [
-      ...plugins,
+      ...markdownSyntax,
       ...(literalHtml ? [remarkLiteralHtml] : []),
       [remarkChatCitations, { sourceIds: evidence?.sourceIds, generating }],
+      [remarkReadingCitations, { blockId: citationBlockId }],
     ],
-    [evidence?.sourceIds, generating, literalHtml],
+    [citationBlockId, evidence?.sourceIds, generating, literalHtml],
   );
   const [backgrounded, setBackgrounded] = useState(false);
   useEffect(() => {
@@ -431,7 +394,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
             {animate ? (
               <Streamdown
                 {...markdownOptions}
-                remarkPlugins={streamingPlugins}
+                remarkPlugins={remarkPlugins}
                 content={content}
                 smoothing="realtime"
                 granularity="word"
@@ -441,8 +404,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
                 content={content}
                 generating={generating}
                 global={globalDefinitions}
-                citationBlockId={citationBlockId}
-                literalHtml={literalHtml}
+                remarkPlugins={remarkPlugins}
               />
             )}
           </ErrorBoundary>

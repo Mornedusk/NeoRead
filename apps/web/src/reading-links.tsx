@@ -1,4 +1,5 @@
 import { figureReferences } from "./readers/figure-references";
+import { layoutScript } from "./layout-scripts";
 import { createContext } from "react";
 import { toast } from "sonner";
 import type { Link, PhrasingContent, Root, Text } from "mdast";
@@ -22,14 +23,16 @@ export function citationHref(blockId: string, label: string) {
   return `#neoread-citation?${new URLSearchParams({ block: blockId, label })}`;
 }
 
-const citationPattern = /\[(\d+(?:\s*[,，–-]\s*\d+)*)\]/g;
+const numbers = /\d+(?:\s*[–-]\s*\d+)?(?:\s*[,，]\s*\d+(?:\s*[–-]\s*\d+)?)*/;
+const citationPattern = new RegExp("\\[(" + numbers.source + ")\\]", "g");
+const citationNumbers = new RegExp("^" + numbers.source + "$");
 // Longer spans are more likely years or misreads than citation runs.
 const maxExpandedRange = 20;
 
-// Work on parsed Markdown text nodes so code, links and math stay untouched.
+// Script typography applies everywhere. Only a reading block can turn a
+// superscript into a citation. Code, links and math stay untouched.
 export function remarkReadingCitations({ blockId }: { blockId?: string }) {
   return (tree: Root) => {
-    if (!blockId) return;
     visit(tree, (node, index, parent) => {
       if (node.type === "link" || node.type === "linkReference") return SKIP;
       if (node.type !== "text" || !parent || index === undefined) return;
@@ -41,7 +44,48 @@ export function remarkReadingCitations({ blockId }: { blockId?: string }) {
     });
   };
 }
-function readingParts(value: string, blockId: string) {
+// A numeric power follows a number, variable, grouped expression or unit.
+// Match the whole symbol so words such as "plasma" can still carry citations.
+const unit =
+  /^(?:[YZEPTGMkhdcmunpfazyµμ]?(?:m|g|s|A|K|mol|cd|Hz|N|Pa|J|W|C|V|F|Ω|S|Wb|T|H|L|eV|rad|sr)|min|atm|bar)$/;
+function powerBase(value: string, at: number) {
+  const before = value.slice(Math.max(0, at - 8), at);
+  if (/[\p{N})\]}]$/u.test(before)) return true;
+  const symbol = /[A-Za-zµ\p{Script=Greek}]+$/u.exec(before)?.[0];
+  return !!symbol && (symbol.length === 1 || unit.test(symbol));
+}
+
+function readingParts(value: string, blockId?: string) {
+  const parts: PhrasingContent[] = [];
+  const prose = (s: string) => (blockId ? linkedParts(s, blockId) : undefined);
+  let start = 0;
+  for (const match of value.matchAll(layoutScript)) {
+    const [raw, sign, body] = match;
+    const before = value.slice(start, match.index);
+    if (before) parts.push(...(prose(before) ?? [text(before)]));
+    const sup = sign === "^";
+    parts.push({
+      type: "emphasis",
+      data: {
+        hName: sup ? "sup" : "sub",
+        hProperties: { "data-script": raw },
+      },
+      children:
+        sup &&
+        blockId &&
+        citationNumbers.test(body) &&
+        !powerBase(value, match.index)
+          ? citationList(body, blockId)
+          : [text(body)],
+    });
+    start = match.index + raw.length;
+  }
+  if (!start) return prose(value);
+  const rest = value.slice(start);
+  if (rest) parts.push(...(prose(rest) ?? [text(rest)]));
+  return parts;
+}
+function linkedParts(value: string, blockId: string) {
   const figures = figureReferences(value);
   if (!figures.length) return citationParts(value, blockId);
   const parts: PhrasingContent[] = [];

@@ -683,6 +683,23 @@ it("draws both source and translation for a mixed reflow selection", async () =>
   );
 });
 
+it("refreshes linked hover ranges when lazy Markdown inserts scripts and citation links", async () => {
+  await render(<App reflow />);
+  await act(async () => {
+    host.querySelector("[data-source-sentence]")!.innerHTML =
+      "f<sub>RMF</sub>.<sup><a>13</a></sup>";
+    host.querySelector("[data-sentence]")!.innerHTML = "频率<sup>a)</sup>";
+  });
+  await act(async () => vi.advanceTimersToNextFrame());
+  for (const [selector, x] of [
+    ["sub", 10],
+    ["[data-sentence] sup", 210],
+  ] as const) {
+    await pointer(selector, "pointermove", x);
+    expect(texts(hover()).join("")).toBe("fRMF.13频率a)");
+  }
+});
+
 it("links reflowed PDF source sentences with their translations", async () => {
   await render(<App reflow />);
   await pointer("[data-source-sentence]", "pointermove", 10);

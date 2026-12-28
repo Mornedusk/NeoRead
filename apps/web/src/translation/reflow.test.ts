@@ -72,6 +72,54 @@ it("follows translated sentences, showing close repairs", () => {
   ).toEqual([{ text: "A. " }, { text: "B." }]);
 });
 
+it("compares script contents without counting their delimiters as rewrites", () => {
+  const anchor = "See Ref. 27,28.";
+  const source = "See Ref.^{27,28}.";
+  const parts = (s: string) =>
+    reflowSourceParts(
+      anchor,
+      translated([{ anchor, source: s, target: "见文献。" }]),
+    );
+  expect(parts(source)).toEqual([{ text: anchor, display: source }]);
+  expect(parts("Different work.^{27,28}")).toEqual([{ text: anchor }]);
+});
+
+it("projects layout scripts onto the extracted sentence boundaries without losing digits", () => {
+  const text = "Probe f RMF. 13 Next. 离子速度。 27,28";
+  const layout = "Probe f_{RMF}.^{13} Next. 离子速度。^{27,28}";
+  const plain = reflowSourceParts(text);
+  const parts = reflowSourceParts(text, undefined, layout);
+  expect(parts.map((p) => p.text)).toEqual(plain.map((p) => p.text));
+  expect(parts.map((p) => p.display ?? p.text).join("")).toBe(layout);
+  expect(
+    reflowSourceParts(text, undefined, layout.replace("13", "14")),
+  ).toEqual(plain);
+});
+
+it("recovers flattened citations without replacing a model's KaTeX or changing its sentence indexes", () => {
+  const translation = translated([
+    { source: "Probe, 13", target: "探针" },
+    { source: "$f_{RMF}$.", anchor: "f RMF.", target: "频率。" },
+  ]);
+  expect(
+    reflowSourceParts("Probe, 13 f RMF.", translation, "Probe,^{13} f_{RMF}."),
+  ).toEqual([
+    { text: "Probe, 13 ", display: "Probe,^{13} " },
+    { text: "f RMF.", display: "$f_{RMF}$." },
+  ]);
+});
+
+it("keeps sentence breaks within code and multi-line math out of reflow segmentation", () => {
+  for (const text of [
+    "```text\n^{1}\n_{x}\n```",
+    "`a_{b}. Next.`",
+    "$x^{2}. Next.$",
+    "$$\nx^{2}\n$$",
+  ]) {
+    expect(reflowSourceParts(text)).toEqual([{ text }]);
+  }
+});
+
 it("shows sentences whose model text restores inline math as KaTeX", () => {
   expect(
     reflowSourceParts(

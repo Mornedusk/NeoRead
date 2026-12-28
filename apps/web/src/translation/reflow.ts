@@ -2,12 +2,14 @@ import { sentenceDOM } from "./sentence-dom";
 import type { TranslationBlock, TranslationSentence } from "@neoread/core";
 import { sentenceAnchor } from "@neoread/core";
 import { lcsMatches } from "../text-align";
+import { layoutScript, scriptText } from "../layout-scripts";
+import { protectedSpans } from "../chat/markdown-syntax";
 
 /** One reflowed source sentence. */
 export interface ReflowPart {
   /** Extracted text, which quotes and PDF locations use. */
   text: string;
-  /** The model's repaired sentence, shown instead; it maps back to `text`. */
+  /** The layout or model's repaired sentence, mapped back to `text`. */
   display?: string;
 }
 // Unescaped inline KaTeX, as the translation prompt asks for.
@@ -43,11 +45,44 @@ function showsRepair(sentence: TranslationSentence) {
 // Compatibility forms fold math italic letters into plain ones.
 const repairChars = (text: string) =>
   Array.from(
-    text
+    scriptText(text)
       .normalize("NFKC")
       .toLowerCase()
       .replace(/[\s\u00ad]/g, ""),
   );
+// Segment only the extracted paragraph. A period followed by a raised
+// citation can split differently once the intervening space disappears.
+// Advance by non-space UTF-16 units and never split a script across sentences.
+function layoutParts(plain: ReflowPart[], mathText?: string): ReflowPart[] {
+  if (!mathText) return plain;
+  const dense = (s: string) => s.replace(/\s/g, "");
+  if (dense(scriptText(mathText)) !== plain.map((p) => dense(p.text)).join(""))
+    return plain;
+  const scripts = mathText.matchAll(layoutScript);
+  let next = scripts.next().value;
+  let at = 0;
+  const parts: ReflowPart[] = [];
+  for (const part of plain) {
+    const start = at;
+    let count = dense(part.text).length;
+    while (count > 0 && at < mathText.length) {
+      if (next && next.index === at) {
+        count -= dense(next[2]).length;
+        at += next[0].length;
+        next = scripts.next().value;
+      } else if (!/\s/.test(mathText[at++])) count--;
+    }
+    if (count !== 0) return plain;
+    while (at < mathText.length && /\s/.test(mathText[at])) at++;
+    const display = mathText.slice(start, at);
+    // A model's formula or textual repair has priority. If it only changed
+    // whitespace, the original physical scripts can still be recovered.
+    const repaired = part.display && dense(part.display) !== dense(part.text);
+    parts.push(repaired || display === part.text ? part : { ...part, display });
+  }
+  return parts;
+}
+
 /**
  * Sentence parts shown for a reflowed source paragraph. A completed
  * translation supplies the extracted text of each sentence, so part `i`
@@ -59,21 +94,26 @@ const repairChars = (text: string) =>
 export function reflowSourceParts(
   text: string,
   translation?: TranslationBlock,
+  mathText?: string,
 ): ReflowPart[] {
   const sentences =
     translation?.status === "complete" && translation.sentences.length
       ? translation.sentences
       : undefined;
   if (!sentences)
-    return segmentSentences(text).map((s) => ({ text: s.source }));
-  const parts = sentences.map(sentenceAnchor);
-  return parts.map((part, i) => {
-    const next = parts[i + 1] ?? "";
+    return layoutParts(
+      segmentSentences(text).map((s) => ({ text: s.source })),
+      mathText,
+    );
+  const anchors = sentences.map(sentenceAnchor);
+  const parts = anchors.map((part, i) => {
+    const next = anchors[i + 1] ?? "";
     const space = next && needsSpace(part, next) ? " " : "";
     return showsRepair(sentences[i])
       ? { text: part + space, display: sentences[i].source + space }
       : { text: part + space };
   });
+  return layoutParts(parts, mathText);
 }
 
 /**
@@ -114,10 +154,19 @@ export function reflowBlockText(text: string, translation?: TranslationBlock) {
 export function segmentSentences(text: string): TranslationSentence[] {
   if (typeof Intl === "undefined" || !("Segmenter" in Intl))
     return text ? [{ source: text, target: "" }] : [];
-  return Array.from(
-    new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(text),
-    (s) => ({ source: s.segment, target: "" }),
-  );
+  const segments = new Intl.Segmenter(undefined, {
+    granularity: "sentence",
+  }).segment(text);
+  const spans = /[$`]|~~~|\\[([]/.test(text) ? protectedSpans(text) : [];
+  const sentences: TranslationSentence[] = [];
+  let i = 0;
+  for (const { segment, index } of segments) {
+    while (i < spans.length && spans[i].end <= index) i++;
+    if (i < spans.length && spans[i].start < index)
+      sentences.at(-1)!.source += segment;
+    else sentences.push({ source: segment, target: "" });
+  }
+  return sentences;
 }
 
 // Western sentences need a space between them; CJK text and text that already

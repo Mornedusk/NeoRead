@@ -1,7 +1,14 @@
 import type { Annotation, PDFBlock, ReaderAdapter } from "@neoread/core";
 import { overlap } from "../readers/pdf-reading";
-import { textRange } from "./annotations";
-import { compact, hasReflowSource, reflowSourceElement } from "./reflow";
+import { scriptRange, textRange } from "./annotations";
+import {
+  compact,
+  hasReflowSource,
+  reflowSourceElement,
+  sentenceNodes,
+  sentenceText,
+} from "./reflow";
+import { spanRanges } from "./reflow-alignment";
 import { reflowMarkRanges, reflowQuoteRanges } from "./reflow-marks";
 
 /**
@@ -53,14 +60,27 @@ export function pdfSourceMarkRanges(
   if (!reflowed.length) return engine.sentenceRanges?.(passages) ?? [];
   return reflowed.flatMap(({ blockId, anchor }) => {
     const node = reflowSourceElement(host, blockId);
-    // Saved offsets hold only while the paragraph still renders the same text.
-    const exact =
-      node &&
-      anchor.text === node.textContent &&
-      anchor.start !== undefined &&
-      anchor.end !== undefined
-        ? textRange(node, anchor.start, anchor.end)
-        : undefined;
-    return exact ? [exact] : reflowQuoteRanges(host, blockId, anchor.source);
+    const { text, start, end } = anchor;
+    if (node && text && start !== undefined && end !== undefined) {
+      const exact =
+        text === node.textContent
+          ? textRange(node, start, end)
+          : scriptRange(node, text, start, end);
+      if (exact) return [exact];
+      // A previously plain PDF paragraph now displays its layout scripts.
+      // Preserve the selected occurrence even for repeated words.
+      const sentences = sentenceNodes(node);
+      const extracted = sentences.map(sentenceText);
+      if (text === extracted.join("")) {
+        const offset = (n: number) => compact(text.slice(0, n)).length;
+        return spanRanges(
+          sentences,
+          extracted.map(compact),
+          offset(start),
+          offset(end),
+        );
+      }
+    }
+    return reflowQuoteRanges(host, blockId, anchor.source);
   });
 }

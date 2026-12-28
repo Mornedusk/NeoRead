@@ -47,6 +47,8 @@ export interface PDFBlock {
   label: string;
   bounds: { x: number; y: number; width: number; height: number };
   text: string;
+  /** Extracted text with PDF layout superscripts and subscripts marked. */
+  mathText?: string;
   /** This page has text recognized from its scanned image. */
   ocr?: boolean;
   /** Recognized lines in reading order; bounds are relative to the displayed page. */

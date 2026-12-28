@@ -73,6 +73,23 @@ it("recognizes Codex math without interpreting code, literal brackets or escaped
   );
 });
 
+it.each([true, false])(
+  "typesets only complete scripts in prose (streaming=%s)",
+  async (generating) => {
+    await render(
+      "f_{RMF} analysis.^{13} `a_{b}` [raw^{2}](https://example.com) ^{partial\n\n```text\n^{1} _{x}\n```",
+      generating,
+    );
+    expect(host.querySelector("sub")?.textContent).toBe("RMF");
+    expect(host.querySelector("sup")?.textContent).toBe("13");
+    expect(host.querySelector("sup a")).toBeNull();
+    expect(host.querySelector("code")?.textContent).toBe("a_{b}");
+    expect(host.querySelector("pre")?.textContent).toContain("^{1} _{x}");
+    expect(host.querySelector("a")?.textContent).toBe("raw^{2}");
+    expect(host.textContent).toContain("^{partial");
+  },
+);
+
 it("renders completed delimiters after arbitrary streaming cuts, including long answers", async () => {
   const text = String.raw`公式 \[a_1 + \frac{b}{c}\] 和 \(x\)`;
   for (let i = 1; i <= text.length; i++) await render(text.slice(0, i), true);
@@ -89,11 +106,16 @@ it("uses the same formula and citation rules in the animated streaming renderer"
   }));
   await act(async () =>
     root.render(
-      <MessageMarkdown content={String.raw`\(x_1\) citeS64`} generating />,
+      <MessageMarkdown
+        content={String.raw`\(x_{1}\) f_{RMF} A^{2} citeS64`}
+        generating
+      />,
     ),
   );
   expect(host.querySelector('[data-animated="true"]')).not.toBeNull();
-  expect(host.querySelector('[data-math="inline"]')?.textContent).toBe("x_1");
+  expect(host.querySelector('[data-math="inline"]')?.textContent).toBe("x_{1}");
+  expect(host.querySelector("sub")?.textContent).toBe("RMF");
+  expect(host.querySelector("sup")?.textContent).toBe("2");
   expect(host.textContent).toContain("[S64]");
 });
 

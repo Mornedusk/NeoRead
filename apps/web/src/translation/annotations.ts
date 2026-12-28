@@ -1,6 +1,6 @@
 import { sentenceDOM } from "./sentence-dom";
 import { completedTranslations } from "./sentence-links";
-import { sentenceIndexesIn } from "./dom-ranges";
+import { sentenceIndexesIn, textOffset } from "./dom-ranges";
 import type {
   Annotation,
   TranslationBlock,
@@ -29,6 +29,52 @@ export function textRange(
     }
     offset += size;
   }
+}
+
+// Before layout scripts were typeset, their delimiters counted towards saved
+// UTF-16 offsets. Reconstruct that exact snapshot from the actual AST output
+// (including the unexpanded citation range), never by searching for the quote.
+export function scriptRange(
+  root: HTMLElement,
+  saved: string,
+  start: number,
+  end: number,
+) {
+  const current = root.textContent ?? "";
+  let raw = "",
+    at = 0;
+  const spans = Array.from(
+    root.querySelectorAll<HTMLElement>("[data-script]"),
+    (node) => {
+      const range = document.createRange();
+      range.selectNode(node);
+      const offset = textOffset(root, range);
+      raw += current.slice(at, offset);
+      const from = raw.length;
+      raw += node.dataset.script!;
+      at = offset + range.toString().length;
+      return { from, to: raw.length, offset, after: at };
+    },
+  );
+  raw += current.slice(at);
+  if (!spans.length || !saved.endsWith(raw)) return;
+  const map = (index: number, right: boolean) => {
+    const pos = index - (saved.length - raw.length);
+    for (const { from, to, offset, after } of spans) {
+      if (pos <= from) return offset - (from - pos);
+      if (pos >= to) continue;
+      if (pos <= from + 2) return offset;
+      if (pos === to - 1) return after;
+      // An expanded citation is one source span.
+      return to - from - 3 === after - offset
+        ? offset + pos - from - 2
+        : right
+          ? after
+          : offset;
+    }
+    return current.length - (raw.length - pos);
+  };
+  return textRange(root, map(start, false), map(end, true));
 }
 
 // Source hashes prevent old marks from being attached to unrelated regenerated text.
@@ -79,19 +125,23 @@ function savedRange(
 ) {
   const saved = part.renderedText;
   const current = node.textContent ?? "";
-  let shift = 0;
+  let range: Range | undefined;
   if (saved && saved !== current) {
-    if (!current || !saved.endsWith(current)) return;
+    if (
+      !current ||
+      saved.slice(part.start, part.end).trim() !== part.quote.trim()
+    )
+      return;
     if (
       part.targetText &&
       part.targetText !== translation.sentences.map((s) => s.target).join("")
     )
       return;
-    shift = saved.length - current.length;
-  }
-  const range = textRange(node, part.start - shift, part.end - shift);
-  if (!range || range.toString().trim() !== part.quote.trim()) return;
-  if (shift) {
+    const shift = saved.length - current.length;
+    range = saved.endsWith(current)
+      ? textRange(node, part.start - shift, part.end - shift)
+      : scriptRange(node, saved, part.start, part.end);
+    if (!range) return;
     const indexes = sentenceIndexesIn(node, range);
     if (
       !indexes.length ||
@@ -99,6 +149,9 @@ function savedRange(
       indexes.some((i, k) => i !== part.sentenceIndexes[k])
     )
       return;
+  } else {
+    range = textRange(node, part.start, part.end);
+    if (!range || range.toString().trim() !== part.quote.trim()) return;
   }
   return range;
 }

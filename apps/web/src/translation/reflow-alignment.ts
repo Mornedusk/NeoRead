@@ -1,7 +1,7 @@
 import { lcsMatches } from "../text-align";
 
 /**
- * One rendered piece of a restored sentence, a character or a whole formula,
+ * One rendered piece of a restored sentence, a character or an atomic span,
  * with the span [from, to) of extracted-text characters (spaces removed) it
  * stands for. An unmatched piece has an empty span at its position. Spans
  * count UTF-16 code units, as `compact` text does, and never split a
@@ -12,7 +12,7 @@ interface Unit {
   offset: number;
   /** Code units the rendered character takes. */
   length: number;
-  formula?: Element;
+  atomic?: Element;
   from: number;
   to: number;
 }
@@ -49,17 +49,26 @@ function sentenceUnits(sentence: HTMLElement): Unit[] {
   const walker = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT);
   let node: Node | null;
   while ((node = walker.nextNode())) {
-    const formula = node.parentElement?.closest("[data-tex]");
-    if (formula) {
-      if (units.at(-1)?.formula !== formula)
-        units.push({
-          node: formula,
-          offset: 0,
-          length: 0,
-          formula,
-          from: 0,
-          to: 0,
-        });
+    const span = node.parentElement?.closest<HTMLElement>(
+      "[data-tex],[data-script]",
+    );
+    // In an expanded range (8–10 → 8, 9, 10), even the inserted 9 must
+    // anchor to real PDF text. Ordinary scripts retain character precision.
+    const body = span?.dataset.script?.slice(2, -1);
+    if (span && (body === undefined || body !== span.textContent)) {
+      if (units.at(-1)?.atomic === span) continue;
+      for (const { key } of foldedKeys(body ?? "")) {
+        keys.push(key);
+        owners.push(units.length);
+      }
+      units.push({
+        node: span,
+        offset: 0,
+        length: 0,
+        atomic: span,
+        from: 0,
+        to: 0,
+      });
       continue;
     }
     const text = node.textContent ?? "";
@@ -77,10 +86,18 @@ function sentenceUnits(sentence: HTMLElement): Unit[] {
   }
   // The extracted span each unit's matched keys cover.
   const spans: ([number, number] | undefined)[] = units.map(() => undefined);
-  lcsMatches(
-    keys,
-    anchor.map((a) => a.key),
-  ).forEach((j, i) => {
+  // Layout-only formatting normally preserves every key. Avoid a quadratic
+  // comparison for those paragraphs, including long unsplit PDF lines.
+  const exact =
+    keys.length === anchor.length &&
+    keys.every((key, i) => key === anchor[i].key);
+  const matches = exact
+    ? keys.map((_, i) => i)
+    : lcsMatches(
+        keys,
+        anchor.map((a) => a.key),
+      );
+  matches.forEach((j, i) => {
     if (j === undefined) return;
     const { start, end } = anchor[j];
     const span = spans[owners[i]];
@@ -109,7 +126,7 @@ function sentenceUnits(sentence: HTMLElement): Unit[] {
         break;
       }
     u.from = before;
-    u.to = u.formula ? Math.max(before, after) : before;
+    u.to = u.atomic ? Math.max(before, after) : before;
   });
   return units;
 }
@@ -128,9 +145,9 @@ function restoredRanges(sentence: HTMLElement, s: number, e: number) {
       run = undefined;
       continue;
     }
-    if (u.formula) {
+    if (u.atomic) {
       const range = document.createRange();
-      range.selectNode(u.formula);
+      range.selectNode(u.atomic);
       ranges.push(range);
       run = undefined;
     } else if (
@@ -154,8 +171,8 @@ function restoredRanges(sentence: HTMLElement, s: number, e: number) {
  */
 export function restoredSelection(sentence: HTMLElement, range: Range) {
   const touched = sentenceUnits(sentence).filter((u) =>
-    u.formula
-      ? range.intersectsNode(u.formula)
+    u.atomic
+      ? range.intersectsNode(u.atomic)
       : range.comparePoint(u.node, u.offset) === 0 &&
         range.comparePoint(u.node, u.offset + u.length) === 0,
   );

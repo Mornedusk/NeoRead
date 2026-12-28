@@ -32,9 +32,8 @@ export function ReadingMarkdown({
   );
 }
 
-// Extracted PDF text carries inline math as Markdown; other text stays plain.
-const markdownSource = /\$|\\\(|\\\[/;
-// One shown sentence: Markdown when it carries math, else text with links.
+// Route potential formulas and layout scripts to the shared Markdown parser.
+export const markdownSource = /\$|\\[([]|[_^]\{/;
 function sourceText(
   text: string,
   blockId: string,
@@ -105,20 +104,22 @@ export function ReflowSource({
   const render = (part: string) => sourceText(part, block.id, onCitation);
   return (
     <div className="reflow-source" data-reflow-source={block.id}>
-      {reflowSourceParts(text, translation).map(
-        ({ text: part, display }, i) => (
-          <span
-            key={i}
-            className="reflow-sentence"
-            data-source-sentence={i}
-            data-anchor={display ? part : undefined}
-          >
-            {caption && !i
-              ? captionText(display ?? part, render)
-              : render(display ?? part)}
-          </span>
-        ),
-      )}
+      {reflowSourceParts(
+        text,
+        translation,
+        text === block.text ? block.mathText : undefined,
+      ).map(({ text: part, display }, i) => (
+        <span
+          key={i}
+          className="reflow-sentence"
+          data-source-sentence={i}
+          data-anchor={display || markdownSource.test(part) ? part : undefined}
+        >
+          {caption && !i
+            ? captionText(display ?? part, render)
+            : render(display ?? part)}
+        </span>
+      ))}
     </div>
   );
 }
