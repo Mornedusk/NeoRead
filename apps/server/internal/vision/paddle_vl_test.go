@@ -255,16 +255,94 @@ func TestEngine(t *testing.T) {
 		}
 	})
 
-	t.Run("circuit", func(t *testing.T) {
-		r, ctx, dir := setup(t, "2", "")
-		for _, s := range []string{"fail", "fail", "", "fail", "fail", "fail", ""} {
-			_, err := r.RecognizeText(ctx, []byte(s), nil)
-			if (s == "fail") != (ErrorCode(err) == "transport") {
-				t.Fatal(s, err)
+	for _, mode := range []string{"healthy_500", "stale_probe", "dead_timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			r, ctx, dir := setup(t, "4", "")
+			r.runtime.budget = func(prompt string, number bool) (int, time.Duration) {
+				limit, _ := budget(prompt, number)
+				return limit, 300 * time.Millisecond
 			}
-		}
-		starts(t, dir, "2,2")
-	})
+			request := func(input string) error { _, err := r.RecognizeText(ctx, []byte(input), nil); return err }
+			if err := request(""); err != nil {
+				t.Fatal(err)
+			}
+			mark := func(name string) {
+				if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			clear := func(name string) {
+				if err := os.Remove(filepath.Join(dir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mark("check")
+			mark("hold")
+			if mode != "healthy_500" {
+				mark("dead")
+			}
+			input, code := "fail", "transport"
+			if mode == "dead_timeout" {
+				input, code = "hang", "timeout"
+			}
+			for range 2 {
+				if err := request("fail"); ErrorCode(err) != "transport" {
+					t.Fatal(err)
+				}
+			}
+			if err := request(""); err != nil {
+				t.Fatal(err)
+			}
+			// Three simultaneous failures must produce just one health request.
+			results := make(chan error, 3)
+			for range 3 {
+				go func() { results <- request(input) }()
+			}
+			for range 2 {
+				if err := <-results; ErrorCode(err) != code {
+					t.Fatal(err)
+				}
+			}
+			for {
+				data, _ := os.ReadFile(filepath.Join(dir, "probes"))
+				if len(data) > 0 {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			// Failures while the probe is blocked must never start a second probe.
+			for range 3 {
+				if err := request("fail"); ErrorCode(err) != "transport" {
+					t.Fatal(err)
+				}
+			}
+			if mode == "stale_probe" {
+				if err := request(""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			clear("hold")
+			if err := <-results; ErrorCode(err) != code {
+				t.Fatal(err)
+			}
+			clear("check")
+			if data, err := os.ReadFile(filepath.Join(dir, "probes")); err != nil || string(data) != "x" {
+				t.Fatal(string(data), err)
+			}
+			if err := request(""); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "dead_timeout" {
+				starts(t, dir, "4,4")
+			} else {
+				starts(t, dir, "4")
+			}
+		})
+	}
 
 	t.Run("startup_and_exit", func(t *testing.T) {
 		r, ctx, dir := setup(t, "2", "")

@@ -56,6 +56,27 @@ func main() {
 			return
 		}
 		if r.URL.Path == "/health" {
+			if _, err := os.Stat("check"); err == nil {
+				f, err := os.OpenFile("probes", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+				if err != nil {
+					panic(err)
+				}
+				f.WriteString("x")
+				f.Close()
+				for {
+					if _, err := os.Stat("hold"); err != nil {
+						break
+					}
+					select {
+					case <-r.Context().Done():
+						return
+					case <-time.After(5 * time.Millisecond):
+					}
+				}
+				if _, err := os.Stat("dead"); err == nil {
+					w.WriteHeader(503)
+				}
+			}
 			return
 		}
 		data, _ := io.ReadAll(r.Body)
@@ -80,6 +101,9 @@ func main() {
 			}
 		}
 		switch {
+		case strings.Contains(body, "base64,aGFuZw=="): // hang
+			<-r.Context().Done()
+			return
 		case strings.Contains(body, "base64,ZmFpbA=="): // fail
 			w.WriteHeader(500)
 			return

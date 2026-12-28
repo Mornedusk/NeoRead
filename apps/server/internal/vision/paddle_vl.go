@@ -43,6 +43,7 @@ type paddleVL struct {
 	backoff    time.Duration
 	idleDelay  time.Duration
 	plan       func() slotPlan
+	budget     func(string, bool) (int, time.Duration)
 	effective  atomic.Pointer[slotPlan]
 	resolve    func() (Weights, error)
 	lifetime   context.Context
@@ -60,12 +61,14 @@ type instance struct {
 	idleEpoch                       uint64
 	idle                            *time.Timer
 	slotPlan
-	slotCtx int
-	sem     chan struct{}
-	cmd     *exec.Cmd
-	group   *proctree.Group
-	client  *llama.Client
-	exited  chan struct{}
+	slotCtx  int
+	probing  bool
+	progress uint64
+	sem      chan struct{}
+	cmd      *exec.Cmd
+	group    *proctree.Group
+	client   *llama.Client
+	exited   chan struct{}
 }
 
 func New(resolve func() (Weights, error), log func(slog.Level, string, ...any)) *Recognizer {
@@ -77,6 +80,7 @@ func New(resolve func() (Weights, error), log func(slog.Level, string, ...any)) 
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &paddleVL{resolve: resolve, lifetime: ctx, cancel: cancel, log: log}
 	p.idleDelay = 5 * time.Minute
+	p.budget = budget
 	p.plan = sync.OnceValue(func() slotPlan { return detectSlotPlan(os.Getenv("NEOREAD_PADDLE_VL")) })
 	return &Recognizer{runtime: p}
 }
@@ -429,10 +433,7 @@ func (p *paddleVL) start(ctx context.Context, g *instance, plan slotPlan) error 
 		case <-g.exited:
 			return errors.New("本地识别引擎启动失败，请检查模型与显卡驱动")
 		case <-tick.C:
-			probe, stop := context.WithTimeout(ctx, time.Second)
-			ok := g.client.Ready(probe)
-			stop()
-			if ok {
+			if g.healthy(ctx) {
 				return nil
 			}
 		}
@@ -454,7 +455,7 @@ func (p *paddleVL) complete(g *instance, ctx context.Context, prompt string, ima
 	if metrics == nil {
 		metrics = &Metrics{}
 	}
-	limit, timeout := budget(prompt, metrics.Number)
+	limit, timeout := p.budget(prompt, metrics.Number)
 	metrics.Stats = llama.Stats{MaxTokens: min(limit, g.slotCtx-1024)}
 	infer, stop := context.WithTimeout(ctx, timeout)
 	defer stop()
@@ -466,26 +467,62 @@ func (p *paddleVL) complete(g *instance, ctx context.Context, prompt string, ima
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
+
+	p.observe(g, err, metrics.HTTPStatus)
+	return result, err
+}
+
+// The probing caller keeps its lease, so health traffic always has a
+// connection available even when every other slot is running inference.
+func (p *paddleVL) observe(g *instance, err error, status int) {
+
+	code := ErrorCode(err)
+	serverFailure := code == "transport" && (status == 0 || status >= 500)
+	if err != nil && code != "timeout" && !serverFailure {
+		return
+	}
 	p.stateMu.Lock()
-	trip := false
-	if g.phase == ready {
-		if err == nil {
-			g.failures = 0
-			p.backoff = 0
-		} else if ErrorCode(err) == "transport" && (metrics.HTTPStatus == 0 || metrics.HTTPStatus >= 500) {
-			g.failures++
-			if g.failures >= 3 {
-				trip = true
-				p.penalizeLocked()
-				p.drainLocked(g)
-			}
+	if g.phase != ready {
+		p.stateMu.Unlock()
+		return
+	}
+	if err == nil {
+		g.progress++
+		g.failures = 0
+		p.backoff = 0
+	} else {
+		g.failures++
+	}
+	for g.phase == ready && !g.probing && g.failures >= 3 && p.lifetime.Err() == nil {
+		epoch := g.progress
+		g.probing = true
+		p.stateMu.Unlock()
+		healthy := g.healthy(p.lifetime)
+		p.stateMu.Lock()
+		g.probing = false
+		// A successful inference supersedes the health reply. Only failures
+		// since that success can justify a fresh probe.
+		if epoch != g.progress || g.phase != ready || p.lifetime.Err() != nil {
+			continue
 		}
+		g.failures = 0
+		level := slog.LevelInfo
+		if !healthy {
+			level = slog.LevelWarn
+			p.penalizeLocked()
+			p.drainLocked(g)
+		}
+		p.stateMu.Unlock()
+		p.log(level, "paddle_vl.health", "generation", g.generation, "slots", g.slots, "healthy", healthy)
+		return
 	}
 	p.stateMu.Unlock()
-	if trip {
-		p.log(slog.LevelWarn, "paddle_vl.unhealthy", "generation", g.generation, "slots", g.slots)
-	}
-	return result, err
+}
+
+func (g *instance) healthy(ctx context.Context) bool {
+	probe, stop := context.WithTimeout(ctx, time.Second)
+	defer stop()
+	return g.client.Ready(probe)
 }
 
 type Failure = llama.Failure
