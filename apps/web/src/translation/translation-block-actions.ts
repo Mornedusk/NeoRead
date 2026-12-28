@@ -14,7 +14,7 @@ import {
   type BlockTool,
 } from "../BlockActions";
 import { copyText } from "../chat/clipboard";
-import { reflowBlockText, translatedText } from "./reflow";
+import { readingTranslation, reflowBlockText, translatedText } from "./reflow";
 
 /**
  * Translation-pane hover, kept out of React state so a hover never re-renders
@@ -127,6 +127,7 @@ export function blockTranslationQuote(
   block: PDFBlock,
   translation?: TranslationBlock,
 ): ReaderSelection | undefined {
+  translation = readingTranslation(block, translation);
   const text = translatedText(translation);
   if (!translation || !text) return;
   const mark = {

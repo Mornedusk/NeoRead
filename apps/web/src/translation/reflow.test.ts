@@ -428,7 +428,7 @@ it("copies TOC titles and page numbers without leaders", () => {
   };
   const translation = {
     status: "complete",
-    sentences: [{ source: "Index", target: "索引 465" }],
+    sentences: [{ source: "Index", target: "索引……465" }],
   } as TranslationBlock;
   expect(reflowBlockText(block, translation)).toBe("Index 465\n\n索引 465");
 });

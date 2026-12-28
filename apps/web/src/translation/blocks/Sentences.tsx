@@ -107,24 +107,25 @@ export function ReflowSource({
     sourceText(part, block.id, onCitation, !!ocr);
   return (
     <div className="reflow-source" data-reflow-source={block.id}>
-      {reflowSourceParts(text, block.ocr && !ocr ? undefined : translation).map(
-        ({ text: part, display }, i) => (
-          <span
-            key={i}
-            className="reflow-sentence"
-            data-source-sentence={i}
-            data-anchor={
-              block.toc || block.ocr || display || markdownSource.test(part)
-                ? part
-                : undefined
-            }
-          >
-            {caption && !i
-              ? captionText(display ?? part, render)
-              : render(display ?? part)}
-          </span>
-        ),
-      )}
+      {reflowSourceParts(
+        text,
+        block.ocr && !block.toc && !ocr ? undefined : translation,
+      ).map(({ text: part, display }, i) => (
+        <span
+          key={i}
+          className="reflow-sentence"
+          data-source-sentence={i}
+          data-anchor={
+            block.toc || block.ocr || display || markdownSource.test(part)
+              ? part
+              : undefined
+          }
+        >
+          {caption && !i
+            ? captionText(display ?? part, render)
+            : render(display ?? part)}
+        </span>
+      ))}
     </div>
   );
 }
@@ -132,8 +133,7 @@ export function ReflowSource({
 export function Sentences(props: RendererProps & { caption?: boolean }) {
   const {
     block,
-    view: { source, target },
-    translation,
+    view: { source, target, translation },
     onCitation,
     caption,
   } = props;

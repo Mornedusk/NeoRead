@@ -1,7 +1,6 @@
 import { recognizedText } from "../block-content";
 import { projectUnits } from "./reflow-alignment";
 import { sentenceDOM } from "./sentence-dom";
-import { tocTarget } from "./blocks/presentation";
 import type {
   PDFBlock,
   TranslationBlock,
@@ -235,14 +234,42 @@ export function restoredSource(text: string, translation?: TranslationBlock) {
 /** A paragraph's complete translation as one string; empty until complete. */
 export function translatedText(translation?: TranslationBlock) {
   return translation?.status === "complete"
-    ? translation.sentences
-        .map((s) => s.target)
-        .reduce(
-          (all, next) => all + (all && needsSpace(all, next) ? " " : "") + next,
-          "",
-        )
-        .trim()
+    ? joinTargets(translation.sentences.map((s) => s.target))
     : "";
+}
+
+function joinTargets(parts: string[]) {
+  return parts
+    .reduce(
+      (all, next) => all + (all && needsSpace(all, next) ? " " : "") + next,
+      "",
+    )
+    .trim();
+}
+
+// A contents entry has one selectable title. The OCR line and any page
+// emitted separately by the model are not additional sentence anchors.
+export function readingTranslation(
+  block: Pick<PDFBlock, "toc"> | undefined,
+  row: TranslationBlock | undefined,
+): TranslationBlock | undefined {
+  const toc = block?.toc;
+  if (!toc || !row) return row;
+  const parts = row.sentences.map((s) => s.target.trim()).filter(Boolean);
+  if (parts.length > 1 && parts.at(-1) === toc.page) parts.pop();
+  let target = joinTargets(parts);
+  // A bare numeric suffix may be part of the title, e.g. 第 3.
+  if (target.endsWith(toc.page)) {
+    const prefix = target.slice(0, -toc.page.length);
+    const clean = prefix.replace(/(?:[.·…][\t\p{Zs}]*){2,}$/u, "");
+    if (clean !== prefix) target = clean.trimEnd();
+  }
+  const projected = {
+    ...row,
+    ocrText: undefined,
+    sentences: target ? [{ source: toc.title, target }] : [],
+  };
+  return projected;
 }
 
 export function reflowBlockText(
@@ -251,11 +278,13 @@ export function reflowBlockText(
   side: "source" | "target" | "both" = "both",
 ) {
   const { toc } = block;
-  const target = side === "source" ? "" : translatedText(translation);
-  const translated =
-    toc && target ? tocTarget(target, toc) + " " + toc.page : target;
+  const target =
+    side === "source"
+      ? ""
+      : translatedText(readingTranslation(block, translation));
+  const translated = toc && target ? target + " " + toc.page : target;
   if (side === "target" && translated) return translated;
-  const source = restoredSource(toc?.title ?? block.text, translation);
+  const source = toc?.title ?? restoredSource(block.text, translation);
   const original = toc ? source + " " + toc.page : source;
   return translated ? original + "\n\n" + translated : original;
 }

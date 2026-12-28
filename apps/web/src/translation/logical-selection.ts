@@ -87,7 +87,7 @@ export function logicalSelection(
     )
       parts.push(block.text);
     if (view.source) {
-      const text = restoredSource(view.source, translation);
+      const text = block.toc?.title ?? restoredSource(view.source, translation);
       result.source.push({ block, text, source: view.source });
       parts.push(withPage(text));
     }

@@ -1,3 +1,4 @@
+import { readingTranslation } from "../reflow";
 import { blockAsset, recognizedText } from "../../block-content";
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
 
@@ -116,6 +117,7 @@ export function resolveBlockPresentation(
   translation: TranslationBlock | undefined,
   policy: BlockPolicy,
 ) {
+  translation = readingTranslation(block, translation);
   const label = kinds.get(block.label) ?? "paragraph";
   // Match the server's asset rule. A crop attached to scanned prose serves
   // OCR only. A non-OCR image uses its caption as the translation source.
@@ -129,7 +131,7 @@ export function resolveBlockPresentation(
   const ocr = !asset && !preserved && block.ocr;
   const text = asset
     ? caption
-    : ocr && !block.text.trim()
+    : ocr && !block.toc && !block.text.trim()
       ? recognizedText(translation)
       : (block.toc?.title ?? block.text);
   const prose = !preserved && text?.trim() ? text : undefined;
@@ -138,15 +140,6 @@ export function resolveBlockPresentation(
     policy.translate && prose
       ? translationState(translation, policy.paused)
       : undefined;
-  if (block.toc && target?.sentences?.length) {
-    const last = target.sentences.at(-1)!;
-    const title = tocTarget(last.target, block.toc);
-    if (title !== last.target)
-      target.sentences = [
-        ...target.sentences.slice(0, -1),
-        { ...last, target: title },
-      ];
-  }
   const original =
     !!block.image &&
     ((formula && policy.formulaOriginal) || (table && policy.tableOriginal));
@@ -166,6 +159,7 @@ export function resolveBlockPresentation(
     (formula || (table && translation?.table));
   return {
     kind,
+    translation,
     original,
     caption,
     placeholder,
@@ -187,16 +181,3 @@ export function resolveBlockPresentation(
 }
 
 export type BlockPresentation = ReturnType<typeof resolveBlockPresentation>;
-
-export function tocTarget(
-  text: string,
-  { page, title }: NonNullable<PDFBlock["toc"]>,
-) {
-  const trimmed = text.trimEnd();
-  const prefix = trimmed.slice(0, -page.length);
-  return trimmed.endsWith(page) &&
-    /\s$/u.test(prefix) &&
-    !title.endsWith(" " + page)
-    ? prefix.trimEnd()
-    : text;
-}

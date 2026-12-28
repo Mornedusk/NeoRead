@@ -1,3 +1,4 @@
+import { readingTranslation } from "./reflow";
 import { blockAsset, recognizedText } from "../block-content";
 import { searchExcerpt } from "../readers/search-excerpt";
 import {
@@ -19,7 +20,7 @@ export function searchPDFBlocks(
   const results: SearchResult[] = [];
   for (const block of blocks) {
     if (blockAsset(block) || isPDFPageDecoration(block)) continue;
-    const translation = translated.get(block.id);
+    const translation = readingTranslation(block, translated.get(block.id));
     const complete =
       translation?.status === "complete" && translation.sentences.length > 0;
     const texts = complete
@@ -36,7 +37,7 @@ export function searchPDFBlocks(
       : [
           {
             side: "source" as const,
-            text: recognizedText(translation) ?? block.text,
+            text: block.toc?.title ?? recognizedText(translation) ?? block.text,
           },
         ];
     for (const { side, text } of texts) {
