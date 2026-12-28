@@ -110,3 +110,35 @@ it("propagates cancellation and records a single cancelled request", async () =>
     "api.cancelled",
   ]);
 });
+
+it.each(["translation", "annotation"] as const)(
+  "reports rejected %s frames without logging the payload",
+  async (kind) => {
+    const report = vi.fn();
+    setDiagnosticReporter(report);
+    const event = kind === "translation" ? "snapshot" : "revision";
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response("event: " + event + "\ndata: private-invalid-json\n\n", {
+          headers: {
+            "Content-Type": "text/event-stream",
+            "X-NeoRead-Request-ID": "request2",
+          },
+        }),
+    );
+    const subscribe =
+      kind === "translation" ? api.translationStream : api.annotationStream;
+    await expect(
+      subscribe("doc", new AbortController().signal, vi.fn()),
+    ).rejects.toThrow("事件格式无效");
+    expect(report.mock.calls.at(-1)?.[0]).toMatchObject({
+      event: kind + ".stream_rejected",
+      requestId: "request2",
+      detail: "protocol",
+    });
+    expect(JSON.stringify(report.mock.calls)).not.toContain(
+      "private-invalid-json",
+    );
+  },
+);

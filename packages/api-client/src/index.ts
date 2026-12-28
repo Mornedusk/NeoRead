@@ -1,3 +1,4 @@
+import { SSEProtocolError } from "./sse-stream";
 import { consumeAnnotationStream } from "./annotation-stream";
 import { diagnosticFetch, reportDiagnostic } from "./diagnostics";
 import {
@@ -253,6 +254,45 @@ function updateAnnotation(
   });
 }
 
+async function subscribe(
+  id: string,
+  kind: "annotation" | "translation",
+  signal: AbortSignal,
+  consume: (body: ReadableStream<Uint8Array>) => Promise<void>,
+) {
+  const response = await diagnosticFetch(
+    `/api/documents/${encodeURIComponent(id)}/${kind}s/stream`,
+    {
+      headers: {
+        Authorization: `Bearer ${sessionToken}`,
+        Accept: "text/event-stream",
+      },
+      signal,
+    },
+  );
+  const label = kind === "annotation" ? "批注" : "译文";
+  if (!response.ok) throw new Error(`无法订阅${label} (${response.status})`);
+  try {
+    if (
+      !response.body ||
+      !response.headers.get("content-type")?.startsWith("text/event-stream")
+    ) {
+      await response.body?.cancel().catch(() => {});
+      throw new SSEProtocolError(`无法订阅${label} (${response.status})`);
+    }
+    await consume(response.body);
+  } catch (error) {
+    if (!signal.aborted && error instanceof SSEProtocolError)
+      reportDiagnostic({
+        level: "error",
+        event: `${kind}.stream_rejected`,
+        requestId: response.headers.get("X-NeoRead-Request-ID") || undefined,
+        detail: "protocol",
+      });
+    throw error;
+  }
+}
+
 export const api = {
   uploadNoteImage: (id: string, file: Blob) =>
     request<{ path: string }>(
@@ -379,53 +419,22 @@ export const api = {
       body: JSON.stringify({ text: selection.text, ...selection.context }),
       signal,
     }),
-  annotationStream: async (
+  annotationStream: (
     id: string,
     signal: AbortSignal,
     onRevision: (revision: string) => void,
-  ) => {
-    const response = await diagnosticFetch(
-      `/api/documents/${encodeURIComponent(id)}/annotations/stream`,
-      {
-        headers: {
-          Authorization: `Bearer ${sessionToken}`,
-          Accept: "text/event-stream",
-        },
-        signal,
-      },
-    );
-    if (
-      !response.ok ||
-      !response.body ||
-      !response.headers.get("content-type")?.startsWith("text/event-stream")
-    )
-      throw new Error(`无法订阅批注 (${response.status})`);
-    return consumeAnnotationStream(response.body, signal, onRevision);
-  },
-  translationStream: async (
+  ) =>
+    subscribe(id, "annotation", signal, (body) =>
+      consumeAnnotationStream(body, signal, onRevision),
+    ),
+  translationStream: (
     id: string,
     signal: AbortSignal,
     onEvent: (event: TranslationEvent) => void,
-  ) => {
-    const response = await diagnosticFetch(
-      `/api/documents/${encodeURIComponent(id)}/translations/stream`,
-      {
-        headers: {
-          Authorization: `Bearer ${sessionToken}`,
-          Accept: "text/event-stream",
-        },
-        signal,
-      },
-    );
-    if (
-      !response.ok ||
-      !response.body ||
-      !response.headers.get("content-type")?.startsWith("text/event-stream")
-    ) {
-      throw new Error(`无法订阅译文 (${response.status})`);
-    }
-    return consumeTranslationStream(response.body, signal, onEvent);
-  },
+  ) =>
+    subscribe(id, "translation", signal, (body) =>
+      consumeTranslationStream(body, signal, onEvent),
+    ),
   translations: (id: string, signal?: AbortSignal) =>
     request<import("@neoread/core").TranslationBlock[]>(
       `/api/documents/${id}/translations`,

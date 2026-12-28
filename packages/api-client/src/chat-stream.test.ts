@@ -177,7 +177,7 @@ it.each(["unavailable", "deferred"])(
   },
 );
 
-it("accepts large valid tool output and answer events without host size gates", async () => {
+it("accepts large valid tool output and answer events within the SSE frame budget", async () => {
   const text = "x".repeat(7 * 1024 * 1024);
   const seen: ChatStreamEvent[] = [];
   await consumeChatStream(
