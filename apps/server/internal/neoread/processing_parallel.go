@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 )
 
@@ -11,10 +12,11 @@ type processingUpdate uint8
 
 const (
 	replaceProcessing processingUpdate = iota
+	controlProgress
 	chapterLayoutProgress
+	reparseLayoutProgress
 	translationProgress
 	conversionProgress
-	scanTextProgress
 	retryFailed
 	wakeWaiting
 	recoverRunning
@@ -25,20 +27,32 @@ const (
 // Store so lane progress and queue requests never overwrite each other.
 func mergeProcessing(current, update Processing, op processingUpdate) Processing {
 	switch op {
+	case controlProgress:
+		// Queue and assistance commands own the text policy, never the concurrent
+		// conversion counters or the revision published by OCR.
+		update.Converting = current.Converting
+		update.ConversionsDone, update.ConversionsTotal = current.ConversionsDone, current.ConversionsTotal
+		update.LayoutRevision = current.LayoutRevision
+		return update
 	case chapterLayoutProgress:
 		current.PagesDone, current.PagesTotal, current.Detail = update.PagesDone, update.PagesTotal, update.Detail
 		return current
-	case conversionProgress, scanTextProgress:
-		if op == scanTextProgress {
-			current.LayoutRevision = id()
-		}
+	case conversionProgress:
 		current.Converting = update.Converting
 		current.ConversionsDone, current.ConversionsTotal = update.ConversionsDone, update.ConversionsTotal
 		return current
-	case translationProgress:
+	case translationProgress, reparseLayoutProgress:
 		current.Translating = &ProcessingStage{Status: update.Status, Detail: update.Detail, Warning: update.Warning}
 		current.WaitReason = update.WaitReason
-		current.TranslationsDone, current.TranslationsTotal = update.TranslationsDone, update.TranslationsTotal
+		// Admission owns the total for an explicit scope. A worker may still be
+		// finishing an earlier subset when new units are appended.
+		current.TranslationsDone = update.TranslationsDone
+		if len(current.TranslationBlocks) == 0 {
+			current.TranslationsTotal = update.TranslationsTotal
+		}
+		if update.Status == "running" && current.TranslationsTotal > 0 && op == translationProgress {
+			current.Translating.Detail = translationProgressDetail(current)
+		}
 		if update.Retranslating {
 			current.PagesDone, current.PagesTotal = update.PagesDone, update.PagesTotal
 		}
@@ -51,6 +65,7 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 				current.Translating = update.Translating
 			}
 			if len(current.TranslationBlocks) > 0 {
+				current.retiredSuccesses = update.TranslationsDone
 				current.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译指定段落"}
 			} else {
 				current.TranslationScopeKind = ""
@@ -111,6 +126,10 @@ func (s *processingService) translateContent(ctx context.Context, p *Processing,
 	return errors.Join(err, s.translation.refreshTranslationCounts(p, input))
 }
 
+func translationProgressDetail(p Processing) string {
+	return fmt.Sprintf("正在翻译正文 · %d / %d 段", p.TranslationsDone, p.TranslationsTotal)
+}
+
 // Translation starts after the PDF manifest is published.
 func (s *processingService) processTranslation(ctx context.Context, p *Processing) error {
 	if stage := p.Translating; stage != nil && stage.Status != "queued" && stage.Status != "running" {
@@ -123,9 +142,11 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 	work.Phase, work.Status = "translating", "running"
 	work.Warning = ""
 	var m, source layoutManifest
-	runErr := s.Store.updateProcessing(work, translationProgress)
-	if runErr == nil && work.Retranslating {
+	var runErr error
+	if work.Retranslating {
 		runErr = s.refreshRetranslationLayout(ctx, &work)
+	} else {
+		runErr = s.Store.updateProcessing(work, translationProgress)
 	}
 	if runErr == nil && !work.Enabled && len(work.TranslationBlocks) == 0 {
 		latest, err := s.Store.processing(p.DocumentID)
@@ -154,7 +175,7 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 	} else if work.Status != "waiting" {
 		work.Status, work.Detail = "complete", "已完成"
 	}
-	s.queue.mu.Lock()
+	defer s.Store.processingLocks.lock(work.DocumentID)()
 	if runErr == nil && ctx.Err() == nil && work.Status != "waiting" {
 		items, readErr := s.translations(work.DocumentID, m)
 		if readErr == nil {
@@ -174,7 +195,7 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 			runErr = err
 			work.Status, work.Detail = "failed", err.Error()
 		} else {
-			work.TranslationsDone, work.TranslationsTotal = translationCounts(items)
+			// Other scopes determine availability only. Keep this run’s counters.
 			stage := &ProcessingStage{Status: "complete", Detail: "已完成"}
 			for _, item := range items {
 				if item.Conversion != "" {
@@ -196,9 +217,8 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 	// Capability waits are already published under configMu. Do not overwrite a
 	// configuration wake that requeued this lane between return and finalization.
 	if work.Status != "waiting" || runErr != nil {
-		saveErr = s.Store.updateProcessing(work, translationProgress)
+		saveErr = s.Store.updateProcessingLocked(work, translationProgress)
 	}
-	s.queue.mu.Unlock()
 	latest, readErr := s.Store.processing(p.DocumentID)
 	if readErr == nil {
 		*p = latest

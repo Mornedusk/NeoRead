@@ -72,9 +72,11 @@ type Message struct {
 	CreatedAt       string             `json:"createdAt"`
 }
 type Store struct {
-	processingWriteMu sync.Mutex
-	DB                *sql.DB
-	Root              string
+	processingLocks documentLocks
+	telemetryMu     sync.RWMutex
+	telemetry       map[string]*processingTelemetry
+	DB              *sql.DB
+	Root            string
 }
 
 func OpenStore(root string) (*Store, error) {

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { create } from "zustand";
 import {
   ChevronDown,
   Languages,
@@ -8,7 +7,8 @@ import {
   Pause,
   Play,
 } from "lucide-react";
-import type { Processing } from "@neoread/core";
+import { create } from "zustand";
+import type { Processing, ProcessingTelemetry } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import {
@@ -23,25 +23,15 @@ import { ProcessingDetails, MiniProgress } from "./ProcessingDetails";
 import {
   formatRate,
   pipeline,
-  sampleProcessing,
   stageTone,
   stages,
   throughput,
   type Stage,
-  type Telemetry,
+  type StageKey,
 } from "./processing-telemetry";
 
 const activePollMs = 1200;
 const idlePollMs = 10_000;
-// Subscribe per document, independent of the library-wide snapshot deduplication.
-const useHistory = create<ReadonlyMap<string, Telemetry>>(() => new Map());
-function interruptSampling() {
-  useHistory.setState(
-    (history) =>
-      new Map([...history].filter(([, data]) => data.status === "complete")),
-    true,
-  );
-}
 function isActive(job: Processing) {
   return (
     job.converting?.status === "queued" ||
@@ -54,14 +44,34 @@ function isActive(job: Processing) {
   );
 }
 
-/** Polls processing while visible; `onPoll` runs after each successful read. */
-export function useProcessing(onPoll?: () => void) {
+const useTelemetry = create<ReadonlyMap<string, ProcessingTelemetry>>(
+  () => new Map(),
+);
+
+function publishSnapshot(rows: Processing[]) {
+  const previous = useTelemetry.getState();
+  const next = new Map<string, ProcessingTelemetry>();
+  const jobs = rows.map(({ telemetry, ...job }) => {
+    if (telemetry) {
+      const old = previous.get(job.documentId);
+      next.set(
+        job.documentId,
+        old && JSON.stringify(old) === JSON.stringify(telemetry)
+          ? old
+          : telemetry,
+      );
+    }
+    return job;
+  });
+  useTelemetry.setState(next, true);
+  return jobs;
+}
+
+export function useProcessing() {
   const [jobs, setJobs] = useState<Processing[]>([]);
   const [error, setError] = useState("");
   const snapshot = useRef("[]");
   const lastError = useRef("");
-  const pollListener = useRef(onPoll);
-  pollListener.current = onPoll;
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     let controller: AbortController | undefined;
@@ -73,13 +83,10 @@ export function useProcessing(onPoll?: () => void) {
     };
     const poll = async (signal: AbortSignal) => {
       try {
-        const next = await api.processing(signal);
+        const rows = await api.processing(signal);
         if (signal.aborted) return;
         // The server returns ordered JSON records, including independent book layout progress.
-        useHistory.setState(
-          (previous) => sampleProcessing(previous, next, performance.now()),
-          true,
-        );
+        const next = publishSnapshot(rows);
         const encoded = JSON.stringify(next);
         if (encoded !== snapshot.current) {
           snapshot.current = encoded;
@@ -87,10 +94,8 @@ export function useProcessing(onPoll?: () => void) {
         }
         interval = next.some(isActive) ? activePollMs : idlePollMs;
         reportError("");
-        pollListener.current?.();
       } catch (e) {
         if (signal.aborted) return;
-        interruptSampling();
         reportError((e as Error).message);
       }
       timer = setTimeout(() => void poll(signal), interval);
@@ -103,7 +108,6 @@ export function useProcessing(onPoll?: () => void) {
     const syncVisibility = () => {
       if (document.visibilityState === "hidden") {
         stop();
-        interruptSampling();
       } else if (!controller) {
         controller = new AbortController();
         void poll(controller.signal);
@@ -114,7 +118,7 @@ export function useProcessing(onPoll?: () => void) {
     return () => {
       document.removeEventListener("visibilitychange", syncVisibility);
       stop();
-      useHistory.setState(new Map(), true);
+      useTelemetry.setState(new Map(), true);
     };
   }, []);
   return { jobs, error };
@@ -136,7 +140,7 @@ function shortLabel(s: Stage, job: Processing, reader: boolean) {
         ? "识别"
         : "翻译";
   if (s.status === "failed") return name + "失败";
-  if (s.status === "waiting") return "待配置";
+  if (s.status === "waiting") return s.stateLabel;
   if (s.status === "complete") return name + "完成";
   if (s.status === "paused") return "已暂停";
   if (s.startup) return reader ? s.startup : s.stateLabel;
@@ -146,7 +150,7 @@ function shortLabel(s: Stage, job: Processing, reader: boolean) {
 
 function taskCommand(job: Processing, stage: Stage, onSettings: () => void) {
   const id = job.documentId;
-  if (stage.status === "waiting")
+  if (stage.status === "waiting" && stage.key === "translation")
     return { icon: Settings2, label: "前往 AI 设置", run: onSettings };
   if (stage.status === "failed") {
     if (stage.key === "layout" && job.bookLayout) return;
@@ -185,49 +189,54 @@ function taskCommand(job: Processing, stage: Stage, onSettings: () => void) {
     };
 }
 
-function useTaskAction(
-  job: Processing | undefined,
-  stage: Stage | undefined,
-  onSettings: () => void,
-) {
+function useTaskAction(job: Processing | undefined, onSettings: () => void) {
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   useEffect(() => {
     lock.current = false;
     setBusy(false);
-  }, [job?.documentId, job?.updatedAt, stage?.key, stage?.status]);
-  if (!job || !stage) return;
-  const command = taskCommand(job, stage, onSettings);
-  if (!command) return;
-  const { icon: Icon, label, run } = command;
-  return (compact = false) => (
-    <Button
-      size={compact ? "icon-xs" : "xs"}
-      variant={compact ? "ghost" : "secondary"}
-      aria-label={label}
-      title={label}
-      className={compact ? "monitor-quick" : undefined}
-      data-row-action
-      disabled={busy}
-      onClick={async (event) => {
-        event.stopPropagation();
-        if (lock.current) return;
-        lock.current = true;
-        setBusy(true);
-        try {
-          await run();
-          if (stage.status !== "waiting") return; // Wait for the next task revision before allowing another write.
-        } catch (e) {
-          toast.error((e as Error).message);
-        }
-        lock.current = false;
-        setBusy(false);
-      }}
-    >
-      <Icon />
-      {!compact && label}
-    </Button>
-  );
+  }, [
+    job?.documentId,
+    job?.updatedAt,
+    job?.status,
+    job?.converting?.status,
+    job?.translating?.status,
+    job?.bookLayout?.status,
+  ]);
+  return (stage: Stage, compact = false) => {
+    if (!job) return;
+    const command = taskCommand(job, stage, onSettings);
+    if (!command) return;
+    const { icon: Icon, label, run } = command;
+    return (
+      <Button
+        size={compact ? "icon-xs" : "xs"}
+        variant={compact ? "ghost" : "secondary"}
+        aria-label={label}
+        title={label}
+        className={compact ? "monitor-quick" : undefined}
+        data-row-action
+        disabled={busy}
+        onClick={async (event) => {
+          event.stopPropagation();
+          if (lock.current) return;
+          lock.current = true;
+          setBusy(true);
+          try {
+            await run();
+            if (stage.status !== "waiting") return; // Wait for the next task revision before allowing another write.
+          } catch (e) {
+            toast.error((e as Error).message);
+          }
+          lock.current = false;
+          setBusy(false);
+        }}
+      >
+        <Icon />
+        {!compact && label}
+      </Button>
+    );
+  };
 }
 
 export function ProcessingMonitor({
@@ -239,6 +248,7 @@ export function ProcessingMonitor({
   const flow = job && pipeline(job);
   const current = flow?.current?.key;
   const [last, setLast] = useState(current);
+  const [selected, setSelected] = useState<StageKey>();
   const [open, setOpen] = useState(false);
   const reduced = useReducedMotion();
   const reader = placement === "reader";
@@ -263,11 +273,7 @@ export function ProcessingMonitor({
   }, [current, open, leaving, reader]);
   const key = leaving ? last : (current ?? (open ? last : undefined));
   const stage = key && flow?.[key];
-  const task =
-    stage?.status === "failed" || stage?.status === "waiting"
-      ? stage
-      : flow?.translation;
-  const action = useTaskAction(job, task, onSettings);
+  const action = useTaskAction(job, onSettings);
   if (!job || !flow) return null;
   const manual =
     !reader &&
@@ -286,7 +292,7 @@ export function ProcessingMonitor({
     <>
       {manual && (
         <span className={cover ? "cover-analyze" : undefined} data-row-action>
-          {action?.()}
+          {action(flow.translation)}
         </span>
       )}
       {stage && (
@@ -304,7 +310,13 @@ export function ProcessingMonitor({
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
         >
-          <Popover open={open} onOpenChange={setOpen}>
+          <Popover
+            open={open}
+            onOpenChange={(next) => {
+              setOpen(next);
+              if (!next) setSelected(undefined);
+            }}
+          >
             <MonitorContent
               job={job}
               title={title}
@@ -312,6 +324,8 @@ export function ProcessingMonitor({
               reader={reader}
               leaving={leaving}
               flow={flow}
+              details={selected ? flow[selected] : stage}
+              onSelect={setSelected}
               action={action}
             />
           </Popover>
@@ -328,6 +342,8 @@ function MonitorContent({
   reader,
   leaving,
   flow,
+  details,
+  onSelect,
   action,
 }: {
   job: Processing;
@@ -336,19 +352,24 @@ function MonitorContent({
   reader: boolean;
   leaving: boolean;
   flow: ReturnType<typeof pipeline>;
+  details: Stage;
+  onSelect: (key: StageKey) => void;
   action: ReturnType<typeof useTaskAction>;
 }) {
-  const sampled = useHistory((state) => state.get(job.documentId));
-  const data =
-    sampled?.key === stage.key && sampled.status === stage.status
-      ? sampled
-      : undefined;
-  const chart = throughput(stage, data);
+  const telemetry = useTelemetry((state) => state.get(job.documentId));
+  const data = telemetry?.[stage.key] ?? stage.telemetry;
+  details = {
+    ...details,
+    telemetry: telemetry?.[details.key] ?? details.telemetry,
+  };
+  const chart = throughput({ ...stage, telemetry: data });
   const label = shortLabel(stage, job, reader);
   const { key, done, total, value } = stage;
   const percent = value === null ? "—" : Math.floor(value) + "%";
   const rate =
-    data?.current === undefined ? undefined : formatRate(key, data.current);
+    data?.currentRate === undefined
+      ? undefined
+      : formatRate(key, data.currentRate);
   return (
     <>
       <PopoverTrigger
@@ -385,12 +406,12 @@ function MonitorContent({
           <ChevronDown aria-hidden size={13} />
           {!leaving &&
             (stage.status === "failed" || stage.status === "waiting") &&
-            action?.(true)}
+            action(stage, true)}
         </div>
         <MiniProgress label={label} stage={stage} chart={chart} />
       </div>
       <PopoverContent
-        {...tone(stageTone(stage))}
+        {...tone(stageTone(details))}
         data-row-action
         className="processing-monitor"
         sideOffset={8}
@@ -399,12 +420,11 @@ function MonitorContent({
         onDoubleClick={(e) => e.stopPropagation()}
       >
         <ProcessingDetails
-          stage={stage}
+          stage={details}
           title={title}
           flow={flow}
-          data={data}
-          chart={chart}
-          action={action?.(true)}
+          onSelect={onSelect}
+          action={action(details, true)}
         />
       </PopoverContent>
     </>

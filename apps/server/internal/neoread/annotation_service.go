@@ -7,11 +7,13 @@ import (
 
 type annotationService struct {
 	*documentAccess
-	feed                  *translationFeed
+	// annotationMu protects only in-memory history and streams. For mutations
+	// acquire annotationWrites before processingLocks, both keyed by document.
 	annotationMu          sync.Mutex
 	annotationRevisions   map[string]string
 	annotationSubscribers map[string]map[chan struct{}]struct{}
-	annotationHistory     []annotationChange
+	annotationHistory     []*annotationChange
+	annotationWrites      documentLocks
 	annotationCheckLocks  sync.Map
 }
 
@@ -31,12 +33,4 @@ func (s *annotationService) registerRoutes(mux *http.ServeMux) {
 		}
 		w.WriteHeader(204)
 	}))
-}
-
-// A completed translation may rewrite annotation anchors. Serialize those
-// writes with undo and recovery, taking the annotation lock before the feed.
-func (s *annotationService) withReconciliation(save func() error) error {
-	s.annotationMu.Lock()
-	defer s.annotationMu.Unlock()
-	return save()
 }

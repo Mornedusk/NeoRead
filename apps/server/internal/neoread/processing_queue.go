@@ -8,15 +8,15 @@ import (
 	"sync/atomic"
 )
 
-// control serializes changes of processing scope. When both are needed,
-// take control before mu. Workers use only mu, so they can always finish.
+// Control commands and claims serialize per document. Workers never take
+// control, so a command may cancel and join without blocking other documents.
+// mu protects only active task references, never I/O or worker completion.
 type processingQueue struct {
 	*serviceContext
 	mu      sync.Mutex
 	active  map[string]*documentTask
-	blocked map[string]bool
 	wakes   atomic.Uint64
-	control sync.Mutex
+	control documentLocks
 }
 
 func (s *processingQueue) finish(id string, t *documentTask) {
@@ -30,8 +30,6 @@ func (s *processingQueue) finish(id string, t *documentTask) {
 // wakeProcessing resumes work that waited for a connection. Callers may hold
 // configMu (a config save wakes under it), so nothing here takes configMu.
 func (s *processingQueue) wakeProcessing() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.wakes.Add(1)
 	// Reset only jobs blocked on a missing connection, never interrupted/failed jobs.
 	rows, e := s.Store.DB.Query("SELECT body FROM document_processing WHERE status='waiting' OR json_extract(body,'$.translating.status')='waiting'")
@@ -58,48 +56,75 @@ func (s *processingQueue) wakeProcessing() {
 	}
 }
 
-// joinLocked is called with control and mu held. It returns with both held.
-// Block new claims only while waiting, so the worker can acquire mu to finish.
-func (s *processingQueue) joinLocked(id string) {
-	task := s.active[id]
-	if task == nil {
-		return
-	}
-	s.blocked[id] = true
-	task.cancel()
-	s.mu.Unlock()
-	<-task.done
+func (s *processingQueue) activeTask(id string) *documentTask {
 	s.mu.Lock()
-	delete(s.blocked, id)
+	defer s.mu.Unlock()
+	return s.active[id]
+}
+
+// Caller holds control for id, excluding a replacement claim until the
+// command has committed. Worker completion needs neither that lock nor SQL.
+func (s *processingQueue) join(id string) {
+	if task := s.activeTask(id); task != nil {
+		task.cancel()
+		<-task.done
+	}
 }
 
 // Documents in the trash keep their queue position until restored.
-const claimProcessingSQL = "SELECT p.body FROM document_processing p JOIN documents d ON d.id=p.document_id WHERE d.type='pdf' AND p.phase=? AND p.status='queued' AND (json_extract(p.body,'$.enabled')=1 OR json_array_length(json_extract(p.body,'$.translationBlocks'))>0) AND d.deleted_at='' ORDER BY p.rowid LIMIT 1"
+const claimProcessingSQL = `SELECT p.rowid,p.document_id FROM document_processing p JOIN documents d ON d.id=p.document_id
+ WHERE d.type='pdf' AND p.phase=? AND p.status='queued' AND (json_extract(p.body,'$.enabled')=1 OR json_array_length(json_extract(p.body,'$.translationBlocks'))>0)
+ AND d.deleted_at='' AND p.rowid>? ORDER BY p.rowid LIMIT 1`
 
 func (s *processingQueue) claim(ctx context.Context, phase string) (Processing, context.Context, *documentTask, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var p Processing
-	var body string
-	if err := s.Store.DB.QueryRowContext(ctx, claimProcessingSQL, phase).Scan(&body); err != nil {
+	var doc string
+	var cursor int64
+	// A busy document must not prevent another worker claiming the next row.
+	for {
+		if err := s.Store.DB.QueryRowContext(ctx, claimProcessingSQL, phase, cursor).Scan(&cursor, &doc); err != nil {
+			return p, nil, nil, err
+		}
+		control := s.control.tryLock(doc)
+		if control == nil {
+			continue
+		}
+		if s.activeTask(doc) != nil {
+			control()
+			continue
+		}
+		release := s.Store.processingLocks.tryLock(doc)
+		if release == nil {
+			control()
+			continue
+		}
+		defer control()
+		defer release()
+		break
+	}
+	// A command may have changed eligibility between selection and admission.
+	if _, err := s.Store.ActiveDocument(doc); err != nil {
 		return p, nil, nil, err
 	}
-	if err := json.Unmarshal([]byte(body), &p); err != nil {
+	p, err := s.Store.processing(doc)
+	if err != nil {
 		return p, nil, nil, err
 	}
-	if s.active[p.DocumentID] != nil || s.blocked[p.DocumentID] {
-		return p, nil, nil, errors.New("processing still finishing")
+	if p.Phase != phase || p.Status != "queued" || (!p.Enabled && len(p.TranslationBlocks) == 0) {
+		return p, nil, nil, errors.New("processing scope changed")
 	}
 	p.Status = "running"
 	if p.StartedAt == "" {
 		p.StartedAt = now()
 	}
 	p.CompletedAt = ""
-	if err := s.Store.saveProcessing(p); err != nil {
+	if err := s.Store.updateProcessingLocked(p, replaceProcessing); err != nil {
 		return p, nil, nil, err
 	}
 	work, cancel := context.WithCancel(ctx)
 	task := &documentTask{cancel: cancel, done: make(chan struct{})}
+	s.mu.Lock()
 	s.active[p.DocumentID] = task
+	s.mu.Unlock()
 	return p, work, task, nil
 }

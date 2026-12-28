@@ -6507,10 +6507,48 @@
                   "status":
                     {
                       "enum":
-                        ["queued", "running", "waiting", "failed", "complete"],
+                        ["queued", "running", "waiting", "failed", "complete", "paused"],
                     },
                   "detail": { "type": "string" },
                   "warning": { "type": "string" },
+                },
+            },
+          "ProcessingSample":
+            {
+              "type": "object",
+              "required": ["elapsedMs", "done", "rate"],
+              "properties":
+                {
+                  "elapsedMs": { "type": "integer" },
+                  "done": { "type": "integer", "description": "Absolute completed pages or blocks." },
+                  "rate": { "type": "number" },
+                },
+            },
+          "ProcessingStageTelemetry":
+            {
+              "type": "object",
+              "description": "One process-local run. Elapsed time excludes pauses and batch waits. Rates are pages/s for layout and blocks/s otherwise.",
+              "required": ["runId", "startedAt", "elapsedMs", "currentRate", "averageRate", "peakRate", "totalFinalized", "samples"],
+              "properties":
+                {
+                  "runId": { "type": "string" },
+                  "startedAt": { "type": "string", "format": "date-time" },
+                  "elapsedMs": { "type": "integer" },
+                  "currentRate": { "type": "number" },
+                  "averageRate": { "type": "number" },
+                  "peakRate": { "type": "number" },
+                  "totalFinalized": { "type": "boolean", "description": "False while more work may be discovered, including book vision until layout completes." },
+                  "samples": { "type": "array", "maxItems": 96, "items": { "$ref": "#/components/schemas/ProcessingSample" } },
+                },
+            },
+          "ProcessingTelemetry":
+            {
+              "type": "object",
+              "properties":
+                {
+                  "layout": { "$ref": "#/components/schemas/ProcessingStageTelemetry" },
+                  "vision": { "$ref": "#/components/schemas/ProcessingStageTelemetry" },
+                  "translation": { "$ref": "#/components/schemas/ProcessingStageTelemetry" },
                 },
             },
           "Processing":
@@ -6549,6 +6587,12 @@
                       "multipleOf": 10,
                       "readOnly": true,
                     },
+                  "telemetry": { "$ref": "#/components/schemas/ProcessingTelemetry" },
+                  "chapter": { "type": "object", "required": ["fromPage", "toPage"], "properties": { "fromPage": { "type": "integer" }, "toPage": { "type": "integer" } } },
+                  "waitReason": { "type": "string", "enum": ["authentication", "permission", "billing"] },
+                  "converting": { "$ref": "#/components/schemas/ProcessingStage" },
+                  "conversionsDone": { "type": "integer" },
+                  "conversionsTotal": { "type": "integer" },
                   "translating":
                     { "$ref": "#/components/schemas/ProcessingStage" },
                   "documentId": { "type": "string" },
@@ -6603,6 +6647,8 @@
               "required":
                 [
                   "documentId",
+                  "enabled",
+                  "incomplete",
                   "phase",
                   "status",
                   "pagesDone",

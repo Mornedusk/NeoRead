@@ -434,6 +434,7 @@ it("excludes paused and disabled work from the processing view", () => {
     status: "paused",
     pagesDone: 0,
     pagesTotal: 0,
+    incomplete: false,
     translationsDone: 0,
     translationsTotal: 0,
     detail: "翻译未开始",

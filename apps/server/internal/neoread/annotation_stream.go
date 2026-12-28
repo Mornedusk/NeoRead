@@ -18,6 +18,8 @@ func (s *annotationService) annotationRevision(document string) string {
 	return s.annotationRevisions[document]
 }
 func (s *annotationService) publishAnnotationChange(document string) {
+	s.annotationMu.Lock()
+	defer s.annotationMu.Unlock()
 	s.annotationRevision(document)
 	s.annotationRevisions[document] = id()
 	for ch := range s.annotationSubscribers[document] {

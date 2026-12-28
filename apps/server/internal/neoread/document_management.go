@@ -127,6 +127,9 @@ func (s *documentAccess) purgeDocument(ctx context.Context, id string) (int, str
 	if err != nil {
 		return 500, "删除失败，文档已保留"
 	}
+	s.Store.telemetryMu.Lock()
+	delete(s.Store.telemetry, id)
+	s.Store.telemetryMu.Unlock()
 	defer s.manifests.invalidate(id)
 	// Only library-owned copies are removed; the imported source is untouched.
 	for _, path := range []string{s.Store.File(d), filepath.Join(s.Store.Root, "cache", id)} {

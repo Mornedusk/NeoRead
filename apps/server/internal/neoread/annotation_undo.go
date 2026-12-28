@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"reflect"
+	"slices"
 )
 
 const annotationUndoHeader = "X-NeoRead-Undo-Session"
@@ -81,12 +82,12 @@ func annotationDiff(before, after map[string]string) annotationChange {
 	return change
 }
 
-// Serialize all annotation HTTP mutations, including clients without history.
+// Serialize each document’s annotation HTTP mutations, including clients without history.
 // Diffs include every mark absorbed by the merge transaction.
 func (s *annotationService) recordAnnotation(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		s.annotationMu.Lock()
-		defer s.annotationMu.Unlock()
+		document := r.PathValue("id")
+		defer s.annotationWrites.lock(document)()
 		session := r.Header.Get(annotationUndoHeader)
 		if session == "" {
 			next(w, r)
@@ -96,7 +97,6 @@ func (s *annotationService) recordAnnotation(next http.HandlerFunc) http.Handler
 			fail(w, 400, "撤销会话无效")
 			return
 		}
-		document := r.PathValue("id")
 		before, err := annotationSnapshot(s.Store.DB, document)
 		if err != nil {
 			fail(w, 500, "无法读取批注")
@@ -113,14 +113,16 @@ func (s *annotationService) recordAnnotation(next http.HandlerFunc) http.Handler
 			return
 		}
 		change.session, change.document = session, document
-		s.annotationHistory = append(s.annotationHistory, change)
+		s.annotationMu.Lock()
+		defer s.annotationMu.Unlock()
+		s.annotationHistory = append(s.annotationHistory, &change)
 		size := 0
 		for _, entry := range s.annotationHistory {
 			size += entry.size
 		}
 		for len(s.annotationHistory) > annotationUndoLimit || size > annotationUndoBytes {
 			size -= s.annotationHistory[0].size
-			s.annotationHistory[0] = annotationChange{}
+			s.annotationHistory[0] = nil
 			s.annotationHistory = s.annotationHistory[1:]
 		}
 	}
@@ -132,21 +134,21 @@ func (s *annotationService) undoAnnotation(w http.ResponseWriter, r *http.Reques
 		fail(w, 400, "撤销会话无效")
 		return
 	}
+	defer s.annotationWrites.lock(document)()
 	s.annotationMu.Lock()
-	defer s.annotationMu.Unlock()
-	index := -1
+	var entry *annotationChange
 	for i := len(s.annotationHistory) - 1; i >= 0; i-- {
-		entry := s.annotationHistory[i]
-		if entry.session == session && entry.document == document {
-			index = i
+		item := s.annotationHistory[i]
+		if item.session == session && item.document == document {
+			entry = item
 			break
 		}
 	}
-	if index < 0 {
+	s.annotationMu.Unlock()
+	if entry == nil {
 		respond(w, 200, map[string]any{"undone": false, "annotations": []Annotation{}})
 		return
 	}
-	entry := s.annotationHistory[index]
 	tx, err := s.Store.DB.Begin()
 	if err != nil {
 		fail(w, 500, "无法撤销批注")
@@ -165,14 +167,9 @@ func (s *annotationService) undoAnnotation(w http.ResponseWriter, r *http.Reques
 	}
 	for id, expected := range entry.after {
 		if !sameAnnotationBody(current[id], expected) {
-			history := s.annotationHistory[:0]
-			for _, item := range s.annotationHistory {
-				if item.session != session || item.document != document {
-					history = append(history, item)
-				}
-			}
-			clear(s.annotationHistory[len(history):])
-			s.annotationHistory = history
+			s.annotationMu.Lock()
+			s.annotationHistory = slices.DeleteFunc(s.annotationHistory, func(item *annotationChange) bool { return item.session == session && item.document == document })
+			s.annotationMu.Unlock()
 			fail(w, 409, "批注已被其他窗口修改，撤销记录已重置")
 			return
 		}
@@ -201,9 +198,10 @@ func (s *annotationService) undoAnnotation(w http.ResponseWriter, r *http.Reques
 		fail(w, 500, "无法撤销批注")
 		return
 	}
-	copy(s.annotationHistory[index:], s.annotationHistory[index+1:])
-	s.annotationHistory[len(s.annotationHistory)-1] = annotationChange{}
-	s.annotationHistory = s.annotationHistory[:len(s.annotationHistory)-1]
+	// Another document may have evicted this entry during the transaction.
+	s.annotationMu.Lock()
+	s.annotationHistory = slices.DeleteFunc(s.annotationHistory, func(item *annotationChange) bool { return item == entry })
+	s.annotationMu.Unlock()
 	items := []json.RawMessage{}
 	for _, body := range restored {
 		items = append(items, json.RawMessage(body))

@@ -56,7 +56,7 @@ func TestAnnotationStreamUpdatesOutsideTranslationScopeAndRecoversAfterDisconnec
 	read, closeStream := openAnnotationStream(t, s, host.URL)
 	defer closeStream()
 	initial := read()
-	if len(initial) != 32 || len(s.processing.feed.subscribers) != 0 {
+	if len(initial) != 32 || len(s.translation.feed.subscribers) != 0 {
 		t.Fatal("invalid or coupled subscription")
 	}
 	current := newTranslation(m.Blocks[1])

@@ -1,46 +1,12 @@
-export interface ProcessingStage {
-  status: "queued" | "running" | "waiting" | "failed" | "complete";
-  detail: string;
-  warning?: string;
-}
-export interface Processing {
-  retranslating?: boolean;
-  /** Changes when a reparse publishes new source; readers reload source and translations. */
-  layoutRevision?: string;
-  autoTranslateMaxPages?: number;
-  manualTranslation?: boolean;
-  enabled?: boolean;
-  /** Persisted execution scope. A chapter request supersedes paragraph work. */
-  translationBlocks?: string[];
-  translationScopeKind?: "paragraph" | "chapter";
-  translating?: ProcessingStage;
-  /** Image conversions: formulas and tables, independent of text. */
-  converting?: ProcessingStage;
-  conversionsDone?: number;
-  conversionsTotal?: number;
-  usageTracked?: boolean;
-  startedAt?: string;
-  completedAt?: string;
-  incomplete?: boolean;
-  documentId: string;
-  phase: "learning" | "translating" | "ready";
-  status: "queued" | "running" | "waiting" | "failed" | "complete" | "paused";
-  pagesDone: number;
-  pagesTotal: number;
-  translationsDone: number;
-  translationsTotal: number;
-  detail: string;
-  /** Provider rejection behind a waiting status; absent for an unusable agent. */
-  waitReason?: "authentication" | "permission" | "billing";
-  warning?: string;
-  updatedAt: string;
-  /** Background layout parsing of a book PDF; stays `complete` when done. */
-  bookLayout?: {
-    status: "queued" | "running" | "failed" | "complete";
-    pagesDone: number;
-    pagesTotal: number;
-  };
-}
+import type { components } from "../../api-client/src/schema";
+
+type Schemas = components["schemas"];
+export type ProcessingSample = Schemas["ProcessingSample"];
+export type ProcessingStageTelemetry = Schemas["ProcessingStageTelemetry"];
+export type ProcessingTelemetry = Schemas["ProcessingTelemetry"];
+export type ProcessingStage = Schemas["ProcessingStage"];
+export type Processing = Schemas["Processing"];
+
 export interface PDFBlock {
   id: string;
   page: number;

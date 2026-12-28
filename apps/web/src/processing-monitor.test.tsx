@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Processing } from "@neoread/core";
@@ -19,11 +19,28 @@ const initial: Processing = {
   status: "running",
   pagesDone: 2,
   pagesTotal: 20,
+  enabled: true,
+  incomplete: false,
   translationsDone: 0,
   translationsTotal: 0,
   updatedAt: "",
   detail: "",
 };
+function metrics(done: number, rate: number, elapsedMs: number) {
+  return {
+    runId: "run",
+    startedAt: "2026-12-28T00:00:00Z",
+    elapsedMs,
+    currentRate: rate,
+    averageRate: rate,
+    peakRate: rate,
+    totalFinalized: true,
+    samples: [
+      { done: 0, elapsedMs: 0, rate: 0 },
+      { done, elapsedMs, rate },
+    ],
+  };
+}
 const openDocument = vi.fn(),
   settings = vi.fn();
 let root: Root, host: HTMLDivElement;
@@ -54,7 +71,9 @@ beforeEach(() => {
     },
   );
   job = { ...initial };
-  vi.mocked(api.processing).mockImplementation(async () => [job]);
+  vi.mocked(api.processing)
+    .mockClear()
+    .mockImplementation(async () => [job]);
   openDocument.mockClear();
   settings.mockClear();
   host = document.createElement("div");
@@ -94,7 +113,9 @@ it("shares measurements across the inline trigger and live portal without openin
   expect(
     panel().querySelector("svg")?.getAttribute("preserveAspectRatio"),
   ).not.toBe("none");
-  job = { ...job, pagesDone: 8 };
+  const layout = metrics(8, 5, 1200);
+  layout.samples[0].done = 2;
+  job = { ...job, pagesDone: 8, telemetry: { layout } };
   await tick();
   expect(host.textContent).toContain("5.0 页/秒");
   expect(host.textContent).toContain("40%");
@@ -122,7 +143,18 @@ it("shares measurements across the inline trigger and live portal without openin
     );
   const y = guide();
   expect(y).toBeCloseTo(points().at(-1)![1]);
-  job = { ...job, pagesDone: 10 };
+  job = {
+    ...job,
+    pagesDone: 10,
+    telemetry: {
+      layout: {
+        ...layout,
+        currentRate: 3.3,
+        elapsedMs: 2400,
+        samples: [...layout.samples, { done: 10, rate: 3.3, elapsedMs: 2400 }],
+      },
+    },
+  };
   await tick();
   expect(guide()).toBeGreaterThan(y);
   expect(guide()).toBeCloseTo(points().at(-1)![1]);
@@ -179,12 +211,22 @@ it("shares engine startup wording and keeps the final measured chart in the open
   expect(panel().textContent).not.toMatch(/等待本地识别|公式排队中/);
   job = { ...job, converting: { status: "running", detail: "" } };
   await tick();
-  job = { ...job, conversionsDone: 3 };
+  const vision = metrics(3, 2.5, 1200);
+  job = { ...job, conversionsDone: 3, telemetry: { vision } };
   await tick();
   expect(panel().textContent).toContain("峰值 2.5 块/秒");
   job = {
     ...job,
     conversionsDone: 4,
+    telemetry: {
+      vision: {
+        ...vision,
+        currentRate: 0,
+        averageRate: 1.7,
+        elapsedMs: 2400,
+        samples: [...vision.samples, { done: 4, rate: 1.7, elapsedMs: 2400 }],
+      },
+    },
     converting: { status: "complete", detail: "本地识别完成" },
   };
   await tick();
@@ -325,3 +367,198 @@ it("shows the configured translation instance and allows pausing only resumable 
   await tick();
   expect(panel().querySelector('[aria-label="暂停翻译"]')).toBeNull();
 });
+it.each([
+  ["running", 1200],
+  ["failed", 10000],
+] as const)(
+  "recovers the %s snapshot across a hidden window and a failed refresh",
+  async (status, interval) => {
+    job = { ...job, status, telemetry: { layout: metrics(2, 1, 67000) } };
+    await act(async () => root.render(<Probe />));
+    await expand();
+    const line = () =>
+      panel().querySelector("polyline")?.getAttribute("points");
+    const original = line();
+    expect(original).toBeTruthy();
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    async function change(state: DocumentVisibilityState) {
+      visibility.mockReturnValue(state);
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
+    try {
+      await change("hidden");
+      await act(async () => vi.advanceTimersByTimeAsync(30000));
+      expect(line()).toBe(original);
+      vi.mocked(api.processing).mockRejectedValueOnce(new Error("offline"));
+      await change("visible");
+      expect(line()).toBe(original);
+      expect(panel().textContent).toContain("已用 01:07");
+      expect(api.processing).toHaveBeenCalledTimes(2);
+      const layout = job.telemetry!.layout!;
+      job = {
+        ...job,
+        status: "running",
+        pagesDone: 4,
+        telemetry: {
+          layout: {
+            ...layout,
+            elapsedMs: 107000,
+            samples: [
+              ...layout.samples,
+              { done: 4, rate: 1, elapsedMs: 107000 },
+            ],
+          },
+        },
+      };
+      await act(async () => vi.advanceTimersByTimeAsync(interval - 1));
+      expect(api.processing).toHaveBeenCalledTimes(2);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(api.processing).toHaveBeenCalledTimes(3);
+      expect(line()).toEqual(original + " 70," + original!.split(",").at(-1));
+      expect(panel().textContent).toContain("已用 01:47");
+    } finally {
+      visibility.mockRestore();
+    }
+  },
+);
+
+it("keeps independent histories selectable while book recognition waits and resumes", async () => {
+  const vision = {
+    ...metrics(4, 2, 22000),
+    totalFinalized: false,
+    currentRate: 0,
+    samples: [
+      ...metrics(4, 2, 21000).samples,
+      { done: 4, rate: 0, elapsedMs: 22000 },
+    ],
+  };
+  job = {
+    ...job,
+    phase: "translating",
+    bookLayout: { status: "running", pagesDone: 10, pagesTotal: 20 },
+    converting: { status: "waiting", detail: "等待后续版面" },
+    conversionsDone: 4,
+    conversionsTotal: 4,
+    translationsDone: 1,
+    translationsTotal: 10,
+    telemetry: {
+      layout: metrics(10, 1, 11000),
+      vision,
+      translation: metrics(1, 3, 33000),
+    },
+  };
+  await act(async () => root.render(<Probe />));
+  await expand();
+  const line = () => panel().querySelector("polyline")!.getAttribute("points");
+  const frozen = line();
+  expect(frozen).toMatch(/350,100$/);
+  expect(panel().textContent).toContain("等待版面");
+  expect(panel().querySelector("[aria-current=step]")?.textContent).toBe(
+    "公式等待版面",
+  );
+  expect(panel().querySelector('[aria-label="前往 AI 设置"]')).toBeNull();
+  const select = async (index: number) =>
+    act(async () =>
+      panel().querySelectorAll<HTMLButtonElement>("ol button")[index].click(),
+    );
+  await select(0);
+  expect(line()).toContain(" 175,");
+  expect(panel().textContent).toContain("已用 00:11");
+  await select(2);
+  expect(line()).toContain(" 35,");
+  expect(panel().textContent).toContain("已用 00:33");
+  await select(1);
+  expect(line()).toBe(frozen);
+  expect(panel().textContent).toContain("已用 00:22");
+  const resumed = {
+    ...vision,
+    currentRate: 2,
+    samples: [...vision.samples, { done: 6, rate: 2, elapsedMs: 23000 }],
+    elapsedMs: 23000,
+  };
+  job = {
+    ...job,
+    converting: { status: "running", detail: "" },
+    conversionsDone: 6,
+    conversionsTotal: 16,
+    telemetry: { ...job.telemetry, vision: resumed },
+  };
+  await tick();
+  expect(panel().textContent).toContain("预计剩余—");
+  expect(panel().textContent).toContain("2.0 块/秒");
+  job = {
+    ...job,
+    telemetry: {
+      ...job.telemetry,
+      vision: { ...resumed, totalFinalized: true },
+    },
+  };
+  await tick();
+  expect(panel().textContent).toContain("约 5 秒");
+});
+it("updates only the subscribed document on a telemetry-only poll", async () => {
+  const renders = vi.fn(),
+    other = vi.fn();
+  const layout = metrics(2, 1, 1000);
+  job = { ...initial, telemetry: { layout } };
+  vi.mocked(api.processing).mockImplementation(async () => [
+    job,
+    structuredClone({ ...initial, documentId: "other", telemetry: { layout } }),
+  ]);
+  function Library() {
+    const { jobs } = useProcessing();
+    renders(jobs);
+    return jobs.map((row) => (
+      <Profiler
+        key={row.documentId}
+        id={row.documentId}
+        onRender={(id) => {
+          if (id === "other") other();
+        }}
+      >
+        <ProcessingMonitor
+          placement="row"
+          job={row}
+          title={row.documentId}
+          onSettings={settings}
+        />
+      </Profiler>
+    ));
+  }
+  await act(async () => root.render(<Library />));
+  await expand();
+  expect(renders.mock.calls.at(-1)![0][0]).not.toHaveProperty("telemetry");
+  renders.mockClear();
+  other.mockClear();
+  job = { ...job, telemetry: { layout: { ...layout, elapsedMs: 9000 } } };
+  await tick();
+  expect(panel().textContent).toContain("已用 00:09");
+  expect(renders).not.toHaveBeenCalled();
+  expect(other).not.toHaveBeenCalled();
+});
+
+it.each(["waiting", "running"] as const)(
+  "targets the selected translation while vision is %s",
+  async (status) => {
+    job = {
+      ...initial,
+      phase: "translating",
+      converting: { status, detail: "" },
+      translating: { status: "running", detail: "" },
+    };
+    await act(async () => root.render(<Probe />));
+    await expand();
+    const pause = () =>
+      panel().querySelector<HTMLButtonElement>('[aria-label="暂停翻译"]');
+    expect(pause()).toBeNull();
+    expect(host.querySelector(".monitor-quick")).toBeNull();
+    await act(async () =>
+      panel().querySelectorAll<HTMLButtonElement>("ol button")[2].click(),
+    );
+    await act(async () => pause()!.click());
+    expect(api.setAssistance).toHaveBeenCalledWith("doc", "pause");
+    expect(pause()!.disabled).toBe(true);
+  },
+);

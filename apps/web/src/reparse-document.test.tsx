@@ -54,6 +54,7 @@ function job(documentId: string, patch: Partial<Processing> = {}): Processing {
     layoutRevision: "old",
     pagesDone: 0,
     pagesTotal: 0,
+    incomplete: false,
     translationsDone: 0,
     translationsTotal: 0,
     detail: "等待重新解析版面",

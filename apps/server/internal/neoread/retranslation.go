@@ -101,8 +101,7 @@ func (s *translationService) submitRestart(id string, requireProvider bool) (Pro
 	defer lock.Unlock()
 	config := s.aiConfig()
 	providerReady := config.ready(config.translationProvider())
-	s.queue.control.Lock()
-	defer s.queue.control.Unlock()
+	defer s.queue.control.lock(id)()
 	d, err := s.Store.ActiveDocument(id)
 	if err != nil {
 		return p, translationRejection{404, "文档不存在"}
@@ -127,8 +126,6 @@ func (s *translationService) submitRestart(id string, requireProvider bool) (Pro
 			return p, err
 		}
 	}
-	s.queue.mu.Lock()
-	defer s.queue.mu.Unlock()
 	// Recheck admission and the manifest after the previous worker exits.
 	for {
 		p, err = s.Store.processing(id)
@@ -142,8 +139,8 @@ func (s *translationService) submitRestart(id string, requireProvider bool) (Pro
 		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 			return p, readErr
 		}
-		if s.queue.active[id] != nil {
-			s.queue.joinLocked(id)
+		if s.queue.activeTask(id) != nil {
+			s.queue.join(id)
 			continue
 		}
 		if options.Automatic {
@@ -158,12 +155,13 @@ func (s *translationService) submitRestart(id string, requireProvider bool) (Pro
 
 func (s *translationService) queueRetranslation(p Processing, m translationInput, options translationRunOptions) error {
 	options.LayoutRun, options.LayoutReady = id(), false
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
-	s.Store.processingWriteMu.Lock()
-	defer s.Store.processingWriteMu.Unlock()
+	defer s.Store.processingLocks.lock(p.DocumentID)()
+	current, err := s.Store.processing(p.DocumentID)
+	if err != nil {
+		return err
+	}
+	p = mergeProcessing(current, p, controlProgress)
 	var previousItems []TranslationBlock
-	var err error
 	if m != nil {
 		previousItems, err = s.translations(p.DocumentID, m)
 		if err != nil {

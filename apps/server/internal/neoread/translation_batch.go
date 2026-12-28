@@ -333,7 +333,6 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 	if err != nil {
 		return err
 	}
-	s.queue.mu.Lock()
 	items, err := s.textTranslations(p.DocumentID, m)
 	if err == nil {
 		for i := range items {
@@ -345,7 +344,6 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 			}
 		}
 	}
-	s.queue.mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -353,10 +351,11 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		p.TranslationsDone, p.TranslationsTotal = translationCounts(items)
+		if err = s.countTranslationScope(p, items); err != nil {
+			return err
+		}
 		if len(items) > 0 {
 			p.Phase = "translating"
-			p.Detail = fmt.Sprintf("正在翻译正文 · %d / %d 段", p.TranslationsDone, p.TranslationsTotal)
 			if err = s.Store.updateProcessing(*p, translationProgress); err != nil {
 				return err
 			}
@@ -377,7 +376,6 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 			// Retries only include missing IDs. Reconcile with the database at
 			// the batch boundary instead of decoding every row on each line.
 			p.TranslationsDone++
-			p.Detail = fmt.Sprintf("正在翻译正文 · %d / %d 段", p.TranslationsDone, p.TranslationsTotal)
 			if err := s.Store.updateProcessing(*p, translationProgress); err != nil {
 				log.Printf("cannot save translation progress: %v", err)
 			}
@@ -395,7 +393,6 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 					if work.Err() != nil {
 						return
 					}
-					s.queue.mu.Lock()
 					var startErr error
 					for _, paragraph := range batch.Paragraphs {
 						startErr = s.saveTranslation(doc.ID, TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "running", Sentences: []TranslationSentence{}})
@@ -403,7 +400,6 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 							break
 						}
 					}
-					s.queue.mu.Unlock()
 					if startErr == nil {
 						config := options.apply(s.aiConfig())
 						service := s.taskGenerationService(config, taskTranslation)
@@ -459,7 +455,21 @@ func (s *translationService) refreshTranslationCounts(p *Processing, m translati
 	if err != nil {
 		return err
 	}
-	p.TranslationsDone, p.TranslationsTotal = translationCounts(items)
+	return s.countTranslationScope(p, items)
+}
+
+// Drained subsets can contain failures. Only their committed successes carry forward.
+func (s *translationService) countTranslationScope(p *Processing, items []TranslationBlock) error {
+	done, total := translationCounts(items)
+	if len(p.TranslationBlocks) > 0 {
+		scope, err := s.Store.processing(p.DocumentID)
+		if err != nil {
+			return err
+		}
+		done += scope.retiredSuccesses
+		total = scope.TranslationsTotal
+	}
+	p.TranslationsDone, p.TranslationsTotal = done, total
 	return nil
 }
 
@@ -502,8 +512,6 @@ func (s *translationService) agentConfigOrWait(p *Processing, options *translati
 	if ready(config) {
 		return config, false, nil
 	}
-	s.queue.mu.Lock()
-	defer s.queue.mu.Unlock()
 	p.Status = "waiting"
 	p.Detail = detail
 	if options != nil && !options.Automatic && options.Provider != "" {
@@ -525,8 +533,7 @@ func (e agentBlockedError) Unwrap() error { return e.err }
 // already ran since wakes was read, the user acted meanwhile: the job stays
 // runnable and its pending items are retried instead.
 func (s *translationService) waitForBlockedAgent(p *Processing, blocked agentBlockedError, wakes uint64) error {
-	s.queue.mu.Lock()
-	defer s.queue.mu.Unlock()
+	defer s.Store.processingLocks.lock(p.DocumentID)()
 	if s.queue.wakes.Load() != wakes {
 		return nil
 	}
@@ -534,5 +541,13 @@ func (s *translationService) waitForBlockedAgent(p *Processing, blocked agentBlo
 	p.Detail = "翻译已暂停：" + blocked.Error()
 	p.WaitReason = string(fault.KindOf(blocked))
 	s.diagnosticEvent(slog.LevelWarn, "translation.agent_blocked", "documentId", p.DocumentID, "errorCode", p.WaitReason)
-	return s.Store.updateProcessing(*p, translationProgress)
+	if err := s.Store.updateProcessingLocked(*p, translationProgress); err != nil {
+		return err
+	}
+	// A concurrent wake may have scanned the database just before this commit.
+	// Once the row is visible, either its scan or this epoch check will requeue it.
+	if s.queue.wakes.Load() != wakes {
+		return s.Store.updateProcessingLocked(*p, wakeWaiting)
+	}
+	return nil
 }

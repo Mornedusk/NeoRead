@@ -70,17 +70,12 @@ func newTranslation(b PDFBlock) TranslationBlock {
 
 // Retry makes failed rows runnable together with their processing stage.
 func (s *translationService) resumeTranslation(p Processing, op processingUpdate) error {
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
-	s.Store.processingWriteMu.Lock()
-	defer s.Store.processingWriteMu.Unlock()
-	if op != replaceProcessing {
-		current, err := s.Store.processing(p.DocumentID)
-		if err != nil {
-			return err
-		}
-		p = mergeProcessing(current, p, op)
+	defer s.Store.processingLocks.lock(p.DocumentID)()
+	current, err := s.Store.processing(p.DocumentID)
+	if err != nil {
+		return err
 	}
+	p = mergeProcessing(current, p, op)
 	plan := translationPlan{state: p}
 	m, err := s.readLayout(p.DocumentID)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -104,20 +99,11 @@ func (s *translationService) resumeTranslation(p Processing, op processingUpdate
 }
 
 func (s *translationService) saveTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
-	save := func() error {
-		s.feed.mu.Lock()
-		defer s.feed.mu.Unlock()
-		return s.writeTranslation(documentID, t, source...)
-	}
+	// Anchor reconciliation shares the document mutation order with undo and recovery.
 	if t.Status == "complete" {
-		return s.annotation.withReconciliation(save)
+		defer s.annotation.annotationWrites.lock(documentID)()
 	}
-	return save()
-}
-
-// writeTranslation saves one record. Callers hold feed.mu, and
-// annotationMu when the record is complete.
-func (s *translationService) writeTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
+	defer s.Store.processingLocks.lock(documentID)()
 	tx, err := s.Store.DB.Begin()
 	if err != nil {
 		return err

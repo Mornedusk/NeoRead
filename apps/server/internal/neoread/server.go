@@ -34,12 +34,12 @@ type Server struct {
 func NewServer(store *Store, token, web string) *Server {
 	base := &serviceContext{Store: store, Token: token, HarnessService: newHarnessService(store, os.Getenv("NEOREAD_HARNESS_DIR"))}
 	docs := &documentAccess{serviceContext: base}
-	queue := &processingQueue{serviceContext: base, active: make(map[string]*documentTask), blocked: make(map[string]bool)}
+	queue := &processingQueue{serviceContext: base, active: make(map[string]*documentTask)}
 	feed := &translationFeed{}
 	library := &libraryService{documentAccess: docs, queue: queue}
-	marks := &annotationService{documentAccess: docs, feed: feed}
+	marks := &annotationService{documentAccess: docs}
 	translation := &translationService{documentAccess: docs, queue: queue, feed: feed, annotation: marks, library: library}
-	processing := &processingService{documentAccess: docs, queue: queue, feed: feed, translation: translation}
+	processing := &processingService{documentAccess: docs, queue: queue, translation: translation}
 	resolver := &modelResolver{serviceContext: base}
 	processing.resolveLocalModel = resolver.resolveLocalModel
 	processing.vision = vision.New(resolver.visionWeights, base.diagnosticEvent)

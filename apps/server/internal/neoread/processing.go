@@ -29,6 +29,7 @@ type Processing struct {
 	Enabled               bool   `json:"enabled"`
 	Retranslating         bool   `json:"retranslating,omitempty"`
 	LayoutRevision        string `json:"layoutRevision,omitempty"`
+	retiredSuccesses      int
 	// TranslationBlocks isolates explicit units from inactive full-document work.
 	TranslationBlocks    []string `json:"translationBlocks,omitempty"`
 	TranslationScopeKind string   `json:"translationScopeKind,omitempty"`
@@ -116,13 +117,21 @@ func normalizeNoTextProcessing(p *Processing) {
 	}
 }
 
+// Keep the successful prefix durable across restarts without exposing queue bookkeeping in the API.
+type processingRecord struct {
+	Processing
+	RetiredSuccesses int `json:"retiredSuccesses,omitempty"`
+}
+
 func (s *Store) processing(id string) (Processing, error) {
-	var p Processing
+	var record processingRecord
 	var body string
 	e := s.DB.QueryRow("SELECT body FROM document_processing WHERE document_id=?", id).Scan(&body)
 	if e == nil {
-		e = json.Unmarshal([]byte(body), &p)
+		e = json.Unmarshal([]byte(body), &record)
 	}
+	p := record.Processing
+	p.retiredSuccesses = record.RetiredSuccesses
 	normalizeNoTextProcessing(&p)
 	return p, e
 }
@@ -130,8 +139,10 @@ func (s *Store) saveProcessing(p Processing) error {
 	return s.updateProcessing(p, replaceProcessing)
 }
 func (s *Store) updateProcessing(p Processing, op processingUpdate) error {
-	s.processingWriteMu.Lock()
-	defer s.processingWriteMu.Unlock()
+	defer s.processingLocks.lock(p.DocumentID)()
+	return s.updateProcessingLocked(p, op)
+}
+func (s *Store) updateProcessingLocked(p Processing, op processingUpdate) error {
 	if op != replaceProcessing {
 		current, err := s.processing(p.DocumentID)
 		if err != nil {
@@ -139,7 +150,12 @@ func (s *Store) updateProcessing(p Processing, op processingUpdate) error {
 		}
 		p = mergeProcessing(current, p, op)
 	}
-	return writeProcessing(s.DB, p)
+	if err := writeProcessing(s.DB, p); err != nil {
+		return err
+	}
+
+	s.recordProcessing(p, nil)
+	return nil
 }
 
 type processingWriter interface {
@@ -149,7 +165,11 @@ type processingWriter interface {
 func writeProcessing(db processingWriter, p Processing) error {
 	normalizeNoTextProcessing(&p)
 	p.UpdatedAt = now()
-	b, e := json.Marshal(p)
+	record := processingRecord{Processing: p}
+	if len(p.TranslationBlocks) > 0 {
+		record.RetiredSuccesses = p.retiredSuccesses
+	}
+	b, e := json.Marshal(record)
 	if e != nil {
 		return e
 	}
@@ -218,51 +238,61 @@ func (s *Store) enqueueDocument(d Document) error {
 	return e
 }
 func (s *processingService) processingList(w http.ResponseWriter, r *http.Request) {
-	books, e := s.Store.bookLayoutJobs()
+	out, e := s.processingViews()
 	if e != nil {
 		fail(w, 500, "无法读取解析进度")
 		return
 	}
-	rows, e := s.Store.DB.Query("SELECT p.body FROM document_processing p JOIN documents d ON d.id=p.document_id WHERE d.type='pdf' ORDER BY p.rowid DESC")
+	respond(w, 200, out)
+}
+
+type processingView struct {
+	Processing
+	BookLayout *bookLayoutProgress  `json:"bookLayout,omitempty"`
+	Telemetry  *processingTelemetry `json:"telemetry,omitempty"`
+}
+
+func (s *processingService) processingViews() ([]processingView, error) {
+	rows, e := s.Store.DB.Query(`SELECT p.body,d.by_chapter,coalesce(j.status,''),coalesce(j.pages_done,0),coalesce(j.pages_total,0)
+ FROM document_processing p JOIN documents d ON d.id=p.document_id
+ LEFT JOIN book_layout_jobs j ON j.document_id=d.id WHERE d.type='pdf' ORDER BY p.rowid DESC`)
 	if e != nil {
-		fail(w, 500, "无法读取解析进度")
-		return
+		return nil, e
 	}
 	defer rows.Close()
-	type processingView struct {
-		Processing
-		BookLayout *bookLayoutProgress `json:"bookLayout,omitempty"`
-	}
+
 	out := []processingView{}
 	for rows.Next() {
 		var b string
 		var p Processing
-		if rows.Scan(&b) != nil || json.Unmarshal([]byte(b), &p) != nil {
-			fail(w, 500, "解析进度损坏")
-			return
+		var book bool
+		var job bookLayoutProgress
+		if rows.Scan(&b, &book, &job.Status, &job.PagesDone, &job.PagesTotal) != nil || json.Unmarshal([]byte(b), &p) != nil {
+			return nil, errors.New("解析进度损坏")
 		}
 		normalizeNoTextProcessing(&p)
 		view := processingView{Processing: p}
-		if job, ok := books[p.DocumentID]; ok {
+		if job.Status != "" {
 			view.BookLayout = &job
+		}
+		if t := s.Store.publishedTelemetry(p.DocumentID); t != nil {
+			snapshot := t.snapshot(time.Now(), !book || !bookLayoutActive(job.Status))
+			view.Telemetry = &snapshot
 		}
 		out = append(out, view)
 	}
-	respond(w, 200, out)
+	return out, rows.Err()
 }
 func (s *processingService) retryProcessing(w http.ResponseWriter, r *http.Request) {
 	p, err := s.retryDocument(r.PathValue("id"))
 	respondProcessing(w, p, err)
 }
 func (s *processingService) retryDocument(id string) (Processing, error) {
-	s.queue.control.Lock()
-	defer s.queue.control.Unlock()
+	defer s.queue.control.lock(id)()
 	d, e := s.Store.ActiveDocument(id)
 	if e != nil {
 		return Processing{}, e
 	}
-	s.queue.mu.Lock()
-	defer s.queue.mu.Unlock()
 	p, e := s.Store.processing(d.ID)
 	if errors.Is(e, sql.ErrNoRows) {
 		e = s.Store.enqueueDocument(d)
@@ -292,7 +322,9 @@ func (s *processingService) documentBlocks(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if d.ByChapter {
-		_ = s.Store.prioritizeBookLayout(d.ID)
+		if err := s.prioritizeBookLayout(d.ID); err != nil {
+			s.diagnosticEvent(slog.LevelWarn, "book.layout.progress_failed", "documentId", d.ID)
+		}
 	}
 	manifest, e := s.readLayout(d.ID)
 	if e != nil {
@@ -361,6 +393,9 @@ func (s *processingService) start(parent context.Context, background ...func(con
 	if err := s.Store.recoverPausedPaperParsing(); err != nil {
 		log.Printf("cannot recover paper parsing: %v", err)
 	}
+	if _, err := s.Store.DB.Exec("UPDATE book_layout_jobs SET status='queued' WHERE status IN ('running','failed')"); err != nil {
+		s.diagnosticEvent(slog.LevelWarn, "book.layout.recover_failed", "errorCode", fault.KindOf(err))
+	}
 	s.recoverConversions()
 	var workers sync.WaitGroup
 	workers.Add(1)
@@ -417,7 +452,7 @@ func (s *processingService) start(parent context.Context, background ...func(con
 					// Leave a task that could not register runnable for the next poll.
 					p.Status = "queued"
 					p.Detail = "等待继续处理"
-					_ = s.Store.saveProcessing(p)
+					_ = s.Store.updateProcessing(p, controlProgress)
 					s.queue.finish(p.DocumentID, task)
 					continue
 				}
@@ -445,7 +480,7 @@ func (s *processingService) start(parent context.Context, background ...func(con
 						p.Status = "failed"
 						p.Detail = e.Error()
 					}
-					_ = s.Store.saveProcessing(p)
+					_ = s.Store.updateProcessing(p, controlProgress)
 				}
 				level := slog.LevelInfo
 				kind := fault.Kind("")
@@ -499,7 +534,7 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 		// No chapter has been parsed yet; nothing waits for translation.
 		p.Translating = &ProcessingStage{Status: "complete", Detail: "可按章节翻译"}
 		aggregateProcessing(p)
-		return s.Store.saveProcessing(*p)
+		return s.Store.updateProcessing(*p, controlProgress)
 	}
 	if e != nil {
 		return e
@@ -512,18 +547,33 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 		}
 		_ = s.Store.queueDocumentCorpus(d.ID)
 	}
+	// Corpus preparation may overlap publication and OCR. Commit the counts
+	// and revision from one queue generation.
+	defer s.Store.processingLocks.lock(d.ID)()
+	m, e = s.readLayout(d.ID)
+	if e != nil {
+		return e
+	}
+	latest, e := s.Store.processing(d.ID)
+	if e != nil {
+		return e
+	}
+	p.LayoutRevision, p.Converting = latest.LayoutRevision, latest.Converting
 	p.PagesDone = m.Pages
 	p.PagesTotal = m.Pages
 	p.Warning = strings.Join(m.Warnings, " ")
 	p.Incomplete = false
-	items, e := s.translations(d.ID, m)
+	scope := m
+	if len(p.TranslationBlocks) > 0 {
+		scope = selectTranslationBlocks(m, p.TranslationBlocks)
+	}
+	items, e := s.translations(d.ID, scope)
 	if e != nil {
 		return e
 	}
 	p.TranslationsDone, p.TranslationsTotal = translationCounts(items)
-	s.queue.mu.Lock()
-	defer s.queue.mu.Unlock()
-	if e = s.queueConversions(d.ID, m.Blocks, false); e != nil {
+
+	if e = s.queueConversionsLocked(d.ID, m.Blocks, false); e != nil {
 		return e
 	}
 	if e = s.conversionProgress(p, m); e != nil {
@@ -542,7 +592,7 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 		p.ManualTranslation = true
 		p.Phase, p.Status, p.Detail = "translating", "paused", detail
 		p.Translating = &ProcessingStage{Status: "paused", Detail: "等待手动翻译"}
-		return s.Store.saveProcessing(*p)
+		return s.Store.updateProcessingLocked(*p, replaceProcessing)
 	}
 	p.AutoTranslateMaxPages = nil
 	p.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译正文"}
@@ -550,7 +600,7 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 		p.Translating.Status = "complete"
 	}
 	aggregateProcessing(p)
-	return s.Store.saveProcessing(*p)
+	return s.Store.updateProcessingLocked(*p, replaceProcessing)
 }
 
 func (s *processingService) close() {

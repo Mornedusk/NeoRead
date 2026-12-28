@@ -30,6 +30,7 @@ const job: Processing = {
   enabled: true,
   pagesDone: 0,
   pagesTotal: 0,
+  incomplete: false,
   translationsDone: 0,
   translationsTotal: 0,
   detail: "",

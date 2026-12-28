@@ -14,6 +14,8 @@ const book = (bookLayout?: Processing["bookLayout"]): Processing => ({
   status: "complete",
   pagesDone: 0,
   pagesTotal: 0,
+  enabled: true,
+  incomplete: false,
   translationsDone: 0,
   translationsTotal: 0,
   detail: "",

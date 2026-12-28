@@ -158,6 +158,15 @@ func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work 
 	if model.Error != "" {
 		return 0, false, fault.New(fault.ErrorLocalParse, model.Error)
 	}
+	base := 0
+	if from > 0 {
+		if m, e := s.cachedLayout(d.ID); e == nil {
+			base = len(m.ParsedPages)
+		}
+	}
+	done := base
+	s.Store.recordLayout(d.ID, done, true, false)
+	defer func() { s.Store.recordLayout(d.ID, done, false, result == nil && from == 0) }()
 	config := layoutConfig{node, worker, ortProvider, model.Path}
 	var err error
 	exitCode, signal, err = s.layoutJob(child, config, runID, d.ID, args, stderr, func(event layoutDiagnostic) error {
@@ -186,6 +195,8 @@ func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work 
 				return nil
 			}
 			idle.Reset(idleTimeout)
+			done = base + event.Page - max(1, from) + 1
+			s.Store.recordLayout(d.ID, done, true, true)
 			if p == nil {
 				return nil
 			}
@@ -199,11 +210,11 @@ func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work 
 			return nil
 		}
 		if p.Retranslating {
-			saveErr = s.Store.updateProcessing(*p, translationProgress)
+			saveErr = s.Store.updateProcessing(*p, reparseLayoutProgress)
 		} else if p.Chapter != nil {
 			saveErr = s.Store.updateProcessing(*p, chapterLayoutProgress)
 		} else {
-			saveErr = s.Store.saveProcessing(*p)
+			saveErr = s.Store.updateProcessing(*p, controlProgress)
 		}
 		return saveErr
 	})
@@ -361,12 +372,10 @@ func (s *processingService) learnBookChapter(ctx context.Context, d Document, p 
 			end = min(end, m.Pages)
 		}
 	}
-	s.queue.mu.Lock()
 	_, err := s.translation.enqueueTranslationLocked(translationRequest{document: d.ID, chapter: p.Chapter}, true)
 	if err == nil {
 		*p, err = s.Store.processing(d.ID)
 	}
-	s.queue.mu.Unlock()
 	if err != nil {
 		return err
 	}
