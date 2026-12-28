@@ -1,4 +1,4 @@
-import type { Processing } from "@neoread/core";
+import type { Processing, ProcessingStageTelemetry } from "@neoread/core";
 import type { Tone } from "./tone";
 
 export const stages = {
@@ -20,7 +20,7 @@ export const stages = {
     label: "AI 翻译",
     short: "翻译",
     retry: "重试翻译",
-    unit: "段",
+    unit: "块",
     tone: "attention",
   },
 } as const;
@@ -35,6 +35,7 @@ const states = {
   unused: "无需处理",
 };
 export type Stage = {
+  telemetry?: ProcessingStageTelemetry;
   key: StageKey;
   status: Processing["status"] | "unused";
   stateLabel: string;
@@ -46,6 +47,7 @@ export type Stage = {
 };
 
 function stage(
+  job: Processing,
   key: StageKey,
   status: Stage["status"],
   completed = 0,
@@ -58,13 +60,18 @@ function stage(
     key === "vision" && status === "queued" ? "本地引擎启动中…" : undefined;
   const value = !total || startup ? null : Math.min(100, (100 * done) / total);
   return {
+    telemetry: job.telemetry?.[key],
     key,
     status,
     done,
     total,
     value,
     startup,
-    stateLabel: startup ? "启动中" : states[status],
+    stateLabel: startup
+      ? "启动中"
+      : key === "vision" && status === "waiting"
+        ? "等待版面"
+        : states[status],
     detail: startup ?? detail,
   };
 }
@@ -90,6 +97,7 @@ export function pipeline(job: Processing) {
   const layout =
     book && !learning
       ? stage(
+          job,
           "layout",
           book.status,
           book.pagesDone,
@@ -99,6 +107,7 @@ export function pipeline(job: Processing) {
             : undefined,
         )
       : stage(
+          job,
           "layout",
           learning ? job.status : "complete",
           job.pagesDone,
@@ -106,6 +115,7 @@ export function pipeline(job: Processing) {
           learning ? job.detail : job.warning,
         );
   const vision = stage(
+    job,
     "vision",
     job.converting?.status ?? (learning ? "queued" : "unused"),
     job.conversionsDone,
@@ -113,6 +123,7 @@ export function pipeline(job: Processing) {
     job.converting?.detail,
   );
   const translation = stage(
+    job,
     "translation",
     translationStatus(job),
     job.translationsDone,
@@ -145,147 +156,6 @@ export function stageTone(s: Stage): Tone {
       : stages[s.key].tone;
 }
 
-type Sample = { time: number; done: number; rate?: number };
-export type Telemetry = {
-  key: StageKey;
-  revision: string;
-  status: "queued" | "running" | "complete";
-  scope?: string;
-  samples: Sample[];
-  current?: number;
-  average?: number;
-  peak?: number;
-  elapsed: number;
-  eta?: number;
-};
-type History = ReadonlyMap<string, Telemetry>;
-const windowMs = 6000;
-const maxSamples = 30;
-
-function measure(s: Stage, time: number, previous: Telemetry): Telemetry {
-  const point: Sample = { time, done: s.done };
-  const last = previous.samples.at(-1)!;
-  // Count unchanged polls too. A stalled task falls to zero after one window.
-  const samples = [...previous.samples, point];
-  // Retain the stage origin and the recent speed window. Thin older samples
-  // at the closest progress positions instead of stretching a sliding tail
-  // back across the entire document.
-  if (samples.length > maxSamples) {
-    let remove = 1;
-    for (let i = 2; i < samples.length - 10; i++) {
-      if (
-        samples[i + 1].done - samples[i - 1].done <
-        samples[remove + 1].done - samples[remove - 1].done
-      )
-        remove = i;
-    }
-    samples.splice(remove, 1);
-  }
-  const from = previous.samples.find((p) => time - p.time <= windowMs) ?? last;
-  const current = (1000 * (s.done - from.done)) / (time - from.time);
-  point.rate = current;
-  const elapsed = (time - samples[0].time) / 1000;
-  const average = (s.done - samples[0].done) / elapsed;
-  const eta =
-    s.total > s.done && current > 0 ? (s.total - s.done) / current : undefined;
-  return {
-    ...previous,
-    samples,
-    current,
-    average,
-    peak: Math.max(previous.peak ?? 0, current),
-    elapsed,
-    eta,
-  };
-}
-
-function sampleStage(
-  job: Processing,
-  stage: Stage,
-  time: number,
-  history?: Telemetry,
-): Telemetry | undefined {
-  const { key, status, done } = stage;
-  if (status !== "queued" && status !== "running" && status !== "complete")
-    return;
-  const revision = JSON.stringify([
-    job.layoutRevision,
-    job.startedAt,
-    key === "layout" && !!job.bookLayout,
-  ]);
-  const previous =
-    history?.key === key && history.revision === revision ? history : undefined;
-  // Scope and retranslation flags are cleared on success. Only compare them
-  // between live translation samples, never against the terminal snapshot.
-  const scope =
-    key === "translation"
-      ? JSON.stringify([job.retranslating, job.translationScopeKind])
-      : undefined;
-  const last = previous?.samples.at(-1);
-  if (status === "complete" && previous?.status === "complete")
-    return last?.done === done ? previous : undefined;
-  const continuous =
-    previous &&
-    last &&
-    done >= last.done &&
-    time > last.time &&
-    time - last.time <= windowMs * 2;
-  // Queued samples measure time spent waiting, not running throughput.
-  // Preserve their origin if the task finishes before we ever see it run.
-  if (continuous && previous.status === "queued" && status !== "running") {
-    const first = previous.samples[0];
-    return {
-      ...previous,
-      status,
-      elapsed: (time - first.time) / 1000,
-      samples: [first, { time, done }],
-    };
-  }
-  if (status === "complete") {
-    if (!continuous) return;
-    return {
-      ...measure(stage, time, previous),
-      status,
-      current: undefined,
-      eta: undefined,
-    };
-  }
-  if (
-    continuous &&
-    previous.status === "running" &&
-    status === "running" &&
-    previous.scope === scope
-  )
-    return measure(stage, time, previous);
-  return {
-    key,
-    revision,
-    scope,
-    status,
-    samples: [{ time, done }],
-    elapsed: 0,
-  };
-}
-
-// Keep one observed stage per document. A completed stage gets exactly one
-// final sample, even if an open monitor lives through many idle polls.
-export function sampleProcessing(
-  history: History,
-  jobs: Processing[],
-  time: number,
-): History {
-  const next = new Map<string, Telemetry>();
-  for (const job of jobs) {
-    const previous = history.get(job.documentId);
-    const flow = pipeline(job);
-    const stage = flow.current ?? (previous && flow[previous.key]);
-    if (!stage) continue;
-    const data = sampleStage(job, stage, time, previous);
-    if (data) next.set(job.documentId, data);
-  }
-  return next;
-}
-
 export function formatTime(seconds?: number) {
   if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0)
     return "计算中…";
@@ -314,21 +184,17 @@ export function formatRate(key: StageKey, value?: number) {
   return speed + " " + stages[key].unit + "/秒";
 }
 
-// The horizontal axis is work completed, never wall time. Leave unobserved
-// work blank if the app first saw this stage part-way through.
-export function throughput(stage: Stage, data?: Telemetry) {
-  const scale = data?.peak ? data.peak * 1.15 : 1;
-  const progress = stage.value ?? 0;
-  const samples = data?.samples ?? [];
-  const firstRate = samples[1]?.rate;
+// Reproject the entire run against the latest batch total.
+export function throughput({ total, value, telemetry }: Stage) {
+  const scale = telemetry?.peakRate ? telemetry.peakRate * 1.15 : 1;
   const points =
-    progress && firstRate !== undefined
-      ? samples.map((p) => ({
-          x: Math.min(progress, (100 * p.done) / stage.total),
-          y: 100 - (100 * (p.rate ?? firstRate)) / scale,
+    total && telemetry
+      ? telemetry.samples.map(({ done, rate }) => ({
+          x: (100 * done) / total,
+          y: 100 - (100 * rate) / scale,
         }))
       : [];
-  return { progress, points };
+  return { progress: value ?? 0, points };
 }
 
 export function elapsedClock(seconds: number) {

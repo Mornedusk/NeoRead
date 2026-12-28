@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { create } from "zustand";
 import {
   ChevronDown,
   Languages,
@@ -23,25 +22,15 @@ import { ProcessingDetails, MiniProgress } from "./ProcessingDetails";
 import {
   formatRate,
   pipeline,
-  sampleProcessing,
   stageTone,
   stages,
   throughput,
   type Stage,
-  type Telemetry,
+  type StageKey,
 } from "./processing-telemetry";
 
 const activePollMs = 1200;
 const idlePollMs = 10_000;
-// Subscribe per document, independent of the library-wide snapshot deduplication.
-const useHistory = create<ReadonlyMap<string, Telemetry>>(() => new Map());
-function interruptSampling() {
-  useHistory.setState(
-    (history) =>
-      new Map([...history].filter(([, data]) => data.status === "complete")),
-    true,
-  );
-}
 function isActive(job: Processing) {
   return (
     job.converting?.status === "queued" ||
@@ -76,10 +65,6 @@ export function useProcessing(onPoll?: () => void) {
         const next = await api.processing(signal);
         if (signal.aborted) return;
         // The server returns ordered JSON records, including independent book layout progress.
-        useHistory.setState(
-          (previous) => sampleProcessing(previous, next, performance.now()),
-          true,
-        );
         const encoded = JSON.stringify(next);
         if (encoded !== snapshot.current) {
           snapshot.current = encoded;
@@ -90,7 +75,6 @@ export function useProcessing(onPoll?: () => void) {
         pollListener.current?.();
       } catch (e) {
         if (signal.aborted) return;
-        interruptSampling();
         reportError((e as Error).message);
       }
       timer = setTimeout(() => void poll(signal), interval);
@@ -103,7 +87,6 @@ export function useProcessing(onPoll?: () => void) {
     const syncVisibility = () => {
       if (document.visibilityState === "hidden") {
         stop();
-        interruptSampling();
       } else if (!controller) {
         controller = new AbortController();
         void poll(controller.signal);
@@ -114,7 +97,6 @@ export function useProcessing(onPoll?: () => void) {
     return () => {
       document.removeEventListener("visibilitychange", syncVisibility);
       stop();
-      useHistory.setState(new Map(), true);
     };
   }, []);
   return { jobs, error };
@@ -136,7 +118,7 @@ function shortLabel(s: Stage, job: Processing, reader: boolean) {
         ? "识别"
         : "翻译";
   if (s.status === "failed") return name + "失败";
-  if (s.status === "waiting") return "待配置";
+  if (s.status === "waiting") return s.stateLabel;
   if (s.status === "complete") return name + "完成";
   if (s.status === "paused") return "已暂停";
   if (s.startup) return reader ? s.startup : s.stateLabel;
@@ -146,7 +128,7 @@ function shortLabel(s: Stage, job: Processing, reader: boolean) {
 
 function taskCommand(job: Processing, stage: Stage, onSettings: () => void) {
   const id = job.documentId;
-  if (stage.status === "waiting")
+  if (stage.status === "waiting" && stage.key === "translation")
     return { icon: Settings2, label: "前往 AI 设置", run: onSettings };
   if (stage.status === "failed") {
     if (stage.key === "layout" && job.bookLayout) return;
@@ -239,6 +221,7 @@ export function ProcessingMonitor({
   const flow = job && pipeline(job);
   const current = flow?.current?.key;
   const [last, setLast] = useState(current);
+  const [selected, setSelected] = useState<StageKey>();
   const [open, setOpen] = useState(false);
   const reduced = useReducedMotion();
   const reader = placement === "reader";
@@ -304,7 +287,13 @@ export function ProcessingMonitor({
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
         >
-          <Popover open={open} onOpenChange={setOpen}>
+          <Popover
+            open={open}
+            onOpenChange={(next) => {
+              setOpen(next);
+              if (!next) setSelected(undefined);
+            }}
+          >
             <MonitorContent
               job={job}
               title={title}
@@ -312,6 +301,8 @@ export function ProcessingMonitor({
               reader={reader}
               leaving={leaving}
               flow={flow}
+              details={selected ? flow[selected] : stage}
+              onSelect={setSelected}
               action={action}
             />
           </Popover>
@@ -328,6 +319,8 @@ function MonitorContent({
   reader,
   leaving,
   flow,
+  details,
+  onSelect,
   action,
 }: {
   job: Processing;
@@ -336,19 +329,19 @@ function MonitorContent({
   reader: boolean;
   leaving: boolean;
   flow: ReturnType<typeof pipeline>;
+  details: Stage;
+  onSelect: (key: StageKey) => void;
   action: ReturnType<typeof useTaskAction>;
 }) {
-  const sampled = useHistory((state) => state.get(job.documentId));
-  const data =
-    sampled?.key === stage.key && sampled.status === stage.status
-      ? sampled
-      : undefined;
-  const chart = throughput(stage, data);
+  const data = stage.telemetry;
+  const chart = throughput(stage);
   const label = shortLabel(stage, job, reader);
   const { key, done, total, value } = stage;
   const percent = value === null ? "—" : Math.floor(value) + "%";
   const rate =
-    data?.current === undefined ? undefined : formatRate(key, data.current);
+    data?.currentRate === undefined
+      ? undefined
+      : formatRate(key, data.currentRate);
   return (
     <>
       <PopoverTrigger
@@ -390,7 +383,7 @@ function MonitorContent({
         <MiniProgress label={label} stage={stage} chart={chart} />
       </div>
       <PopoverContent
-        {...tone(stageTone(stage))}
+        {...tone(stageTone(details))}
         data-row-action
         className="processing-monitor"
         sideOffset={8}
@@ -399,12 +392,11 @@ function MonitorContent({
         onDoubleClick={(e) => e.stopPropagation()}
       >
         <ProcessingDetails
-          stage={stage}
+          stage={details}
           title={title}
           flow={flow}
-          data={data}
-          chart={chart}
-          action={action?.(true)}
+          onSelect={onSelect}
+          action={details === stage ? action?.(true) : undefined}
         />
       </PopoverContent>
     </>

@@ -304,10 +304,13 @@
   font-size: 11px;
 }
 .monitor-stages li {
+  color: var(--muted-foreground);
+}
+.monitor-stages button {
+  cursor: pointer;
   display: flex;
   align-items: center;
   gap: 4px;
-  color: var(--muted-foreground);
   padding: 3px 6px;
 }
 .monitor-stages li[aria-current],

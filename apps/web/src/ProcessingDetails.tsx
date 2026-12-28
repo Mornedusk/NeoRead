@@ -10,9 +10,9 @@ import {
   stageTone,
   stages,
   type Stage,
-  type Telemetry,
+  type StageKey,
   type pipeline,
-  type throughput,
+  throughput,
 } from "./processing-telemetry";
 
 function Engine({ stage }: { stage: Stage }) {
@@ -70,15 +70,7 @@ export function MiniProgress({
   );
 }
 
-function RateChart({
-  stage,
-  chart,
-  data,
-}: {
-  stage: Stage;
-  chart: Chart;
-  data?: Telemetry;
-}) {
+function RateChart({ stage, chart }: { stage: Stage; chart: Chart }) {
   const gradient = useId();
   const { points, progress } = chart;
   const line = points.map((p) => p.x * 3.5 + "," + p.y).join(" ");
@@ -86,7 +78,7 @@ function RateChart({
   const end = points.at(-1);
   const rate =
     stage.status === "running"
-      ? formatRate(stage.key, data?.current)
+      ? formatRate(stage.key, stage.telemetry?.currentRate)
       : stage.stateLabel;
   return (
     <div className="monitor-chart">
@@ -158,24 +150,23 @@ export function ProcessingDetails({
   title,
   stage,
   flow,
-  data,
-  chart,
+  onSelect,
   action,
 }: {
   title: string;
   stage: Stage;
   flow: ReturnType<typeof pipeline>;
-  data?: Telemetry;
-  chart: Chart;
+  onSelect: (key: StageKey) => void;
   action: ReactNode;
 }) {
-  const { key, status, done, total, value } = stage;
+  const { key, status, done, total, value, telemetry: data } = stage;
   const { label, unit } = stages[key];
   const eta =
-    status === "running"
-      ? data?.eta === undefined
-        ? "计算中…"
-        : "约 " + formatTime(data.eta)
+    status === "running" &&
+    data?.totalFinalized &&
+    data.currentRate > 0 &&
+    total > done
+      ? "约 " + formatTime((total - done) / data.currentRate)
       : "—";
   return (
     <>
@@ -194,7 +185,7 @@ export function ProcessingDetails({
         </strong>
         {action}
       </div>
-      <RateChart stage={stage} data={data} chart={chart} />
+      <RateChart stage={stage} chart={throughput(stage)} />
       <dl className="monitor-metrics">
         <div>
           <dt>已完成 / 总量</dt>
@@ -209,15 +200,22 @@ export function ProcessingDetails({
           <dt>预计剩余</dt>
           <dd>
             {eta}
-            <small>已用 {data ? elapsedClock(data.elapsed) : "—"}</small>
+            <small>
+              已用 {data ? elapsedClock(data.elapsedMs / 1000) : "—"}
+            </small>
           </dd>
         </div>
         <div>
           <dt>平均速度</dt>
           <dd>
-            {data?.average === undefined ? "—" : formatRate(key, data.average)}
+            {data?.averageRate === undefined
+              ? "—"
+              : formatRate(key, data.averageRate)}
             <small>
-              峰值 {data?.peak === undefined ? "—" : formatRate(key, data.peak)}
+              峰值{" "}
+              {data?.peakRate === undefined
+                ? "—"
+                : formatRate(key, data.peakRate)}
             </small>
           </dd>
         </div>
@@ -229,14 +227,20 @@ export function ProcessingDetails({
             {...tone(stageTone(step))}
             aria-current={key === step.key ? "step" : undefined}
           >
-            {stages[step.key].short}
-            {step.status === "complete" ? (
-              <Check size={13} aria-label="已完成" />
-            ) : step.status === "running" && step.value !== null ? (
-              Math.floor(step.value) + "%"
-            ) : (
-              step.stateLabel
-            )}
+            <button
+              type="button"
+              aria-pressed={key === step.key}
+              onClick={() => onSelect(step.key)}
+            >
+              {stages[step.key].short}
+              {step.status === "complete" ? (
+                <Check size={13} aria-label="已完成" />
+              ) : step.status === "running" && step.value !== null ? (
+                Math.floor(step.value) + "%"
+              ) : (
+                step.stateLabel
+              )}
+            </button>
           </li>
         ))}
       </ol>
