@@ -268,6 +268,8 @@ export function App() {
     <TooltipProvider>
       <div
         className="app"
+        data-platform={window.neoreadDesktop?.platform}
+        data-startup-ready={!loading || undefined}
         data-has-tabs={tabsShown || undefined}
         onDragOver={(e) => {
           e.preventDefault();

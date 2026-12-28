@@ -68,9 +68,10 @@ export function createStartupHTML(assets: StartupAssets): string {
 <meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>NeoRead</title>
 <style>
 ${font}
-:root { color-scheme: light dark; --bg: #ffffff; --ink: #1f1e1d; --muted: #8a8580; --line: rgba(31, 30, 29, .08); background: var(--bg); color: var(--ink) }
+:root { color-scheme: light dark; --bg: #ffffff; --ink: #1f1e1d; --muted: #8a8580; --line: rgba(31, 30, 29, .08); background: transparent; color: var(--ink) }
 @media (prefers-color-scheme: dark) { :root { --bg: #211e21; --ink: #f7f6f2; --muted: #8f8a86; --line: rgba(247, 246, 242, .1) } }
-body { margin: 0; height: 100vh; display: grid; place-content: center; justify-items: center; font: 12px/1.4 system-ui, sans-serif; -webkit-app-region: drag; user-select: none; cursor: default }
+body { margin: 0 }
+.surface { background: var(--bg); height: 100vh; display: grid; place-content: center; justify-items: center; font: 12px/1.4 system-ui, sans-serif; -webkit-app-region: drag; user-select: none; cursor: default }
 main { display: grid; justify-items: center; margin-top: -4vh }
 .lockup { display: flex; align-items: center; gap: 14px }
 .mark { display: block; width: 52px; height: 52px }
@@ -87,9 +88,9 @@ main { display: grid; justify-items: center; margin-top: -4vh }
 :root[data-startup-theme="dark"] { color-scheme: dark; --bg: #211e21; --ink: #f7f6f2; --muted: #8f8a86; --line: rgba(247, 246, 242, .1) }
 :root[data-startup-theme="light"] .mark .light, :root[data-startup-theme="dark"] .mark .dark { display: block }
 :root[data-startup-theme="light"] .mark .dark, :root[data-startup-theme="dark"] .mark .light { display: none }
-</style></head><body><main>
+</style></head><body><div class="surface"><main>
 <div class="lockup" aria-hidden="true"><span class="mark">${logo(assets.logoLightDataURL, "light")}${logo(assets.logoDarkDataURL, "dark")}</span><span class="word">NeoRead<span class="wipe"></span></span></div>
 <div class="track" aria-hidden="true"><div class="bead"></div></div>
 <p class="caption" role="status"><span class="sr">正在启动 NeoRead</span><span aria-hidden="true">正在启动…</span></p>
-</main><script>${startupAnimationScript}</script></body></html>`;
+</main></div><script>${startupAnimationScript}</script></body></html>`;
 }

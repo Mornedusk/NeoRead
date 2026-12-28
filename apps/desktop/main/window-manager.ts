@@ -1,9 +1,8 @@
-import { BrowserWindow, dialog, nativeTheme, session, shell } from "electron";
-import { join } from "node:path";
+import { dialog, nativeTheme, session, shell } from "electron";
 import { readFile } from "node:fs/promises";
-import { startupAppearanceArgument } from "../startup-appearance";
+import { startupAppearance } from "../startup-appearance";
 import type { openStartupCache } from "./startup-appearance-cache";
-import { prepareStartupExit } from "./startup-exit";
+import { waitForPaint } from "./startup-exit";
 import { annotationUndoShortcut } from "../../../packages/neoread-core/src/undo-shortcut";
 import { zoomCommand } from "../../../packages/neoread-core/src/zoom-shortcut";
 import { documentTabCommand } from "../../../packages/neoread-core/src/document-tab-shortcut";
@@ -43,19 +42,13 @@ export function createWindowManager(
   startup: ReturnType<typeof createStartupWindow>,
   cache: ReturnType<typeof openStartupCache>,
 ) {
-  let startupWindow: typeof startup | undefined = startup;
-  let main: BrowserWindow | undefined;
+  const window = startup.nativeWindow;
   let documentTabActive = false;
   function focus() {
-    const target = startupWindow?.nativeWindow ?? main;
-    if (!target || target.isDestroyed()) return;
-    if (target.isMinimized()) target.restore();
-    target.show();
-    target.focus();
-  }
-  function disposeStartup() {
-    startupWindow?.dispose();
-    startupWindow = undefined;
+    if (window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    if (!window.isVisible()) window.show();
+    window.focus();
   }
   // Until preload claims a channel, preserve arrivals in order.
   function inbox<T>(channel: string) {
@@ -63,8 +56,8 @@ export function createWindowManager(
     const queue: T[] = [];
     return {
       send(value: T) {
-        if (claimed && main && !main.isDestroyed())
-          main.webContents.send(channel, value);
+        if (claimed && !window.isDestroyed())
+          window.webContents.send(channel, value);
         else queue.push(value);
       },
       take() {
@@ -106,10 +99,10 @@ export function createWindowManager(
     )
       throw new Error("Invalid appearance");
     applyAppearance(appearance);
-    main?.setBackgroundColor(windowBackground(appearance, palettes));
+    window.setBackgroundColor(windowBackground(appearance, palettes));
   }
 
-  async function createMain(connection: Connection, lifecycle: AppLifecycle) {
+  async function prepareMain(connection: Connection, lifecycle: AppLifecycle) {
     const { url, token: serverToken, activeLibrary } = connection;
     const preferences: unknown = !activeLibrary
       ? {}
@@ -121,7 +114,7 @@ export function createWindowManager(
           return r.json();
         });
 
-    if (lifecycle.closing) return;
+    if (lifecycle.closing || window.isDestroyed()) return;
     diagnostics.setSettings(preferences);
     const appearance =
       typeof preferences === "object" &&
@@ -131,39 +124,7 @@ export function createWindowManager(
         : undefined;
     applyAppearance(appearance);
     startupStage("startup.preferences_ready");
-    const window = new BrowserWindow({
-      show: false,
-      width: 1440,
-      height: 940,
-      minWidth: 1000,
-      minHeight: 660,
-      title: "NeoRead",
-      autoHideMenuBar: true,
-      backgroundColor: windowBackground(appearance, preferences),
-      webPreferences: {
-        preload: join(__dirname, "preload.cjs"),
-        additionalArguments: [startupAppearanceArgument(preferences)],
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    });
-    main = window;
-    window.once("closed", () => {
-      main = undefined;
-    });
-    // Capture once per close, while the window still has its normal bounds.
-    lifecycle.bindClose(window, () => {
-      if (startupWindow) return;
-      return cache
-        .savePlacement({
-          bounds: window.getNormalBounds(),
-          maximized: window.isMaximized(),
-        })
-        .catch((error) =>
-          diagnostics.record("startup.placement_cache_failed", error),
-        );
-    });
+    window.setBackgroundColor(windowBackground(appearance, preferences));
     session.defaultSession.setPermissionRequestHandler(
       (contents, permission, callback, details) => {
         // Only NeoRead's own page may list installed fonts, for the
@@ -232,42 +193,47 @@ export function createWindowManager(
       event.preventDefault(),
     );
     async function reveal() {
+      const fragment = new URLSearchParams({
+        token: serverToken,
+        appearance: JSON.stringify(startupAppearance(preferences)),
+      });
       await window.loadURL(
-        `${url}/${!activeLibrary ? "?libraryRecovery=1" : ""}#token=${serverToken}`,
+        `${url}/${!activeLibrary ? "?libraryRecovery=1" : ""}#${fragment}`,
       );
-      const feedback = startupWindow;
-      await feedback?.waitForMinimumDisplay();
-      let exitStartup:
-        Awaited<ReturnType<typeof prepareStartupExit>> | undefined;
-      const canShow = () => !lifecycle.closing && !window.isDestroyed();
-      if (canShow() && feedback && !feedback.nativeWindow.isDestroyed()) {
-        try {
-          // Paint the same loading surface over the real renderer before showing
-          // it; a transparent native window would expose the desktop instead.
-          window.setBounds(feedback.nativeWindow.getNormalBounds());
-          exitStartup = await prepareStartupExit(feedback.nativeWindow, window);
-        } catch (error) {
-          if (canShow())
-            diagnostics.record("startup.exit_prepare_failed", error);
-        }
-      }
-      const visible = canShow();
-      if (visible) {
-        if (
-          feedback &&
-          !feedback.nativeWindow.isDestroyed() &&
-          feedback.nativeWindow.isMaximized()
-        )
-          window.maximize();
-        window.show();
-      }
-      disposeStartup();
+      if (lifecycle.closing || window.isDestroyed()) return;
+      // The renderer installs its close handler during module initialization.
+      // Closing before navigation completes must never wait for a flush reply.
+      lifecycle.bindClose(() =>
+        cache
+          .savePlacement({
+            bounds: window.getNormalBounds(),
+            maximized: window.isMaximized(),
+          })
+          .catch((error) =>
+            diagnostics.record("startup.placement_cache_failed", error),
+          ),
+      );
+      // Apply this to the navigated renderer. A preference on the initial
+      // about:blank page can leave the new page without frames while occluded.
+      const contents = window.webContents;
+      contents.setBackgroundThrottling(false);
       try {
-        await exitStartup?.(visible);
-      } catch (error) {
-        if (canShow()) diagnostics.record("startup.exit_failed", error);
+        await Promise.all([
+          startup.waitForMinimumDisplay(),
+          contents.executeJavaScript(`(${waitForPaint.toString()})(true)`),
+        ]);
+        if (!lifecycle.closing && !window.isDestroyed()) {
+          startupStage("startup.renderer_painted");
+          await startup.fade().catch((error) => {
+            if (!lifecycle.closing)
+              diagnostics.record("startup.exit_failed", error);
+          });
+        }
+        startup.dispose();
+      } finally {
+        if (!window.isDestroyed()) contents.setBackgroundThrottling(true);
       }
-      startupStage("startup.renderer_loaded");
+      if (!lifecycle.closing) startupStage("startup.renderer_loaded");
     }
     async function importPaths(paths: string[], folder = "") {
       const documents: string[] = [];
@@ -294,7 +260,8 @@ export function createWindowManager(
           throw new Error(failure.error);
         } else documents.push((await response.json()).id);
       }
-      main?.webContents.send("neoread:library-changed");
+      if (!window.isDestroyed())
+        window.webContents.send("neoread:library-changed");
       return documents;
     }
     async function openFiles(paths: string[]) {
@@ -320,15 +287,12 @@ export function createWindowManager(
       if (!opened.documents.length) return;
       if (!lifecycle.closing) files.send(opened);
     }
-    return { window, reveal, importPaths, openFiles };
+    return { reveal, importPaths, openFiles };
   }
   return {
-    get main() {
-      return main;
-    },
+    main: window,
     focus,
-    disposeStartup,
-    createMain,
+    prepareMain,
     openLink,
     openExternal,
     takeLinks: links.take,

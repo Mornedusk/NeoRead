@@ -94,10 +94,10 @@ export function startDesktop({
       );
     });
     if (lifecycle.closing) return;
-    const main = await windows.createMain(connection, lifecycle);
+    const main = await windows.prepareMain(connection, lifecycle);
     if (!main) return;
     registerIpcHandlers({
-      window: main.window,
+      window: windows.main,
       importPaths: main.importPaths,
       windows,
       connection,

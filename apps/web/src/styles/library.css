@@ -68,6 +68,26 @@
   gap: 8px;
   margin: -8px -4px -12px;
 }
+/* Only the topmost row shares space with the native traffic lights. */
+.app[data-platform="darwin"] {
+  & .document-tabbar,
+  &:not([data-has-tabs])
+    .library-sidebar.collapsed
+    + .library-main
+    .library-topbar {
+    padding-left: 96px;
+  }
+  &:not([data-has-tabs]) .library-sidebar-header {
+    margin: -18px -4px -2px;
+    padding-left: 84px;
+  }
+  &:not([data-has-tabs]) :is(.library-sidebar-header, .library-topbar) {
+    -webkit-app-region: drag;
+    & :is(button, input, a, [role="button"], .search-field) {
+      -webkit-app-region: no-drag;
+    }
+  }
+}
 .nav-item {
   width: 100%;
   justify-content: flex-start;

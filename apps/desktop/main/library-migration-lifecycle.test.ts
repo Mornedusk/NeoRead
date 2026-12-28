@@ -2,28 +2,62 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { startupAppearanceFromArguments } from "../startup-appearance";
+import { startupAppearanceFromHash } from "../startup-appearance";
 
 // Exercise the real main-process close/flush handlers; only OS boundaries are fake.
 let app: EventEmitter & {
   quit: () => void;
   relaunch: ReturnType<typeof vi.fn>;
 };
-let window: EventEmitter & {
-  close: () => void;
-  hide: ReturnType<typeof vi.fn>;
-  webContents: EventEmitter & {
-    send: ReturnType<typeof vi.fn>;
-    mainFrame: { url: string };
-  };
-};
-let windowOptions: { webPreferences?: { additionalArguments?: string[] } };
+class TestWindow extends EventEmitter {
+  destroyed = false;
+  webContents = Object.assign(new EventEmitter(), {
+    mainFrame: { url: "http://127.0.0.1:1234/" },
+    send: vi.fn(),
+    setBackgroundThrottling: vi.fn(),
+    setIgnoreMenuShortcuts: vi.fn(),
+    executeJavaScript: () => waitForFrame(),
+    setWindowOpenHandler() {},
+  });
+  isDestroyed() {
+    return this.destroyed;
+  }
+  async loadURL(url: string) {
+    await loadURL(url);
+  }
+  show = vi.fn();
+  hide = vi.fn();
+  getNormalBounds = () => ({ x: 50, y: 60, width: 1440, height: 940 });
+  isMaximized = vi.fn(() => false);
+  setBackgroundColor = vi.fn();
+  maximize = vi.fn();
+  focus = vi.fn();
+  isMinimized = () => false;
+  isVisible = () => true;
+  close() {
+    if (this.destroyed) return;
+    let prevented = false;
+    this.emit("close", {
+      preventDefault() {
+        prevented = true;
+      },
+    });
+    if (!prevented) {
+      this.destroyed = true;
+      this.emit("closed");
+      if (!auxiliaryWindowOpen && !quittingWindows)
+        app.emit("window-all-closed");
+    }
+  }
+}
+let window: TestWindow;
+let savePlacement: ReturnType<typeof vi.fn<() => Promise<void>>>;
+let dispose: ReturnType<typeof vi.fn>;
 let minimumDisplay: ReturnType<typeof vi.fn>;
 let finishMinimum: () => void;
-let prepareExit: ReturnType<typeof vi.fn>;
+let waitForFrame: ReturnType<typeof vi.fn<() => Promise<void>>>;
 let exitAnimation: ReturnType<typeof vi.fn>;
-let finishPreparation: () => void;
-let feedbackDestroyed = false;
+let finishFrame: () => void;
 let auxiliaryWindowOpen = false;
 let quittingWindows = false;
 let ipc: EventEmitter;
@@ -58,7 +92,7 @@ async function launchDesktop() {
       appearance: "system",
       placement: undefined,
       saveAppearance: vi.fn(async () => {}),
-      savePlacement: vi.fn(async () => {}),
+      savePlacement,
     },
     startedAt: performance.now(),
     entryMs: 1,
@@ -69,16 +103,19 @@ async function launchDesktop() {
 
 beforeEach(async ({ task }) => {
   vi.resetModules();
-  feedbackDestroyed = false;
-  exitAnimation = vi.fn(async () => {});
-  prepareExit = vi.fn(() =>
-    task.name.includes("while preparing startup exit")
-      ? new Promise((resolve) => {
-          finishPreparation = () => resolve(exitAnimation);
-        })
-      : Promise.resolve(exitAnimation),
-  );
-  vi.doMock("./startup-exit", () => ({ prepareStartupExit: prepareExit }));
+  savePlacement = vi.fn(async () => {});
+  dispose = vi.fn();
+  exitAnimation = vi.fn(async () => {
+    if (task.name.includes("animation fails")) throw new Error("fade failed");
+  });
+  waitForFrame = vi.fn(async () => {
+    if (task.name.includes("failed renderer mount"))
+      throw new Error("mount failed");
+    if (task.name.includes("first application frame"))
+      await new Promise<void>((resolve) => {
+        finishFrame = resolve;
+      });
+  });
   minimumDisplay = vi.fn(() =>
     task.name.includes("during the minimum display interval")
       ? new Promise<void>((resolve) => {
@@ -89,23 +126,16 @@ beforeEach(async ({ task }) => {
 
   vi.doMock("./startup-window", () => ({
     createStartupWindow: vi.fn(() => ({
-      nativeWindow: {
-        isDestroyed: () => feedbackDestroyed,
-        isMaximized: () => {
-          if (feedbackDestroyed) throw new Error("Object has been destroyed");
-          return false;
-        },
-        isMinimized: () => false,
-        getNormalBounds: () => ({ x: 50, y: 60, width: 1440, height: 940 }),
-        show: vi.fn(),
-        focus: vi.fn(),
-      },
+      nativeWindow: (window = new TestWindow()),
+      fade: exitAnimation,
       waitForMinimumDisplay: minimumDisplay,
       load: async () => {},
-      dispose: vi.fn(),
+      dispose,
     })),
   }));
   loadURL = vi.fn();
+  if (task.name.includes("closing during navigation"))
+    loadURL.mockImplementation(() => new Promise(() => {}));
   validate = vi.fn().mockResolvedValue(undefined);
   saveLocation = vi.fn().mockResolvedValue(undefined);
   recoveryStart = vi
@@ -160,48 +190,6 @@ beforeEach(async ({ task }) => {
     },
     nativeTheme: {},
     shell: {},
-    BrowserWindow: class extends EventEmitter {
-      destroyed = false;
-      webContents = Object.assign(new EventEmitter(), {
-        mainFrame: { url: "http://127.0.0.1:1234/" },
-        send: vi.fn(),
-        setWindowOpenHandler() {},
-      });
-      constructor(options: typeof windowOptions) {
-        super();
-        windowOptions = options;
-        window = this;
-      }
-      isDestroyed() {
-        return this.destroyed;
-      }
-      async loadURL(url: string) {
-        loadURL(url);
-      }
-      show = vi.fn();
-      hide = vi.fn();
-      getNormalBounds = () => ({ x: 50, y: 60, width: 1440, height: 940 });
-      isMaximized = () => false;
-      setBounds = vi.fn();
-      maximize = vi.fn();
-      focus = vi.fn();
-      isMinimized = () => false;
-      close() {
-        if (this.destroyed) return;
-        let prevented = false;
-        this.emit("close", {
-          preventDefault() {
-            prevented = true;
-          },
-        });
-        if (!prevented) {
-          this.destroyed = true;
-          this.emit("closed");
-          if (!auxiliaryWindowOpen && !quittingWindows)
-            app.emit("window-all-closed");
-        }
-      }
-    },
   }));
   serverSpawn = vi.fn((_binary, _args, { env }) => {
     const child = Object.assign(new EventEmitter(), {
@@ -297,19 +285,26 @@ beforeEach(async ({ task }) => {
     }),
   );
   await launchDesktop();
-  if (task.name.includes("while preparing startup exit")) {
-    await vi.waitFor(() => expect(prepareExit).toHaveBeenCalledOnce());
+  if (task.name.includes("closing during navigation")) {
+    await vi.waitFor(() => expect(loadURL).toHaveBeenCalledOnce());
+    return;
+  }
+  if (task.name.includes("first application frame")) {
+    await vi.waitFor(() => expect(waitForFrame).toHaveBeenCalledOnce());
     return;
   }
   if (task.name.includes("during the minimum display interval")) {
     await vi.waitFor(() => expect(minimumDisplay).toHaveBeenCalledOnce());
     return;
   }
-  if (task.name.includes("server exits before readiness")) {
+  if (
+    task.name.includes("server exits before readiness") ||
+    task.name.includes("failed renderer mount")
+  ) {
     await vi.waitFor(() => expect(diagnostics.failure).toHaveBeenCalledOnce());
     return;
   }
-  await vi.waitFor(() => expect(exitAnimation).toHaveBeenCalledWith(true));
+  await vi.waitFor(() => expect(exitAnimation).toHaveBeenCalledOnce());
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -572,16 +567,93 @@ it("normal shutdown does not report a server failure", async () => {
   expect(diagnostics.failure).not.toHaveBeenCalled();
 });
 
-it("keeps loading feedback on top when activated during the minimum display interval", async () => {
-  await vi.waitFor(() => expect(minimumDisplay).toHaveBeenCalledOnce());
-  const mainWindow = window as typeof window & {
-    show: ReturnType<typeof vi.fn>;
-  };
-  expect(mainWindow.show).not.toHaveBeenCalled();
+it("keeps the same native window and focuses it without dismissing the loading view during the minimum display interval", async () => {
+  expect(exitAnimation).not.toHaveBeenCalled();
   app.emit("second-instance", {}, ["NeoRead.exe"], "/");
-  expect(mainWindow.show).not.toHaveBeenCalled();
+  expect(window.focus).toHaveBeenCalledOnce();
+  expect(dispose).not.toHaveBeenCalled();
   finishMinimum();
-  await vi.waitFor(() => expect(mainWindow.show).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+  expect(window.show).not.toHaveBeenCalled();
+});
+
+it("waits for the first application frame without a second show or maximize", async () => {
+  expect(loadURL).toHaveBeenCalledOnce();
+  const throttle = window.webContents.setBackgroundThrottling;
+  expect(throttle.mock.calls).toEqual([[false]]);
+  expect(loadURL.mock.invocationCallOrder[0]).toBeLessThan(
+    throttle.mock.invocationCallOrder[0],
+  );
+  expect(throttle.mock.invocationCallOrder[0]).toBeLessThan(
+    waitForFrame.mock.invocationCallOrder[0],
+  );
+  expect(exitAnimation).not.toHaveBeenCalled();
+  finishFrame();
+  await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+  expect(exitAnimation.mock.invocationCallOrder[0]).toBeLessThan(
+    dispose.mock.invocationCallOrder[0],
+  );
+  expect(throttle.mock.calls).toEqual([[false], [true]]);
+  expect(dispose.mock.invocationCallOrder[0]).toBeLessThan(
+    throttle.mock.invocationCallOrder[1],
+  );
+  expect(window.show).not.toHaveBeenCalled();
+  expect(window.maximize).not.toHaveBeenCalled();
+});
+
+it("allows closing during navigation without requesting a flush from an unloaded page", async () => {
+  expect(window.webContents.setBackgroundThrottling).not.toHaveBeenCalled();
+  window.close();
+  await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+  expect(window.webContents.send).not.toHaveBeenCalled();
+  expect(exitAnimation).not.toHaveBeenCalled();
+});
+
+it("reports a failed renderer mount and does not fade onto a blank page", () => {
+  expect(diagnostics.record).toHaveBeenCalledWith(
+    "desktop.start_failed",
+    expect.any(Error),
+  );
+  expect(exitAnimation).not.toHaveBeenCalled();
+});
+
+it("removes the loading view even if its animation fails", async () => {
+  expect(diagnostics.record).toHaveBeenCalledWith(
+    "startup.exit_failed",
+    expect.any(Error),
+  );
+  expect(dispose).toHaveBeenCalledOnce();
+  expect(diagnostics.failure).not.toHaveBeenCalled();
+});
+
+it.each([true, false])(
+  "saves normal bounds and maximized state on close (%s)",
+  (maximized) => {
+    window.isMaximized.mockReturnValue(maximized);
+    window.close();
+    expect(savePlacement).toHaveBeenCalledWith({
+      bounds: { x: 50, y: 60, width: 1440, height: 940 },
+      maximized,
+    });
+    ipc.emit("neoread:flushed", event(), null);
+  },
+);
+
+it("keeps reading shortcuts on the main renderer", () => {
+  window.webContents.emit(
+    "before-input-event",
+    {},
+    { type: "keyDown", key: "f", control: true },
+  );
+  expect(window.webContents.setIgnoreMenuShortcuts).toHaveBeenCalledWith(true);
+  window.webContents.emit(
+    "before-input-event",
+    {},
+    { type: "keyUp", key: "f", control: true },
+  );
+  expect(window.webContents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(
+    false,
+  );
 });
 
 it("renders before proxy discovery and delivers the network without waiting on Chromium", async () => {
@@ -605,16 +677,14 @@ it("renders before proxy discovery and delivers the network without waiting on C
     ),
   );
   await launchDesktop();
-  await vi.waitFor(() => expect(exitAnimation).toHaveBeenCalledWith(true));
+  await vi.waitFor(() => expect(exitAnimation).toHaveBeenCalledOnce());
   expect(serverSpawn).toHaveBeenCalledOnce();
   expect(serverSpawn.mock.calls[0][1]).toContain("--desktop-runtime");
   expect(loadURL).toHaveBeenCalledOnce();
   const { nativeTheme } = await import("electron");
   expect(nativeTheme.themeSource).toBe("dark");
   expect(
-    startupAppearanceFromArguments(
-      windowOptions.webPreferences?.additionalArguments ?? [],
-    ),
+    startupAppearanceFromHash(new URL(loadURL.mock.calls[0][0]).hash),
   ).toEqual({ appearance: "dark" });
   expect(
     request.mock.calls.some(([url]) =>
@@ -646,7 +716,7 @@ it("renders before proxy discovery and delivers the network without waiting on C
   expect(setProxy).toHaveBeenCalledOnce();
   applied();
 });
-it("does not show the main window until its theme request completes", async () => {
+it("does not navigate until the theme request completes", async () => {
   vi.resetModules();
   handlers.clear();
   loadURL.mockClear();
@@ -685,62 +755,32 @@ it("reports a theme read failure without showing a fallback-themed window", asyn
 it.each([null, "save failed"])(
   "does not reveal the main window when quitting during the minimum display interval (flush: %s)",
   async (error) => {
-    const main = window as typeof window & { show: ReturnType<typeof vi.fn> };
-    const { createStartupWindow } = await import("./startup-window");
-    const startup = vi.mocked(createStartupWindow).mock.results[0].value;
     app.quit();
     expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush");
-    // Closing the loading window releases its timer while renderer flush is pending.
     finishMinimum();
-    await vi.waitFor(() => expect(startup.dispose).toHaveBeenCalled());
-    expect(main.show).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(dispose).toHaveBeenCalled());
+    expect(window.show).not.toHaveBeenCalled();
     ipc.emit("neoread:flushed", event(), error);
-    if (error) await vi.waitFor(() => expect(main.show).toHaveBeenCalledOnce());
+    if (error)
+      await vi.waitFor(() => expect(window.show).toHaveBeenCalledOnce());
   },
 );
 
-it("installs loading feedback before showing the real window and reveals it after disposing the old window", async () => {
-  const main = window as typeof window & {
-    show: ReturnType<typeof vi.fn>;
-    setBounds: ReturnType<typeof vi.fn>;
-  };
-  const { createStartupWindow } = await import("./startup-window");
-  const feedback = vi.mocked(createStartupWindow).mock.results[0].value;
-  expect(main.setBounds).toHaveBeenCalledWith({
-    x: 50,
-    y: 60,
-    width: 1440,
-    height: 940,
-  });
-  expect(prepareExit).toHaveBeenCalledWith(feedback.nativeWindow, main);
-  expect(prepareExit.mock.invocationCallOrder[0]).toBeLessThan(
-    main.show.mock.invocationCallOrder[0],
-  );
-  expect(main.show.mock.invocationCallOrder[0]).toBeLessThan(
-    feedback.dispose.mock.invocationCallOrder[0],
-  );
-  expect(feedback.dispose.mock.invocationCallOrder[0]).toBeLessThan(
-    exitAnimation.mock.invocationCallOrder[0],
-  );
-  expect(exitAnimation).toHaveBeenCalledWith(true);
-});
-
-it("does not show the real window when quitting while preparing startup exit", async () => {
-  const main = window as typeof window & { show: ReturnType<typeof vi.fn> };
+it("does not show the real window when quitting while waiting for the first application frame", async () => {
   app.quit();
-  finishPreparation();
-  await vi.waitFor(() => expect(exitAnimation).toHaveBeenCalledWith(false));
-  expect(main.show).not.toHaveBeenCalled();
+  finishFrame();
+  await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+  expect(exitAnimation).not.toHaveBeenCalled();
+  expect(window.show).not.toHaveBeenCalled();
   ipc.emit("neoread:flushed", event(), null);
 });
 
-it("returns to reading after cancelling quit while preparing startup exit", async () => {
+it("returns to reading after cancelling quit while waiting for the first application frame", async () => {
   app.quit();
-  feedbackDestroyed = true;
   ipc.emit("neoread:flushed", event(), "save failed");
   await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalled());
-  finishPreparation();
-  await vi.waitFor(() => expect(exitAnimation).toHaveBeenCalledWith(true));
+  finishFrame();
+  await vi.waitFor(() => expect(exitAnimation).toHaveBeenCalledOnce());
   expect(diagnostics.failure).not.toHaveBeenCalled();
 });
 

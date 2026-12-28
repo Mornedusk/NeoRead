@@ -60,7 +60,8 @@ export async function bootstrapDesktop(loadDesktop: () => DesktopModule) {
       );
       app.quit();
     }
-    startup?.dispose();
+    if (startup && !startup.nativeWindow.isDestroyed())
+      startup.nativeWindow.destroy();
   } finally {
     detach();
   }

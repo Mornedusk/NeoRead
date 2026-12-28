@@ -45,7 +45,7 @@ export function LibraryRecoverySettings() {
       .catch(() => {});
   }, []);
   return (
-    <main className="h-screen bg-background text-foreground">
+    <main data-startup-ready className="h-screen bg-background text-foreground">
       <div
         className="h-14"
         style={{ WebkitAppRegion: "drag" } as React.CSSProperties}

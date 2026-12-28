@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
 import {
-  startupAppearanceArgument,
-  startupAppearanceFromArguments,
+  startupAppearance,
+  startupAppearanceFromHash,
 } from "./startup-appearance";
 
-it("passes only bounded appearance values through the preload argument", () => {
-  const argument = startupAppearanceArgument({
+it("passes only bounded appearance values through the initial fragment", () => {
+  const theme = startupAppearance({
     appearance: "dark",
     pdfDarkContrast: "high",
     systemLightMode: "sepia",
@@ -14,7 +14,9 @@ it("passes only bounded appearance values through the preload argument", () => {
     brandColors: { black: "#00Aa11", light: "#12", unknown: "#112233" },
     prompt: "private settings",
   });
-  expect(startupAppearanceFromArguments(["electron", argument])).toEqual({
+  const fragment =
+    "#" + new URLSearchParams({ appearance: JSON.stringify(theme) });
+  expect(startupAppearanceFromHash(fragment)).toEqual({
     appearance: "dark",
     pdfDarkContrast: "high",
     systemLightMode: "sepia",
@@ -22,17 +24,11 @@ it("passes only bounded appearance values through the preload argument", () => {
     mode: "dark",
     brandColors: { black: "#00Aa11" },
   });
-  expect(argument).not.toContain("private");
-  expect(
-    startupAppearanceFromArguments([
-      startupAppearanceArgument({ appearance: "x".repeat(50000) }),
-    ]),
-  ).toEqual({});
+  expect(fragment).not.toContain("private");
+  expect(startupAppearance({ appearance: "x".repeat(50000) })).toEqual({});
 });
 
-it("leaves other windows unchanged and tolerates invalid arguments", () => {
-  expect(startupAppearanceFromArguments([])).toBeUndefined();
-  expect(
-    startupAppearanceFromArguments(["--neoread-startup-appearance=%"]),
-  ).toBeUndefined();
+it("ignores missing or malformed fragments", () => {
+  expect(startupAppearanceFromHash("")).toBeUndefined();
+  expect(startupAppearanceFromHash("#appearance=%")).toBeUndefined();
 });

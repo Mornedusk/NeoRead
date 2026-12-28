@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   options: {} as any,
   window: undefined as any,
+  overlay: undefined as any,
 }));
 vi.mock("electron", () => ({
   screen: {
@@ -13,19 +14,38 @@ vi.mock("electron", () => ({
     }),
   },
   nativeTheme: { shouldUseDarkColors: true },
-  BrowserWindow: class extends EventEmitter {
+  WebContentsView: class {
+    setBounds = vi.fn();
+    setBackgroundColor = vi.fn();
     webContents = Object.assign(new EventEmitter(), {
       setWindowOpenHandler: vi.fn(),
       executeJavaScript: vi.fn(async () => {}),
+      loadURL: vi.fn(async () => {}),
+      isDestroyed: () => false,
+      close: vi.fn(() => this.webContents.emit("destroyed")),
+      focus: vi.fn(),
     });
-    loadURL = vi.fn(async () => {
-      this.emit("ready-to-show");
+    constructor(readonly options: unknown) {
+      state.overlay = this;
+    }
+  },
+  BrowserWindow: class extends EventEmitter {
+    contentView = Object.assign(new EventEmitter(), {
+      addChildView: vi.fn(),
+      removeChildView: vi.fn(),
+      getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1200, height: 800 })),
     });
+    webContents = { focus: vi.fn() };
     maximize = vi.fn();
+    show = vi.fn();
+    isVisible = () => false;
+    isFocused = vi.fn(() => true);
+    destroyed = false;
     destroy = vi.fn(() => {
+      this.destroyed = true;
       this.emit("closed");
     });
-    isDestroyed = () => false;
+    isDestroyed = () => this.destroyed;
     constructor(options: unknown) {
       super();
       state.options = options;
@@ -34,7 +54,31 @@ vi.mock("electron", () => ({
   },
 }));
 import { createStartupWindow } from "./startup-window";
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+it.each(["darwin", "linux", "win32"])(
+  "keeps the native controls on the same window on %s",
+  async (platform) => {
+    vi.stubGlobal(
+      "process",
+      Object.create(process, { platform: { value: platform } }),
+    );
+    const startup = createStartupWindow(vi.fn());
+    await startup.load();
+    expect(state.options.titleBarStyle).toBe(
+      platform === "darwin" ? "hidden" : undefined,
+    );
+    expect(state.options.trafficLightPosition).toEqual(
+      platform === "darwin" ? { x: 20, y: 14 } : undefined,
+    );
+    await startup.fade();
+    startup.dispose();
+    expect(state.window.show).toHaveBeenCalledOnce();
+    expect(state.window.destroy).not.toHaveBeenCalled();
+  },
+);
 it("keeps the first ready frame visible for at least 500ms, but never delays cancellation", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   const startup = createStartupWindow(vi.fn(), "dark");
@@ -61,38 +105,23 @@ it("uses the saved appearance rather than the opposite OS theme", async () => {
   const light = createStartupWindow(vi.fn(), "light");
   await light.load();
   expect(state.options.backgroundColor).toBe("#ffffff");
-  expect(decodeURIComponent(state.window.loadURL.mock.calls[0][0])).toContain(
-    'data-startup-theme="light"',
-  );
+  expect(
+    decodeURIComponent(state.overlay.webContents.loadURL.mock.calls[0][0]),
+  ).toContain('data-startup-theme="light"');
   light.dispose();
   const dark = createStartupWindow(vi.fn(), "dark");
   await dark.load();
   expect(state.options.backgroundColor).toBe("#211e21");
-  expect(decodeURIComponent(state.window.loadURL.mock.calls[0][0])).toContain(
-    'data-startup-theme="dark"',
-  );
+  expect(
+    decodeURIComponent(state.overlay.webContents.loadURL.mock.calls[0][0]),
+  ).toContain('data-startup-theme="dark"');
   dark.dispose();
-});
-it("does not treat load completion as the first ready frame and loads only once", async () => {
-  const startup = createStartupWindow(vi.fn());
-  state.window.loadURL.mockImplementation(async () => {});
-  let ready = false;
-  const loading = startup.load().then(() => {
-    ready = true;
-  });
-  await Promise.resolve();
-  expect(ready).toBe(false);
-  state.window.emit("ready-to-show");
-  await loading;
-  await startup.load();
-  expect(state.window.loadURL).toHaveBeenCalledOnce();
-  startup.dispose();
 });
 it("starts the 500ms interval only after content paint, including delayed paints", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   const startup = createStartupWindow(vi.fn());
   let paint!: () => void;
-  state.window.webContents.executeJavaScript.mockImplementation(
+  state.overlay.webContents.executeJavaScript.mockImplementation(
     () =>
       new Promise<void>((resolve) => {
         paint = resolve;
@@ -119,24 +148,27 @@ it("starts the 500ms interval only after content paint, including delayed paints
 });
 it("cancels first-paint waiting when the window is closed", async () => {
   const startup = createStartupWindow(vi.fn());
-  state.window.webContents.executeJavaScript.mockImplementation(
+  state.overlay.webContents.executeJavaScript.mockImplementation(
     () => new Promise(() => {}),
   );
   const loading = startup.load();
   const rejected = expect(loading).rejects.toThrow("Startup window closed");
-  startup.dispose();
+  state.window.destroy();
   await rejected;
 });
 it("loads local feedback without a server or preload and preserves close cancellation", async () => {
   const quit = vi.fn();
   const startup = createStartupWindow(quit);
   await startup.load();
-  expect(state.options.webPreferences).toEqual({
+  expect(state.overlay.options.webPreferences).toEqual({
+    backgroundThrottling: false,
     contextIsolation: true,
     nodeIntegration: false,
     sandbox: true,
   });
-  const html = decodeURIComponent(state.window.loadURL.mock.calls[0][0]);
+  const html = decodeURIComponent(
+    state.overlay.webContents.loadURL.mock.calls[0][0],
+  );
   expect(html).toContain("正在启动 NeoRead");
   const hash = createHash("sha256")
     .update(startupAnimationScript)
@@ -144,12 +176,12 @@ it("loads local feedback without a server or preload and preserves close cancell
   expect(html).toContain(`script-src 'sha256-${hash}'`);
   expect(html).not.toContain("script-src 'unsafe-inline'");
   expect(html).toContain("prefers-reduced-motion");
-  state.window.emit("close");
-  expect(quit).toHaveBeenCalledOnce();
-  startup.dispose();
-  expect(state.window.destroy).toHaveBeenCalledOnce();
-  state.window.emit("close");
-  expect(quit).toHaveBeenCalledOnce();
+  expect(state.options.webPreferences.preload).toMatch(/preload\.cjs$/);
+  await startup.load();
+  expect(state.overlay.webContents.loadURL).toHaveBeenCalledOnce();
+  state.window.destroy();
+  expect(quit).not.toHaveBeenCalled();
+  expect(state.overlay.webContents.close).toHaveBeenCalledOnce();
 });
 
 it("restores a maximized window on a remaining display", () => {
@@ -164,5 +196,59 @@ it("restores a maximized window on a remaining display", () => {
     height: 940,
   });
   expect(state.window.maximize).toHaveBeenCalledOnce();
+  expect(state.window.maximize.mock.invocationCallOrder[0]).toBeLessThan(
+    state.window.show.mock.invocationCallOrder[0],
+  );
   startup.dispose();
+});
+
+it("resizes the overlay in place and releases only its renderer after the fade", async () => {
+  const startup = createStartupWindow(vi.fn(), "sepia", {
+    bounds: { x: 30, y: 40, width: 1100, height: 720 },
+    maximized: false,
+  });
+  const { window, overlay, options } = state;
+  expect(options).toMatchObject({ x: 30, y: 40, width: 1100, height: 720 });
+  expect(window.maximize).not.toHaveBeenCalled();
+  expect(window.show).toHaveBeenCalledOnce();
+  expect(window.contentView.addChildView).toHaveBeenCalledWith(overlay);
+  expect(overlay.setBackgroundColor).toHaveBeenCalledWith("#00000000");
+  window.contentView.getBounds.mockReturnValue({ width: 1500, height: 980 });
+  window.contentView.emit("bounds-changed");
+  expect(overlay.setBounds).toHaveBeenLastCalledWith({
+    x: 0,
+    y: 0,
+    width: 1500,
+    height: 980,
+  });
+  await startup.load();
+  await startup.fade();
+  expect(overlay.webContents.executeJavaScript).toHaveBeenCalledTimes(2);
+  startup.dispose();
+  startup.dispose();
+  expect(window.contentView.listenerCount("bounds-changed")).toBe(0);
+  expect(window.contentView.removeChildView).toHaveBeenCalledWith(overlay);
+  expect(overlay.webContents.close).toHaveBeenCalledOnce();
+  expect(window.webContents.focus).toHaveBeenCalledOnce();
+  expect(window.destroy).not.toHaveBeenCalled();
+  expect(window.show).toHaveBeenCalledOnce();
+});
+
+it("does not steal foreground focus when finishing in the background", async () => {
+  const startup = createStartupWindow(vi.fn());
+  await startup.load();
+  state.window.isFocused.mockReturnValue(false);
+  startup.dispose();
+  expect(state.window.webContents.focus).not.toHaveBeenCalled();
+});
+
+it("rejects a crashed startup renderer and releases resources on native close", async () => {
+  const quit = vi.fn();
+  const startup = createStartupWindow(quit);
+  const pending = startup.load();
+  state.overlay.webContents.emit("render-process-gone");
+  await expect(pending).rejects.toThrow("Startup renderer exited");
+  state.window.destroy();
+  expect(state.overlay.webContents.close).toHaveBeenCalledOnce();
+  expect(quit).toHaveBeenCalledOnce();
 });

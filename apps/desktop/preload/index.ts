@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { startupAppearanceFromArguments } from "../startup-appearance";
+import { startupAppearanceFromHash } from "../startup-appearance";
 import type { ProxySettings } from "../../../packages/neoread-core/src/proxy-settings";
 async function proxyRequest(channel: string, ...args: unknown[]) {
   try {
@@ -23,7 +23,7 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
     ipcRenderer.invoke("neoread:markdown-pdf", id, html),
   cancelMarkdownPDF: (id: string) =>
     ipcRenderer.invoke("neoread:cancel-markdown-pdf", id),
-  startupAppearance: startupAppearanceFromArguments(process.argv),
+  startupAppearance: startupAppearanceFromHash(location.hash),
   exportDiagnostics: () => ipcRenderer.invoke("neoread:export-diagnostics"),
   recordDiagnostic: (event: unknown) =>
     ipcRenderer.send("neoread:diagnostic-event", event),

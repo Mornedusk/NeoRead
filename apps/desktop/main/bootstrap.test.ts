@@ -29,7 +29,10 @@ beforeEach(() => {
     quit: vi.fn(),
   });
   state.load = vi.fn(async () => {});
-  state.create = vi.fn(() => ({ load: state.load, dispose: vi.fn() }));
+  state.create = vi.fn(() => ({
+    load: state.load,
+    nativeWindow: { isDestroyed: () => false, destroy: vi.fn() },
+  }));
   state.failure.mockClear();
 });
 it("creates themed feedback before importing business code and replays early open events", async () => {
@@ -84,4 +87,15 @@ it("does not create a loading window for a second app instance", async () => {
   expect(state.app.quit).toHaveBeenCalledOnce();
   expect(state.create).not.toHaveBeenCalled();
   expect(loadBusiness).not.toHaveBeenCalled();
+});
+it("destroys the native window if first paint fails before the lifecycle takes over", async () => {
+  state.load.mockRejectedValueOnce(new Error("renderer exited"));
+  const loadBusiness = vi.fn();
+  await bootstrapDesktop(loadBusiness);
+  expect(loadBusiness).not.toHaveBeenCalled();
+  expect(state.failure).toHaveBeenCalledOnce();
+  expect(state.app.quit).toHaveBeenCalledOnce();
+  expect(
+    state.create.mock.results[0].value.nativeWindow.destroy,
+  ).toHaveBeenCalledOnce();
 });

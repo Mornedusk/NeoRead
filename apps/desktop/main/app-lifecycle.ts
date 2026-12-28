@@ -1,4 +1,4 @@
-import { app, dialog, ipcMain, type BrowserWindow } from "electron";
+import { app, dialog, ipcMain } from "electron";
 import { resolve } from "node:path";
 import { LINK_SCHEMES } from "../../../packages/neoread-core/src/neoread-link";
 import { documentArguments } from "./open-files";
@@ -109,10 +109,10 @@ export function installLifecycle(
       app.quit();
     }
   }
-  function bindClose(
-    window: BrowserWindow,
-    savePlacement: () => Promise<void> | undefined,
-  ) {
+  const window = windows.main;
+  let canFlush = false;
+  function bindClose(savePlacement: () => Promise<void>) {
+    canFlush = true;
     window.on("close", (event) => {
       if (phase !== "running" && phase !== "flushing") return;
       event.preventDefault();
@@ -174,7 +174,7 @@ export function installLifecycle(
             buttons: ["知道了"],
           });
         }
-        if (savingPlacement) await savingPlacement;
+        await savingPlacement;
         if (phase !== "flushing") return;
         if (pendingLibraryMove) {
           const move = pendingLibraryMove;
@@ -206,15 +206,13 @@ export function installLifecycle(
       return;
     }
     if (phase === "stopped") return;
-    const window = windows.main;
-    if (window && !window.isDestroyed() && phase !== "flushed") {
+    if (canFlush && !window.isDestroyed() && phase !== "flushed") {
       event.preventDefault();
       window.close();
       return;
     }
     phase = "stopping";
     stop();
-    windows.disposeStartup();
     const shutdown = server.shutdown();
     if (shutdown) {
       event.preventDefault();

@@ -1,6 +1,8 @@
-import { safeBrandColors, type ReaderTheme } from "../../packages/neoread-core/src/index";
+import {
+  safeBrandColors,
+  type ReaderTheme,
+} from "../../packages/neoread-core/src/index";
 
-const prefix = "--neoread-startup-appearance=";
 const choices = {
   appearance: ["system", "light", "sepia", "dark"],
   mode: ["light", "sepia", "dark"],
@@ -9,8 +11,8 @@ const choices = {
   systemDarkContrast: ["high", "soft"],
 };
 
-/** Only bounded appearance values enter Chromium's command line, never full settings. */
-function appearanceOnly(settings: unknown): Partial<ReaderTheme> {
+/** Only bounded appearance values enter the initial URL fragment. */
+export function startupAppearance(settings: unknown): Partial<ReaderTheme> {
   if (!settings || typeof settings !== "object") return {};
   const values = settings as Record<string, unknown>;
   const appearance: Partial<ReaderTheme> = Object.fromEntries(
@@ -26,17 +28,11 @@ function appearanceOnly(settings: unknown): Partial<ReaderTheme> {
   return appearance;
 }
 
-export function startupAppearanceArgument(settings: unknown): string {
-  return prefix + encodeURIComponent(JSON.stringify(appearanceOnly(settings)));
-}
-
-export function startupAppearanceFromArguments(argv: string[]) {
-  const argument = argv.find((value) => value.startsWith(prefix));
-  if (!argument) return undefined;
+export function startupAppearanceFromHash(hash: string) {
+  const value = new URLSearchParams(hash.slice(1)).get("appearance");
+  if (!value) return;
   try {
-    return appearanceOnly(
-      JSON.parse(decodeURIComponent(argument.slice(prefix.length))),
-    );
+    return startupAppearance(JSON.parse(value));
   } catch {
     return undefined;
   }

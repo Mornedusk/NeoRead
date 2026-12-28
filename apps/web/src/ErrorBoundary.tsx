@@ -39,6 +39,7 @@ export class ErrorBoundary extends Component<Props, State> {
 export function AppCrash() {
   return (
     <div
+      data-startup-ready
       role="alert"
       className="flex h-screen flex-col items-center justify-center gap-3 text-sm [-webkit-app-region:drag]"
     >
