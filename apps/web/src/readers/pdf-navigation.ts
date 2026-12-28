@@ -1,34 +1,41 @@
 import { reducedMotion } from "../motion";
 import { animatePDFScroll } from "./pdf-scroll";
-import { sentenceTextRanges } from "./pdf-sentence-matching";
+import { PDFSentenceLayer } from "./pdf-sentence-layer";
+import { NavigationToken } from "./navigation-token";
 import type { PDFPageProxy } from "../pdfjs";
 import type { PDFViewer } from "../pdfjs-viewer";
-import { isPDFPageDecoration, sentenceAnchor } from "@neoread/core";
+import { isPDFPageDecoration } from "@neoread/core";
 import type {
   PDFBlock,
   PDFReadingAnchor,
   ReaderEvents,
   PDFLocation,
   PDFPassage,
-  PDFSentenceLink,
   TranslationBlock,
 } from "@neoread/core";
-import {
-  firstRowBelow,
-  ScrollGeometry,
-  overlap,
-  type Box,
-} from "./pdf-reading";
+import { firstRowBelow, ScrollGeometry } from "./pdf-reading";
+
+// Top center is stable across zoom levels and remains visible for tall blocks.
+function blockPoint(node: HTMLElement, block: PDFBlock, view: DOMRect) {
+  const box = node.getBoundingClientRect();
+  return {
+    x:
+      box.left -
+      view.left +
+      (block.bounds.x + block.bounds.width / 2) * box.width,
+    y: box.top - view.top + block.bounds.y * box.height,
+    height: block.bounds.height * box.height,
+  };
+}
 
 export class PDFReadingNavigation {
   readonly geometry = new ScrollGeometry();
   private moving = false;
   private disposed = false;
   private frame = 0;
-  private operation = 0;
+  private token?: NavigationToken;
   private settleFocus?: () => void;
-  private focus: PDFPassage[] = [];
-  private linkedRanges: Range[] = [];
+  private sentences: PDFSentenceLayer;
   get isNavigating() {
     return this.moving;
   }
@@ -42,48 +49,66 @@ export class PDFReadingNavigation {
     /** Called once a motion ends, to capture the view's reading anchor. */
     private onSettled: () => void = () => {},
   ) {
+    this.sentences = new PDFSentenceLayer(
+      blocks,
+      (id) => this.blockIndex().byId.get(id),
+      (n) => this.pageNode(n),
+    );
     host.addEventListener("pointerdown", this.interrupt);
     host.addEventListener("scroll", this.scrolled, { passive: true });
     host.addEventListener("wheel", this.interrupt, { passive: true });
   }
   private interrupt = () => {
-    this.settleFocus?.();
-    this.operation++;
-    this.moving = false;
-    this.onFocus(null);
+    this.token?.cancel();
   };
-  private async moveTo(left: number, top: number, operation: number) {
+  begin(token = new NavigationToken()) {
+    if (this.disposed) token.cancel();
+    if (token.cancelled || this.token === token) return token;
+    this.interrupt();
+    this.token = token;
+    token.onCancel(() => {
+      this.token = undefined;
+      cancelAnimationFrame(this.frame);
+      this.settleFocus?.();
+      this.moving = false;
+      this.onFocus(null);
+    });
+    return token;
+  }
+  private async moveTo(left: number, top: number, token: NavigationToken) {
     this.moving = true;
     try {
       await animatePDFScroll(
         this.host,
         left,
         top,
-        () => this.disposed || operation !== this.operation,
+        () => token.cancelled,
         () => {},
       );
     } finally {
-      if (operation === this.operation) {
+      if (!token.cancelled) {
         this.moving = false;
         this.scrolled();
         this.onSettled();
       }
     }
   }
-  async goTo(page: number, point?: { x: number; y: number }) {
-    this.interrupt();
-    const operation = ++this.operation;
+  async goTo(
+    page: number,
+    point?: { x: number; y: number },
+    token = this.begin(),
+  ) {
     const node = this.pageNode(page);
-    if (!node || this.disposed || operation !== this.operation) return false;
+    if (!node || token.cancelled) return false;
     this.onFocus(null);
     const r = node.getBoundingClientRect(),
       v = this.host.getBoundingClientRect();
     await this.moveTo(
       this.host.scrollLeft + r.left - v.left + (point?.x ?? 0) * r.width,
       this.host.scrollTop + r.top - v.top + (point?.y ?? 0) * r.height - 24,
-      operation,
+      token,
     );
-    return !this.disposed && operation === this.operation;
+    return !token.cancelled;
   }
   /**
    * Scrolls at once with the zoom kept, as Zotero's navigateToPosition does
@@ -91,11 +116,13 @@ export class PDFReadingNavigation {
    * Horizontally the view stays put while the area is fully in it; otherwise
    * the area is centered, or its left edge shown when wider than the view.
    */
-  jumpTo(page: number, area: { x: number; y: number; right?: number }) {
-    this.interrupt();
-    this.operation++;
+  jumpTo(
+    page: number,
+    area: { x: number; y: number; right?: number },
+    token = this.begin(),
+  ) {
     const node = this.pageNode(page);
-    if (!node || this.disposed) return false;
+    if (!node || token.cancelled) return false;
     this.onFocus(null);
     const r = node.getBoundingClientRect(),
       v = this.host.getBoundingClientRect();
@@ -227,207 +254,210 @@ export class PDFReadingNavigation {
     this.host.classList.add("pdf-block-reading");
     this.geometry.invalidate();
   }
-  async focusBlock(id: string, layout: "source" | "parallel" = "source") {
+  async focusBlock(
+    id: string,
+    layout: "source" | "parallel" = "source",
+    token = this.begin(),
+  ) {
     const block = this.blockIndex().byId.get(id);
     if (
       !block ||
       isPDFPageDecoration(block) ||
       (!block.image && !block.text.trim()) ||
-      this.disposed
+      token.cancelled
     )
       return false;
-    this.interrupt();
-    const operation = ++this.operation;
     this.moving = true;
     try {
       const page = await this.page(block.page);
-      if (this.disposed || operation !== this.operation) return false;
+      if (token.cancelled) return false;
       const node = this.pageNode(block.page);
-      if (!node || !this.host.clientWidth || !this.host.clientHeight)
-        return false;
-      // PDF viewport dimensions are points; PDF.js displays them at 96 / 72 CSS pixels.
-      // Read the current panel width after any asynchronous page load, on every click.
-      const viewport = page.getViewport({ scale: 1 });
-      const cssWidth = viewport.width * (96 / 72) * block.bounds.width;
-      const cssHeight = viewport.height * (96 / 72) * block.bounds.height;
-      const widthScale = (this.host.clientWidth - 32) / cssWidth;
-      const heightScale = block.image
-        ? (this.host.clientHeight - 32) / cssHeight
-        : Infinity;
-      const fitScale =
-        Math.floor(Math.min(widthScale, heightScale) * 100) / 100;
-      const maxScale = layout === "source" ? 1.5 : 2;
-      const scale = Math.min(maxScale, Math.max(0.1, fitScale));
-      const initialScale = this.viewer.currentScale;
-      const fitsCurrentScale =
-        cssWidth * initialScale <= this.host.clientWidth - 8 &&
-        (!block.image ||
-          cssHeight * initialScale <= this.host.clientHeight - 8);
-      // Within 5% of the target zoom, keep the current scale: a PDF.js resize
-      // re-renders every visible page, which flashes blur for no visible gain.
-      const panOnly =
-        initialScale > 0 &&
-        Math.abs(scale - initialScale) <= initialScale * 0.05 + 1e-9 &&
-        fitsCurrentScale;
-      const target = panOnly ? initialScale : scale;
-      const before = node.getBoundingClientRect(),
-        view = this.host.getBoundingClientRect();
-      const fromX =
-        before.left -
-        view.left +
-        (block.bounds.x + block.bounds.width / 2) * before.width;
-      const fromY = before.top - view.top + block.bounds.y * before.height;
-      // Lay out the target zoom before the motion starts. PDF.js then renders
-      // the sharper pages while the motion runs, and the motion scales the new
-      // canvas down instead of blowing up the old one, so the text stays
-      // crisp. Committing the zoom afterwards serialized the render behind the
-      // motion and, with its drawing delay, kept the stretched canvas longer.
-      if (Math.abs(target - initialScale) > 1e-9)
-        this.viewer.updateScale({ scaleFactor: target / initialScale });
-      this.updateInsets();
-      this.onFocus(block.id);
       const element = this.viewer.viewer;
-      if (!(element instanceof HTMLElement)) return false;
-      const start = node.getBoundingClientRect(),
-        elementRect = element.getBoundingClientRect();
-      const width = this.host.clientWidth,
-        height = this.host.clientHeight;
-      // Viewport-relative, like `fromX`/`fromY`; the transform origin needs
-      // the element's own box instead.
-      const centerX =
-        start.left -
-        view.left +
-        (block.bounds.x + block.bounds.width / 2) * start.width;
-      const topY = start.top - view.top + block.bounds.y * start.height;
-      // A move that keeps the zoom scrolls the real container, exactly like a
-      // wheel scroll: no layer transform, so the pages never go blurry. Only
-      // pages already rendered can be reached this way, which a pan is.
-      if (panOnly) {
-        const toY = Math.max(
-          0,
-          (height - block.bounds.height * start.height) / 2,
-        );
-        await animatePDFScroll(
-          this.host,
-          this.host.scrollLeft + centerX - width / 2,
-          this.host.scrollTop + topY - toY,
-          () => this.disposed || operation !== this.operation,
-          () => {},
-        );
-        if (this.disposed || operation !== this.operation) return false;
-        const anchor = this.anchor();
-        if (anchor) this.events.readingAnchor?.(anchor);
-        return true;
-      }
-      const originalTransform = element.style.transform;
-      const originalOrigin = element.style.transformOrigin;
-      const originalWillChange = element.style.willChange;
-      const reduced = reducedMotion();
-      // The layout is already at the target zoom; undo it with a CSS scale so
-      // the first frame matches the old view, then grow it back to 1.
-      const shrink = initialScale / target;
-      const originX = centerX + view.left - elementRect.left,
-        originY = topY + view.top - elementRect.top;
-      let started: number | undefined;
-      let ease = 0;
-      let animationFrame = 0;
-      let finishMotion!: () => void;
-      const promise = new Promise<void>((resolve) => {
-        finishMotion = resolve;
-      });
-      const settle = () => {
-        this.settleFocus = undefined;
-        cancelAnimationFrame(animationFrame);
-        // Where the motion shows the block, including its final frame or the
-        // frame input interrupted. Dropping the transform must leave the block
-        // there: reading it again from the layout would jump.
-        const shown = ease > 0 ? node.getBoundingClientRect() : undefined;
-        element.style.transform = originalTransform;
-        element.style.transformOrigin = originalOrigin;
-        element.style.willChange = originalWillChange;
-        // Intermediate frames only transform the finished pages.
-        if (ease > 0) {
-          const r = node.getBoundingClientRect();
-          const offsetX = block.bounds.x + block.bounds.width / 2;
-          // A panel resized mid-motion moved the pages under the frame the
-          // motion drew; center from the fresh layout instead of following it.
-          const resized =
-            this.host.clientWidth !== width ||
-            this.host.clientHeight !== height;
-          if (resized) {
-            this.host.scrollLeft +=
-              r.left -
-              view.left +
-              offsetX * r.width -
-              this.host.clientWidth / 2;
-            this.host.scrollTop +=
-              r.top -
-              view.top +
-              block.bounds.y * r.height -
-              Math.max(
-                0,
-                (this.host.clientHeight - block.bounds.height * r.height) / 2,
-              );
-          } else {
-            this.host.scrollLeft +=
-              r.left +
-              offsetX * r.width -
-              (shown!.left + offsetX * shown!.width);
-            this.host.scrollTop +=
-              r.top +
-              block.bounds.y * r.height -
-              (shown!.top + block.bounds.y * shown!.height);
-          }
-        }
-        finishMotion();
-      };
-      this.settleFocus = settle;
-      element.style.transformOrigin = `${originX}px ${originY}px`;
-      element.style.willChange = "transform";
-      const frame = (now: number) => {
-        started ??= now;
-        const progress = reduced ? 1 : Math.min(1, (now - started) / 240);
-        ease = 1 - (1 - progress) ** 3;
-        const scale = shrink + (1 - shrink) * ease;
-        // Follow the live panel size: the commit keeps the block where the
-        // last frame shows it, so a resize mid-motion must already be in it.
-        const targetX = this.host.clientWidth / 2;
-        const targetY = Math.max(
-          0,
-          (this.host.clientHeight -
-            block.bounds.height * start.height * scale) /
-            2,
-        );
-        // The transform origin is the block's own point, so a translate moves
-        // it verbatim: start on the old screen position, end centered.
-        const x = fromX + (targetX - fromX) * ease;
-        const y = fromY + (targetY - fromY) * ease;
-        element.style.transform = `translate(${x - centerX}px, ${y - topY}px) scale(${scale})`;
-        if (progress === 1) {
-          settle();
-          return;
-        }
-        animationFrame = requestAnimationFrame(frame);
-      };
-      animationFrame = requestAnimationFrame(frame);
-      await promise;
-      if (this.disposed || operation !== this.operation) return false;
+      if (
+        !(element instanceof HTMLElement) ||
+        !node ||
+        !this.host.clientWidth ||
+        !this.host.clientHeight
+      )
+        return false;
+      const scale = this.focusScale(page, block, layout);
+      await this.moveBlock(element, node, block, scale, token);
+      if (token.cancelled) return false;
       const anchor = this.anchor();
       if (anchor) this.events.readingAnchor?.(anchor);
       return true;
     } finally {
-      if (operation === this.operation) {
+      if (!token.cancelled) {
         this.moving = false;
         this.onFocus(null);
         this.onSettled();
       }
     }
   }
-  async follow(anchor: PDFReadingAnchor, smooth = false) {
+  private focusScale(
+    page: PDFPageProxy,
+    block: PDFBlock,
+    layout: "source" | "parallel",
+  ) {
+    // PDF viewport dimensions are points; PDF.js displays them at 96 / 72 CSS pixels.
+    // Read the current panel width after any asynchronous page load, on every click.
+    const viewport = page.getViewport({ scale: 1 });
+    const cssWidth = viewport.width * (96 / 72) * block.bounds.width;
+    const cssHeight = viewport.height * (96 / 72) * block.bounds.height;
+    const widthScale = (this.host.clientWidth - 32) / cssWidth;
+    const heightScale = block.image
+      ? (this.host.clientHeight - 32) / cssHeight
+      : Infinity;
+    const fitScale = Math.floor(Math.min(widthScale, heightScale) * 100) / 100;
+    const maxScale = layout === "source" ? 1.5 : 2;
+    const scale = Math.min(maxScale, Math.max(0.1, fitScale));
+    const initialScale = this.viewer.currentScale;
+    const fitsCurrentScale =
+      cssWidth * initialScale <= this.host.clientWidth - 8 &&
+      (!block.image || cssHeight * initialScale <= this.host.clientHeight - 8);
+    // Within 5% of the target zoom, keep the current scale: a PDF.js resize
+    // re-renders every visible page, which flashes blur for no visible gain.
+    const panOnly =
+      initialScale > 0 &&
+      Math.abs(scale - initialScale) <= initialScale * 0.05 + 1e-9 &&
+      fitsCurrentScale;
+    const target = panOnly ? initialScale : scale;
+    return { initialScale, target, panOnly };
+  }
+  private moveBlock(
+    element: HTMLElement,
+    node: HTMLElement,
+    block: PDFBlock,
+    {
+      initialScale,
+      target,
+      panOnly,
+    }: ReturnType<PDFReadingNavigation["focusScale"]>,
+    token: NavigationToken,
+  ) {
+    const view = this.host.getBoundingClientRect();
+    const from = blockPoint(node, block, view);
+    // Lay out the target zoom before the motion starts. PDF.js then renders
+    // the sharper pages while the motion runs, and the motion scales the new
+    // canvas down instead of blowing up the old one, so the text stays
+    // crisp. Committing the zoom afterwards serialized the render behind the
+    // motion and, with its drawing delay, kept the stretched canvas longer.
+    if (Math.abs(target - initialScale) > 1e-9)
+      this.viewer.updateScale({ scaleFactor: target / initialScale });
+    this.updateInsets();
+    this.onFocus(block.id);
+    const start = blockPoint(node, block, view);
+    // Pan at the current zoom using native scroll so the pages stay sharp.
+    if (panOnly) {
+      return animatePDFScroll(
+        this.host,
+        this.host.scrollLeft + start.x - this.host.clientWidth / 2,
+        this.host.scrollTop +
+          start.y -
+          Math.max(0, (this.host.clientHeight - start.height) / 2),
+        () => token.cancelled,
+        () => {},
+      );
+    }
+    return this.animateZoom(
+      element,
+      () => blockPoint(node, block, view),
+      view,
+      from,
+      start,
+      initialScale / target,
+    );
+  }
+  private animateZoom(
+    element: HTMLElement,
+    measure: () => ReturnType<typeof blockPoint>,
+    view: DOMRect,
+    from: ReturnType<typeof blockPoint>,
+    start: ReturnType<typeof blockPoint>,
+    shrink: number,
+  ) {
+    const originalTransform = element.style.transform;
+    const originalOrigin = element.style.transformOrigin;
+    const originalWillChange = element.style.willChange;
+    const reduced = reducedMotion();
+    // The layout is already at the target zoom; undo it with a CSS scale so
+    // the first frame matches the old view, then grow it back to 1.
+    const elementRect = element.getBoundingClientRect();
+    const width = this.host.clientWidth,
+      height = this.host.clientHeight;
+    const originX = start.x + view.left - elementRect.left,
+      originY = start.y + view.top - elementRect.top;
+    let started: number | undefined;
+    let ease = 0;
+    let animationFrame = 0;
+    let finishMotion!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      finishMotion = resolve;
+    });
+    const settle = () => {
+      this.settleFocus = undefined;
+      cancelAnimationFrame(animationFrame);
+      // Where the motion shows the block, including its final frame or the
+      // frame input interrupted. Dropping the transform must leave the block
+      // there: reading it again from the layout would jump.
+      const shown = ease > 0 ? measure() : undefined;
+      element.style.transform = originalTransform;
+      element.style.transformOrigin = originalOrigin;
+      element.style.willChange = originalWillChange;
+      // Intermediate frames only transform the finished pages.
+      if (shown) {
+        const current = measure();
+        // Recenter against a resized panel, otherwise preserve the shown frame.
+        const resized =
+          this.host.clientWidth !== width || this.host.clientHeight !== height;
+        this.host.scrollLeft +=
+          current.x - (resized ? this.host.clientWidth / 2 : shown.x);
+        this.host.scrollTop +=
+          current.y -
+          (resized
+            ? Math.max(0, (this.host.clientHeight - current.height) / 2)
+            : shown.y);
+      }
+      finishMotion();
+    };
+    this.settleFocus = settle;
+    element.style.transformOrigin = `${originX}px ${originY}px`;
+    element.style.willChange = "transform";
+    const frame = (now: number) => {
+      started ??= now;
+      const progress = reduced ? 1 : Math.min(1, (now - started) / 240);
+      ease = 1 - (1 - progress) ** 3;
+      const scale = shrink + (1 - shrink) * ease;
+      // Follow the live panel size: the commit keeps the block where the
+      // last frame shows it, so a resize mid-motion must already be in it.
+      const targetX = this.host.clientWidth / 2;
+      const targetY = Math.max(
+        0,
+        (this.host.clientHeight - start.height * scale) / 2,
+      );
+      // The transform origin is the block's own point, so a translate moves
+      // it verbatim: start on the old screen position, end centered.
+      const x = from.x + (targetX - from.x) * ease;
+      const y = from.y + (targetY - from.y) * ease;
+      element.style.transform = `translate(${x - start.x}px, ${y - start.y}px) scale(${scale})`;
+      if (progress === 1) {
+        settle();
+        return;
+      }
+      animationFrame = requestAnimationFrame(frame);
+    };
+    animationFrame = requestAnimationFrame(frame);
+    return promise;
+  }
+  async follow(
+    anchor: PDFReadingAnchor,
+    smooth = false,
+    token?: NavigationToken,
+  ) {
     const block = this.blockIndex().byId.get(anchor.blockId);
     if (this.disposed || !block || isPDFPageDecoration(block)) return;
-    if (this.moving) this.interrupt();
-    const operation = ++this.operation;
+    if (token?.cancelled) return;
+    if (!token) this.interrupt();
     const node = this.pageNode(block.page);
     if (!node) return;
     const v = this.geometry.read(this.host),
@@ -443,30 +473,31 @@ export class PDFReadingNavigation {
       v.clientHeight * 0.5;
     // Continuous following is already paced by the driver. Starting a new
     // easing animation every frame leaves the follower stuck on its first tick.
-    if (smooth) await this.moveTo(left, top, operation);
+    if (smooth) await this.moveTo(left, top, token ?? this.begin());
     else {
       if (left !== v.left) this.host.scrollLeft = left;
       this.host.scrollTop = top;
     }
   }
-  focusSentences(blockId: string, sources: string[], scroll = false) {
-    return this.focusPassages(
-      sources.length ? [{ blockId, sources }] : [],
-      scroll,
-    );
-  }
-  async focusPassages(passages: PDFPassage[], scroll = false) {
-    if (this.disposed) return;
-    this.focus = passages;
-    this.paintFocus();
+  async focusPassages(
+    passages: PDFPassage[],
+    scroll = false,
+    token = scroll ? this.begin() : undefined,
+  ) {
+    if (this.disposed || token?.cancelled) return;
+    this.sentences.select(passages);
     const first = passages[0];
     if (!scroll || !first) return;
     const block = this.blockIndex().byId.get(first.blockId);
     if (!block) return;
     const node = this.pageNode(block.page);
     const top = node
-      ? this.domSentenceBoxes(node, block, first.sources, first.sourceOffset)[0]
-          ?.y
+      ? this.sentences.domSentenceBoxes(
+          node,
+          block,
+          first.sources,
+          first.sourceOffset,
+        )[0]?.y
       : undefined;
     // An unrendered sentence can still scroll to its paragraph. It must never
     // use that paragraph's bounds as the visible sentence highlight.
@@ -483,257 +514,24 @@ export class PDFReadingNavigation {
         ),
       },
       true,
+      token,
     );
-    if (!this.disposed && this.focus === passages) this.paintFocus();
+    if (!token?.cancelled) this.sentences.repaint();
   }
-  sentenceRanges(passages: PDFPassage[]): Range[] {
-    if (this.disposed) return [];
-    return passages.flatMap((passage) => {
-      const block = this.blockIndex().byId.get(passage.blockId);
-      const node = block && this.pageNode(block.page);
-      if (!block || !node) return [];
-      return this.domSentenceRanges(
-        node,
-        block,
-        passage.sources,
-        passage.sourceOffset,
-      ).flatMap((range) => {
-        // A cross-node Range includes PDF.js <br> nodes, whose highlight can
-        // extend to the text-layer edge. Restrict every fragment to one text run.
-        const walker = document.createTreeWalker(
-          node.querySelector(".textLayer")!,
-          NodeFilter.SHOW_TEXT,
-        );
-        const fragments: Range[] = [];
-        let text: Node | null;
-        while ((text = walker.nextNode())) {
-          if (!range.intersectsNode(text)) continue;
-          const start = text === range.startContainer ? range.startOffset : 0;
-          const end =
-            text === range.endContainer
-              ? range.endOffset
-              : (text.textContent?.length ?? 0);
-          if (end <= start) continue;
-          const fragment = document.createRange();
-          fragment.setStart(text, start);
-          fragment.setEnd(text, end);
-          fragments.push(fragment);
-        }
-        return fragments;
-      });
-    });
+  sentenceRanges(passages: PDFPassage[]) {
+    return this.sentences.sentenceRanges(passages);
   }
-  private clearLinkedRanges() {
-    const registry = typeof CSS !== "undefined" ? CSS.highlights : undefined;
-    const highlight = registry?.get("neoread-linked-sentences");
-    if (highlight) {
-      for (const range of this.linkedRanges) highlight.delete(range);
-      if (!highlight.size) registry!.delete("neoread-linked-sentences");
-    }
-    this.linkedRanges = [];
-  }
-  private paintFocus() {
-    this.clearLinkedRanges();
-    if (
-      this.disposed ||
-      typeof Highlight === "undefined" ||
-      typeof CSS === "undefined" ||
-      !CSS.highlights
-    )
-      return;
-    for (const passage of this.focus) {
-      const block = this.blockIndex().byId.get(passage.blockId);
-      if (!block || !passage.sources.length) continue;
-      const node = this.pageNode(block.page);
-      if (!node) continue;
-      this.linkedRanges.push(
-        ...this.domSentenceRanges(
-          node,
-          block,
-          passage.sources,
-          passage.sourceOffset,
-        ),
-      );
-    }
-    if (!this.linkedRanges.length) return;
-    const highlight =
-      CSS.highlights.get("neoread-linked-sentences") ?? new Highlight();
-    for (const range of this.linkedRanges) highlight.add(range);
-    CSS.highlights.set("neoread-linked-sentences", highlight);
-  }
-  async matchSentences(
-    location: PDFLocation,
-    translations: TranslationBlock[],
-  ): Promise<PDFSentenceLink[]> {
-    const selection = location.rects ?? [],
-      result: PDFSentenceLink[] = [];
-    for (const block of this.blocks()) {
-      if (isPDFPageDecoration(block)) continue;
-      if (
-        block.page !== location.page ||
-        !selection.some((r) => overlap(r, block.bounds) > 0)
-      )
-        continue;
-      const translation = translations.find(
-        (t) => t.blockId === block.id && t.status === "complete",
-      );
-      if (!translation) continue;
-      const node = this.pageNode(block.page);
-      let prefix = "",
-        reliable = !!node;
-      const indexes: number[] = [];
-      for (const [i, sentence] of translation.sentences.entries()) {
-        const boxes = node
-          ? this.domSentenceBoxes(
-              node,
-              block,
-              [sentenceAnchor(sentence)],
-              prefix.replace(/[\s\u00ad]/g, "").length,
-            )
-          : [];
-        prefix += sentenceAnchor(sentence);
-        if (!boxes.length) {
-          reliable = false;
-          break;
-        }
-        if (boxes.some((b) => selection.some((r) => overlap(b, r) > 0)))
-          indexes.push(i);
-      }
-      if (reliable && indexes.length) {
-        result.push({ blockId: block.id, sentenceIndexes: indexes });
-      } else {
-        const normalize = (text: string) =>
-          text.toLowerCase().replace(/[\s\u00ad]/g, "");
-        const needle = normalize(location.quote ?? "");
-        const joined = translation.sentences
-          .map((s) => normalize(sentenceAnchor(s)))
-          .join("");
-        const start = needle ? joined.indexOf(needle) : -1;
-        // Missing geometry must not associate the entire paragraph or a repeated phrase.
-        if (start < 0 || joined.indexOf(needle, start + 1) >= 0) continue;
-        let offset = 0;
-        const matches = translation.sentences.flatMap((sentence, i) => {
-          const end = offset + normalize(sentenceAnchor(sentence)).length;
-          const overlaps = offset < start + needle.length && end > start;
-          offset = end;
-          return overlaps ? [i] : [];
-        });
-        if (matches.length)
-          result.push({ blockId: block.id, sentenceIndexes: matches });
-      }
-    }
-    return result;
-  }
-  private domSentenceBoxes(
-    node: HTMLElement,
-    block: PDFBlock,
-    sources: string[],
-    startOffset = 0,
-  ): Box[] {
-    const page = node.getBoundingClientRect();
-    return this.domSentenceRanges(node, block, sources, startOffset).flatMap(
-      (range) =>
-        Array.from(range.getClientRects())
-          .filter((r) => r.width && r.height)
-          .map((r) => ({
-            x: (r.left - page.left) / page.width,
-            y: (r.top - page.top) / page.height,
-            width: r.width / page.width,
-            height: r.height / page.height,
-          })),
-    );
-  }
-  private domSentenceRanges(
-    node: HTMLElement,
-    block: PDFBlock,
-    sources: string[],
-    startOffset = 0,
-  ): Range[] {
-    const page = node.getBoundingClientRect();
-    if (!page.width) return [];
-    // Expand Latin ligatures only; keep mathematical letters distinct.
-    const expandLigatures = (value: string) =>
-      value.replace(/[\ufb00-\ufb06]/g, (c) => c.normalize("NFKC"));
-    const nodes: Array<{ node: Text; offset: number; group: number }> = [],
-      chars: string[] = [];
-    const walker = document.createTreeWalker(
-      node.querySelector(".textLayer") ?? document.createElement("div"),
-      NodeFilter.SHOW_TEXT,
-    );
-    let text: Node | null,
-      group = 0;
-    while ((text = walker.nextNode())) {
-      const parent = text.parentElement,
-        r = parent?.getBoundingClientRect();
-      if (!r) {
-        group++;
-        continue;
-      }
-      const b = {
-        x: (r.left - page.left) / page.width,
-        y: (r.top - page.top) / page.height,
-        width: r.width / page.width,
-        height: r.height / page.height,
-      };
-      // Parser bounds can cut through a PDF.js line. Include one line of
-      // vertical context; sentence text, not this box, determines the highlight.
-      const region = {
-        ...block.bounds,
-        y: block.bounds.y - b.height,
-        height: block.bounds.height + 2 * b.height,
-      };
-      if (overlap(b, region) / (b.width * b.height || 1) < 0.5) {
-        group++;
-        continue;
-      }
-      for (let i = 0; i < (text.textContent?.length ?? 0); i++) {
-        const c = text.textContent![i];
-        if (/[\s\u00ad]/.test(c)) continue;
-        for (const char of expandLigatures(c.toLowerCase())) {
-          chars.push(char);
-          nodes.push({ node: text as Text, offset: i, group });
-        }
-      }
-    }
-    const joined = chars.join(""),
-      ranges: Range[] = [];
-    const normalize = (value: string) =>
-      expandLigatures(value.toLowerCase().replace(/[\s\u00ad]/g, ""));
-    for (const { start: i, end: cursor } of sentenceTextRanges(
-      joined,
-      normalize(block.text),
-      sources.map(normalize),
-      expandLigatures(
-        block.text
-          .toLowerCase()
-          .replace(/[\s\u00ad]/g, "")
-          .slice(0, startOffset),
-      ).length,
-    )) {
-      // PDF DOM order can interleave columns. Never let a Range bridge text
-      // nodes that were excluded from this paragraph during matching.
-      for (let start = i; start < cursor;) {
-        let end = start + 1;
-        while (end < cursor && nodes[end].group === nodes[start].group) end++;
-        const a = nodes[start],
-          z = nodes[end - 1];
-        const range = document.createRange();
-        range.setStart(a.node, a.offset);
-        range.setEnd(z.node, z.offset + 1);
-        ranges.push(range);
-        start = end;
-      }
-    }
-    return ranges;
+  matchSentences(location: PDFLocation, translations: TranslationBlock[]) {
+    return this.sentences.matchSentences(location, translations);
   }
   repaint() {
-    this.paintFocus();
+    this.sentences.repaint();
   }
   destroy() {
     this.stop();
     this.geometry.disconnect();
     this.disposed = true;
-    this.clearLinkedRanges();
+    this.sentences.destroy();
     cancelAnimationFrame(this.frame);
     this.host.removeEventListener("pointerdown", this.interrupt);
     this.host.removeEventListener("scroll", this.scrolled);

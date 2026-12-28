@@ -1,17 +1,21 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useTranslationGeometry } from "./useTranslationGeometry";
 
 import type {
   DocumentLocation,
   PDFBlock,
   PDFReadingAnchor,
-  ReaderAdapter,
   ReaderTheme,
 } from "@neoread/core";
 import { isPDFPageDecoration } from "@neoread/core";
 
 import { toast } from "sonner";
 
-import { firstRowBelow, overlap, ScrollGeometry } from "../readers/pdf-reading";
+import { firstRowBelow, overlap } from "../readers/pdf-reading";
+import {
+  NavigationToken,
+  type NavigationCommands,
+  type NavigationEngine,
+} from "../readers/navigation-token";
 import { animatePDFScroll } from "../readers/pdf-scroll";
 import { layoutSettled } from "../motion";
 
@@ -22,6 +26,9 @@ import type { Dispatch, SetStateAction } from "react";
 import type { useReadingSession } from "./useReadingSession";
 import type { useReadingPosition } from "./useReadingPosition";
 import type { useTranslationContent } from "./useTranslationContent";
+type Pane = "source" | "translation";
+type Jump = { token: NavigationToken; source?: NavigationCommands };
+
 export function useReadingSync({
   readingSession,
   readingPosition,
@@ -41,7 +48,7 @@ export function useReadingSync({
   translationContent: ReturnType<typeof useTranslationContent>;
   mode: "source" | "parallel" | "translation";
   reflow: boolean;
-  engine: ReaderAdapter | undefined;
+  engine: NavigationEngine | undefined;
   readingMode: ReadingMode;
   paneMode: "source" | "parallel" | "translation";
   theme: ReaderTheme;
@@ -66,7 +73,7 @@ export function useReadingSync({
     facade,
     side,
     sourceView,
-    sourceReturnOperation,
+    sourceReturnToken,
     pendingRestore,
     reflowRestored,
     deferredFocus,
@@ -77,76 +84,26 @@ export function useReadingSync({
   } = readingSession;
   const { pinPage, recordReading, publishLocation, publishReading } =
     readingPosition;
-  const { visibleBlocks, byId, error } = translationContent;
-  const geometry = useMemo(() => new ScrollGeometry(), []);
-  useLayoutEffect(() => {
-    const host = pane.current;
-    if (!host) return;
-    const rows = visibleBlocks.flatMap((block) => targetNode(block.id) ?? []);
-    // Loading an embedded PDF font invalidates the entire Chromium document.
-    // Only in parallel view, give the browser exact sizes for offscreen text.
-    // Keep image rows live so late intrinsic dimensions always affect layout.
-    const text = new Map<HTMLElement, HTMLElement>();
-    if (paneMode === "parallel") {
-      for (const row of rows) {
-        if (row.dataset.blockKind === "image") continue;
-        const body = row.querySelector<HTMLElement>(
-          ":scope > .translation-body",
-        );
-        if (body) text.set(row, body);
-      }
-    }
-    const unlock = () => {
-      for (const body of text.values()) {
-        body.style.contentVisibility = "";
-        body.style.containIntrinsicBlockSize = "";
-      }
-    };
-    geometry.observe(host, rows, {
-      beforeResize: unlock,
-      measured(boxes) {
-        for (const [row, body] of text) {
-          const height = boxes.get(row)?.height;
-          if (
-            !height ||
-            (body.style.contentVisibility !== "auto" &&
-              body.querySelector("img"))
-          )
-            continue;
-          body.style.containIntrinsicBlockSize = height + "px";
-          body.style.contentVisibility = "auto";
-        }
-      },
-    });
-    return () => {
-      geometry.disconnect();
-      unlock();
-    };
-  }, [visibleBlocks, paneMode, reflow, theme, geometry, pane, error]);
-  // Streaming replaces individual translations. Release only that paragraph's
-  // measured size before layout. ResizeObserver propagates a changed height
-  // to every later offset, without tearing down the whole column.
-  const previous = useRef(byId);
-  useLayoutEffect(() => {
-    const prior = previous.current;
-    previous.current = byId;
-    if (paneMode !== "parallel" || prior === byId) return;
-    for (const block of visibleBlocks) {
-      if (prior.get(block.id) === byId.get(block.id)) continue;
-      const body = targetNode(block.id)?.querySelector<HTMLElement>(
-        ":scope > .translation-body",
-      );
-      if (body) body.style.contentVisibility = "";
-    }
-  }, [byId, paneMode, visibleBlocks]);
+  const { visibleBlocks, byId } = translationContent;
+  const geometry = useTranslationGeometry(
+    readingSession,
+    translationContent,
+    paneMode,
+    reflow,
+    theme,
+  );
   const followTranslation = (
     anchor: PDFReadingAnchor,
     sentenceIndex?: number,
-    options: { smooth?: boolean; center?: boolean } = {},
+    options: {
+      smooth?: boolean;
+      center?: boolean;
+      token?: NavigationToken;
+    } = {},
   ) => {
     const node = targetNode(anchor.blockId),
       host = pane.current;
-    if (!node || !host) return;
+    if (!node || !host || options.token?.cancelled) return;
     control.current.following("translation");
     const target =
       sentenceIndex === undefined
@@ -155,14 +112,16 @@ export function useReadingSync({
             `[data-sentence="${sentenceIndex}"]`,
           ) ?? node);
     if (
-      translationMotion.current.moving &&
-      translationMotion.current.blockId === anchor.blockId &&
+      translationMotion.current?.blockId === anchor.blockId &&
       !options.center
     )
       return;
     // Only row anchors belong to the scroll index. Direct focus and
     // sentence jumps need the target's current, possibly nested, box.
-    const v = geometry.read(host, options.center || sentenceIndex !== undefined);
+    const v = geometry.read(
+      host,
+      options.center || sentenceIndex !== undefined,
+    );
     const r = v.rect(target);
     if (!r) return;
     const top =
@@ -176,58 +135,83 @@ export function useReadingSync({
       host.scrollTop = top;
       return;
     }
-    const motion = translationMotion.current;
-    const operation = motion.operation;
-    motion.moving = true;
-    motion.blockId = anchor.blockId;
+    const token = options.token ?? new NavigationToken();
+    translationMotion.current = { token, blockId: anchor.blockId };
     return animatePDFScroll(
       host,
-      options.center
-        ? r.left + r.width / 2 - host.clientWidth / 2
-        : v.left,
+      options.center ? r.left + r.width / 2 - host.clientWidth / 2 : v.left,
       top,
-      () => operation !== motion.operation || pane.current !== host,
+      () => token.cancelled || pane.current !== host,
       () => {},
     ).finally(() => {
-      if (operation === motion.operation) {
-        motion.moving = false;
+      if (!token.cancelled) {
+        translationMotion.current = undefined;
         // Ignore the last programmatic scroll event; fresh input releases this.
         control.current.following("translation");
       }
     });
   };
-  const focusBlock = (block: PDFBlock, origin: "source" | "translation") => {
+  // Acquire once, before resolving a citation or waiting for PDF.js. Substeps
+  // receive the same command even when the reader changes during an await.
+  const runJump = async (
+    run: (jump: Jump) => Promise<void>,
+    origin: Pane = mode === "translation" || reflow ? "translation" : "source",
+  ) => {
     settled.cancel();
     input(origin);
+    const token = new NavigationToken();
     const motion = explicitFocus.current;
-    const operation = motion.operation;
+    motion.token = token;
     motion.moving = true;
+    token.onCancel(() => {
+      motion.moving = false;
+      if (translationMotion.current?.token === token)
+        translationMotion.current = undefined;
+      setFocusedBlock(undefined);
+    });
+    const source = engine?.beginNavigation?.(token) ?? engine;
+    try {
+      if (!token.cancelled) await run({ token, source });
+    } catch (error) {
+      if (!token.cancelled) {
+        token.cancel();
+        throw error;
+      }
+    } finally {
+      if (!token.cancelled) {
+        motion.moving = false;
+        setFocusedBlock(undefined);
+      }
+    }
+  };
+  const centerBlock = async (
+    { token, source }: Jump,
+    block: PDFBlock,
+    origin: Pane,
+  ) => {
+    if (token.cancelled) return;
     setFocusedBlock(block.id);
     const anchor = { blockId: block.id, fraction: 0.5 };
+    // Center both panels independently, even if the paragraphs differ in height.
+    await Promise.all([
+      mode !== "translation" && !reflow && source?.focusBlock?.(block.id, mode),
+      (mode !== "source" || reflow) &&
+        followTranslation(anchor, undefined, {
+          smooth: true,
+          center: true,
+          token,
+        }),
+    ]);
+    if (token.cancelled) return;
+    control.current.following(origin);
     pinPage(block.page);
     recordReading(anchor);
-    // Both panels center their own geometry; a tall translation must not shift
-    // a short original away from its center (or vice versa).
-    const source =
-      mode !== "translation" && !reflow
-        ? engine?.focusBlock?.(block.id, mode)
-        : undefined;
-    const translated =
-      mode !== "source" || reflow
-        ? followTranslation(anchor, undefined, { smooth: true, center: true })
-        : undefined;
-    const completed = Promise.all([source, translated])
-      .catch((e) => toast.error(e.message))
-      .finally(() => {
-        if (operation === motion.operation) {
-          motion.moving = false;
-          setFocusedBlock(undefined);
-          control.current.following(origin);
-        }
-      });
     publishReading(anchor);
-    return completed;
   };
+  const focusBlock = (block: PDFBlock, origin: Pane) =>
+    runJump((jump) => centerBlock(jump, block, origin), origin).catch((e) =>
+      toast.error(e.message),
+    );
   const focusTranslation = (block: PDFBlock) => {
     void focusBlock(block, "translation");
   };
@@ -276,96 +260,80 @@ export function useReadingSync({
       })[0]
     );
   };
-  const startJump = () => {
-    settled.cancel();
-    input(mode === "translation" || reflow ? "translation" : "source");
-  };
-  const go = async (location: DocumentLocation, jump = false) => {
-    startJump();
-    const operation = explicitFocus.current.operation;
-    pinPage(location.page);
+  const move = async (
+    { token, source }: Jump,
+    location: DocumentLocation,
+    annotation = false,
+  ) => {
+    if (token.cancelled) return;
+    if (!reflow) {
+      await (annotation && source?.jumpToAnnotation
+        ? source.jumpToAnnotation(location)
+        : source?.goTo(location));
+      if (token.cancelled) return;
+    }
     const block = locationBlock(location);
-    if (block) {
-      const anchor = {
-        blockId: block.id,
-        fraction:
-          location.y === undefined
-            ? 0
-            : Math.max(
-                0,
-                Math.min(
-                  1,
-                  (location.y - block.bounds.y) / (block.bounds.height || 1),
-                ),
-              ),
-      };
-      recordReading(anchor);
-      followTranslation(anchor, location.translation?.sentenceIndexes[0]);
-      publishReading(anchor);
-    } else {
+    if (!block) {
+      pinPage(location.page);
       reading.current = undefined;
       progressSeeded.current = true;
       publishLocation(location);
+      return;
     }
-    if (!reflow) {
-      explicitFocus.current.moving = true;
-      try {
-        await (jump && engine?.jumpToAnnotation
-          ? engine.jumpToAnnotation(location)
-          : engine?.goTo(location));
-      } finally {
-        if (operation === explicitFocus.current.operation)
-          explicitFocus.current.moving = false;
-      }
-    }
-    if (!jump || !block) return;
     // A zoom or a late translation can move the destination during the jump.
-    await layoutSettled();
-    if (operation === explicitFocus.current.operation)
-      followTranslation(
-        reading.current ?? { blockId: block.id, fraction: 0 },
-        location.translation?.sentenceIndexes[0],
-      );
-  };
-  // A distant jump can relayout the PDF pages. Let it settle before focus.
-  const focusRequest = useRef(0);
-  const focus = async (location: DocumentLocation) => {
-    const block = locationBlock(location);
-    const request = ++focusRequest.current;
-    if (block && !facade.current?.isNear?.(location)) {
-      await go(location);
-      // Reader input while the layout settles supersedes this jump.
-      const operation = explicitFocus.current.operation;
+    if (annotation) {
       await layoutSettled();
-      if (
-        request !== focusRequest.current ||
-        operation !== explicitFocus.current.operation
-      )
-        return;
+      if (token.cancelled) return;
     }
-    const completed = block
-      ? focusBlock(
-          block,
-          state.current.mode === "translation" || state.current.reflow
-            ? "translation"
-            : "source",
-        )
-      : go(location);
-    const operation = explicitFocus.current.operation;
-    await completed;
-    if (operation !== explicitFocus.current.operation) return;
-    if (
-      location.type === "pdf" &&
-      !(location.translation && location.quoteContext) &&
-      mode !== "translation" &&
-      !reflow
-    )
-      engine?.flashReference?.(location, location.quote ?? "");
+    const anchor = {
+      blockId: block.id,
+      fraction: Math.max(
+        0,
+        Math.min(
+          1,
+          ((location.y ?? block.bounds.y) - block.bounds.y) /
+            (block.bounds.height || 1),
+        ),
+      ),
+    };
+    pinPage(location.page);
+    recordReading(anchor);
+    followTranslation(anchor, location.translation?.sentenceIndexes[0], {
+      token,
+    });
+    publishReading(anchor);
   };
+  const go = (location: DocumentLocation, annotation = false) =>
+    runJump((jump) => move(jump, location, annotation));
+
+  const focus = (location: DocumentLocation) =>
+    runJump(async (jump) => {
+      const { token, source } = jump;
+      const block = locationBlock(location);
+      if (block) {
+        if (!facade.current?.isNear?.(location)) {
+          // Only pre-position the PDF. Publish the destination after focus.
+          if (!reflow) await source?.goTo(location);
+          if (token.cancelled) return;
+          await layoutSettled();
+          if (token.cancelled) return;
+        }
+        await centerBlock(jump, block, side.current);
+      } else {
+        await move(jump, location);
+      }
+      if (
+        !token.cancelled &&
+        !(location.translation && location.quoteContext) &&
+        mode !== "translation" &&
+        !reflow
+      )
+        engine?.flashReference?.(location, location.quote ?? "");
+    });
   const input = (active: typeof side.current, automatic = false) => {
     if (!automatic && sourceView.current) {
       if (readingMode !== "source") sourceView.current.changedFrom = active;
-      else if (sourceReturnOperation.current !== undefined) {
+      else if (sourceReturnToken.current !== undefined) {
         // Drop the snapshot before another mode change can cancel the frame.
         engine?.discardSourceZoom?.();
         sourceView.current = undefined;
@@ -381,9 +349,8 @@ export function useReadingSync({
       (active === "translation" && side.current === "source")
     )
       engine?.cancelBlockFocus?.();
-    explicitFocus.current.operation++;
-    explicitFocus.current.moving = false;
-    setFocusedBlock(undefined);
+    explicitFocus.current.token?.cancel();
+    explicitFocus.current.token = undefined;
     side.current = active;
     control.current.input(active);
   };
@@ -391,7 +358,7 @@ export function useReadingSync({
     if (
       selecting.current ||
       explicitFocus.current.moving ||
-      translationMotion.current.moving ||
+      translationMotion.current ||
       !pane.current ||
       (reflow && !!reading.current && !reflowRestored.current) ||
       !control.current.canFollow("translation")
@@ -476,7 +443,9 @@ export function useReadingSync({
     focusBlock,
     focusTranslation,
     locationBlock,
-    startJump,
+    runJump,
+    move,
+    centerBlock,
     go,
     focus,
     input,

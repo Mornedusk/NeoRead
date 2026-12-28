@@ -12,6 +12,7 @@ import type {
   TOCItem,
 } from "@neoread/core";
 
+import type { NavigationToken } from "../readers/navigation-token";
 import { ReadingSync } from "../readers/pdf-reading";
 
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
@@ -68,11 +69,10 @@ export function useReadingSession({
     anchor: PDFReadingAnchor | undefined;
     changedFrom?: "source" | "translation";
   }>(undefined);
-  const sourceReturnOperation = useRef<number>(undefined);
+  const sourceReturnToken = useRef<NavigationToken>(undefined);
   const syncEnabledRef = useRef(syncEnabled);
   syncEnabledRef.current = syncEnabled;
-  const explicitFocus = useRef({
-    operation: 0,
+  const explicitFocus = useRef<{ token?: NavigationToken; moving: boolean }>({
     moving: false,
   });
   const root = useRef<HTMLDivElement>(null),
@@ -87,17 +87,16 @@ export function useReadingSession({
   );
   const pendingRestore = useRef(true);
   const progressSeeded = useRef(false);
-  const translationMotion = useRef({
-    operation: 0,
-    moving: false,
-    blockId: "",
-  });
+  const translationMotion = useRef<
+    { token: NavigationToken; blockId: string } | undefined
+  >(undefined);
   const pressedBlock = useRef<{ id: string; x: number; y: number } | undefined>(
     undefined,
   );
   const cancelTranslationMotion = () => {
-    translationMotion.current.operation++;
-    translationMotion.current.moving = false;
+    const motion = translationMotion.current;
+    translationMotion.current = undefined;
+    motion?.token.cancel();
   };
   const blockById = useMemo(
     () => new Map(blocks.map((block) => [block.id, block])),
@@ -135,7 +134,7 @@ export function useReadingSession({
     deferredFocus,
     previousPaneMode,
     sourceView,
-    sourceReturnOperation,
+    sourceReturnToken,
     syncEnabledRef,
     explicitFocus,
     root,

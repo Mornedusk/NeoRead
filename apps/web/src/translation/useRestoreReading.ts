@@ -7,6 +7,7 @@ import type {
   ReaderEvents,
 } from "@neoread/core";
 
+import { NavigationToken } from "../readers/navigation-token";
 import { toast } from "sonner";
 
 import type { ReadingMode } from "./reading-mode";
@@ -55,7 +56,7 @@ export function useRestoreReading({
   const {
     progressSeeded,
     reading,
-    sourceReturnOperation,
+    sourceReturnToken,
     sourceView,
     scrollFrame,
     pendingRestore,
@@ -86,10 +87,10 @@ export function useRestoreReading({
   }, [blocks, doc.id]);
   useLayoutEffect(() => {
     input(paneMode === "translation" ? "translation" : "source", true);
-    if (!active && sourceReturnOperation.current !== undefined) {
+    if (!active && sourceReturnToken.current !== undefined) {
       engine?.discardSourceZoom?.();
       sourceView.current = undefined;
-      sourceReturnOperation.current = undefined;
+      sourceReturnToken.current = undefined;
     }
     cancelAnimationFrame(scrollFrame.current);
     scrollFrame.current = 0;
@@ -104,7 +105,7 @@ export function useRestoreReading({
       scrollFrame.current = 0;
       cancelTranslationMotion();
       deferredFocus.cancel();
-      explicitFocus.current.operation++;
+      explicitFocus.current.token?.cancel();
       engine?.cancelBlockFocus?.();
     };
   }, [readingMode, paneMode, active, doc.id]);
@@ -121,14 +122,15 @@ export function useRestoreReading({
     window.getSelection()?.removeAllRanges();
     void engine.focusSentences?.("", []);
     const anchor = reading.current;
-    const operation = explicitFocus.current.operation;
+    const token = (explicitFocus.current.token ??= new NavigationToken());
+    const stale = () => cancelled || token.cancelled;
     // Late parsed blocks can restart this effect before the two layout frames
-    // finish. Keep the original operation until the return actually runs.
-    if (paneMode !== "source") sourceReturnOperation.current = undefined;
+    // finish. Keep the original token until the return actually runs.
+    if (paneMode !== "source") sourceReturnToken.current = undefined;
     else if (layoutChanged && sourceView.current)
-      sourceReturnOperation.current = operation;
-    const sourceOperation = sourceReturnOperation.current;
-    const restoringSource = sourceOperation !== undefined;
+      sourceReturnToken.current = token;
+    const sourceToken = sourceReturnToken.current;
+    const restoringSource = sourceToken !== undefined;
     const restore = async () => {
       if (!pendingRestore.current) return;
       if (reflow) {
@@ -165,8 +167,7 @@ export function useRestoreReading({
           // Keep the usual fit-width path when there was no source snapshot.
           events.zoom?.("width");
           await engine.setTheme({ ...state.current.theme, zoom: "width" });
-          if (cancelled || operation !== explicitFocus.current.operation)
-            return;
+          if (stale()) return;
         }
       }
       if (anchor && !blocks.some((block) => block.id === anchor.blockId))
@@ -176,44 +177,26 @@ export function useRestoreReading({
       if (mode !== "translation" && anchor) {
         await engine.followBlock?.(anchor);
       }
-      if (
-        !cancelled &&
-        operation === explicitFocus.current.operation &&
-        mode !== "source" &&
-        anchor
-      )
-        followTranslation(anchor);
-      if (
-        !cancelled &&
-        operation === explicitFocus.current.operation &&
-        anchor
-      ) {
-        pendingRestore.current = false;
+      if (stale()) return;
+      pendingRestore.current = false;
+      if (anchor) {
+        if (mode !== "source") followTranslation(anchor);
         const block = blocks.find((block) => block.id === anchor.blockId);
         if (block) pinPage(block.page);
         publishReading(anchor);
-      } else if (
-        !anchor &&
-        !cancelled &&
-        operation === explicitFocus.current.operation
-      ) {
-        pendingRestore.current = false;
       }
     };
     const apply = () =>
       void restore().catch((e) => {
-        if (!cancelled) toast.error(e.message);
+        if (!stale()) toast.error(e.message);
       });
     let frame = 0;
     if (layoutChanged || restoringSource) {
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
           if (cancelled) return;
-          if (restoringSource) sourceReturnOperation.current = undefined;
-          if (
-            (sourceOperation ?? operation) === explicitFocus.current.operation
-          )
-            apply();
+          if (restoringSource) sourceReturnToken.current = undefined;
+          if (!stale() && !sourceToken?.cancelled) apply();
           else if (restoringSource && sourceView.current) {
             engine.discardSourceZoom?.();
             sourceView.current = undefined;

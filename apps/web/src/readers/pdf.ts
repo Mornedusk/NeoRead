@@ -7,6 +7,11 @@ import { selectionContext } from "./selection-context";
 import { selectionAnchor, isSelectionToolbar } from "./selection-anchor";
 import { pdfQuotePoint } from "./pdf-reference-location";
 import { PDFBlockOverlay, referenceBlock } from "./pdf-blocks";
+import type {
+  NavigationCommands,
+  NavigationEngine,
+  NavigationToken,
+} from "./navigation-token";
 import { PDFReadingNavigation } from "./pdf-navigation";
 import { PDFViewport } from "./pdf-viewport";
 import { PDFZoom } from "./pdf-zoom";
@@ -29,7 +34,6 @@ import type {
   Document,
   DocumentLocation,
   PDFLocation,
-  ReaderAdapter,
   ReaderEvents,
   ReaderSelection,
   ReaderTheme,
@@ -83,7 +87,7 @@ function textLayerRects(range: Range, page: Element) {
   });
 }
 
-export class PDFReaderAdapter implements ReaderAdapter {
+export class PDFReaderAdapter implements NavigationEngine {
   private pdf?: pdfjs.PDFDocumentProxy;
   private task?: pdfjs.PDFDocumentLoadingTask;
   private viewer: WindowedPDFViewer;
@@ -113,7 +117,6 @@ export class PDFReaderAdapter implements ReaderAdapter {
   private modifierDown = false;
   private disposed = false;
   private renderErrorReported = false;
-  private navigationRequest = 0;
   private blocks: PDFBlockOverlay;
   private blockData: PDFBlock[] = [];
   private selecting = false;
@@ -415,22 +418,40 @@ export class PDFReaderAdapter implements ReaderAdapter {
       Math.min(view.bottom, top + view.height) - Math.max(view.top, top);
     return overlap > view.height / 2;
   }
+  beginNavigation(token: NavigationToken): NavigationCommands {
+    this.navigation.begin(token);
+    return {
+      goTo: (location) => this.navigate(location, false, token),
+      jumpToAnnotation: (location) => this.navigate(location, true, token),
+      next: () => this.next(token),
+      previous: () => this.previous(token),
+      focusBlock: (id, layout) => this.focusBlock(id, layout, token),
+      focusSentences: (id, sources, scroll) =>
+        this.focusSentences(id, sources, scroll, token),
+      focusPassages: (passages, scroll) =>
+        this.focusPassages(passages, scroll, token),
+    };
+  }
   goTo(location: DocumentLocation) {
     return this.navigate(location, false);
   }
   jumpToAnnotation(location: DocumentLocation) {
     return this.navigate(location, true);
   }
-  private async navigate(location: DocumentLocation, jump: boolean) {
+  private async navigate(
+    location: DocumentLocation,
+    jump: boolean,
+    token = this.navigation.begin(),
+  ) {
+    if (token.cancelled) return;
     this.viewport.cancelAnimation();
     this.zoom.settle();
     if (location.type !== "pdf" || !this.pdf) return;
     this.locationHighlight.clear();
-    const request = ++this.navigationRequest;
     this.clearSelection();
     const page = Math.max(1, Math.min(this.pdf.numPages, location.page));
     const pdfPage = await this.pdf.getPage(page);
-    if (this.disposed || request !== this.navigationRequest) return;
+    if (token.cancelled) return;
     const viewport = pdfPage.getViewport({ scale: 1 });
     // An annotation's union of rects, like Zotero's bounding rect.
     const rects = location.rects?.length ? location.rects : undefined;
@@ -445,26 +466,33 @@ export class PDFReaderAdapter implements ReaderAdapter {
         : undefined;
     if (!point && location.quote) {
       const content = await pdfPage.getTextContent();
+      if (token.cancelled) return;
       point = pdfQuotePoint(
         content.items.filter((item) => "str" in item),
         location.quote,
         viewport,
       );
     }
-    if (this.disposed || request !== this.navigationRequest) return;
     const completed = jump
-      ? this.navigation.jumpTo(page, point ?? { x: 0, y: 0 })
-      : await this.navigation.goTo(page, point);
-    if (!completed || this.disposed || request !== this.navigationRequest)
-      return;
+      ? this.navigation.jumpTo(page, point ?? { x: 0, y: 0 }, token)
+      : await this.navigation.goTo(page, point, token);
+    if (!completed || token.cancelled) return;
     this.location = { ...location, page };
     this.events.location(this.location, page / this.pdf.numPages);
   }
-  async next() {
-    await this.goTo({ type: "pdf", page: this.location.page + 1 });
+  next(token?: NavigationToken) {
+    return this.navigate(
+      { type: "pdf", page: this.location.page + 1 },
+      false,
+      token,
+    );
   }
-  async previous() {
-    await this.goTo({ type: "pdf", page: this.location.page - 1 });
+  previous(token?: NavigationToken) {
+    return this.navigate(
+      { type: "pdf", page: this.location.page - 1 },
+      false,
+      token,
+    );
   }
   private async pageText(page: number) {
     if (!this.texts.has(page) && this.pdf) {
@@ -739,28 +767,15 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.annotationLayer.setBlocks(blocks);
   }
   async focusReference(location: DocumentLocation, text: string) {
-    this.viewport.cancelAnimation();
-    if (location.type !== "pdf" || this.disposed) return false;
+    const token = this.navigation.begin();
+    if (location.type !== "pdf" || token.cancelled) return false;
     const block = referenceBlock(this.blockData, location, text);
     if (!block) return false;
-    this.zoom.settle();
-    this.fitWidth = false;
-    this.clearSelection();
-    this.appliedZoom = this.viewer.currentScale;
-    this.events.zoom?.(this.appliedZoom, "focus");
-    this.viewport.reset();
-    const reached = await this.navigation.focusBlock(block.id, "source");
-    if (reached) {
-      this.appliedZoom = this.viewer.currentScale;
-      this.events.zoom?.(this.appliedZoom, "focus");
-      this.viewport.reset();
-      this.location = { ...location, page: block.page };
-      this.events.location(
-        this.location,
-        block.page / (this.pdf?.numPages || 1),
-      );
-    }
-    return reached;
+    if (!(await this.centerBlock(block.id, "source", token)) || token.cancelled)
+      return false;
+    this.location = { ...location, page: block.page };
+    this.events.location(this.location, block.page / (this.pdf?.numPages || 1));
+    return true;
   }
   flashReference(location: DocumentLocation, text: string) {
     if (location.type !== "pdf" || this.disposed) return;
@@ -781,21 +796,34 @@ export class PDFReaderAdapter implements ReaderAdapter {
   setSearchBlocks(blockIds: string[]) {
     this.blocks.setSearchBlocks(blockIds);
   }
-  async focusBlock(blockId: string, layout: "source" | "parallel") {
-    this.viewport.cancelAnimation();
+  async focusBlock(
+    blockId: string,
+    layout: "source" | "parallel",
+    token = this.navigation.begin(),
+  ) {
     if (!this.blockData.some((block) => block.id === blockId)) return;
-    this.zoom.settle();
-    this.fitWidth = false;
-    this.clearSelection();
+    await this.centerBlock(blockId, layout, token);
+  }
+  private syncFocusZoom() {
     this.appliedZoom = this.viewer.currentScale;
     this.events.zoom?.(this.appliedZoom, "focus");
     this.viewport.reset();
-    const reached = await this.navigation.focusBlock(blockId, layout);
-    if (reached) {
-      this.appliedZoom = this.viewer.currentScale;
-      this.events.zoom?.(this.appliedZoom, "focus");
-      this.viewport.reset();
-    }
+  }
+  private async centerBlock(
+    blockId: string,
+    layout: "source" | "parallel",
+    token: NavigationToken,
+  ) {
+    if (token.cancelled) return false;
+    this.viewport.cancelAnimation();
+    this.zoom.settle();
+    this.fitWidth = false;
+    this.clearSelection();
+    this.syncFocusZoom();
+    const reached = await this.navigation.focusBlock(blockId, layout, token);
+    if (!reached || token.cancelled) return false;
+    this.syncFocusZoom();
+    return true;
   }
   captureSourceZoom() {
     // Keep the first snapshot through rapid reversals, including hidden panes.
@@ -870,9 +898,17 @@ export class PDFReaderAdapter implements ReaderAdapter {
   sentenceRanges(passages: import("@neoread/core").PDFPassage[]) {
     return this.navigation.sentenceRanges(passages);
   }
-  focusSentences(blockId: string, sources: string[], scroll = false) {
-    if (scroll) this.zoom.settle();
-    return this.navigation.focusSentences(blockId, sources, scroll);
+  focusSentences(
+    blockId: string,
+    sources: string[],
+    scroll = false,
+    token?: NavigationToken,
+  ) {
+    return this.focusPassages(
+      sources.length ? [{ blockId, sources }] : [],
+      scroll,
+      token,
+    );
   }
   hoverBlock(blockId: string | null) {
     this.blocks.setLinkedBlock(blockId);
@@ -880,9 +916,10 @@ export class PDFReaderAdapter implements ReaderAdapter {
   focusPassages(
     passages: import("@neoread/core").PDFPassage[],
     scroll = false,
+    token?: NavigationToken,
   ) {
-    if (scroll) this.zoom.settle();
-    return this.navigation.focusPassages(passages, scroll);
+    if (scroll && !token?.cancelled) this.zoom.settle();
+    return this.navigation.focusPassages(passages, scroll, token);
   }
   matchSentences(
     location: PDFLocation,

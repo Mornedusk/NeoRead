@@ -694,3 +694,32 @@ it("still zooms down within 5 percent if keeping the current scale would clip a 
     s.nav.destroy();
   }
 });
+
+it("never starts a delayed block zoom or reports its anchor after a newer navigation", async () => {
+  const { nav, page, viewer, host, focus, anchor } = setup();
+  const loaded = await page();
+  let release!: () => void;
+  page.mockImplementationOnce(async () => {
+    await new Promise<void>((done) => {
+      release = done;
+    });
+    return loaded;
+  });
+  try {
+    const pending = nav.focusBlock("a");
+    expect(nav.jumpTo(2, { x: 0, y: 0.25 })).toBe(true);
+    const top = host.scrollTop;
+    release();
+    expect(await pending).toBe(false);
+    expect(host.scrollTop).toBe(top);
+    expect(viewer.updateScale).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalledWith("a");
+    expect(anchor).not.toHaveBeenCalled();
+    const next = nav.focusBlock("b");
+    await vi.advanceTimersByTimeAsync(400);
+    expect(await next).toBe(true);
+    expect(focus).toHaveBeenCalledWith("b");
+  } finally {
+    nav.destroy();
+  }
+});

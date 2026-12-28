@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { defaultTheme, type Document } from "@neoread/core";
 
 const state = vi.hoisted(() => ({
+  getPage: vi.fn(),
+  getTextContent: vi.fn(),
   scale: 1,
   scaleValue: "page-width",
   update: vi.fn(),
@@ -17,10 +19,7 @@ vi.mock("../pdfjs", () => ({
   getDocument: () => ({
     promise: Promise.resolve({
       numPages: 10,
-      getPage: async () => ({
-        getViewport: () => ({ width: 750, height: 900 }),
-        getTextContent: async () => ({ items: [] }),
-      }),
+      getPage: state.getPage,
     }),
     destroy: state.destroy,
   }),
@@ -80,6 +79,7 @@ let adapter: PDFReaderAdapter;
 let host: HTMLDivElement;
 const zoom = vi.fn();
 const readingAnchor = vi.fn();
+const location = vi.fn();
 function key(key: string, target: EventTarget = document, extra = {}) {
   const event = new KeyboardEvent("keydown", {
     key,
@@ -108,6 +108,11 @@ beforeEach(async () => {
   vi.clearAllMocks();
   state.scale = 1;
   state.pageNode = undefined;
+  state.getTextContent.mockResolvedValue({ items: [] });
+  state.getPage.mockResolvedValue({
+    getViewport: () => ({ width: 750, height: 900 }),
+    getTextContent: state.getTextContent,
+  });
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -124,7 +129,7 @@ beforeEach(async () => {
   group.append(host);
   document.body.append(group);
   adapter = new PDFReaderAdapter(host, {
-    location: vi.fn(),
+    location,
     selection: vi.fn(),
     ...{ zoom, readingAnchor },
   });
@@ -774,3 +779,77 @@ it("drops an unfinished gesture and releases the compositor layers on close", ()
     expect(pages.style.willChange).toBe("");
     expect(state.update).not.toHaveBeenCalled();
   }));
+
+for (const stage of ["getPage", "getTextContent"] as const) {
+  it.each([
+    "wheel",
+    "pointerdown",
+    "zoom",
+    "cancelBlockFocus",
+    "next",
+    "destroy",
+  ])(
+    `revokes a jump waiting on ${stage} on %s before it can move or publish`,
+    (interrupt) =>
+      timed(async () => {
+        state.pageNode = document.createElement("div");
+        state.pageNode.getBoundingClientRect = () =>
+          new DOMRect(0, 1200 - host.scrollTop, 800, 1000);
+        let release!: () => void;
+        const gate = new Promise<void>((done) => {
+          release = done;
+        });
+        const readViewport = vi.fn(() => ({ width: 800, height: 1000 }));
+        const readItems = vi.fn(() => []);
+        state[stage].mockImplementationOnce(async () => {
+          await gate;
+          return stage === "getPage"
+            ? {
+                getViewport: readViewport,
+                getTextContent: state.getTextContent,
+              }
+            : {
+                get items() {
+                  return readItems();
+                },
+              };
+        });
+        state[stage].mockClear();
+        location.mockClear();
+        const pending = adapter.goTo({
+          type: "pdf",
+          page: 7,
+          quote: "pending",
+        });
+        await Promise.resolve();
+        expect(state[stage]).toHaveBeenCalledOnce();
+        const next = () =>
+          adapter.jumpToAnnotation({ type: "pdf", page: 3, y: 0.4 });
+        if (interrupt === "next") await next();
+        else if (interrupt === "destroy") await adapter.destroy();
+        else if (interrupt === "cancelBlockFocus") adapter.cancelBlockFocus();
+        else if (interrupt === "zoom") key("+");
+        else if (interrupt === "wheel") wheel({ ctrlKey: false });
+        else
+          host.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+        await vi.advanceTimersByTimeAsync(300);
+        if (interrupt !== "next") host.scrollTop = 42;
+        const top = host.scrollTop;
+        const calls = location.mock.calls.length;
+        release();
+        await vi.advanceTimersByTimeAsync(500);
+        await pending;
+        expect(host.scrollTop).toBe(top);
+        expect(location).toHaveBeenCalledTimes(calls);
+        expect(readViewport).not.toHaveBeenCalled();
+        expect(readItems).not.toHaveBeenCalled();
+        if (interrupt === "destroy") return;
+        if (interrupt !== "next") await next();
+        expect(host.scrollTop).toBe(1595);
+        expect(location).toHaveBeenLastCalledWith(
+          expect.objectContaining({ page: 3 }),
+          0.3,
+        );
+      }),
+  );
+}

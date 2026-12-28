@@ -1,13 +1,15 @@
+import { referenceBlock } from "../readers/pdf-blocks";
 import { figureTarget } from "../readers/figure-references";
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
+import type { NavigationToken } from "../readers/navigation-token";
+import { useStableHandlers } from "./useStableHandlers";
 
 import type {
   DocumentLocation,
   PDFBlock,
   ReaderAdapter,
   ReaderEvents,
-  ReaderSelection,
   TOCItem,
 } from "@neoread/core";
 
@@ -24,6 +26,57 @@ import type { Dispatch, SetStateAction } from "react";
 import type { useReadingSync } from "./useReadingSync";
 import type { useReadingSession } from "./useReadingSession";
 import type { useReadingPosition } from "./useReadingPosition";
+type PaneCommands = Pick<
+  ReaderAdapter,
+  | "getLocation"
+  | "isNear"
+  | "goTo"
+  | "jumpToAnnotation"
+  | "next"
+  | "previous"
+  | "focusLocation"
+  | "focusBlock"
+  | "focusReference"
+  | "flashReference"
+  | "focusSentences"
+  | "focusPassages"
+  | "cancelBlockFocus"
+  | "getSelection"
+  | "clearSelection"
+  | "prepareAnnotation"
+  | "search"
+>;
+
+// These commands always address the PDF, including when its pane is hidden.
+function sourceCommands(
+  pdf: ReaderAdapter,
+): Omit<ReaderAdapter, keyof PaneCommands> {
+  return {
+    open: pdf.open.bind(pdf),
+    getTOC: pdf.getTOC.bind(pdf),
+    getPageCount: pdf.getPageCount?.bind(pdf),
+    highlight: pdf.highlight.bind(pdf),
+    setTheme: pdf.setTheme.bind(pdf),
+    preferTheme: pdf.preferTheme?.bind(pdf),
+    getContext: pdf.getContext.bind(pdf),
+    setBlocks: pdf.setBlocks?.bind(pdf),
+    setSearchBlocks: pdf.setSearchBlocks?.bind(pdf),
+    hoverBlock: pdf.hoverBlock?.bind(pdf),
+    renderBlockImage: pdf.renderBlockImage?.bind(pdf),
+    followBlock: pdf.followBlock?.bind(pdf),
+    previewCitation: pdf.previewCitation?.bind(pdf),
+    hideCitationPreview: pdf.hideCitationPreview?.bind(pdf),
+    resolveCitation: pdf.resolveCitation?.bind(pdf),
+    sentenceRanges: pdf.sentenceRanges?.bind(pdf),
+    matchSentences: pdf.matchSentences?.bind(pdf),
+    captureSourceZoom: pdf.captureSourceZoom?.bind(pdf),
+    restoreSourceZoom: pdf.restoreSourceZoom?.bind(pdf),
+    discardSourceZoom: pdf.discardSourceZoom?.bind(pdf),
+    refreshBlockTools: pdf.refreshBlockTools?.bind(pdf),
+    destroy: pdf.destroy.bind(pdf),
+  };
+}
+
 export function useReadingAdapter({
   readingSync,
   readingSession,
@@ -45,18 +98,27 @@ export function useReadingAdapter({
   setEngine: Dispatch<SetStateAction<ReaderAdapter | undefined>>;
   onReady: (adapter: ReaderAdapter, toc: TOCItem[]) => void;
 }) {
-  const { locationBlock, go, focus, startJump, focusBlock } = readingSync;
+  const { locationBlock, go, focus, runJump, move, centerBlock, input } =
+    readingSync;
   const { pane, root, facade, outline, state, reading, targetNode, selection } =
     readingSession;
-  const { blockLocation } = readingPosition; // Keep the public adapter usable by TOC, notes and page navigation in all modes.
+  const { blockLocation } = readingPosition;
   // The PDF engine is hidden while reflowed; mark the visible source text.
   const flash = (location: DocumentLocation, text: string) => {
     const block = location.type === "pdf" && locationBlock(location);
     if (block && pane.current)
       flashReflowReference(pane.current, block.id, location.quote || text);
   };
-  const actions = useRef({ go, focus, flash, startJump });
-  actions.current = { go, focus, flash, startJump };
+  const actions = useStableHandlers({
+    go,
+    focus,
+    flash,
+    runJump,
+    move,
+    centerBlock,
+    input,
+    locationBlock,
+  });
   useEffect(() => {
     if (!root.current || !engine) return;
     return installCitationHover(
@@ -84,146 +146,162 @@ export function useReadingAdapter({
       () => engine.hideCitationPreview?.(),
     );
   }, [engine, blocks, mode]);
-  // Reflowed paragraphs share one paragraph box: hover outline, copy and
-  // ask-AI actions, and an optional click-to-focus movement.
-  const visitCitation = async (blockId: string, label: string) => {
-    try {
+  const visitCitation = (blockId: string, label: string) =>
+    runJump(async (jump) => {
       if (label.startsWith("figure:")) {
         const block = figureTarget(blocks, label.slice(7));
         if (!block) throw new Error(`未找到图 ${label.slice(7)} 的位置`);
         if (facade.current) events.internalLink?.(facade.current.getLocation());
-        focusBlock(block, "translation");
+        await centerBlock(jump, block, "translation");
         return;
       }
-      const target =
-        (await engine?.resolveCitation?.(blockId, label)) ??
-        numberedReference(blocks, label);
+      const resolved = await engine?.resolveCitation?.(blockId, label);
+      if (jump.token.cancelled) return;
+      const target = resolved ?? numberedReference(blocks, label);
       if (!target) throw new Error(`未找到参考论文 [${label}] 的位置`);
       if (facade.current) events.internalLink?.(facade.current.getLocation());
-      await go(target);
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-  };
-  const ready = (adapter: ReaderAdapter, toc: TOCItem[]) => {
+      await move(jump, target);
+    }, "translation").catch((e) => toast.error(e.message));
+
+  const ready = (target: ReaderAdapter, toc: TOCItem[]) => {
     outline.current = toc;
-    setEngine(adapter);
-    facade.current = new Proxy(adapter, {
-      get(target, key) {
-        if (key === "prepareAnnotation")
-          return async (value: ReaderSelection) => {
-            if (value.location.type !== "pdf") return value;
-            // Keep navigation metadata, but never persist a cross-side mark.
-            const { sentenceLink: _, ...location } = value.location;
-            return { ...value, location };
-          };
-        if (key === "goTo")
-          return (l: DocumentLocation) => actions.current.go(l);
-        if (key === "flashReference" && state.current.reflow)
-          return (l: DocumentLocation, text: string) =>
-            actions.current.flash(l, text);
-        if (key === "search")
-          return async (query: string) => {
-            const current = state.current;
-            if (!current.blocks.length) return target.search(query);
-            const found = searchPDFBlocks(
-              query,
-              current.blocks,
-              current.translations,
-            );
-            const parsedPages = new Set(
-              current.blocks.map((block) => block.page),
-            );
-            if (
-              parsedPages.size >= (target.getPageCount?.() ?? parsedPages.size)
-            )
-              return found;
-            const unparsed = (await target.search(query)).filter(
-              (result) =>
-                result.location.type === "pdf" &&
-                !parsedPages.has(result.location.page),
-            );
-            return [...found, ...unparsed].slice(0, 100);
-          };
-        if (key === "focusLocation")
-          return (l: DocumentLocation) => actions.current.focus(l);
-        if (key === "jumpToAnnotation")
-          return (l: DocumentLocation) => actions.current.go(l, true);
-        if (key === "next" || key === "previous")
-          return () => {
-            if (!state.current.blocks.length) {
-              if (state.current.reflow) return Promise.resolve();
-              actions.current.startJump();
-              return target[key]();
-            }
-            const block = state.current.blocks.find(
-              (b) => b.id === reading.current?.blockId,
-            );
-            const current =
-              block?.page ??
-              (state.current.reflow
-                ? 1
-                : (target.getLocation() as { page: number }).page);
-            return actions.current.go({
-              type: "pdf",
-              page: Math.max(1, current + (key === "next" ? 1 : -1)),
-            });
-          };
-        if (
-          key === "getLocation" &&
-          (state.current.mode === "translation" || state.current.reflow)
-        )
-          return () => {
-            const block = state.current.blocks.find(
-              (b) => b.id === reading.current?.blockId,
-            );
-            return block
-              ? blockLocation(block, reading.current?.fraction)
-              : state.current.reflow
-                ? { type: "pdf", page: 1 }
-                : target.getLocation();
-          };
-        if (
-          key === "isNear" &&
-          (state.current.mode === "translation" || state.current.reflow)
-        )
-          return (location: DocumentLocation) => {
-            const block = locationBlock(location),
-              host = pane.current;
-            const node = block && targetNode(block.id);
-            if (!block || !host || !node || location.type !== "pdf")
-              return false;
-            const rect = node.getBoundingClientRect(),
-              view = host.getBoundingClientRect();
-            const fraction = Math.max(
-              0,
-              Math.min(
-                1,
-                ((location.y ?? block.bounds.y) - block.bounds.y) /
-                  (block.bounds.height || 1),
-              ),
-            );
-            return (
-              Math.abs(
-                rect.top + rect.height * fraction - view.top - view.height / 2,
-              ) <
-              view.height / 4
-            );
-          };
-        if (key === "clearSelection")
-          return () => {
-            window.getSelection()?.removeAllRanges();
-            selection.current = null;
-            void target.focusSentences?.("", []);
-            state.current.events.selection(null);
-            target.clearSelection();
-          };
-        if (key === "getSelection")
-          return () => selection.current ?? target.getSelection();
-        const value = Reflect.get(target, key);
-        return typeof value === "function" ? value.bind(target) : value;
+    setEngine(target);
+    const textPane = () =>
+      state.current.mode === "translation" || state.current.reflow;
+    const origin = (): "translation" | "source" =>
+      textPane() ? "translation" : "source";
+    const currentBlock = () =>
+      state.current.blockById.get(reading.current?.blockId ?? "");
+    const turn = (delta: 1 | -1) =>
+      actions.runJump(async (jump) => {
+        if (!state.current.blocks.length) {
+          if (!state.current.reflow)
+            await (delta === 1 ? jump.source?.next() : jump.source?.previous());
+          return;
+        }
+        const page =
+          currentBlock()?.page ??
+          (state.current.reflow ? 1 : target.getLocation().page);
+        await actions.move(jump, {
+          type: "pdf",
+          page: Math.max(1, page + delta),
+        });
+      });
+    // Chat calls flashReference separately after awaiting the visit. Associate
+    // that continuation with its original command, even if another jump won.
+    const references = new WeakMap<DocumentLocation, NavigationToken>();
+    const commands: PaneCommands = {
+      goTo: (location) => actions.go(location),
+      focusLocation: actions.focus,
+      jumpToAnnotation: (location) => actions.go(location, true),
+      next: () => turn(1),
+      previous: () => turn(-1),
+      focusBlock: (id) =>
+        actions.runJump(async (jump) => {
+          const block = state.current.blockById.get(id);
+          if (block) await actions.centerBlock(jump, block, origin());
+        }),
+      async focusReference(location, text) {
+        await actions.runJump(async (jump) => {
+          references.set(location, jump.token);
+          const block = referenceBlock(state.current.blocks, location, text);
+          if (block) await actions.centerBlock(jump, block, origin());
+          else await actions.move(jump, location);
+        });
+        // The fallback is part of this command. A cancelled focus must never
+        // trigger a second, uncancellable goTo in the workspace.
+        return true;
       },
-    });
+      flashReference(location, text) {
+        if (references.get(location)?.cancelled) return;
+        if (state.current.reflow) actions.flash(location, text);
+        else target.flashReference?.(location, text);
+      },
+      focusSentences:
+        target.focusSentences &&
+        ((id, sources, scroll) =>
+          scroll
+            ? actions.runJump(async ({ source }) => {
+                await source?.focusSentences?.(id, sources, true);
+              })
+            : target.focusSentences!(id, sources, scroll)),
+      focusPassages:
+        target.focusPassages &&
+        ((passages, scroll) =>
+          scroll
+            ? actions.runJump(async ({ source }) => {
+                await source?.focusPassages?.(passages, true);
+              })
+            : target.focusPassages!(passages, scroll)),
+      cancelBlockFocus() {
+        actions.input(readingSession.side.current, true);
+        target.cancelBlockFocus?.();
+      },
+      getLocation() {
+        if (!textPane()) return target.getLocation();
+        const block = currentBlock();
+        return block
+          ? blockLocation(block, reading.current?.fraction)
+          : state.current.reflow
+            ? { type: "pdf", page: 1 }
+            : target.getLocation();
+      },
+      isNear(location) {
+        if (!textPane()) return target.isNear?.(location) ?? false;
+        const block = actions.locationBlock(location),
+          host = pane.current;
+        const node = block && targetNode(block.id);
+        if (!block || !host || !node || location.type !== "pdf") return false;
+        const rect = node.getBoundingClientRect(),
+          view = host.getBoundingClientRect();
+        const fraction = Math.max(
+          0,
+          Math.min(
+            1,
+            ((location.y ?? block.bounds.y) - block.bounds.y) /
+              (block.bounds.height || 1),
+          ),
+        );
+        return (
+          Math.abs(
+            rect.top + rect.height * fraction - view.top - view.height / 2,
+          ) <
+          view.height / 4
+        );
+      },
+      async search(query) {
+        const current = state.current;
+        if (!current.blocks.length) return target.search(query);
+        const found = searchPDFBlocks(
+          query,
+          current.blocks,
+          current.translations,
+        );
+        const parsedPages = new Set(current.blocks.map((block) => block.page));
+        if (parsedPages.size >= (target.getPageCount?.() ?? parsedPages.size))
+          return found;
+        const unparsed = (await target.search(query)).filter(
+          (result) =>
+            result.location.type === "pdf" &&
+            !parsedPages.has(result.location.page),
+        );
+        return [...found, ...unparsed].slice(0, 100);
+      },
+      async prepareAnnotation(value) {
+        // Keep navigation metadata, but never persist a cross-side mark.
+        const { sentenceLink: _, ...location } = value.location;
+        return { ...value, location };
+      },
+      clearSelection() {
+        window.getSelection()?.removeAllRanges();
+        selection.current = null;
+        void target.focusSentences?.("", []);
+        state.current.events.selection(null);
+        target.clearSelection();
+      },
+      getSelection: () => selection.current ?? target.getSelection(),
+    };
+    facade.current = { ...sourceCommands(target), ...commands };
     onReady(facade.current, toc);
   };
   return { visitCitation, ready };

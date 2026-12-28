@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import * as motion from "../motion";
+import type { NavigationToken } from "../readers/navigation-token";
 import { copyText } from "../chat/clipboard";
 import { blockActionsHold } from "../BlockActions";
 import { useReaderStore } from "../store";
@@ -2926,4 +2928,196 @@ it("jumps to and highlights a citation within a merged reflow bibliography", asy
   });
   expect(pane.scrollTop).toBeCloseTo(900);
   expect(flash).toHaveBeenCalledOnce();
+});
+
+for (const stage of ["goTo", "layoutSettled"] as const) {
+  it.each(["wheel", "pointerdown", "next", "mode", "unmount", "zoom"])(
+    `revokes a distant focus during ${stage} on %s without publishing or flashing`,
+    async (interrupt) => {
+      await click("对照");
+      const { pane } = translationGeometry();
+      const layout = vi.spyOn(motion, "layoutSettled");
+      const beginNavigation = vi.fn((_token: NavigationToken) => adapter);
+      Object.assign(adapter, { beginNavigation });
+      try {
+        let release!: () => void;
+        const gate = new Promise<void>((done) => {
+          release = done;
+        });
+        const delayed = stage === "goTo" ? vi.mocked(adapter.goTo) : layout;
+        delayed.mockClear().mockReturnValueOnce(gate);
+        events.location.mockClear();
+        let pending!: Promise<void>;
+        await act(async () => {
+          pending = fixture.ready!.focusLocation!({
+            type: "pdf",
+            page: 1,
+            quote: "old",
+          });
+        });
+        expect(delayed).toHaveBeenCalledOnce();
+        expect(beginNavigation).toHaveBeenCalledOnce();
+        expect(events.location).not.toHaveBeenCalled();
+        const [token] = beginNavigation.mock.calls[0];
+        const next = () => fixture.ready!.goTo({ type: "pdf", page: 3 });
+        if (interrupt === "mode") await click("原文");
+        else if (interrupt === "unmount")
+          await act(async () => root.render(null));
+        else if (interrupt === "next") await act(next);
+        else
+          await act(async () => {
+            if (interrupt === "zoom") token.cancel();
+            else if (interrupt === "wheel")
+              host
+                .querySelector(".translation-source")!
+                .dispatchEvent(
+                  new WheelEvent("wheel", { bubbles: true, deltaY: 80 }),
+                );
+            else
+              pane.dispatchEvent(
+                new MouseEvent("pointerdown", { bubbles: true }),
+              );
+          });
+        expect(token.cancelled).toBe(true);
+        pane.scrollTop = 42;
+        const published = events.location.mock.calls.length;
+        await act(async () => {
+          release();
+          await pending;
+        });
+        expect(pane.scrollTop).toBe(42);
+        expect(events.location).toHaveBeenCalledTimes(published);
+        expect(adapter.focusBlock).not.toHaveBeenCalled();
+        expect(adapter.flashReference).not.toHaveBeenCalled();
+        if (stage === "goTo") expect(layout).not.toHaveBeenCalled();
+        if (interrupt === "unmount") return;
+        if (interrupt !== "next") await act(next);
+        expect(events.location).toHaveBeenLastCalledWith(
+          expect.objectContaining({ page: 3 }),
+          expect.any(Number),
+        );
+      } finally {
+        layout.mockRestore();
+        Reflect.deleteProperty(adapter, "beginNavigation");
+      }
+    },
+  );
+}
+
+it("prevents a cancelled reference from triggering the workspace fallback or a late flash", async () => {
+  const target = { type: "pdf" as const, page: 1, quote: "First sentence." };
+  let release!: () => void;
+  vi.mocked(adapter.focusBlock!).mockReturnValueOnce(
+    new Promise((done) => {
+      release = done;
+    }),
+  );
+  const reader = fixture.ready!;
+  await act(async () => {
+    const visit = reader.focusReference!(target, target.quote);
+    await reader.goTo({ type: "pdf", page: 4 });
+    release();
+    if (!(await visit)) await reader.goTo(target);
+    reader.flashReference!(target, target.quote);
+  });
+  expect(adapter.goTo).toHaveBeenCalledExactlyOnceWith({
+    type: "pdf",
+    page: 4,
+  });
+  expect(adapter.flashReference).not.toHaveBeenCalled();
+  expect(events.location).toHaveBeenLastCalledWith(
+    expect.objectContaining({ page: 4 }),
+    expect.any(Number),
+  );
+  await act(async () => {
+    await reader.focusReference!(target, target.quote);
+    reader.flashReference!(target, target.quote);
+  });
+  expect(adapter.flashReference).toHaveBeenCalledExactlyOnceWith(
+    target,
+    target.quote,
+  );
+  expect(events.location).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      reflowPosition: { page: 1, blockId: "p1-b1" },
+    }),
+    expect.any(Number),
+  );
+});
+
+it("holds the same command through block focus and drops its late progress and flash on a sentence jump", async () => {
+  let release!: () => void;
+  vi.mocked(adapter.focusBlock!).mockReturnValueOnce(
+    new Promise((done) => {
+      release = done;
+    }),
+  );
+  const beginNavigation = vi.fn((_token: NavigationToken) => adapter);
+  Object.assign(adapter, { beginNavigation });
+  try {
+    events.location.mockClear();
+    let pending!: Promise<void>;
+    await act(async () => {
+      pending = fixture.ready!.focusLocation!({
+        type: "pdf",
+        page: 1,
+        quote: "old",
+      });
+      await vi.waitFor(() => expect(adapter.focusBlock).toHaveBeenCalledOnce());
+    });
+    expect(beginNavigation).toHaveBeenCalledOnce();
+    await act(async () => {
+      await fixture.ready!.focusSentences!("p1-b1", ["First sentence."], true);
+      release();
+      await pending;
+    });
+    expect(beginNavigation.mock.calls[0][0].cancelled).toBe(true);
+    expect(beginNavigation.mock.calls[1][0].cancelled).toBe(false);
+    expect(adapter.focusSentences).toHaveBeenLastCalledWith(
+      "p1-b1",
+      ["First sentence."],
+      true,
+    );
+    expect(adapter.flashReference).not.toHaveBeenCalled();
+    expect(events.location).not.toHaveBeenCalled();
+  } finally {
+    Reflect.deleteProperty(adapter, "beginNavigation");
+  }
+});
+
+it("leaves the translated viewport and progress to the reader after an annotation jump is interrupted", async () => {
+  await click("对照");
+  const { pane } = translationGeometry();
+  let release!: () => void;
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  const layout = vi.spyOn(motion, "layoutSettled").mockReturnValueOnce(gate);
+  adapter.jumpToAnnotation = vi.fn(async () => {});
+  try {
+    events.location.mockClear();
+    const target = { type: "pdf" as const, page: 1, y: 0.35 };
+    let pending!: Promise<void>;
+    await act(async () => {
+      pending = fixture.ready!.jumpToAnnotation!(target);
+    });
+    expect(adapter.jumpToAnnotation).toHaveBeenCalledExactlyOnceWith(target);
+    expect(layout).toHaveBeenCalledOnce();
+    await act(async () => {
+      pane.dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, deltaY: 100 }),
+      );
+      pane.scrollTop = 80;
+      release();
+      await pending;
+    });
+    expect(events.location).not.toHaveBeenCalled();
+    expect(pane.scrollTop).toBe(80);
+    await act(async () => fixture.ready!.jumpToAnnotation!(target));
+    expect(pane.scrollTop).toBeCloseTo(400);
+    expect(events.location).toHaveBeenCalledOnce();
+  } finally {
+    delete adapter.jumpToAnnotation;
+    layout.mockRestore();
+  }
 });
