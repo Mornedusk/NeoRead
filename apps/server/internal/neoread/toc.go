@@ -21,9 +21,9 @@ const (
 
 var (
 	tocLine = regexp.MustCompile("^(.*?)((?:" + leaderDot + ")+)([0-9]+|[A-Za-z]-[0-9]+|" + romanPage + ")" + horizontal + "$")
-	// One space continues a spaced leader. A wider gap or a compact
-	// run after the gap separates a title period from the leader.
-	titlePeriod = regexp.MustCompile("^\\." + space + "(?:" + space + "|" + dot + "{2})")
+	// A single space separates a title period only if the entire
+	// remaining leader is compact. A wider gap always separates it.
+	titlePeriod = regexp.MustCompile("^\\." + space + "(?:" + space + "|" + dot + "{2,}" + horizontal + "$)")
 	// Four regularly spaced dots are already a distinct leader. Compact
 	// and irregular runs require at least six dots.
 	sourceLeader     = regexp.MustCompile("^(?:(?:" + leaderDot + "){6,}|(?:" + dot + space + "){3,}" + leaderDot + ")$")

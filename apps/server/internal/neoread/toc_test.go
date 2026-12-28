@@ -39,6 +39,7 @@ func TestTOCEntry(t *testing.T) {
 
 func TestTOCAttachedSpacedLeader(t *testing.T) {
 	for _, tc := range []struct{ line, title, page string }{
+		{"8.3 The General Case. .. . . . 268", "8.3 The General Case", "268"},
 		{"The General Case. . . . 275", "The General Case", "275"},
 		{"Magnetic Fields. . . . 373", "Magnetic Fields", "373"},
 		{"The General Case. . . . . . 275", "The General Case", "275"},
