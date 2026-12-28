@@ -1,36 +1,34 @@
 import { FormulaRow } from "./FormulaRow";
-import katex from "katex";
-import { LazyMessageMarkdown } from "../chat/LazyMessageMarkdown";
+import MathFormula from "../chat/MathFormula";
 import type { ReactNode } from "react";
-
 export default function FormulaFragment({
   content,
   fallback,
   number,
+  ratio,
 }: {
   content: string;
   fallback: ReactNode;
   number?: string;
+  ratio: number;
 }) {
-  const expressions = [...content.matchAll(/\$\$([\s\S]*?)\$\$/g)];
-  try {
-    if (!expressions.length)
-      return <FormulaRow number={number}>{fallback}</FormulaRow>;
-    for (const expression of expressions) {
-      katex.renderToString(expression[1], {
-        throwOnError: true,
-        trust: false,
-        strict: "ignore",
-        maxExpand: 100,
-        maxSize: 20,
-      });
-    }
-  } catch {
-    return <FormulaRow number={number}>{fallback}</FormulaRow>;
-  }
+  const match = /^\s*\$\$([\s\S]+?)\$\$\s*$/.exec(content);
   return (
     <FormulaRow number={number}>
-      <LazyMessageMarkdown content={content} />
+      {match ? (
+        <MathFormula
+          value={match[1].trim()}
+          display
+          fallback={fallback}
+          pending={
+            <span
+              style={{ display: "block", width: "100%", aspectRatio: ratio }}
+            />
+          }
+        />
+      ) : (
+        fallback
+      )}
     </FormulaRow>
   );
 }

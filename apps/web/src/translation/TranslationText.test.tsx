@@ -1354,3 +1354,15 @@ it("replays UTF-16 caption selections in both directions across reflow, recognit
     ).toBe("表 1. 📊ResultsResults");
   }
 });
+
+it("never paints raw inline TeX during cold mount and preserves the source anchor", async () => {
+  const source = "😀 Rn";
+  await act(async () =>
+    root.render(
+      <ReflowSource block={{ ...base, text: source, mathText: "😀 R^{n}" }} />,
+    ),
+  );
+  const sentence = host.querySelector(".reflow-sentence")!;
+  expect(sentence.getAttribute("data-anchor")).toBe(source);
+  expect(sentence.textContent).not.toContain("^{");
+});

@@ -1,10 +1,8 @@
-import { lazy, Suspense } from "react";
+import FormulaFragment from "../FormulaFragment";
 import { FormulaRow } from "../FormulaRow";
 import { splitFormulaTag } from "../formulaNumbers";
 import { ReadingMarkdown } from "./Sentences";
 import type { RendererProps } from "./registry";
-
-const FormulaFragment = lazy(() => import("../FormulaFragment"));
 
 export function Formula({ block, view, image, formulaNumber }: RendererProps) {
   const tagged = view.latex ? splitFormulaTag(view.latex) : undefined;
@@ -18,13 +16,14 @@ export function Formula({ block, view, image, formulaNumber }: RendererProps) {
   return (
     <>
       {tagged && !view.original ? (
-        <Suspense fallback={row}>
-          <FormulaFragment
-            content={tagged.markdown}
-            fallback={fallback}
-            number={number}
-          />
-        </Suspense>
+        <FormulaFragment
+          content={tagged.markdown}
+          ratio={
+            block.bounds?.height ? block.bounds.width / block.bounds.height : 1
+          }
+          fallback={fallback}
+          number={number}
+        />
       ) : (
         row
       )}
