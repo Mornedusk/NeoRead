@@ -74,9 +74,12 @@ type Message struct {
 	CreatedAt       string             `json:"createdAt"`
 }
 type Store struct {
-	processingWriteMu sync.Mutex
-	DB                *storeDB
-	Root              string
+	// Serialize translation mutations through their post-commit projections.
+	// Snapshots never acquire this lock. Lock order: annotation, translation, processing.
+	translationWriteMu sync.Mutex
+	processingWriteMu  sync.Mutex
+	DB                 *storeDB
+	Root               string
 }
 
 // Queries use independent WAL snapshots. Transactions and Exec stay on the

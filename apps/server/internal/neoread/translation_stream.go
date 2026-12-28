@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // Register before reading the snapshot so concurrent commits queue behind it.
 type translationFeed struct {
+	// Protect only the subscriber registry and in-memory delivery. Never nest SQLite resources.
 	mu          sync.Mutex
 	sequence    uint64
 	subscribers map[string]map[*translationSubscription]struct{}
@@ -22,7 +24,7 @@ type translationSubscription struct {
 	*translationQueue
 	generation     string
 	watermark      uint64
-	pinned         bool
+	pinned         atomic.Bool
 	baseline       map[string]translationDescription
 	blocks         map[string]translationDescription
 	idle, replaced bool
@@ -101,19 +103,32 @@ func (s *translationService) pinSnapshot(id string, sub *translationSubscription
 	if err := tx.QueryRow("SELECT by_chapter FROM documents WHERE id=? AND type='pdf' AND deleted_at=''", id).Scan(&chapter); err != nil {
 		return false, err
 	}
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
-	if _, ok := s.feed.subscribers[id][sub]; !ok || sub.watermark != 0 {
-		return false, nil
-	}
-	sub.watermark = s.feed.sequence
 	sub.generation = m.Run
 	sub.replaced = m.Run != ""
 	sub.idle = chapter || sub.replaced
-	sub.pinned = true
-	return true, nil
+	// Publish immutable snapshot metadata without entering the feed while
+	// the WAL read transaction owns a connection. A publisher that observed
+	// an unpinned attempt retires it, so its snapshot cannot be accepted.
+	sub.pinned.Store(true)
+	select {
+	case <-sub.done:
+		return false, nil
+	default:
+		return true, nil
+	}
+}
+
+func (s *translationFeed) hasSubscribers(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.subscribers[id]) > 0
 }
 func (s *translationFeed) reset(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.resetLocked(id)
+}
+func (s *translationFeed) resetLocked(id string) {
 	for sub := range s.subscribers[id] {
 		sub.stop()
 	}
@@ -130,6 +145,7 @@ func (s *translationFeed) register(id string) (*translationSubscription, func())
 	if s.subscribers[id] == nil {
 		s.subscribers[id] = map[*translationSubscription]struct{}{}
 	}
+	sub.watermark = s.sequence
 	s.subscribers[id][sub] = struct{}{}
 	return sub, func() {
 		s.mu.Lock()
@@ -145,7 +161,7 @@ func (s *translationFeed) register(id string) (*translationSubscription, func())
 // Read only affected rows once for all subscribers. A committed write is never reported as a save failure
 // if a subsequent refresh fails.
 func (s *translationService) publishChanges(id string, changes []TranslationBlock) {
-	if len(changes) == 0 || len(s.feed.subscribers[id]) == 0 {
+	if len(changes) == 0 || !s.feed.hasSubscribers(id) {
 		return
 	}
 	ids := make([]string, len(changes))
@@ -163,7 +179,7 @@ func (s *translationService) publishChanges(id string, changes []TranslationBloc
 }
 
 func (s *translationService) publishBlocks(id string, m layoutManifest, changes []TranslationBlock) error {
-	if len(s.feed.subscribers[id]) == 0 {
+	if !s.feed.hasSubscribers(id) {
 		return nil
 	}
 	descriptions := map[string]translationDescription{}
@@ -181,10 +197,13 @@ func (s *translationService) publishBlocks(id string, m layoutManifest, changes 
 	if err != nil {
 		return err
 	}
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
 	s.feed.sequence++
 	for sub := range s.feed.subscribers[id] {
-		if !sub.pinned {
-			sub.watermark = s.feed.sequence
+		if !sub.pinned.Load() {
+			delete(s.feed.subscribers[id], sub)
+			sub.stop()
 			continue
 		}
 		if sub.generation != m.Run || s.feed.sequence <= sub.watermark {

@@ -141,10 +141,10 @@ func (s *translationService) submitTranslation(req translationRequest) (result t
 }
 
 // queue.mu is held. A chapter finishing layout enters here too. Nothing
-// waits for a worker while feed.mu, processingWriteMu or a transaction is held.
+// waits for a worker while translationWriteMu, processingWriteMu or a transaction is held.
 func (s *translationService) enqueueTranslationLocked(req translationRequest, afterLayout bool) (translationRange, error) {
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
+	s.Store.translationWriteMu.Lock()
+	defer s.Store.translationWriteMu.Unlock()
 	s.Store.processingWriteMu.Lock()
 	defer s.Store.processingWriteMu.Unlock()
 	plan, err := s.planTranslation(req, afterLayout)

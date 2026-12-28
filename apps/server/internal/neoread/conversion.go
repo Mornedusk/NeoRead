@@ -46,8 +46,8 @@ func conversionItem(b PDFBlock) (TranslationBlock, bool) {
 // Admit a layout in one transaction. An explicit request can redo a
 // finished crop or promote pending work, but never reset a running crop.
 func (s *processingService) queueConversions(documentID string, blocks []PDFBlock, explicit bool) error {
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
+	s.Store.translationWriteMu.Lock()
+	defer s.Store.translationWriteMu.Unlock()
 	tx, err := s.Store.DB.Begin()
 	if err != nil {
 		return err
@@ -88,8 +88,8 @@ func (s *processingService) queueConversions(documentID string, blocks []PDFBloc
 // replaces the snapshot a retranslation kept, as saveTranslation does, or the
 // reader would go on showing the old result.
 func (s *processingService) saveConversionRow(documentID string, t TranslationBlock) error {
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
+	s.Store.translationWriteMu.Lock()
+	defer s.Store.translationWriteMu.Unlock()
 	// The reader reads an entry's sentences unguarded: keep them an array.
 	t.Sentences, t.Table = []TranslationSentence{}, nil
 	body, err := json.Marshal(t)
@@ -131,8 +131,8 @@ const conversionOrder = " ORDER BY t.priority DESC, t.rowid LIMIT 1"
 // Explicit requests take priority. Text translation preferences and provider
 // availability have no bearing on this local queue.
 func (s *processingService) claimConversion(ctx context.Context) (string, PDFBlock, TranslationBlock, bool) {
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
+	s.Store.translationWriteMu.Lock()
+	defer s.Store.translationWriteMu.Unlock()
 	layouts := map[string][]PDFBlock{}
 	// Release the DB connection before reading the layout (which may itself
 	// query OCR rows). Only seek past an entry when it cannot be claimed.
@@ -343,8 +343,8 @@ func (s *processingService) conversionProgress(p *Processing, m layoutManifest) 
 
 // recoverConversions returns interrupted conversions to the queue at start-up.
 func (s *processingService) recoverConversions() {
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
+	s.Store.translationWriteMu.Lock()
+	defer s.Store.translationWriteMu.Unlock()
 	rows, err := s.Store.DB.Query("SELECT document_id, body FROM translations WHERE status='running' AND json_extract(body,'$.conversion') IN (?,?,?)", conversionFormula, conversionTable, conversionOCR)
 	if err != nil {
 		return

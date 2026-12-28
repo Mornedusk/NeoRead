@@ -224,8 +224,8 @@ func (s *annotationService) migrateLegacyDocument(ctx context.Context, document 
 	defer s.annotationMu.Unlock()
 	var source translationInput
 	var translations []TranslationBlock
-	if s.feed.mu.TryLock() {
-		defer s.feed.mu.Unlock()
+	if s.Store.translationWriteMu.TryLock() {
+		defer s.Store.translationWriteMu.Unlock()
 		input, err := s.readLayout(document)
 		if err == nil {
 			source = input

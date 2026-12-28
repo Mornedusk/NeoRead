@@ -158,8 +158,8 @@ func (s *translationService) submitRestart(id string, requireProvider bool) (Pro
 
 func (s *translationService) queueRetranslation(p Processing, m translationInput, options translationRunOptions) error {
 	options.LayoutRun, options.LayoutReady = id(), false
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
+	s.Store.translationWriteMu.Lock()
+	defer s.Store.translationWriteMu.Unlock()
 	s.Store.processingWriteMu.Lock()
 	defer s.Store.processingWriteMu.Unlock()
 	var previousItems []TranslationBlock

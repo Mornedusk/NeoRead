@@ -132,8 +132,8 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 	if p.ConversionsTotal > 0 {
 		p.Converting = &ProcessingStage{Status: "queued", Detail: "等待本地识别"}
 	}
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
+	s.Store.translationWriteMu.Lock()
+	defer s.Store.translationWriteMu.Unlock()
 	s.Store.processingWriteMu.Lock()
 	defer s.Store.processingWriteMu.Unlock()
 	tx, err := s.Store.DB.Begin()

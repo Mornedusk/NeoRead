@@ -269,8 +269,8 @@ func (s *processingService) parseBookBatch(ctx context.Context, documentID strin
 // or queued, so parsing never starts translation.
 func (s *translationService) publishParsedTranslations(id string, m layoutManifest, from, to int) error {
 	pages := m.inRange(PageRange{from, to})
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
+	s.Store.translationWriteMu.Lock()
+	defer s.Store.translationWriteMu.Unlock()
 	return s.publishBlocks(id, pages, nil)
 }
 

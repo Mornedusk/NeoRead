@@ -373,7 +373,7 @@ func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 	s, _, _ := completedTranslationFixture(t)
 	recoveryRequest(t, s)
 	s.annotation.annotationMu.Lock()
-	s.processing.feed.mu.Lock()
+	s.Store.translationWriteMu.Lock()
 	// Release after a deadline even if the handler regresses to blocking locks.
 	done := make(chan struct{})
 	out := httptest.NewRecorder()
@@ -386,7 +386,7 @@ func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 	case <-time.After(time.Second):
 		waited = true
 	}
-	s.processing.feed.mu.Unlock()
+	s.Store.translationWriteMu.Unlock()
 	s.annotation.annotationMu.Unlock()
 	<-done
 	if waited || out.Code != 200 {
@@ -396,7 +396,7 @@ func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, lock := range []*sync.Mutex{&s.annotation.annotationMu, &s.processing.feed.mu} {
+	for _, lock := range []*sync.Mutex{&s.annotation.annotationMu, &s.Store.translationWriteMu} {
 		lock.Lock()
 		out = httptest.NewRecorder()
 		done = make(chan struct{})

@@ -37,7 +37,7 @@ func NewServer(store *Store, token, web string) *Server {
 	queue := &processingQueue{serviceContext: base, active: make(map[string]*documentTask), blocked: make(map[string]bool)}
 	feed := &translationFeed{}
 	library := &libraryService{documentAccess: docs, queue: queue}
-	marks := &annotationService{documentAccess: docs, feed: feed}
+	marks := &annotationService{documentAccess: docs}
 	translation := &translationService{documentAccess: docs, queue: queue, feed: feed, annotation: marks, library: library}
 	processing := &processingService{documentAccess: docs, queue: queue, feed: feed, translation: translation}
 	resolver := &modelResolver{serviceContext: base}

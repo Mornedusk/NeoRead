@@ -7,7 +7,6 @@ import (
 
 type annotationService struct {
 	*documentAccess
-	feed                  *translationFeed
 	annotationMu          sync.Mutex
 	annotationRevisions   map[string]string
 	annotationSubscribers map[string]map[chan struct{}]struct{}
@@ -34,7 +33,7 @@ func (s *annotationService) registerRoutes(mux *http.ServeMux) {
 }
 
 // A completed translation may rewrite annotation anchors. Serialize those
-// writes with undo and recovery, taking the annotation lock before the feed.
+// writes with undo and recovery, taking the annotation lock before translationWriteMu.
 func (s *annotationService) withReconciliation(save func() error) error {
 	s.annotationMu.Lock()
 	defer s.annotationMu.Unlock()

@@ -82,7 +82,7 @@ func (plan translationPlan) write(tx *sql.Tx) error {
 	return writeProcessing(tx, plan.state)
 }
 
-// Caller holds feed.mu and processingWriteMu until every committed change
+// Caller holds translationWriteMu and processingWriteMu until every committed change
 // has been published. A failure at any row leaves the old scope intact.
 func (s *translationService) commitTranslationPlan(plan translationPlan) error {
 	tx, err := s.Store.DB.Begin()
