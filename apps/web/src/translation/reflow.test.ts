@@ -234,10 +234,10 @@ it("copies a reflowed paragraph as restored source, a blank line and its transla
       },
     ],
   } as TranslationBlock;
-  expect(reflowBlockText("Plain start. Dim d k here.", translation)).toBe(
-    "Plain start. Dim $d_k$ here.\n\n开头。维度 $d_k$。",
-  );
-  expect(reflowBlockText("Only source.")).toBe("Only source.");
+  expect(
+    reflowBlockText({ text: "Plain start. Dim d k here." }, translation),
+  ).toBe("Plain start. Dim $d_k$ here.\n\n开头。维度 $d_k$。");
+  expect(reflowBlockText({ text: "Only source." })).toBe("Only source.");
 });
 
 it("maps a selection in a repaired sentence back to its extracted text", () => {
@@ -419,4 +419,16 @@ it("does not assign an omitted native sentence to its preceding OCR sentence", (
     ocrText: "Alpha.",
   };
   expect(nativeTranslation(native, single)).toBeUndefined();
+});
+
+it("copies TOC titles and page numbers without leaders", () => {
+  const block = {
+    text: "Index......465",
+    toc: { title: "Index", page: "465" },
+  };
+  const translation = {
+    status: "complete",
+    sentences: [{ source: "Index", target: "索引 465" }],
+  } as TranslationBlock;
+  expect(reflowBlockText(block, translation)).toBe("Index 465\n\n索引 465");
 });

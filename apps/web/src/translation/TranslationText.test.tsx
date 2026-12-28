@@ -1500,3 +1500,72 @@ it("anchors an isolated OCR semicolon to just the native period", async () => {
     pdfSourceMarkRanges(host, mark, [block], {} as ReaderAdapter).map(String),
   ).toEqual([";"]);
 });
+
+it.each([
+  [true, false],
+  [true, true],
+  [false, true],
+])(
+  "renders TOC pages once per visible side (reflow %s, translate %s)",
+  async (reflow, translate) => {
+    const title = "𝑥 repeated repeated",
+      page = "465";
+    const block = {
+      ...base,
+      image: undefined,
+      label: "content",
+      text: "  " + title + ".".repeat(124) + page,
+      toc: { title, page },
+    };
+    const translation = {
+      ...complete,
+      blockId: block.id,
+      sentences: [{ source: title, target: "重复 465" }],
+    };
+    const render = (b: PDFBlock) =>
+      act(async () =>
+        root.render(
+          <TranslationText
+            documentId="d"
+            retry={() => {}}
+            block={b}
+            policy={{ ...defaultPolicy, reflow, translate }}
+            translation={b.toc ? translation : undefined}
+          />,
+        ),
+      );
+    await render(block);
+    const rows = host.querySelectorAll(".toc-row");
+    expect(rows).toHaveLength(Number(reflow) + Number(translate));
+    for (const row of rows) {
+      expect(row.querySelector('.toc-leader[aria-hidden="true"]')).toBeTruthy();
+      expect(row.textContent?.match(/465/g)).toHaveLength(1);
+      expect(row.textContent).not.toContain("...");
+    }
+    if (reflow) {
+      const node = host.querySelector("[data-source-sentence]")!;
+      expect(node.getAttribute("data-anchor")).toBe(title);
+      const range = document.createRange();
+      range.setStart(node.firstChild!, title.lastIndexOf("repeated"));
+      range.setEnd(node.firstChild!, title.length);
+      Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+      const selection = reflowSourceSelection(host, range, [block])!;
+      expect(selection.text).toBe("repeated");
+      expect(selection.location.sourceAnchors?.[0]).toMatchObject({
+        text: block.text,
+        start: block.text.lastIndexOf("repeated"),
+        end: 2 + title.length,
+      });
+      const ranges = pdfSourceMarkRanges(
+        host,
+        { kind: "highlight", location: selection.location } as Annotation,
+        [block],
+        {} as ReaderAdapter,
+      );
+      expect(ranges[0].startOffset).toBe(title.lastIndexOf("repeated"));
+      await render({ ...block, toc: undefined, text: "Ordinary ... prose" });
+      expect(host.querySelector(".toc-row")).toBeNull();
+      expect(host.textContent).toContain("Ordinary ... prose");
+    }
+  },
+);

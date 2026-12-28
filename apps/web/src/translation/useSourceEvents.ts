@@ -6,7 +6,7 @@ import type { useReadingSync } from "./useReadingSync";
 import type { useReadingPosition } from "./useReadingPosition";
 import type { useParagraphTools } from "./useParagraphTools";
 import { useStableHandlers } from "./useStableHandlers";
-import { restoredSource } from "./reflow";
+import { reflowBlockText } from "./reflow";
 
 import { copyText } from "../chat/clipboard";
 
@@ -82,7 +82,7 @@ export function useSourceEvents(
       // with the repairs its translation made.
       if (action === "copy" && !blockAsset(block)) {
         const translation = state.current.translationById.get(block.id);
-        void copyText(restoredSource(block.text, translation));
+        void copyText(reflowBlockText(block, translation, "source"));
         return;
       }
       if (action !== "translate") {

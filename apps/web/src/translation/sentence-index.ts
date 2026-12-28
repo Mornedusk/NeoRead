@@ -231,11 +231,12 @@ export class SentenceIndex {
             source: sentenceText(node),
             target: "",
           }))
-        : segmentSentences(block.text),
+        : segmentSentences(block.toc?.title ?? block.text),
     };
   }
   private projected(t: TranslationBlock) {
-    return nativeTranslation(this.blocks.get(t.blockId)?.text ?? "", t);
+    const block = this.blocks.get(t.blockId);
+    return nativeTranslation(block?.toc?.title ?? block?.text ?? "", t);
   }
   linkedTargets(t: TranslationBlock, i: number) {
     return this.dom.ranges(

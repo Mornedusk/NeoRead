@@ -29,6 +29,16 @@ export function reflowSourceSelection(
       continue;
     }
     const selected = selectedSource(node, range);
+    if (
+      block.toc &&
+      selected?.start !== undefined &&
+      selected.end !== undefined
+    ) {
+      const offset = block.text.indexOf(block.toc.title);
+      selected.text = block.text;
+      selected.start += offset;
+      selected.end += offset;
+    }
     if (selected)
       anchors.push({
         blockId: block.id,

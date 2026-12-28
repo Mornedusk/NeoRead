@@ -1,7 +1,12 @@
 import { recognizedText } from "../block-content";
 import { projectUnits } from "./reflow-alignment";
 import { sentenceDOM } from "./sentence-dom";
-import type { TranslationBlock, TranslationSentence } from "@neoread/core";
+import { tocTarget } from "./blocks/presentation";
+import type {
+  PDFBlock,
+  TranslationBlock,
+  TranslationSentence,
+} from "@neoread/core";
 import { sentenceAnchor } from "@neoread/core";
 import { lcsMatches } from "../text-align";
 import { markdownSource, protectedSpans } from "../chat/markdown-syntax";
@@ -240,14 +245,19 @@ export function translatedText(translation?: TranslationBlock) {
     : "";
 }
 
-/**
- * A reflowed paragraph as copied: its repaired source, a blank line, then its
- * translation.
- */
-export function reflowBlockText(text: string, translation?: TranslationBlock) {
-  const source = restoredSource(text, translation);
-  const target = translatedText(translation);
-  return target ? `${source}\n\n${target}` : source;
+export function reflowBlockText(
+  block: Pick<PDFBlock, "text" | "toc">,
+  translation?: TranslationBlock,
+  side: "source" | "target" | "both" = "both",
+) {
+  const { toc } = block;
+  const target = side === "source" ? "" : translatedText(translation);
+  const translated =
+    toc && target ? tocTarget(target, toc) + " " + toc.page : target;
+  if (side === "target" && translated) return translated;
+  const source = restoredSource(toc?.title ?? block.text, translation);
+  const original = toc ? source + " " + toc.page : source;
+  return translated ? original + "\n\n" + translated : original;
 }
 
 /** The same untranslated split used by sentence hover. */

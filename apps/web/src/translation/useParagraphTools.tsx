@@ -17,7 +17,7 @@ import type {
   ReaderTheme,
 } from "@neoread/core";
 
-import { reflowBlockText, restoredSource } from "./reflow";
+import { reflowBlockText } from "./reflow";
 
 import { copyText } from "../chat/clipboard";
 import { ReflowBlockOverlay } from "../readers/reflow-block-focus";
@@ -122,11 +122,11 @@ export function useParagraphTools({
           if (action === "copy" && !blockAsset(block)) {
             const { translation, view } = presentationFor(block);
             void copyText(
-              view.target
-                ? reflowBlockText(block.text, translation)
-                : view.source
-                  ? restoredSource(view.source, translation)
-                  : block.text,
+              reflowBlockText(
+                block,
+                translation,
+                view.target ? "both" : "source",
+              ),
             );
             return;
           }

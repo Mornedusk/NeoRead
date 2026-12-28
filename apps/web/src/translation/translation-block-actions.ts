@@ -14,7 +14,7 @@ import {
   type BlockTool,
 } from "../BlockActions";
 import { copyText } from "../chat/clipboard";
-import { restoredSource, translatedText } from "./reflow";
+import { reflowBlockText, translatedText } from "./reflow";
 
 /**
  * Translation-pane hover, kept out of React state so a hover never re-renders
@@ -167,9 +167,7 @@ export function translationBlockAction<B extends PDFBlock>(
   }
   if (action === "copy") {
     // Formulas, references and unfinished paragraphs copy their source.
-    void copyText(
-      translatedText(translation) || restoredSource(block.text, translation),
-    );
+    void copyText(reflowBlockText(block, translation, "target"));
     return;
   }
   forward(block, action, blockTranslationQuote(block, translation));

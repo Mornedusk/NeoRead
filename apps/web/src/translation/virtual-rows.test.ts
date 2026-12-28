@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { VirtualRows } from "./virtual-rows";
+import { estimateRow, VirtualRows } from "./virtual-rows";
 it.each([42, 500, 1000])(
   "keeps page %i at the same viewport pixel through late measurements",
   (page) => {
@@ -36,5 +36,27 @@ it("bounds fast and slow windows independently of book length", () => {
         expect(end).toBeGreaterThan(rows.at(y + 1440));
       }
     }
+  }
+});
+
+it("excludes TOC leaders from narrow row estimates", () => {
+  const title = "Index";
+  const block = {
+    id: "b",
+    label: "content",
+    page: 1,
+    bounds: { x: 0, y: 0, width: 1, height: 1 },
+    text: title + ".".repeat(124) + "465",
+  };
+  for (const columns of [1, 2] as const) {
+    expect(
+      estimateRow(
+        { ...block, toc: { title, page: "465" } },
+        120,
+        16,
+        1.5,
+        columns,
+      ),
+    ).toBe(estimateRow({ ...block, text: title }, 120, 16, 1.5, columns));
   }
 });
