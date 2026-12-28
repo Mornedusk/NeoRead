@@ -1,8 +1,10 @@
 package neoread
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
@@ -75,28 +77,54 @@ type Store struct {
 	processingLocks documentLocks
 	telemetryMu     sync.RWMutex
 	telemetry       map[string]*processingTelemetry
-	DB              *sql.DB
+	DB              *storeDB
 	Root            string
 }
 
+// Queries use independent WAL snapshots. Transactions and Exec stay on the
+// single writer. Statements with RETURNING must explicitly use writer().
+type storeDB struct {
+	*sql.DB
+	readers *sql.DB
+}
+
+func (db *storeDB) writer() *sql.DB { return db.DB }
+func (db *storeDB) Query(q string, args ...any) (*sql.Rows, error) {
+	return db.readers.Query(q, args...)
+}
+func (db *storeDB) QueryRow(q string, args ...any) *sql.Row { return db.readers.QueryRow(q, args...) }
+func (db *storeDB) QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+	return db.readers.QueryContext(ctx, q, args...)
+}
+func (db *storeDB) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
+	return db.readers.QueryRowContext(ctx, q, args...)
+}
+func (db *storeDB) Close() error {
+	if db.readers == db.DB {
+		return db.DB.Close()
+	}
+	return errors.Join(db.readers.Close(), db.DB.Close())
+}
+func (s *Store) Close() error { return s.DB.Close() }
+
 func OpenStore(root string) (*Store, error) {
-	for _, dir := range []string{"papers", "attachments", "cache", "ai-work"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
-			return nil, err
+	path := root
+	if root != ":memory:" {
+		path = filepath.Join(root, "neoread.sqlite")
+		for _, dir := range []string{"papers", "attachments", "cache", "ai-work"} {
+			if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
+				return nil, err
+			}
 		}
 	}
-	db, err := sql.Open("sqlite", filepath.Join(root, "neoread.sqlite"))
+	// Connection-local pragmas must also apply when database/sql replaces a connection.
+	const options = "?_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_pragma=cache_size(-64000)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(268435456)"
+	db, err := sql.Open("sqlite", path+options)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(`PRAGMA journal_mode=WAL;
- PRAGMA synchronous=NORMAL;
- PRAGMA foreign_keys=ON;
- PRAGMA busy_timeout=5000;
- PRAGMA cache_size=-64000;
- PRAGMA temp_store=MEMORY;
- PRAGMA mmap_size=268435456;
  CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY,type TEXT NOT NULL,title TEXT NOT NULL,author TEXT NOT NULL,size INTEGER NOT NULL,created_at TEXT NOT NULL,last_opened_at TEXT NOT NULL,favorite INTEGER NOT NULL DEFAULT 0,progress TEXT,percentage REAL NOT NULL DEFAULT 0);
  DROP TABLE IF EXISTS document_integrity;
  CREATE TABLE IF NOT EXISTS document_navigation(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,revision INTEGER NOT NULL,body TEXT NOT NULL);
@@ -138,7 +166,7 @@ func OpenStore(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	store := &Store{DB: db, Root: root}
+	store := &Store{DB: &storeDB{db, db}, Root: root}
 	if err = store.installNoteImageSchema(); err != nil {
 		db.Close()
 		return nil, err
@@ -167,7 +195,29 @@ func OpenStore(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if path != ":memory:" {
+		if err := store.DB.openReaders(path + options + "&_pragma=query_only(ON)"); err != nil {
+			return nil, err
+		}
+	}
 	return store, nil
+}
+
+// sql.Open is lazy. Verify the read path before exposing a writable store.
+func (db *storeDB) openReaders(dsn string) error {
+	readers, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return errors.Join(err, db.Close())
+	}
+	db.readers = readers
+	readers.SetMaxOpenConns(8)
+	readers.SetMaxIdleConns(4)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err = readers.PingContext(ctx); err != nil {
+		return errors.Join(err, db.Close())
+	}
+	return nil
 }
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 

@@ -90,6 +90,7 @@ export function useReaderNavigation({
     }
   };
   const [toc, setTOC] = useState<TOCItem[]>([]);
+  useEffect(() => setTOC([]), [doc.id]);
   const [location, setLocation] = useState<DocumentLocation | undefined>(
     pdfModeLocation(doc.progress, theme.textReflow === true),
   );

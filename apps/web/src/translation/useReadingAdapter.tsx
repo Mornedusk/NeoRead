@@ -88,6 +88,7 @@ export function useReadingAdapter({
   events,
   setEngine,
   onReady,
+  onOutlineChange,
 }: {
   readingSync: ReturnType<typeof useReadingSync>;
   readingSession: ReturnType<typeof useReadingSession>;
@@ -97,7 +98,8 @@ export function useReadingAdapter({
   mode: "source" | "parallel" | "translation";
   events: ReaderEvents;
   setEngine: Dispatch<SetStateAction<ReaderAdapter | undefined>>;
-  onReady: (adapter: ReaderAdapter, toc: TOCItem[]) => void;
+  onReady: (adapter: ReaderAdapter) => void;
+  onOutlineChange: (items: TOCItem[]) => void;
 }) {
   const { locationBlock, go, focus, runJump, move, centerBlock, input } =
     readingSync;
@@ -183,8 +185,11 @@ export function useReadingAdapter({
       );
     }, "translation").catch((e) => toast.error(e.message));
 
-  const ready = (target: ReaderAdapter, toc: TOCItem[]) => {
-    outline.current = toc;
+  const outlineChange = (items: TOCItem[]) => {
+    outline.current = items;
+    onOutlineChange(items);
+  };
+  const ready = (target: ReaderAdapter) => {
     setEngine(target);
     const textPane = () =>
       state.current.mode === "translation" || state.current.reflow;
@@ -322,7 +327,7 @@ export function useReadingAdapter({
       getSelection: () => selection.current ?? target.getSelection(),
     };
     facade.current = { ...sourceCommands(target), ...commands };
-    onReady(facade.current, toc);
+    onReady(facade.current);
   };
-  return { visitCitation, ready };
+  return { visitCitation, ready, outlineChange };
 }

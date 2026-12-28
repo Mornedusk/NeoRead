@@ -1,109 +1,195 @@
 package neoread
 
 import (
+	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-// Document locks serialize snapshots and delivery with writes and annotation recovery.
+// Register before reading the snapshot so concurrent commits queue behind it.
 type translationFeed struct {
-	registry    sync.Mutex
-	subscribers map[string]map[*translationSubscription]struct{}
+	// Protect only the subscriber registry and in-memory delivery. Never nest SQLite resources.
+	mu          sync.Mutex
+	sequence    uint64
+	subscribers map[string]translationSubscribers
 }
+type translationSubscribers map[*translationSubscription]struct{}
+
+// All queues are already stopped. Only frames admitted before retirement
+// can hold a write lock, each with its own deadline. Never wait under feed.mu.
+func (retired translationSubscribers) waitWrites() {
+	for sub := range retired {
+		sub.writeMu.Lock()
+		sub.writeMu.Unlock()
+	}
+}
+
 type translationSubscription struct {
-	ch             chan TranslationBlock
+	*translationQueue
+	generation     string
+	watermark      uint64
+	pinned         atomic.Bool
+	baseline       map[string]translationDescription
 	blocks         map[string]translationDescription
 	idle, replaced bool
 }
 
-func (s *translationService) subscribeTranslations(id string) ([]TranslationBlock, <-chan TranslationBlock, func(), error) {
-	defer s.Store.processingLocks.lock(id)()
-	m, err := s.readLayout(id)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, nil, nil, err
-	}
-	d, err := s.Store.ActiveDocument(id)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	items, err := s.visibleTranslations(id, m)
-	byChapter := d.ByChapter
-	feed := s.feed
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	sub := &translationSubscription{ch: make(chan TranslationBlock, 64), blocks: map[string]translationDescription{}, idle: byChapter || m.Run != "", replaced: m.Run != ""}
-	for _, b := range m.Blocks {
-		sub.blocks[b.ID] = describeTranslation(b)
-	}
-	feed.registry.Lock()
-	if feed.subscribers == nil {
-		feed.subscribers = map[string]map[*translationSubscription]struct{}{}
-	}
-	if feed.subscribers[id] == nil {
-		feed.subscribers[id] = map[*translationSubscription]struct{}{}
-	}
-	feed.subscribers[id][sub] = struct{}{}
-	feed.registry.Unlock()
-	unsubscribe := func() {
-		defer s.Store.processingLocks.lock(id)()
-		feed.registry.Lock()
-		defer feed.registry.Unlock()
-		delete(feed.subscribers[id], sub)
-		if len(feed.subscribers[id]) == 0 {
-			delete(feed.subscribers, id)
+func (s *translationService) subscribeTranslations(id string) ([]TranslationBlock, *translationQueue, func(), error) {
+	for {
+		sub, unsubscribe := s.feed.register(id)
+		items, valid, err := s.translationSnapshot(id, sub)
+		if err == nil && valid {
+			return items, sub.translationQueue, unsubscribe, nil
+		}
+		unsubscribe()
+		if err != nil {
+			return nil, nil, nil, err
 		}
 	}
-	return items, sub.ch, unsubscribe, nil
 }
 
-// Registration and delivery are serialized per document. The registry
-// protects only map access, never a snapshot query or a slow subscriber.
-func (f *translationFeed) listeners(id string) map[*translationSubscription]struct{} {
-	f.registry.Lock()
-	defer f.registry.Unlock()
-	return f.subscribers[id]
+// A snapshot attempt owns one registration. Replacement atomically retires all
+// registrations, including attempts still decoding an older disk snapshot.
+func (s *translationService) translationSnapshot(id string, sub *translationSubscription) ([]TranslationBlock, bool, error) {
+	m, err := s.cachedLayout(id)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, false, err
+	}
+	tx, err := s.Store.DB.readers.Begin()
+	if err != nil {
+		return nil, false, err
+	}
+	defer tx.Rollback()
+	if valid, err := s.pinSnapshot(id, sub, m, tx); !valid {
+		return nil, false, err
+	}
+	return s.finishSnapshot(id, sub, m, tx)
 }
 
-// Callers hold the document lock from mutation through delivery.
-// Read only affected rows once for all subscribers. A slow reader reconnects
-// for a fresh snapshot. A committed write is never reported as a save failure
+func (s *translationService) finishSnapshot(id string, sub *translationSubscription, m layoutManifest, tx *sql.Tx) ([]TranslationBlock, bool, error) {
+	rows, err := loadTranslationRows(tx, id, nil, true)
+	if err != nil {
+		return nil, false, err
+	}
+	if err = tx.Rollback(); err != nil {
+		return nil, false, err
+	}
+	items := make([]TranslationBlock, 0, len(m.Blocks))
+	baseline := make(map[string]translationDescription, len(m.Blocks))
+	for _, b := range m.Blocks {
+		d := describeTranslation(b)
+		// OCR and translation must come from the very same WAL snapshot.
+		if d.kind == conversionOCR {
+			if scan, ok := rows.current[translationKey{b.ID, d.conversionHash}]; ok && scan.Status == "complete" {
+				b.Text = scan.OCRText
+				d = describeTranslation(b)
+			}
+		}
+		baseline[b.ID] = d
+		if item, ok := composeTranslation(d, rows, readingView, sub.idle, sub.replaced); ok {
+			items = append(items, item)
+		}
+	}
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
+	if _, ok := s.feed.subscribers[id][sub]; !ok || sub.generation != m.Run {
+		return nil, false, nil
+	}
+	sub.baseline = baseline
+	sub.resume()
+	return items, true, nil
+}
+
+// The first SELECT pins SQLite's read view. If a commit crossed registration
+// and that SELECT, retry instead of replaying anything below the watermark.
+func (s *translationService) pinSnapshot(id string, sub *translationSubscription, m layoutManifest, tx *sql.Tx) (bool, error) {
+	var chapter bool
+	if err := tx.QueryRow("SELECT by_chapter FROM documents WHERE id=? AND type='pdf' AND deleted_at=''", id).Scan(&chapter); err != nil {
+		return false, err
+	}
+	sub.generation = m.Run
+	sub.replaced = m.Run != ""
+	sub.idle = chapter || sub.replaced
+	// Publish immutable snapshot metadata without entering the feed while
+	// the WAL read transaction owns a connection. A publisher that observed
+	// an unpinned attempt retires it, so its snapshot cannot be accepted.
+	sub.pinned.Store(true)
+	return !sub.stopped(), nil
+}
+
+func (s *translationFeed) hasSubscribers(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.subscribers[id]) > 0
+}
+func (s *translationFeed) reset(id string) {
+	s.mu.Lock()
+	retired := s.resetLocked(id)
+	s.mu.Unlock()
+	retired.waitWrites()
+}
+func (s *translationFeed) resetLocked(id string) translationSubscribers {
+	retired := s.subscribers[id]
+	for sub := range retired {
+		sub.stop()
+	}
+	delete(s.subscribers, id)
+	return retired
+}
+func (s *translationFeed) register(id string) (*translationSubscription, func()) {
+	sub := &translationSubscription{translationQueue: newTranslationQueue(), blocks: map[string]translationDescription{}}
+	sub.buffering = true
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.subscribers == nil {
+		s.subscribers = map[string]translationSubscribers{}
+	}
+	if s.subscribers[id] == nil {
+		s.subscribers[id] = translationSubscribers{}
+	}
+	sub.watermark = s.sequence
+	s.subscribers[id][sub] = struct{}{}
+	return sub, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		sub.stop()
+		delete(s.subscribers[id], sub)
+		if len(s.subscribers[id]) == 0 {
+			delete(s.subscribers, id)
+		}
+	}
+}
+
+// Read only affected rows once for all subscribers. A committed write is never reported as a save failure
 // if a subsequent refresh fails.
 func (s *translationService) publishChanges(id string, changes []TranslationBlock) {
-	if len(changes) == 0 || len(s.feed.listeners(id)) == 0 {
+	if len(changes) == 0 || !s.feed.hasSubscribers(id) {
 		return
 	}
 	ids := make([]string, len(changes))
 	for i, item := range changes {
 		ids[i] = item.BlockID
 	}
-	m, err := s.cachedLayout(id)
-	if err == nil {
-		m = selectTranslationBlocks(m, ids)
-		err = s.applyScanText(id, m.Blocks)
-	}
+	m, err := s.readTranslationBlocks(id, ids)
 	if err == nil {
 		err = s.publishBlocks(id, m, changes)
 	}
 	if err != nil {
 		s.diagnosticEvent(slog.LevelError, "translation.stream_refresh_failed", "documentId", id, "phase", "snapshot")
-		for sub := range s.feed.listeners(id) {
-			close(sub.ch)
-		}
-		s.feed.registry.Lock()
-		delete(s.feed.subscribers, id)
-		s.feed.registry.Unlock()
+		s.feed.reset(id)
 	}
 }
 
 func (s *translationService) publishBlocks(id string, m layoutManifest, changes []TranslationBlock) error {
-	if len(s.feed.listeners(id)) == 0 {
+	if !s.feed.hasSubscribers(id) {
 		return nil
 	}
 	descriptions := map[string]translationDescription{}
@@ -121,10 +207,24 @@ func (s *translationService) publishBlocks(id string, m layoutManifest, changes 
 	if err != nil {
 		return err
 	}
-subscribers:
-	for sub := range s.feed.listeners(id) {
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
+	s.feed.sequence++
+	for sub := range s.feed.subscribers[id] {
+		if !sub.pinned.Load() {
+			delete(s.feed.subscribers[id], sub)
+			sub.stop()
+			continue
+		}
+		if sub.generation != m.Run || s.feed.sequence <= sub.watermark {
+			continue
+		}
+		sub.watermark = s.feed.sequence
 		for i, blockID := range ids {
 			d, known := sub.blocks[blockID]
+			if !known {
+				d, known = sub.baseline[blockID]
+			}
 			// A scan gains a text key only once its crop is recognized.
 			next := descriptions[blockID]
 			if !known || (d.kind == conversionOCR && d.conversionHash == next.conversionHash) {
@@ -148,13 +248,7 @@ subscribers:
 			if !ok {
 				continue
 			}
-			select {
-			case sub.ch <- item:
-			default:
-				delete(s.feed.listeners(id), sub)
-				close(sub.ch)
-				continue subscribers
-			}
+			sub.push(item)
 		}
 	}
 	return nil
@@ -166,7 +260,7 @@ func (s *translationService) streamTranslations(w http.ResponseWriter, r *http.R
 		fail(w, 404, "文档不存在")
 		return
 	}
-	items, ch, unsubscribe, err := s.subscribeTranslations(d.ID)
+	items, events, unsubscribe, err := s.subscribeTranslations(d.ID)
 	if err != nil {
 		fail(w, 500, "无法读取译文")
 		return
@@ -174,16 +268,31 @@ func (s *translationService) streamTranslations(w http.ResponseWriter, r *http.R
 	defer unsubscribe()
 	controller := http.NewResponseController(w)
 	defer controller.SetWriteDeadline(time.Time{})
+	// Prepare the entire frame before admission, including the SSE terminator.
+	writeFrame := func(frame []byte) error {
+		if err := controller.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			return err
+		}
+		events.writeMu.Lock()
+		defer events.writeMu.Unlock()
+		if events.stopped() {
+			return io.ErrClosedPipe
+		}
+		if _, err := w.Write(frame); err != nil {
+			return err
+		}
+		return controller.Flush()
+	}
 	send := func(event string, value any) error {
-		_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		data, err := json.Marshal(value)
-		if err == nil {
-			_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
+		var frame bytes.Buffer
+		frame.WriteString("event: ")
+		frame.WriteString(event)
+		frame.WriteString("\ndata: ")
+		if err := json.NewEncoder(&frame).Encode(value); err != nil {
+			return err
 		}
-		if err == nil {
-			err = controller.Flush()
-		}
-		return err
+		frame.WriteByte('\n')
+		return writeFrame(frame.Bytes())
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -197,8 +306,10 @@ func (s *translationService) streamTranslations(w http.ResponseWriter, r *http.R
 		select {
 		case <-r.Context().Done():
 			return
-		case block, ok := <-ch:
-			if !ok {
+		case <-events.done:
+			return
+		case block, ok := <-events.ch:
+			if !ok || events.stopped() {
 				return
 			}
 			if send("translation", block) != nil {
@@ -209,11 +320,7 @@ func (s *translationService) streamTranslations(w http.ResponseWriter, r *http.R
 				_ = send("error", map[string]string{"error": "文档不存在"})
 				return
 			}
-			_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if _, err = fmt.Fprint(w, ": keepalive\n\n"); err != nil {
-				return
-			}
-			if controller.Flush() != nil {
+			if writeFrame([]byte(": keepalive\n\n")) != nil {
 				return
 			}
 		}

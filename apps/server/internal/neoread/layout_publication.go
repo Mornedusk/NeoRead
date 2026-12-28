@@ -233,7 +233,7 @@ func prepareLayout(dir, work string, target layoutTarget) (layoutDraft, error) {
 	if err = fields.set("blocks", rows); err != nil {
 		return draft, err
 	}
-	draft.data, err = json.MarshalIndent(fields.root, "", "  ")
+	draft.data, err = json.Marshal(fields.root)
 	if err != nil {
 		return draft, err
 	}
@@ -354,10 +354,23 @@ func (s *processingService) publishLayoutLocked(ctx context.Context, documentID,
 			}
 		}()
 	}
-	if err = atomicFile(filepath.Join(dir, "manifest.json"), draft.data); err != nil {
+	// Stage and sync outside the feed lock. Only the rename changes generation.
+	var retired translationSubscribers
+	if err = commitFile(filepath.Join(dir, "manifest.json"), draft.data, func(tmp, path string) error {
+		s.translation.feed.mu.Lock()
+		defer s.translation.feed.mu.Unlock()
+		if err := os.Rename(tmp, path); err != nil {
+			return err
+		}
+		s.manifests.invalidate(documentID)
+		if target.span.From == 0 {
+			retired = s.translation.feed.resetLocked(documentID)
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
-	s.manifests.invalidate(documentID)
+	retired.waitWrites()
 	if os.RemoveAll(work) != nil {
 		s.diagnosticEvent(slog.LevelWarn, "pdf.publish.cleanup_failed", "documentId", documentID)
 	}

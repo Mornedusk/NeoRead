@@ -30,8 +30,8 @@ func TestChapterEnqueueRollback(t *testing.T) {
 				t.Fatal(err)
 			}
 			w := request(t, s, "POST", "/api/documents/doc/translations/range", strings.NewReader(`{"fromPage":1,"toPage":1,"retranslate":true}`))
-			if w.Code != 500 || len(events) != 0 {
-				t.Fatal(w.Code, len(events))
+			if w.Code != 500 || len(events.ch) != 0 {
+				t.Fatal(w.Code, len(events.ch))
 			}
 			reopened, err := OpenStore(s.Store.Root)
 			if err != nil {

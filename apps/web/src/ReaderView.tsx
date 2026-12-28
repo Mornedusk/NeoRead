@@ -17,6 +17,7 @@ export function ReaderView({
   annotations,
   blocks = [],
   onReady,
+  onOutlineChange,
   events,
 }: {
   document: Document;
@@ -24,7 +25,8 @@ export function ReaderView({
   theme: ReaderTheme;
   annotations: Annotation[];
   blocks?: PDFBlock[];
-  onReady: (adapter: ReaderAdapter, toc: TOCItem[]) => void;
+  onReady: (adapter: ReaderAdapter) => void;
+  onOutlineChange: (items: TOCItem[]) => void;
   events: ReaderEvents;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -35,39 +37,53 @@ export function ReaderView({
     blocks,
     events,
     onReady,
+    onOutlineChange,
+    documentId: doc.id,
     active,
   });
-  latest.current = { theme, annotations, blocks, events, onReady, active };
+  latest.current = {
+    theme,
+    annotations,
+    blocks,
+    events,
+    onReady,
+    onOutlineChange,
+    documentId: doc.id,
+    active,
+  };
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   useEffect(() => {
     let disposed = false;
+    const current = () => !disposed && latest.current.documentId === doc.id;
+    setLoading(true);
+    setError("");
     const container = document.createElement("div");
     container.className = "neoread-engine";
     host.current!.append(container);
     let engine: ReaderAdapter | undefined;
     const setup = async () => {
       const { PDFReaderAdapter } = await import("./readers/pdf");
-      if (disposed) return;
+      if (!current()) return;
       engine = new PDFReaderAdapter(container, {
         readingAnchor: (anchor) => {
-          if (!disposed && latest.current.active)
+          if (current() && latest.current.active)
             latest.current.events.readingAnchor?.(anchor);
         },
         blockFocus: (block) => {
-          if (!disposed && latest.current.active)
+          if (current() && latest.current.active)
             latest.current.events.blockFocus?.(block);
         },
         annotationHover: (target) => {
-          if (!disposed && latest.current.active)
+          if (current() && latest.current.active)
             latest.current.events.annotationHover?.(target);
         },
         annotation: (target) => {
-          if (!disposed && latest.current.active)
+          if (current() && latest.current.active)
             latest.current.events.annotation?.(target);
         },
         zoom: (zoom, origin, widthRatio) => {
-          if (!disposed && latest.current.active) {
+          if (current() && latest.current.active) {
             if (origin === "layout")
               latest.current.events.zoom?.(zoom, origin, widthRatio);
             else if (origin) latest.current.events.zoom?.(zoom, origin);
@@ -75,46 +91,54 @@ export function ReaderView({
           }
         },
         blockHover: (block) => {
-          if (!disposed && latest.current.active)
+          if (current() && latest.current.active)
             latest.current.events.blockHover?.(block);
         },
         blockAction: (block, action) => {
-          if (!disposed && latest.current.active)
+          if (current() && latest.current.active)
             latest.current.events.blockAction?.(block, action);
         },
         location: (...args) => {
-          if (!disposed && latest.current.active)
+          if (current() && latest.current.active)
             latest.current.events.location(...args);
         },
         selection: (selection) => {
-          if (!disposed && latest.current.active)
+          if (current() && latest.current.active)
             latest.current.events.selection(selection);
         },
         linkPreview: (preview) => {
-          if (!disposed && latest.current.active)
+          if (current() && latest.current.active)
             latest.current.events.linkPreview?.(preview);
         },
         internalLink: (origin) => {
-          if (!disposed && latest.current.active)
+          if (current() && latest.current.active)
             latest.current.events.internalLink?.(origin);
         },
       });
       engine.preferTheme?.(latest.current.theme);
       await engine.open(doc);
-      if (disposed) return;
+      if (!current()) return;
       await engine.setTheme(latest.current.theme);
+      if (!current()) return;
       await engine.highlight(latest.current.annotations).catch((e) => {
-        if (!disposed) toast.error(e.message);
+        if (current()) toast.error(e.message);
       });
+      if (!current()) return;
       engine.setBlocks?.(latest.current.blocks);
-      const toc = await engine.getTOC();
-      if (disposed) return;
       adapter.current = engine;
-      latest.current.onReady(engine, toc);
+      latest.current.onReady(engine);
       setLoading(false);
+      void engine
+        .getTOC()
+        .then((toc) => {
+          if (current()) latest.current.onOutlineChange(toc);
+        })
+        .catch((e) => {
+          if (current()) toast.error(e.message);
+        });
     };
     const pending = setup().catch((e) => {
-      if (!disposed) {
+      if (current()) {
         setError(e.message);
         setLoading(false);
       }

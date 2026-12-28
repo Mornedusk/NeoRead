@@ -212,7 +212,8 @@ func TestBookChapterParsesOnlyItsPagesThenTranslates(t *testing.T) {
 		t.Fatalf("second window not merged: %v", m.ParsedPages)
 	}
 	raw, _ := os.ReadFile(filepath.Join(s.analysisDir(d.ID), "manifest.json"))
-	if !strings.Contains(string(raw), `"model": "fake"`) {
+	var fields map[string]any
+	if json.Unmarshal(raw, &fields) != nil || fields["model"] != "fake" {
 		t.Fatal("merging dropped manifest fields")
 	}
 	calls, _ := os.ReadFile(log)

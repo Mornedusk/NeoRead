@@ -565,7 +565,7 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 	p.Incomplete = false
 	scope := m
 	if len(p.TranslationBlocks) > 0 {
-		scope = selectTranslationBlocks(m, p.TranslationBlocks)
+		scope = indexLayout(m).selectIDs(p.TranslationBlocks)
 	}
 	items, e := s.translations(d.ID, scope)
 	if e != nil {

@@ -22,10 +22,14 @@ type manifestEntry struct {
 	size     int64
 	modified time.Time
 	lastUsed uint64
-	load     func() (layoutManifest, error)
+	load     func() (indexedLayout, error)
 }
 
 func (s *documentAccess) cachedLayout(id string) (layoutManifest, error) {
+	m, err := s.indexedLayout(id)
+	return m.layoutManifest, err
+}
+func (s *documentAccess) indexedLayout(id string) (indexedLayout, error) {
 	return s.manifests.read(id, filepath.Join(s.analysisDir(id), "manifest.json"))
 }
 
@@ -35,11 +39,11 @@ func (c *manifestCache) invalidate(id string) {
 	c.mu.Unlock()
 }
 
-func (c *manifestCache) read(id, path string) (layoutManifest, error) {
+func (c *manifestCache) read(id, path string) (indexedLayout, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		c.invalidate(id)
-		return layoutManifest{}, err
+		return indexLayout(layoutManifest{}), err
 	}
 	c.mu.Lock()
 	if c.entries == nil {
@@ -57,8 +61,9 @@ func (c *manifestCache) read(id, path string) (layoutManifest, error) {
 			}
 			delete(c.entries, victim)
 		}
-		entry = &manifestEntry{size: info.Size(), modified: info.ModTime(), load: sync.OnceValues(func() (layoutManifest, error) {
-			return readValidatedLayout(path)
+		entry = &manifestEntry{size: info.Size(), modified: info.ModTime(), load: sync.OnceValues(func() (indexedLayout, error) {
+			m, err := readValidatedLayout(path)
+			return indexLayout(m), err
 		})}
 		c.entries[id] = entry
 	}
@@ -76,6 +81,26 @@ func (c *manifestCache) read(id, path string) (layoutManifest, error) {
 		c.mu.Unlock()
 	}
 	return m, err
+}
+
+type indexedLayout struct {
+	layoutManifest
+	index func() *blockIndex
+}
+type blockIndex struct {
+	byID   map[string]int
+	byPage map[int][]int
+}
+
+func indexLayout(m layoutManifest) indexedLayout {
+	return indexedLayout{m, sync.OnceValue(func() *blockIndex {
+		idx := &blockIndex{make(map[string]int, len(m.Blocks)), make(map[int][]int)}
+		for i, b := range m.Blocks {
+			idx.byID[b.ID] = i
+			idx.byPage[b.Page] = append(idx.byPage[b.Page], i)
+		}
+		return idx
+	})}
 }
 
 func (m layoutManifest) clone() layoutManifest {

@@ -265,12 +265,19 @@ func chapterWindow(m *layoutManifest, items []TranslationBlock, from, to int) (s
 			}
 		}
 	}
-	for page := from; page <= to; page++ {
-		if !parsedPage(m, page) || open[page] {
-			return page, to, true
+	if gap, missing := (PageRange{from, to}).nextMissing(m); missing {
+		start = gap.From
+		ok = true
+	}
+	for page := range open {
+		if page >= from && page <= to && (!ok || page < start) {
+			start, ok = page, true
 		}
 	}
-	return 0, 0, false
+	if !ok {
+		return 0, 0, false
+	}
+	return start, to, true
 }
 
 // Use an independent total whenever the PDF page tree is readable. Only
@@ -303,7 +310,16 @@ func (span PageRange) unparsed(m *layoutManifest) int {
 }
 
 func (span PageRange) nextMissing(m *layoutManifest) (PageRange, bool) {
-	for span.From <= span.To && parsedPage(m, span.From) {
+	if m != nil && len(m.ParsedPages) == 0 {
+		return PageRange{}, false
+	}
+	parsed := map[int]bool{}
+	if m != nil {
+		for _, page := range m.ParsedPages {
+			parsed[page] = true
+		}
+	}
+	for span.From <= span.To && parsed[span.From] {
 		if span.From == span.To {
 			return PageRange{}, false
 		}
@@ -313,7 +329,7 @@ func (span PageRange) nextMissing(m *layoutManifest) (PageRange, bool) {
 		return PageRange{}, false
 	}
 	last := span.From
-	for last < span.To && last-span.From < bookLayoutPages-1 && !parsedPage(m, last+1) {
+	for last < span.To && last-span.From < bookLayoutPages-1 && !parsed[last+1] {
 		last++
 	}
 	return PageRange{span.From, last}, true

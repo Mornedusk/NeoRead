@@ -16,11 +16,13 @@ import {
   type ReaderTheme,
   type SearchResult,
   type TranslationBlock,
+  type TOCItem,
 } from "@neoread/core";
 import type { ReadingMode } from "./reading-mode";
 const fixture = vi.hoisted(() => ({
   events: undefined as ReaderEvents | undefined,
   mounts: 0,
+  outline: undefined as undefined | ((items: TOCItem[]) => void),
   renderMarkdown: vi.fn(),
   setReadingMode: undefined as ((mode: ReadingMode) => void) | undefined,
   ready: undefined as ReaderAdapter | undefined,
@@ -100,20 +102,30 @@ vi.mock("../ReaderView", () => ({
   ReaderView: ({
     events,
     onReady,
+    onOutlineChange,
   }: {
     events: ReaderEvents;
-    onReady: (a: ReaderAdapter, t: []) => void;
+    onReady: (a: ReaderAdapter) => void;
+    onOutlineChange: (items: TOCItem[]) => void;
   }) => {
     fixture.events = events;
+    fixture.outline = onOutlineChange;
     useEffect(() => {
       fixture.mounts++;
-      onReady(adapter, []);
+      onReady(adapter);
       return () => {
         fixture.mounts--;
       };
     }, []);
     return <div>PDF 原文</div>;
   },
+}));
+import { useReaderNavigation } from "../workspace/useReaderNavigation";
+import { useWorkspaceLifetime } from "../workspace/useWorkspaceLifetime";
+import { flushProgress } from "../progress";
+vi.mock("../progress", () => ({
+  flushProgress: vi.fn(async () => {}),
+  scheduleProgress: vi.fn(),
 }));
 import { PDFReadingView } from "./PDFReadingView";
 import { ReflowBlockOverlay } from "../readers/reflow-block-focus";
@@ -222,6 +234,7 @@ async function renderView(
           ...extraBlocks,
         ]}
         events={events}
+        onOutlineChange={() => {}}
         onReady={(a) => {
           fixture.ready = a;
         }}
@@ -2155,6 +2168,7 @@ it("keeps the sync button mounted in its portal and remembers the disabled prefe
         blocks={[]}
         autoCenterHost={portal}
         events={events}
+        onOutlineChange={() => {}}
         onReady={() => {}}
       />,
     ),
@@ -2734,6 +2748,7 @@ it("keeps only the original and reflow for a first-language document", async () 
           },
         ]}
         events={events}
+        onOutlineChange={() => {}}
         onReady={() => {}}
       />,
     ),
@@ -2826,6 +2841,7 @@ it("keeps first-language reflow tools in sync with text and local recognition pr
           annotations={[]}
           blocks={blocks}
           events={events}
+          onOutlineChange={() => {}}
           onReady={() => {}}
         />,
       ),
@@ -3225,4 +3241,73 @@ it("leaves the translated viewport and progress to the reader after an annotatio
     delete adapter.jumpToAnnotation;
     layout.mockRestore();
   }
+});
+
+it("keeps reference back navigation and the foreground selection when a hidden outline arrives", async () => {
+  const doc = { id: "background", type: "pdf" } as Document;
+  const marks = {
+    markSaving: { current: false },
+    setSelection: vi.fn(),
+    setTranslationSelection: vi.fn(),
+    setAnnotationTarget: vi.fn(),
+  };
+  let navigation!: ReturnType<typeof useReaderNavigation>;
+  const ready = vi.fn();
+  function Background() {
+    const [reader, setReader] = useState<ReaderAdapter>();
+    navigation = useReaderNavigation({
+      adapter: reader,
+      active: false,
+      doc,
+      theme: defaultTheme,
+      annotationState: marks,
+      readerPanels: {},
+    } as unknown as Parameters<typeof useReaderNavigation>[0]);
+    useWorkspaceLifetime({
+      adapter: reader,
+      doc,
+      active: false,
+      chatSessions: {},
+      chatComposer: {},
+      annotationState: marks,
+      readerNavigation: navigation,
+    } as unknown as Parameters<typeof useWorkspaceLifetime>[0]);
+    return (
+      <ControlledPDFReadingView
+        document={doc}
+        active={false}
+        theme={defaultTheme}
+        annotations={[]}
+        blocks={[]}
+        events={events}
+        onReady={(value) => {
+          ready(value);
+          setReader(value);
+        }}
+        onOutlineChange={navigation.setTOC}
+      />
+    );
+  }
+  await act(async () => root.render(<Background />));
+  const origin = { type: "pdf" as const, page: 4 };
+  navigation.navigationRef.current!.remember(origin);
+  const text = document.createElement("span");
+  text.textContent = "foreground";
+  document.body.append(text);
+  const selection = window.getSelection()!;
+  selection.selectAllChildren(text);
+  expect(selection.toString()).toBe("foreground");
+  const flushes = vi.mocked(flushProgress).mock.calls.length;
+  const clears = vi.mocked(adapter.clearSelection).mock.calls.length;
+  const outline = [{ label: "Chapter" } as TOCItem];
+  await act(async () => fixture.outline!(outline));
+  expect(navigation.toc).toBe(outline);
+  expect(ready).toHaveBeenCalledTimes(1);
+  expect(selection.toString()).toBe("foreground");
+  expect(adapter.clearSelection).toHaveBeenCalledTimes(clears);
+  expect(flushProgress).toHaveBeenCalledTimes(flushes);
+  expect(navigation.navigationRef.current!.origin).toEqual(origin);
+  await act(async () => navigation.returnFromReference());
+  expect(adapter.goTo).toHaveBeenCalledWith(origin);
+  text.remove();
 });

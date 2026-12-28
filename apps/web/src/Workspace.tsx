@@ -21,22 +21,14 @@ import { ReaderOverlays } from "./workspace/ReaderOverlays";
 import { useDocumentTheme } from "./useDocumentTheme";
 import { updateReaderLayout } from "./neoread-layout";
 
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
+import { useMemo, useRef, useState, type CSSProperties } from "react";
 
-import { api } from "@neoread/api";
+import { useWorkspaceBlocks } from "./useWorkspaceBlocks";
 import {
   type Document as ReaderDocument,
   type ReaderAdapter,
-  type TOCItem,
   type ReaderTheme,
   type Processing,
-  type PDFBlock,
 } from "@neoread/core";
 
 import {
@@ -44,8 +36,6 @@ import {
   ResizablePanel,
   ResizableHandle,
 } from "@neoread/ui/components/resizable";
-
-import { toast } from "sonner";
 
 import { ProcessingMonitor } from "./ProcessingStatus";
 import { PDFReadingView } from "./translation/PDFReadingView";
@@ -88,7 +78,7 @@ export function Workspace({
     setTheme,
     onZoom,
   } = useDocumentTheme(sharedTheme, doc, active);
-  const [blocks, setBlocks] = useState<PDFBlock[]>([]);
+  const blocks = useWorkspaceBlocks(doc.id, active, processing);
   // A document in the reader's first language has nothing to compare with a
   // translation, so its translation-only modes stay out of reach.
   const nativeLanguage = useDocumentLanguage(doc, processing);
@@ -192,28 +182,6 @@ export function Workspace({
     adapter,
   });
 
-  useEffect(() => {
-    if (processing?.phase === "learning") return;
-    let alive = true;
-    void api
-      .blocks(doc.id)
-      .then((value) => {
-        if (alive) setBlocks(value);
-      })
-      .catch((e) => toast.error(e.message));
-    return () => {
-      alive = false;
-    };
-  }, [
-    doc.id,
-    doc.type,
-    processing?.phase,
-    processing?.status,
-    processing?.layoutRevision,
-    // Book pages parsed in the background add blocks as they arrive.
-    processing?.bookLayout?.pagesDone,
-  ]);
-
   // Only the inner split belongs to the reading surface. Sidebar sizing
   // is handled by the panels and the adapter's ResizeObserver.
   const swapped = theme.readerLayout?.swapped;
@@ -229,10 +197,8 @@ export function Workspace({
   const readingTheme = selectReadingTheme(theme);
   const handlers = useStableHandlers({
     onReadingModeChange: setReadingMode,
-    onReady: (engine: ReaderAdapter, items: TOCItem[]) => {
-      setAdapter(engine);
-      setTOC(items);
-    },
+    onReady: setAdapter,
+    onOutlineChange: setTOC,
   });
   const readerEvents = useStableHandlers({
     zoom: onZoom,
@@ -362,6 +328,7 @@ export function Workspace({
               searchResults={results}
               searchQuery={searchedQuery}
               onReady={handlers.onReady}
+              onOutlineChange={handlers.onOutlineChange}
               events={readerEvents}
             />
             {active && processing?.documentId === doc.id && (

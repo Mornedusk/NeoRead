@@ -114,7 +114,7 @@ export function useReadingSession({
     selection = useRef<ReaderSelection | null>(null),
     scrollFrame = useRef(0);
   const facade = useRef<ReaderAdapter | undefined>(undefined);
-  const outline = useRef<TOCItem[]>([]);
+  const outline = useMemo(() => ({ current: [] as TOCItem[] }), [doc.id]);
   // Wait for the saved paragraph before restoring reflow progress.
   const reflowRestored = useRef(false);
   return {

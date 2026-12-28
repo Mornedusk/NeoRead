@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,17 @@ func TestManifestCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a, _ := s.indexedLayout("doc")
+	b, _ := s.indexedLayout("doc")
+	block := first.Blocks[0]
+	if a.index() != b.index() || a.index().byID[block.ID] != 0 || a.selectPages(PageRange{block.Page, block.Page}).Blocks[0].ID != block.ID {
+		t.Fatal("index not shared")
+	}
+	selected := a.selectIDs([]string{"missing", block.ID, block.ID})
+	if len(selected.Blocks) != 1 || selected.Blocks[0].ID != block.ID {
+		t.Fatal("wrong subset")
+	}
+	selected.Blocks[0].ID = "mutated"
 	var wg sync.WaitGroup
 	for range 12 {
 		wg.Go(func() {
@@ -100,4 +112,23 @@ func BenchmarkManifest(b *testing.B) {
 			_ = snapshot.clone()
 		}
 	})
+}
+
+func TestSparseExtremePageRange(t *testing.T) {
+	m := layoutManifest{Pages: math.MaxInt, ParsedPages: []int{math.MaxInt, 1}, Blocks: []PDFBlock{{Page: 1, ID: "first"}, {Page: math.MaxInt, ID: "last"}}}
+	layout := indexLayout(m)
+	span := PageRange{1, math.MaxInt}
+	if got := layout.selectPages(span); len(got.Blocks) != 2 || got.Blocks[1].ID != "last" {
+		t.Fatal(got)
+	}
+	if from, _, ok := chapterWindow(&m, nil, 1, math.MaxInt); !ok || from != 2 {
+		t.Fatal(from, ok)
+	}
+	m.ParsedPages = nil
+	if _, _, ok := chapterWindow(&m, nil, 1, math.MaxInt); ok {
+		t.Fatal("fully parsed")
+	}
+	if _, ok := span.nextMissing(&m); ok {
+		t.Fatal("unexpected gap")
+	}
 }

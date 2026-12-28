@@ -83,7 +83,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer store.DB.Close()
+	defer store.Close()
 	token := os.Getenv("NEOREAD_TOKEN")
 	if token == "" {
 		b := make([]byte, 32)
