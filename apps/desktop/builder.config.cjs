@@ -3,7 +3,10 @@ module.exports = {
   productName: "NeoRead",
   directories: { output: "../../release" },
   files: ["dist/**/*", "package.json"],
-  extraResources: [{ from: "staging", to: ".", filter: ["**/*"] }],
+  extraResources: [
+    { from: "staging", to: ".", filter: ["**/*"] },
+    { from: "bin/neoread-job.exe", to: "bin/neoread-job.exe" },
+  ],
   asar: true,
   // Electron UI translations only; document languages and fonts are unaffected.
   electronLanguages: ["en", "zh-CN", "zh-TW"],

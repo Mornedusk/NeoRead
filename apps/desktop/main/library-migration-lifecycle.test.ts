@@ -64,7 +64,6 @@ let ipc: EventEmitter;
 let handlers: Map<string, (...args: any[]) => any>;
 let migrate: ReturnType<typeof vi.fn>;
 let stop: ReturnType<typeof vi.fn>;
-let taskkill: ReturnType<typeof vi.fn>;
 let serverSpawn: ReturnType<typeof vi.fn>;
 let libraryDirectory: ReturnType<typeof vi.fn>;
 let openProxy: ReturnType<typeof vi.fn>;
@@ -197,7 +196,15 @@ beforeEach(async ({ task }) => {
       stdin: new PassThrough(),
       stdout: new PassThrough(),
       stderr: new PassThrough(),
-      kill: vi.fn(),
+      pid: 1234,
+      exitCode: null,
+      signalCode: null,
+      kill: vi.fn(() => {
+        queueMicrotask(() => {
+          child.emit("exit", null, "SIGKILL");
+        });
+        return true;
+      }),
     });
     queueMicrotask(() => {
       if (task.name.includes("server exits before readiness"))
@@ -212,10 +219,9 @@ beforeEach(async ({ task }) => {
     });
     return child;
   });
-  taskkill = vi.fn();
   vi.doMock("node:child_process", () => ({
     spawn: serverSpawn,
-    execFile: taskkill,
+    execFile: vi.fn(),
   }));
   vi.doMock("node:fs/promises", () => ({
     readFile: vi.fn(),
@@ -1018,40 +1024,83 @@ it("cancels a pending library move if the renderer hangs", async () => {
   expect(stop).toHaveBeenCalledOnce();
 });
 
-it.runIf(process.platform === "win32")(
-  "kills the backend tree after the graceful deadline",
-  async () => {
-    const child = serverSpawn.mock.results[0].value;
-    child.pid = 1234;
-    stop.mockRejectedValueOnce(new Error("timeout"));
-    taskkill.mockImplementation((_exe, _args, _options, done) => done(null));
-    app.quit();
-    ipc.emit("neoread:flushed", event(), null);
-    await vi.waitFor(() =>
-      expect(taskkill).toHaveBeenCalledWith(
-        expect.stringMatching(/taskkill.exe$/),
-        ["/PID", "1234", "/T", "/F"],
-        expect.objectContaining({ timeout: 1500 }),
-        expect.any(Function),
-      ),
+it("uses the real five second EOF deadline and waits for exit confirmation", async () => {
+  const { stopLibraryServer } =
+    await vi.importActual<typeof import("./library-location")>(
+      "./library-location",
     );
-    expect(child.kill).not.toHaveBeenCalled();
-  },
-);
+  stop.mockImplementationOnce(stopLibraryServer);
+  const child = serverSpawn.mock.results[0].value;
+  child.kill.mockReturnValue(true);
+  if (process.platform === "win32") {
+    const [launcher, args] = serverSpawn.mock.calls[0];
+    expect(launcher).toMatch(/neoread-job\.exe$/);
+    expect(args[0]).toMatch(/neoread-server\.exe$/);
+  }
+  vi.useFakeTimers();
+  window.close();
+  ipc.emit("neoread:flushed", event(), null);
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(child.stdin.writableEnded).toBe(true);
+  expect(child.kill).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
+  expect(child.stdin.listenerCount("error")).toBe(0);
+  expect(child.listenerCount("close")).toBe(1); // stderr reader only
+  expect(diagnostics.record).not.toHaveBeenCalledWith("desktop.stopping");
+  child.emit("exit", null, "SIGKILL");
+  child.emit("close", null, "SIGKILL");
+  await vi.runAllTimersAsync();
+  expect(child.listenerCount("exit")).toBe(0);
+  expect(child.listenerCount("close")).toBe(0);
+  expect(child.listenerCount("error")).toBe(0);
+  expect(diagnostics.record).toHaveBeenCalledWith("desktop.stopping");
+  expect(diagnostics.record).not.toHaveBeenCalledWith(
+    "server.exit_unconfirmed",
+    expect.anything(),
+  );
+});
 
-it.runIf(process.platform === "win32")(
-  "falls back to the owned child handle if taskkill fails",
-  async () => {
+it("never sends a kill after exit races a failed graceful stop", async () => {
+  const child = serverSpawn.mock.results[0].value;
+  stop.mockImplementationOnce(async () => {
+    child.emit("exit", 1);
+    throw new Error("abnormal exit");
+  });
+  window.close();
+  ipc.emit("neoread:flushed", event(), null);
+  await vi.waitFor(() =>
+    expect(diagnostics.record).toHaveBeenCalledWith("desktop.stopping"),
+  );
+  expect(child.kill).not.toHaveBeenCalled();
+});
+
+it.each(["denied", "throws"])(
+  "bounds failed termination and still observes a late exit: %s",
+  async (failure) => {
     const child = serverSpawn.mock.results[0].value;
-    child.pid = 1234;
     stop.mockRejectedValueOnce(new Error("timeout"));
-    taskkill.mockImplementation((_exe, _args, _options, done) =>
-      done(new Error("denied")),
-    );
-    app.quit();
+    child.kill.mockImplementationOnce(() => {
+      if (failure === "throws") throw new Error("denied");
+      child.emit("error", new Error("denied"));
+      return false;
+    });
+    vi.useFakeTimers();
+    window.close();
     ipc.emit("neoread:flushed", event(), null);
-    await vi.waitFor(() => expect(child.kill).toHaveBeenCalledWith("SIGKILL"));
-    expect(taskkill).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(diagnostics.record).toHaveBeenCalledWith(
+      "server.terminate_failed",
+      expect.any(Error),
+    );
+    expect(diagnostics.record).toHaveBeenCalledWith(
+      "server.exit_unconfirmed",
+      expect.any(Error),
+    );
+    expect(diagnostics.record).toHaveBeenCalledWith("desktop.stopping");
+    expect(child.listenerCount("exit")).toBe(1);
+    child.emit("exit", 1);
+    expect(child.listenerCount("exit")).toBe(0);
   },
 );
 

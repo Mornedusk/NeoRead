@@ -1,6 +1,6 @@
 import { nativeTarget } from "../native-target";
 import { app } from "electron";
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { startLibraryRecoveryServer } from "./library-recovery-server";
@@ -125,9 +125,14 @@ export function createServerManager({
     const childEnv = process.env;
     diagnostics.logs.secrets.push(serverToken);
     diagnostics.record("server.start_requested");
+    // On Windows the launcher joins a kill-on-close Job before starting Go.
+    // Its original process handle is our only force-stop authority.
+    const launcher =
+      process.platform === "win32" ? join(bin, "neoread-job.exe") : binary;
     const server = spawn(
-      binary,
+      launcher,
       [
+        ...(launcher === binary ? [] : [binary]),
         "--port",
         "0",
         "--logs",
@@ -142,6 +147,7 @@ export function createServerManager({
         web,
       ],
       {
+        windowsHide: true,
         env: {
           ...childEnv,
           NEOREAD_TOKEN: serverToken,
@@ -174,22 +180,31 @@ export function createServerManager({
         detail: line.slice(0, 16000),
       }),
     );
-    server.once("close", () => stderrLines.close());
     return new Promise<string>((accept, reject) => {
       let started = false;
       const timer = setTimeout(() => {
-        server.kill();
+        void terminate(server);
         reject(new Error("本地服务启动超时"));
       }, 20000);
-      server.once("error", (err) => {
+      const processError = (err: Error) => {
+        // A failed kill also emits error. Only a failed spawn has no PID.
+        if (server.pid !== undefined) {
+          diagnostics.record("server.process_error", err);
+          return;
+        }
         child = undefined;
         diagnostics.logs.record("desktop", {
           level: "error",
           event: "server.spawn_failed",
-          ...serverSpawnDiagnostics(binary, err),
+          ...serverSpawnDiagnostics(launcher, err),
         });
         clearTimeout(timer);
         reject(err);
+      };
+      server.on("error", processError);
+      server.once("close", () => {
+        server.removeListener("error", processError);
+        stderrLines.close();
       });
       server.once("exit", (code) => {
         child = undefined;
@@ -243,45 +258,44 @@ export function createServerManager({
         stopBackend,
       );
   }
+  async function terminate(server: ChildProcess) {
+    if (child !== server) return;
+    // kill() only reports that termination was requested. Keep ownership
+    // until exit, even on denial or a missed confirmation deadline.
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        server.removeListener("exit", done);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        diagnostics.record(
+          "server.exit_unconfirmed",
+          new Error("Exit timeout"),
+        );
+        done();
+      }, 1500);
+      server.once("exit", done);
+      try {
+        if (!server.kill("SIGKILL") && child === server)
+          diagnostics.record(
+            "server.terminate_failed",
+            new Error("Kill rejected"),
+          );
+      } catch (error) {
+        diagnostics.record("server.terminate_failed", error);
+      }
+    });
+  }
   function shutdown() {
     recoveryServer?.stop();
     if (!child) return;
     const server = child;
-    // Stdin EOF gives Go time to close Work sessions before the desktop exits.
-    // On Windows, ChildProcess.kill() otherwise terminates Go immediately.
-    return stopBackend(5000)
-      .catch(async () => {
-        diagnostics.logs.record("desktop", {
-          level: "warn",
-          event: "server.stop_failed",
-        });
-        // Go owns kill-on-close jobs for inference, but the processor is
-        // a direct child. Terminate the tree while its root still exists.
-        if (process.platform === "win32" && server.pid && child === server) {
-          const pid = String(server.pid);
-          const killed = await new Promise<boolean>((resolve) => {
-            execFile(
-              join(
-                process.env.SystemRoot ?? "C:\\Windows",
-                "System32",
-                "taskkill.exe",
-              ),
-              ["/PID", pid, "/T", "/F"],
-              { windowsHide: true, timeout: 1500 },
-              (error) => resolve(!error),
-            );
-          });
-          if (killed) return;
-          diagnostics.record(
-            "server.tree_stop_failed",
-            new Error("taskkill failed"),
-          );
-        }
-        if (child === server) server.kill("SIGKILL");
-      })
-      .finally(() => {
-        if (child === server) child = undefined;
-      });
+    // Stdin EOF lets Go drain Work sessions before the forced fallback.
+    return stopBackend(5000).catch((error) => {
+      diagnostics.record("server.stop_failed", error);
+      return terminate(server);
+    });
   }
   return {
     start,

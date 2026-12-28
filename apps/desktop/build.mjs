@@ -2,6 +2,22 @@ import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { readFile, copyFile } from "node:fs/promises";
 
+// Reuse the server module's pinned x/sys Windows bindings.
+if (process.platform === "win32") {
+  execFileSync(
+    "go",
+    [
+      "build",
+      "-trimpath",
+      "-ldflags=-s -w",
+      "-o",
+      "../desktop/bin/neoread-job.exe",
+      "../desktop/server-job_windows.go",
+    ],
+    { cwd: new URL("../server/", import.meta.url), stdio: "inherit" },
+  );
+}
+
 const asset = async (path, mime) =>
   `data:${mime};base64,${(await readFile(new URL(path, import.meta.url))).toString("base64")}`;
 const startupAssets = {
