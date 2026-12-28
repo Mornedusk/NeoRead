@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { assignText, type Box } from "./layout";
+import type { Box } from "./layout";
+import { fixedText } from "./layout-text";
 import { extractTextSpans } from "./text";
 import { orderPageBlocks } from "./reading-order";
 export interface CachedBlock {
@@ -8,6 +9,7 @@ export interface CachedBlock {
   label: string;
   bounds: Box;
   text: string;
+  mathText?: string;
   image?: string;
   caption?: string;
 }
@@ -32,13 +34,13 @@ export async function repairTextBlocks(
       repaired.push(...orderPageBlocks(original));
       continue;
     }
-    const assigned = assignText(
-      original.map((b) => ({ ...b, confidence: 1, order: 0 })),
-      spans,
-    );
+    const assigned = fixedText(original, spans);
     repaired.push(
       ...orderPageBlocks(
-        original.map((b, i) => ({ ...b, text: assigned.texts[i] })),
+        original.map(({ text: _text, mathText: _mathText, ...fixed }, i) => ({
+          ...fixed,
+          ...assigned.fields[i],
+        })),
       ),
     );
     if (assigned.unmatched) unmatched.set(number, assigned.unmatched);

@@ -4,6 +4,7 @@ import { readFile, writeFile, mkdir, readdir } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { resolve, dirname, join } from "node:path";
 import { createRequire } from "node:module";
+import { pageMarkdown } from "./layout-markdown";
 import { digest } from "./model";
 import { repairTextBlocks, type CachedBlock } from "./repair";
 Object.assign(globalThis, { DOMMatrix, ImageData, Path2D });
@@ -48,28 +49,22 @@ try {
   if (pdf.numPages !== manifest.pages)
     throw new Error("PDF page count does not match cached layout");
   const repaired = await repairTextBlocks(pdf, manifest.blocks);
+  const originals = new Map(manifest.blocks.map((b) => [b.id, b]));
   const changed = repaired.blocks
-    .filter(
-      (b) => b.text !== manifest.blocks.find((old) => old.id === b.id)?.text,
-    )
+    .filter((b) => {
+      const old = originals.get(b.id);
+      return b.text !== old?.text || b.mathText !== old?.mathText;
+    })
     .map((b) => b.id);
   const sections: string[] = [];
   for (let page = 1; page <= manifest.pages; page++) {
-    sections.push(`<!-- page:${page} -->`);
-    for (const b of repaired.blocks.filter((b) => b.page === page)) {
-      if (b.image)
-        sections.push(
-          `<!-- block:${b.id} type:${b.label} -->\n[${b.label}: ${b.id}](${b.image})`,
-        );
-      else if (b.text)
-        sections.push(
-          `<!-- block:${b.id} -->\n${b.label === "doc_title" ? "# " : b.label === "paragraph_title" ? "## " : ""}${b.text}`,
-        );
-    }
-    if (repaired.unmatched.has(page))
-      sections.push(
-        `<!-- unmatched-text page:${page} -->\n${repaired.unmatched.get(page)}`,
-      );
+    sections.push(
+      pageMarkdown(
+        page,
+        repaired.blocks.filter((b) => b.page === page),
+        repaired.unmatched.get(page),
+      ),
+    );
   }
   await writeFile(join(output, "paper.md"), sections.join("\n\n") + "\n", {
     flag: "wx",

@@ -1,3 +1,4 @@
+import { pageMarkdown } from "./layout-markdown";
 import { cropPNG } from "./crop";
 import { stage, startJob } from "./diagnostics";
 import { DOMMatrix, ImageData, Path2D } from "@napi-rs/canvas";
@@ -192,11 +193,7 @@ async function runJob(args: string[], resident = false) {
           // in the Markdown, outside any block.
           stage("page_text", number);
           const { unmatched } = readingRegions([], spans);
-          sections.push(`<!-- page:${number} -->`);
-          if (unmatched)
-            sections.push(
-              `<!-- unmatched-text page:${number} -->\n${unmatched}`,
-            );
+          sections.push(pageMarkdown(number, [], unmatched));
           warnings.push(
             `第 ${number} 页无法渲染，未做版面分析，不参与重排和翻译。`,
           );
@@ -232,19 +229,8 @@ async function runJob(args: string[], resident = false) {
           );
         }
         blocks.push(...pageBlocks);
-        sections.push(`<!-- page:${number} -->`);
-        for (const block of pageBlocks) {
-          if (block.image)
-            sections.push(
-              `<!-- block:${block.id} type:${block.label} -->\n[${block.label}: ${block.id}](${block.image})`,
-            );
-          else if (block.text)
-            sections.push(
-              `<!-- block:${block.id} -->\n${block.label === "doc_title" ? "# " : block.label === "paragraph_title" ? "## " : ""}${block.text}`,
-            );
-        }
+        sections.push(pageMarkdown(number, pageBlocks, unmatched));
         if (unmatched) {
-          sections.push(`<!-- unmatched-text page:${number} -->\n${unmatched}`);
           warnings.push(`第 ${number} 页有未归入版面块的文字，已保留。`);
         }
         if (values.debug) {

@@ -371,6 +371,154 @@ it("keeps a table caption above the table as a separate paragraph at its origina
   expect(blocks[1].caption).toBeUndefined();
 });
 
+describe("caption ownership", () => {
+  const region = (
+    label: string,
+    order: number,
+    y: number,
+    x = 0.1,
+    width = 0.3,
+  ) => ({
+    label,
+    order,
+    confidence: 0.99,
+    bounds: { x, y, width, height: 0.02 },
+  });
+  const read = (regions: ReturnType<typeof region>[], texts: string[]) =>
+    readingRegions(
+      regions,
+      regions.map(({ bounds }, i) => ({ bounds, text: texts[i] })),
+    );
+
+  it.each(["above", "below"])(
+    "keeps prose between tables with the caption %s",
+    (side) => {
+      const y = (value: number) => (side === "above" ? value : 0.4 - value);
+      const regions = [
+        region("figure_title", 1, y(0.1)),
+        region("table", 2, y(0.13)),
+        region("text", 3, y(0.17)),
+        region("table", 4, y(0.2)),
+      ];
+      const texts = ["Table 1: Results", "A", "Some other prose", "B"];
+      const { blocks, unmatched } = read(regions, texts);
+      expect(blocks.map((b) => b.text)).toEqual(
+        side === "above" ? texts : [...texts].reverse(),
+      );
+      expect(blocks.find((b) => b.order === 2)?.members).toEqual([2]);
+      expect(blocks.find((b) => b.order === 4)?.members).toBeUndefined();
+      for (const r of regions)
+        expect(blocks.find((b) => b.order === r.order)?.bounds).toEqual(
+          r.bounds,
+        );
+      expect(unmatched).toBe("");
+    },
+  );
+
+  it.each(["paragraph_title", "doc_title", "text"])(
+    "respects an off-centre %s in the gap",
+    (label) => {
+      const { blocks } = read(
+        [
+          region("figure_title", 1, 0.1),
+          region("table", 2, 0.13),
+          region(label, 3, 0.16, 0.11, 0.08),
+          region("table", 4, 0.19),
+        ],
+        ["Table 1: Results", "A", "Heading", "B"],
+      );
+      expect(blocks.map((b) => b.text)).toEqual([
+        "Table 1: Results",
+        "A",
+        "Heading",
+        "B",
+      ]);
+    },
+  );
+
+  it("chooses the nearest table caption by the gap on either side", () => {
+    const { blocks } = read(
+      [
+        region("figure_title", 1, 0.1),
+        region("table", 2, 0.13),
+        region("table", 3, 0.16),
+        region("figure_title", 4, 0.23),
+      ],
+      ["Table 1: Results", "A", "B", "Table 2: Results"],
+    );
+    expect(
+      blocks.filter((b) => b.label === "table").map((b) => b.members),
+    ).toEqual([[2, 3]]);
+  });
+
+  it("keeps figures below a numbered figure caption separate", () => {
+    const { blocks } = read(
+      [region("figure_title", 1, 0.1), region("chart", 2, 0.13)],
+      ["Fig. 1: Results", "A"],
+    );
+    expect(blocks[1].members).toBeUndefined();
+  });
+
+  it("keeps prose between side-by-side panels even when both can reach a wide caption", () => {
+    const { blocks, unmatched } = read(
+      [
+        region("image", 1, 0.1, 0.1, 0.25),
+        region("text", 2, 0.1, 0.4, 0.2),
+        region("chart", 3, 0.1, 0.65, 0.25),
+        region("figure_title", 4, 0.13, 0.1, 0.8),
+      ],
+      ["A", "Middle", "B", "Fig. 1: Results"],
+    );
+    expect(blocks.map((b) => b.text)).toEqual([
+      "A",
+      "Middle",
+      "B",
+      "Fig. 1: Results",
+    ]);
+    expect(unmatched).toBe("");
+  });
+
+  it("ignores prose in a different column and reassigns loose text only inside the merged crop", () => {
+    const regions = [
+      region("figure_title", 1, 0.1),
+      region("table", 2, 0.13),
+      region("text", 3, 0.16, 0.6),
+      region("table", 4, 0.19),
+    ];
+    const spans = regions.map(({ bounds }, i) => ({
+      bounds,
+      text: ["Table 1: Results", "A", "Prose", "B"][i],
+    }));
+    const { blocks, unmatched } = readingRegions(regions, [
+      ...spans,
+      { text: "Cell", bounds: region("text", 5, 0.16).bounds },
+      { text: "Outside", bounds: region("text", 6, 0.6).bounds },
+    ]);
+    expect(blocks.map((b) => b.text)).toEqual([
+      "Table 1: Results",
+      "A Cell B",
+      "Prose",
+    ]);
+    expect(blocks[1].members).toEqual([2, 4]);
+    expect(unmatched).toBe("Outside");
+  });
+
+  it("does not join a bare table label to a title across a heading", () => {
+    const heading = region("paragraph_title", 2, 0.121);
+    heading.bounds.height = 0.009;
+    const { blocks, unmatched } = read(
+      [
+        region("figure_title", 1, 0.1),
+        heading,
+        region("figure_title", 3, 0.134),
+      ],
+      ["Table 1", "Section", "Results"],
+    );
+    expect(blocks.map((b) => b.text)).toEqual(["Section", "Results"]);
+    expect(unmatched).toBe("");
+  });
+});
+
 it("keeps subscripts after their character instead of the line end", () => {
   const regions = rectangles([22, 0.9, 0, 0, 100, 100, 0], 100, 100);
   const span = (text: string, x: number, y: number, height = 0.02) => ({
@@ -432,6 +580,20 @@ describe("equation numbers", () => {
     bounds: { x, y, width, height: 0.012 },
   });
   const prose = "The equilibrium equations that correspond to the loads are";
+
+  it("does not expand a formula crop across an intervening heading", () => {
+    const regions = [
+      region("display_formula", 0, 0.1, 0.3, 0.35, 0.04),
+      region("paragraph_title", 1, 0.5, 0.302, 0.2, 0.012),
+      region("formula_number", 2, 0.82, 0.32, 0.06, 0.014),
+    ];
+    const { blocks } = readingRegions(regions, [
+      span("Heading", 0.5, 0.302, 0.2),
+      span("(7.2)", 0.82, 0.321, 0.06),
+    ]);
+    expect(blocks.map((b) => b.text)).toEqual(["", "Heading", "(7.2)"]);
+    expect(blocks[0].bounds).toEqual(regions[0].bounds);
+  });
 
   it("joins a distant same-row number, even garbled, to each formula line", () => {
     const { blocks, unmatched } = readingRegions(
