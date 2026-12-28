@@ -30,7 +30,7 @@ export function BlockImage({
       const previous = release;
       release = render(id, pixels, (url) => {
         if (!url) width = 0;
-        setSharp(url ?? src);
+        setSharp((previous) => url ?? previous ?? src);
       });
       previous?.();
     };

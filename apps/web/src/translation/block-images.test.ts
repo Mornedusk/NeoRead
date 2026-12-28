@@ -79,3 +79,26 @@ it("rearms one shared resolution listener for a same-size monitor switch", () =>
   offB();
   expect(handlers.size).toBe(0);
 });
+
+it("never reports an undersized cached crop as a successful upgrade", async () => {
+  const render = vi
+    .fn()
+    .mockResolvedValueOnce(new Blob())
+    .mockRejectedValueOnce(new Error("busy"))
+    .mockResolvedValue(new Blob());
+  const cache = blockImageCache(render);
+  const small = vi.fn(),
+    large = vi.fn();
+  cache.subscribe("image", 300, small);
+  await tick();
+  const leave = cache.subscribe("image", 900, large);
+  await tick();
+  expect(small).toHaveBeenLastCalledWith("blob:1");
+  expect(large).toHaveBeenLastCalledWith(undefined);
+  cache.subscribe("image", 900, large);
+  leave();
+  await tick();
+  expect(small).toHaveBeenLastCalledWith("blob:2");
+  expect(large).toHaveBeenLastCalledWith("blob:2");
+  cache.dispose();
+});

@@ -92,8 +92,14 @@ export function blockImageCache(render: Render) {
           receive(resource.url);
     } catch {
       if (!signal.aborted && demand(entry) <= width)
-        for (const { receive } of entry.subscribers.values())
-          receive(entry.resource?.url);
+        for (const subscriber of entry.subscribers.values()) {
+          const available = entry.resource;
+          subscriber.receive(
+            available && available.width >= subscriber.width
+              ? available.url
+              : undefined,
+          );
+        }
     } finally {
       if (pending) URL.revokeObjectURL(pending);
     }
