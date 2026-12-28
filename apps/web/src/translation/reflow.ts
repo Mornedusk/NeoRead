@@ -12,6 +12,8 @@ export interface ReflowPart {
   text: string;
   /** The model’s repaired sentence, mapped back to text. */
   display?: string;
+  /** Only the paragraph, not its sentence boundaries, was verified. */
+  blockOnly?: boolean;
 }
 // Unescaped inline KaTeX, as the translation prompt asks for.
 const katex = /(?<!\\)\$[^$]*[^\s$\\][^$]*(?<!\\)\$/;
@@ -80,7 +82,6 @@ function splitAtAnchors(text: string, parts: string[]) {
 // Project OCR sentence starts through the same atomic units used by DOM
 // selections. Convert dense positions to native UTF-16 only after alignment.
 function projectSentences(native: string, shown: string[]) {
-  if (shown.length === 1) return [native];
   if (native === shown.join("")) return shown;
   const tokens: (string | undefined)[] = [],
     starts: number[] = [];
@@ -102,12 +103,32 @@ function projectSentences(native: string, shown: string[]) {
   const offsets: number[] = [];
   for (let i = 0; i < native.length; i++)
     if (!/\s/.test(native[i])) offsets.push(i);
-  const cuts = [0];
-  for (let i = 1; i < starts.length; i++) {
-    const next = spans[starts[i]];
-    if (!next || offsets[next.from] <= cuts[i - 1]) return;
-    cuts.push(offsets[next.from]);
+  // Verify the complete native interval, including the suffix beyond the
+  // last OCR token. A missing clause cannot belong to either neighbour.
+  const dense = native.replace(/\s/g, "");
+  const cuts: number[] = [];
+  let covered = 0;
+  for (let i = 0; i < starts.length; i++) {
+    const end = starts[i + 1] ?? spans.length;
+    const first = spans[starts[i]];
+    if (!first || first.from < covered) return;
+    cuts.push(i === 0 ? 0 : offsets[first.from]);
+    for (let j = starts[i]; j < end; j++) {
+      const span = spans[j];
+      if (!span) {
+        const token = tokens[j];
+        if (token === undefined || !/^\p{P}$/u.test(token)) return;
+        continue;
+      }
+      if (
+        span.from > covered &&
+        /[^\p{P}]/u.test(dense.slice(covered, span.from))
+      )
+        return;
+      covered = span.to;
+    }
   }
+  if (/[^\p{P}]/u.test(dense.slice(covered))) return;
   return cuts.map((start, i) => native.slice(start, cuts[i + 1]));
 }
 
@@ -139,6 +160,8 @@ export function reflowSourceParts(
       ) ??
         splitAtAnchors(ocr, sentences.map(sentenceAnchor)));
     const shown = display ?? segmentSentences(ocr).map((s) => s.source);
+    if (!sentences && shown.length === 1)
+      return [{ text: native, display: ocr }];
     const original = anchors && splitAtAnchors(native, anchors);
     if (
       !sentences ||
@@ -152,7 +175,7 @@ export function reflowSourceParts(
       )
         return originals.map((part, i) => ({ text: part, display: shown[i] }));
     }
-    return [{ text: native, display: ocr }];
+    return [{ text: native, display: ocr, blockOnly: true }];
   }
   if (!sentences)
     return segmentSentences(text).map((s) => ({ text: s.source }));
@@ -178,7 +201,7 @@ export function nativeTranslation(text: string, translation: TranslationBlock) {
   if (cached?.text === text) return cached.row;
   const parts = reflowSourceParts(text, translation);
   const row =
-    parts.length === translation.sentences.length
+    !parts[0]?.blockOnly && parts.length === translation.sentences.length
       ? {
           ...translation,
           sentences: translation.sentences.map((sentence, i) => ({

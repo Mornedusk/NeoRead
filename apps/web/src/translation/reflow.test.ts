@@ -399,3 +399,24 @@ it("links OCR sentences to immutable native passages across different sentence s
     nativeTranslation("First x2 Next.", row)?.sentences.map((s) => s.anchor),
   ).toEqual(["First x2 ", "Next."]);
 });
+
+it("does not assign an omitted native sentence to its preceding OCR sentence", () => {
+  const native = "Alpha. Beta. Gamma.";
+  const row = {
+    ...translated([
+      { source: "Alpha.", target: "A" },
+      { source: "Beta.", target: "B" },
+    ]),
+    ocrText: "Alpha. Beta.",
+  };
+  expect(nativeTranslation(native, row)).toBeUndefined();
+  const parts = reflowSourceParts(native, row);
+  expect(parts).toEqual([
+    { text: native, display: row.ocrText, blockOnly: true },
+  ]);
+  const single = {
+    ...translated(row.sentences.slice(0, 1)),
+    ocrText: "Alpha.",
+  };
+  expect(nativeTranslation(native, single)).toBeUndefined();
+});
