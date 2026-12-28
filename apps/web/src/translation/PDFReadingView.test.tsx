@@ -3602,3 +3602,72 @@ it.each(["cold", "switch", "focus"])(
     );
   },
 );
+
+it("compensates an OCR SSE resize above the viewport without moving the reading anchor", async () => {
+  const bounds = { x: 0, y: 0, width: 1, height: 1 };
+  const math = {
+    id: "math",
+    page: 2,
+    label: "text",
+    text: "Let R3.",
+    ocr: true,
+    image: "crop.png",
+    bounds,
+  };
+  await renderView(defaultTheme, [
+    math,
+    { ...math, id: "reading", page: 3, text: "Stable." },
+  ]);
+  await click("对照");
+  await click("关闭同步滚动");
+  const { pane, block } = translationGeometry();
+  const first = block.parentElement!;
+  const row = (id: string) =>
+    pane.querySelector<HTMLElement>('[data-virtual-row="' + id + '"]')!;
+  const changed = row("math"),
+    stable = row("reading");
+  const observe = batchResize.get(first)!;
+  const entry = (target: Element, height: number) =>
+    ({
+      target,
+      contentRect: new DOMRect(0, 0, 600, height),
+    }) as ResizeObserverEntry;
+  await act(async () =>
+    observe(
+      [entry(first, 200), entry(changed, 100), entry(stable, 600)],
+      {} as ResizeObserver,
+    ),
+  );
+  await act(async () => {
+    pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    pane.scrollTop = 900;
+    pane.dispatchEvent(new Event("scroll"));
+    await new Promise(requestAnimationFrame);
+  });
+  const pixel = () => parseFloat(stable.style.top) - pane.scrollTop;
+  const before = pixel();
+  fixture.renderMarkdown.mockClear();
+  const data = {
+    blockId: "math",
+    sourceHash: "h",
+    status: "pending" as const,
+    sentences: [],
+    ocrText: String.raw`Let \(R^3\).`,
+  };
+  await act(async () => {
+    fixture.push!({ event: "translation", data });
+    await new Promise(requestAnimationFrame);
+  });
+  expect(changed.querySelector("[data-tex]")).toBeTruthy();
+  expect(row("reading")).toBe(stable);
+  expect(batchResize.get(changed)).toBe(observe);
+  expect(fixture.renderMarkdown.mock.calls.map(([text]) => text)).toEqual([
+    data.ocrText,
+  ]);
+  expect(pixel()).toBe(before);
+  await act(async () => observe([entry(changed, 237.5)], {} as ResizeObserver));
+  expect(pane.scrollTop).toBeCloseTo(1037.5);
+  expect(pixel()).toBeCloseTo(before);
+  await act(async () => observe([entry(changed, 237.5)], {} as ResizeObserver));
+  expect(pixel()).toBeCloseTo(before);
+});

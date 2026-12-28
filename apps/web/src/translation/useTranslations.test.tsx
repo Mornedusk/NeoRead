@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { recognizedText } from "../block-content";
-import { act, memo } from "react";
+import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { api } from "@neoread/api";
@@ -169,57 +169,6 @@ it("publishes one latest-value batch and drops pending work when the document ch
     });
     expect(renders).toHaveBeenLastCalledWith(["new"]);
     expect(renders.mock.calls.flat(2)).not.toContain("discard");
-  } finally {
-    await act(async () => root.unmount());
-    vi.useRealTimers();
-  }
-});
-
-it("publishes OCR-only SSE updates to one memoized row without replacing the store", async () => {
-  let receive!: Parameters<typeof api.translationStream>[2];
-  vi.mocked(api.translationStream).mockImplementation(
-    async (_, signal, next) => {
-      receive = next;
-      await new Promise<void>((resolve) =>
-        signal.addEventListener("abort", () => resolve(), { once: true }),
-      );
-    },
-  );
-  const rendered = vi.fn();
-  const Row = memo(
-    ({ row }: { row: TranslationStore["translations"][number] }) => {
-      rendered(row.blockId);
-      return <div>{recognizedText(row)}</div>;
-    },
-  );
-  function Reader() {
-    const { translations } = useTranslations("ocr");
-    return translations.map((row) => <Row key={row.blockId} row={row} />);
-  }
-  const host = document.createElement("div");
-  const root = createRoot(host);
-  const row = {
-    blockId: "a",
-    sourceHash: "h",
-    status: "pending" as const,
-    sentences: [],
-  };
-  vi.useFakeTimers();
-  try {
-    await act(async () => root.render(<Reader />));
-    await act(async () =>
-      receive({ event: "snapshot", data: [row, { ...row, blockId: "b" }] }),
-    );
-    const sibling = host.lastChild;
-    rendered.mockClear();
-    const data = { ...row, ocrText: "recognized" };
-    await act(async () => {
-      receive({ event: "translation", data });
-      vi.advanceTimersToNextFrame();
-    });
-    expect(rendered.mock.calls).toEqual([["a"]]);
-    expect(host.textContent).toBe(data.ocrText);
-    expect(host.lastChild).toBe(sibling);
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();
