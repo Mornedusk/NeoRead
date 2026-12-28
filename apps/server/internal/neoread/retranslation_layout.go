@@ -153,13 +153,24 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 		return err
 	}
 	defer tx.Rollback()
+	idx := indexLayout(m).index()
+	counts := conversionTotals{total: p.ConversionsTotal}
+	if err = markOCRDependencies(tx, d.ID, nil, true); err != nil {
+		return err
+	}
 	for _, item := range items {
 		if _, err = tx.Exec(`INSERT OR IGNORE INTO translation_previous(document_id,block_id,source_hash,body)
 SELECT document_id,block_id,source_hash,body FROM translations WHERE document_id=? AND block_id=? AND source_hash=? AND status='complete'`, p.DocumentID, item.BlockID, item.SourceHash); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?)
-ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body`, p.DocumentID, item.BlockID, item.SourceHash, item.Status, jsonText(item)); err != nil {
+		if item.Conversion != "" {
+			pos := idx.byID[item.BlockID]
+			counts.ocr = counts.ocr || item.Conversion == conversionOCR
+			_, err = admitConversion(tx, d.ID, item, m.Blocks[pos].Page, pos, true)
+		} else {
+			err = writeTextRow(tx, d.ID, item)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -202,6 +213,9 @@ ON CONFLICT(document_id) DO UPDATE SET status='queued'`, p.DocumentID); err != n
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	s.counts.Store(d.ID, counts)
+	s.Store.recordProcessing(prepared, nil)
+	signalWork(s.conversionWake)
 	// Readers that opened after the file rename must also see the committed replacement rows.
 	s.translation.feed.reset(d.ID)
 	units = len(items)

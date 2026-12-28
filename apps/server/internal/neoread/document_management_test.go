@@ -41,7 +41,7 @@ func TestDeleteDocumentCancelsWorkAndCleansOwnedData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.Store.DB.Exec(`INSERT INTO translations VALUES(?, 'block', 'hash', 'complete', '{}', 0)`, d.ID)
+	_, err = s.Store.DB.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body,priority) VALUES(?, 'block', 'hash', 'complete', '{}', 0)`, d.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

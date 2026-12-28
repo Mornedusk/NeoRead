@@ -93,10 +93,11 @@ func (s *processingService) bookLayoutWorker(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.layoutWake:
 		case <-tick.C:
-		}
-		if err := s.Store.queueBookLayout(); err != nil {
-			continue
+			if err := s.Store.queueBookLayout(); err != nil {
+				continue
+			}
 		}
 		var documentID string
 		// A requested chapter owns the layout lane until its pages are parsed.
@@ -105,7 +106,7 @@ func (s *processingService) bookLayoutWorker(ctx context.Context) {
  WHERE j.status IN ('queued','running') AND d.type='pdf' AND d.by_chapter=1 AND d.deleted_at=''
  AND COALESCE(json_extract(p.body,'$.retranslating'),0)=0 AND NOT
  (COALESCE(p.phase,'')='learning' AND p.status IN ('queued','running'))
- ORDER BY j.priority DESC, j.rowid LIMIT 1`).Scan(&documentID)
+ ORDER BY (j.document_id=?) DESC,j.priority DESC, j.rowid LIMIT 1`, s.focus.load().DocumentID).Scan(&documentID)
 		if err != nil {
 			continue
 		}
@@ -249,7 +250,7 @@ func (s *processingService) parseBookBatch(ctx context.Context, documentID strin
 	}
 	total := s.bookPageCount(d, known)
 	starts := s.bookChapterStarts(ctx, d)
-	from, to, ok := nextBookBatch(known, total, starts, readingPage(d))
+	from, to, ok := s.focus.load().bookBatch(d.ID, known, total, starts, readingPage(d))
 	if p, err := s.Store.processing(documentID); err == nil && p.Retranslating {
 		ok = false
 	}
@@ -295,6 +296,26 @@ func (s *translationService) publishParsedTranslations(id string, m layoutManife
 	pages := m.inRange(PageRange{from, to})
 	defer s.Store.processingLocks.lock(id)()
 	return s.publishBlocks(id, pages, nil)
+}
+
+func (f readingFocus) bookBatch(doc string, m *layoutManifest, total int, starts []int, reading int) (int, int, bool) {
+	if doc == f.DocumentID {
+		for _, page := range f.window() {
+			if page < 1 || page > total || parsedPage(m, page) {
+				continue
+			}
+			// Include adjacent gaps in the same batch, even across chapter boundaries.
+			from, to := page, page
+			for from > max(1, f.Page-2) && !parsedPage(m, from-1) {
+				from--
+			}
+			for to < min(total, f.Page+2) && !parsedPage(m, to+1) {
+				to++
+			}
+			return from, to, true
+		}
+	}
+	return nextBookBatch(m, total, starts, reading)
 }
 
 // nextBookBatch picks the first unparsed page at or after the chapter being

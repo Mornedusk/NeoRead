@@ -177,11 +177,23 @@ func OpenStore(root string) (*Store, error) {
 	}
 	// deleted_at is installed by migrateOrganization. The ordering columns keep
 	// both document listing and FIFO claims free of temporary sort tables.
+	for _, name := range []string{"conversion_page", "layout_order", "ocr_required"} {
+		var exists bool
+		if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('translations') WHERE name=?)", name).Scan(&exists); err == nil && !exists {
+			_, err = db.Exec("ALTER TABLE translations ADD COLUMN " + name + " INTEGER")
+		}
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	if _, err = db.Exec(`
  CREATE INDEX IF NOT EXISTS documents_recent ON documents(deleted_at,last_opened_at DESC,created_at DESC);
  CREATE INDEX IF NOT EXISTS annotations_document ON annotations(document_id);
  CREATE INDEX IF NOT EXISTS translations_document_status ON translations(document_id,status);
- CREATE INDEX IF NOT EXISTS translations_queue ON translations(status,priority DESC);
+ DROP INDEX IF EXISTS translations_queue;
+ CREATE INDEX IF NOT EXISTS conversion_queue ON translations(priority,document_id,conversion_page,layout_order) WHERE status='pending' AND conversion_page IS NOT NULL;
+ CREATE INDEX IF NOT EXISTS conversion_dependencies ON translations(ocr_required,status,document_id,conversion_page,layout_order) WHERE ocr_required=1;
  CREATE INDEX IF NOT EXISTS processing_queue ON document_processing(status,phase);
  CREATE INDEX IF NOT EXISTS processing_usage_document ON processing_usage(document_id);
  CREATE INDEX IF NOT EXISTS processing_intervals_document ON processing_intervals(document_id);

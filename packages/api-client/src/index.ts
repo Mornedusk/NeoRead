@@ -30,6 +30,7 @@ import type {
   HarnessKind,
   Message,
   ReaderTheme,
+  ReadingFocus,
   SourceReference,
   Processing,
   PDFBlock,
@@ -503,6 +504,12 @@ export const api = {
     request<Processing>(`/api/documents/${id}/assistance`, {
       method: "POST",
       body: JSON.stringify({ action }),
+    }),
+  setReadingFocus: (focus: ReadingFocus) =>
+    request<void>("/api/reading-focus", {
+      method: "PUT",
+      body: JSON.stringify(focus),
+      keepalive: !focus.documentId,
     }),
   processing: (signal?: AbortSignal) =>
     request<Processing[]>("/api/processing", { signal }),

@@ -152,3 +152,10 @@ export interface ReaderAdapter {
   refreshBlockTools?(): void;
   destroy(): Promise<void>;
 }
+
+export interface ReadingFocus {
+  documentId: string;
+  page: number;
+  sessionId: string;
+  seq: number;
+}

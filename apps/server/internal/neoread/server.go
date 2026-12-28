@@ -39,7 +39,7 @@ func NewServer(store *Store, token, web string) *Server {
 	library := &libraryService{documentAccess: docs, queue: queue}
 	marks := &annotationService{documentAccess: docs}
 	translation := &translationService{documentAccess: docs, queue: queue, feed: feed, annotation: marks, library: library}
-	processing := &processingService{documentAccess: docs, queue: queue, translation: translation}
+	processing := &processingService{conversionWake: make(chan struct{}, 1), layoutWake: make(chan struct{}, 1), documentAccess: docs, queue: queue, translation: translation}
 	resolver := &modelResolver{serviceContext: base}
 	processing.resolveLocalModel = resolver.resolveLocalModel
 	processing.vision = vision.New(resolver.visionWeights, base.diagnosticEvent)
@@ -134,7 +134,7 @@ func (s *Server) Handler() http.Handler {
 		// Recovery may update queued jobs. Keep mutations from racing recovery;
 		// local reads and independent environment delivery remain available.
 		if s.processing.processingReady != nil && r.Method != http.MethodGet && r.Method != http.MethodHead && strings.HasPrefix(r.URL.Path, "/api/") &&
-			r.URL.Path != "/api/settings" && r.URL.Path != "/api/health" &&
+			r.URL.Path != "/api/reading-focus" && r.URL.Path != "/api/settings" && r.URL.Path != "/api/health" &&
 			r.URL.Path != "/api/diagnostics/events" && !strings.HasPrefix(r.URL.Path, "/api/desktop-runtime/") {
 			select {
 			case <-s.processing.processingReady:

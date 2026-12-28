@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -17,6 +18,21 @@ import (
 func (s *processingService) queueConversions(documentID string, blocks []PDFBlock, explicit bool) error {
 	defer s.Store.processingLocks.lock(documentID)()
 	return s.queueConversionsLocked(documentID, blocks, explicit)
+}
+
+func writeConversionRow(tx *sql.Tx, documentID string, t TranslationBlock) error {
+	// The reader reads an entry's sentences unguarded: keep them an array.
+	t.Sentences, t.Table = []TranslationSentence{}, nil
+	body, err := json.Marshal(t)
+	if err != nil {
+		return err
+	}
+
+	if _, err = tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body,priority) VALUES(?,?,?,?,?,?)
+ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body,priority=excluded.priority`, documentID, t.BlockID, t.SourceHash, t.Status, string(body), t.Priority); err != nil {
+		return err
+	}
+	return conversionSideEffects(tx, documentID, t)
 }
 
 // Seed a row independently of the worker to simulate interrupted commits.

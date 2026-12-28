@@ -3,7 +3,6 @@ package neoread
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"neoread.local/server/internal/vision"
@@ -48,6 +48,16 @@ func conversionItem(b PDFBlock) (TranslationBlock, bool) {
 	return TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "idle", Conversion: kind, Sentences: []TranslationSentence{}}, true
 }
 
+func admitConversion(tx *sql.Tx, documentID string, item TranslationBlock, page, pos int, reparse bool) (sql.Result, error) {
+	return tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body,priority,conversion_page,layout_order)
+ VALUES(?,?,?,'pending',?,?,?,?)
+ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET
+ status='pending',body=excluded.body,priority=excluded.priority,conversion_page=excluded.conversion_page,
+ layout_order=CASE WHEN excluded.priority=1 THEN COALESCE(translations.layout_order,excluded.layout_order) ELSE excluded.layout_order END,
+ ocr_required=CASE WHEN NOT ? THEN translations.ocr_required END
+ WHERE ? OR translations.status='idle' OR (excluded.priority=1 AND translations.status!='running')`, documentID, item.BlockID, item.SourceHash, jsonText(item), item.Priority, page, pos, reparse, reparse)
+}
+
 // Admit a layout in one transaction. An explicit request can redo a
 // finished crop or promote pending work, but never reset a running crop.
 func (s *processingService) queueConversionsLocked(documentID string, blocks []PDFBlock, explicit bool) error {
@@ -57,7 +67,7 @@ func (s *processingService) queueConversionsLocked(documentID string, blocks []P
 	}
 	defer tx.Rollback()
 	var queued []TranslationBlock
-	for _, b := range blocks {
+	for pos, b := range blocks {
 		item, ok := conversionItem(b)
 		if !ok {
 			continue
@@ -66,10 +76,7 @@ func (s *processingService) queueConversionsLocked(documentID string, blocks []P
 		if explicit {
 			item.Priority = 1
 		}
-		result, err := tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body,priority)
- VALUES(?,?,?,'pending',?,?)
- ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status='pending',body=excluded.body,priority=excluded.priority
- WHERE translations.status='idle' OR (excluded.priority=1 AND translations.status!='running')`, documentID, item.BlockID, item.SourceHash, jsonText(item), item.Priority)
+		result, err := admitConversion(tx, documentID, item, b.Page, pos, false)
 		if err != nil {
 			return err
 		}
@@ -82,6 +89,10 @@ func (s *processingService) queueConversionsLocked(documentID string, blocks []P
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	s.counts.Delete(documentID)
+	if len(queued) > 0 {
+		signalWork(s.conversionWake)
+	}
 	s.translation.publishChanges(documentID, queued)
 	return nil
 }
@@ -89,11 +100,8 @@ func (s *processingService) queueConversionsLocked(documentID string, blocks []P
 // A result and the aggregate counters have one commit point.
 func (s *processingService) finishConversion(doc string, claim conversionClaim, row TranslationBlock) error {
 	return s.withConversion(doc, claim, func(m layoutManifest, b PDFBlock) error {
-		err := s.reconcileConversionsLocked(doc, m, func(tx *sql.Tx, p *Processing) error {
-			if row.Status == "pending" {
-				p.Converting = nil
-			}
-			if err := writeConversionRow(tx, doc, row); err != nil {
+		err := s.commitConversionProgress(doc, m, row.Status, func(tx *sql.Tx, p *Processing) error {
+			if err := writeConversionResult(tx, doc, claim, row); err != nil {
 				return err
 			}
 			if row.Conversion != conversionOCR || row.Status == "pending" {
@@ -113,10 +121,7 @@ func (s *processingService) finishConversion(doc string, claim conversionClaim, 
 					return err
 				}
 			}
-			if p.WaitReason == ocrWait(row.BlockID) && p.Translating != nil && p.Translating.Status == "waiting" {
-				*p = mergeProcessing(*p, *p, wakeWaiting)
-			}
-			return nil
+			return wakeResolvedOCR(tx, p)
 		})
 		if err == nil {
 			s.translation.publishChanges(doc, []TranslationBlock{row})
@@ -125,18 +130,37 @@ func (s *processingService) finishConversion(doc string, claim conversionClaim, 
 	})
 }
 
-func writeConversionRow(tx *sql.Tx, documentID string, t TranslationBlock) error {
-	// The reader reads an entry's sentences unguarded: keep them an array.
-	t.Sentences, t.Table = []TranslationSentence{}, nil
-	body, err := json.Marshal(t)
+func wakeResolvedOCR(tx *sql.Tx, p *Processing) error {
+	if !strings.HasPrefix(p.WaitReason, ocrWaitPrefix) || p.Translating == nil || p.Translating.Status != "waiting" {
+		return nil
+	}
+	var waiting bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM translations WHERE ocr_required=1 AND status IN ('pending','running') AND document_id=?)", p.DocumentID).Scan(&waiting); err != nil {
+		return err
+	}
+	if !waiting {
+		*p = mergeProcessing(*p, *p, wakeWaiting)
+	}
+	return nil
+}
+
+func writeConversionResult(tx *sql.Tx, doc string, claim conversionClaim, row TranslationBlock) error {
+	row.Sentences, row.Table = []TranslationSentence{}, nil
+	result, err := tx.Exec(`UPDATE translations SET status=?,body=?,ocr_required=CASE WHEN ?='pending' THEN ocr_required END
+ WHERE document_id=? AND block_id=? AND source_hash=? AND status='running' AND json_extract(body,'$.claim')=?`, row.Status, jsonText(row), row.Status, doc, claim.BlockID, claim.SourceHash, claim.token)
 	if err != nil {
 		return err
 	}
-
-	if _, err = tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body,priority) VALUES(?,?,?,?,?,?)
-ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body,priority=excluded.priority`, documentID, t.BlockID, t.SourceHash, t.Status, string(body), t.Priority); err != nil {
+	if n, err := result.RowsAffected(); err != nil {
 		return err
+	} else if n != 1 {
+		return errStaleConversion
 	}
+	return conversionSideEffects(tx, doc, row)
+}
+
+func conversionSideEffects(tx *sql.Tx, documentID string, t TranslationBlock) error {
+	var err error
 	if t.Status == "complete" {
 		if t.Conversion == conversionOCR {
 			// The manifest is immutable, so its timestamp cannot invalidate an earlier text index.
@@ -152,34 +176,50 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.stat
 	return nil
 }
 
-const conversionCandidates = `SELECT t.priority,t.rowid,t.document_id,t.body FROM translations t JOIN documents d ON d.id=t.document_id
-WHERE t.status='pending' AND d.deleted_at='' AND json_extract(t.body,'$.conversion') IN (?,?,?)
-`
-const conversionOrder = " ORDER BY t.priority DESC, t.rowid LIMIT 1"
+const conversionCandidates = `SELECT t.document_id,t.block_id,t.source_hash FROM translations t INDEXED BY conversion_queue CROSS JOIN documents d ON d.id=t.document_id
+ WHERE t.status='pending' AND t.conversion_page IS NOT NULL AND d.deleted_at='' AND t.priority=?`
+const conversionOrder = " ORDER BY t.document_id,t.conversion_page,t.layout_order LIMIT 1 OFFSET ?"
+const focusedCandidates = conversionCandidates + " AND t.document_id=? AND t.conversion_page=?" + conversionOrder
+const blockingCandidates = `SELECT t.document_id,t.block_id,t.source_hash FROM translations t INDEXED BY conversion_dependencies
+ CROSS JOIN documents d ON d.id=t.document_id CROSS JOIN document_processing p ON p.document_id=t.document_id
+ WHERE t.ocr_required=1 AND t.status='pending' AND d.deleted_at='' AND p.status IN ('queued','running','waiting')` + conversionOrder
 
-// Explicit requests take priority. Text translation preferences and provider
-// availability have no bearing on this local queue.
 func (s *processingService) claimConversion(ctx context.Context) (string, PDFBlock, conversionClaim, bool) {
-	// Release the DB connection before reading the layout (which may itself
-	// query OCR rows). Only seek past an entry when it cannot be claimed.
-	var priority, rowID int64
-	for ctx.Err() == nil {
-		query := conversionCandidates
-		args := []any{conversionFormula, conversionTable, conversionOCR}
-		if rowID != 0 {
-			query += " AND (t.priority < ? OR (t.priority = ? AND t.rowid > ?))"
-			args = append(args, priority, priority, rowID)
+	type tier struct {
+		query string
+		args  []any
+	}
+	tiers := []tier{{conversionCandidates + conversionOrder, []any{1}}, {blockingCandidates, nil}}
+	if f := s.focus.load(); f.DocumentID != "" {
+		for _, page := range f.window() {
+			if page > 0 {
+				tiers = append(tiers, tier{focusedCandidates, []any{0, f.DocumentID, page}})
+			}
 		}
-		var doc, raw string
-		if err := s.Store.DB.QueryRowContext(ctx, query+conversionOrder, args...).Scan(&priority, &rowID, &doc, &raw); err != nil {
-			break
-		}
-		var row TranslationBlock
-		if json.Unmarshal([]byte(raw), &row) != nil {
-			continue
-		}
-		if b, claim, ok := s.claimCandidate(doc, row); ok {
-			return doc, b, claim, true
+	}
+	tiers = append(tiers, tier{conversionCandidates + conversionOrder, []any{0}})
+	for _, t := range tiers {
+		for skip := 0; ctx.Err() == nil; {
+			var doc string
+			var key translationKey
+			err := s.Store.DB.QueryRowContext(ctx, t.query, append(t.args, skip)...).Scan(&doc, &key.block, &key.hash)
+			if err != nil {
+				if !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
+					s.diagnosticEvent(slog.LevelError, "paddle_vl.progress_failed", "phase", "candidates")
+				}
+				break
+			}
+			b, c, err := s.claimCandidate(ctx, doc, key)
+			if err == nil {
+				return doc, b, c, true
+			}
+			// A superseded row disappeared from the index. Skip only unreadable layouts.
+			if !errors.Is(err, errStaleConversion) {
+				if ctx.Err() == nil && !errors.Is(err, os.ErrNotExist) {
+					s.diagnosticEvent(slog.LevelError, "paddle_vl.progress_failed", "phase", "claim", "documentId", doc)
+				}
+				skip++
+			}
 		}
 	}
 	return "", PDFBlock{}, conversionClaim{}, false
@@ -192,88 +232,130 @@ type conversionClaim struct {
 
 // A reparse changes the manifest run even when the crop has the same key.
 // An incremental book batch or an OCR text revision does not.
-func conversionSource(m layoutManifest, row TranslationBlock) (PDFBlock, bool) {
-	for _, b := range m.Blocks {
-		if b.ID == row.BlockID {
-			item, ok := conversionItem(b)
-			if ok && item.SourceHash == row.SourceHash && item.Conversion == row.Conversion {
-				return b, true
-			}
-		}
+func conversionSource(m indexedLayout, key translationKey) (PDFBlock, TranslationBlock, bool) {
+	if i, ok := m.index().byID[key.block]; ok {
+		b := m.Blocks[i]
+		item, valid := conversionItem(b)
+		return b, item, valid && item.SourceHash == key.hash
 	}
-	return PDFBlock{}, false
+	return PDFBlock{}, TranslationBlock{}, false
 }
-func (s *processingService) claimCandidate(doc string, row TranslationBlock) (PDFBlock, conversionClaim, bool) {
+
+func (s *processingService) claimCandidate(ctx context.Context, doc string, key translationKey) (PDFBlock, conversionClaim, error) {
 	defer s.Store.processingLocks.lock(doc)()
-	m, err := s.cachedLayout(doc)
+	m, err := s.indexedLayout(doc)
 	if err != nil {
-		return PDFBlock{}, conversionClaim{}, false
+		return PDFBlock{}, conversionClaim{}, err
 	}
-	block, valid := conversionSource(m, row)
+	block, row, valid := conversionSource(m, key)
 	if !valid {
-		_, _ = s.Store.DB.Exec("UPDATE translations SET status='idle',body=json_set(body,'$.status','idle') WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'", doc, row.BlockID, row.SourceHash)
-		return PDFBlock{}, conversionClaim{}, false
+		_, err = s.Store.DB.ExecContext(ctx, "UPDATE translations SET status='idle',ocr_required=NULL,body=json_set(body,'$.status','idle') WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'", doc, key.block, key.hash)
+		if err == nil {
+			err = errStaleConversion
+		}
+		return PDFBlock{}, conversionClaim{}, err
+	}
+	if err = ctx.Err(); err != nil {
+		return PDFBlock{}, conversionClaim{}, err
+	}
+	// Once started, let the single-statement transaction return its token even
+	// during shutdown. The dispatcher hands it to a worker for CAS requeue.
+	token := id()
+	err = s.Store.DB.writer().QueryRow(`UPDATE translations SET status='running',body=json_set(body,'$.status','running','$.claim',?)
+ WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending' RETURNING priority`, token, doc, key.block, key.hash).Scan(&row.Priority)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = errStaleConversion
+	}
+	if err != nil {
+		return PDFBlock{}, conversionClaim{}, err
 	}
 	row.Status = "running"
-	claim := conversionClaim{row, m.Run, id()}
-	result, err := s.Store.DB.Exec("UPDATE translations SET status='running',body=json_set(body,'$.status','running','$.claim',?) WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'", claim.token, doc, row.BlockID, row.SourceHash)
-	if err != nil {
-		return PDFBlock{}, conversionClaim{}, false
-	}
-	if n, _ := result.RowsAffected(); n != 1 {
-		return PDFBlock{}, conversionClaim{}, false
+	if v, ok := s.counts.Load(doc); ok {
+		c := v.(conversionTotals)
+		c.running++
+		s.counts.Store(doc, c)
 	}
 	s.translation.publishChanges(doc, []TranslationBlock{row})
-	return block, claim, true
+	return block, conversionClaim{row, m.Run, token}, nil
 }
 
 var errStaleConversion = errors.New("superseded conversion")
 
 func (s *processingService) withConversion(doc string, claim conversionClaim, apply func(layoutManifest, PDFBlock) error) error {
 	defer s.Store.processingLocks.lock(doc)()
-	m, err := s.cachedLayout(doc)
+	m, err := s.indexedLayout(doc)
 	if err != nil {
 		return err
 	}
-	b, ok := conversionSource(m, claim.TranslationBlock)
+	b, _, ok := conversionSource(m, claim.key())
 	if !ok || m.Run != claim.generation {
 		return errStaleConversion
 	}
-	var current bool
-	err = s.Store.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM translations WHERE document_id=? AND block_id=? AND source_hash=? AND status='running' AND json_extract(body,'$.claim')=?)", doc, claim.BlockID, claim.SourceHash, claim.token).Scan(&current)
-	if err != nil {
-		return err
-	}
-	if !current {
-		return errStaleConversion
-	}
-	return apply(m, b)
+	return apply(m.layoutManifest, b)
 }
 
 func (s *processingService) conversionReady(doc string, claim conversionClaim) error {
 	return s.withConversion(doc, claim, func(_ layoutManifest, _ PDFBlock) error {
+		var current bool
+		err := s.Store.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM translations WHERE document_id=? AND block_id=? AND source_hash=? AND status='running' AND json_extract(body,'$.claim')=?)", doc, claim.BlockID, claim.SourceHash, claim.token).Scan(&current)
+		if err != nil {
+			return err
+		}
+		if !current {
+			return errStaleConversion
+		}
 		p, err := s.Store.processing(doc)
 		if err != nil {
 			return err
+		}
+		if p.Converting != nil && p.Converting.Status == "running" {
+			return nil
 		}
 		p.Converting = &ProcessingStage{Status: "running", Detail: "本地识别文字、公式与表格"}
 		return s.Store.updateProcessingLocked(p, conversionProgress)
 	})
 }
 
-// Feed the single GPU slot continuously while there is work.
+const maxConversionSlots = 8
+
+type slotCapacity interface{ Slots() int }
+
+func (s *processingService) conversionSlots() int {
+	if c, ok := s.vision.(slotCapacity); ok {
+		return min(maxConversionSlots, max(1, c.Slots()))
+	}
+	return 1
+}
+
+// Only the dispatcher claims. Capacity drops drain existing work without
+// cancellation. A ready callback can announce extra slots during cold start.
 func (s *processingService) conversionWorker(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	done := make(chan struct{}, maxConversionSlots)
+	active := 0
 	for ctx.Err() == nil {
-		doc, block, row, ok := s.claimConversion(ctx)
-		if ok {
-			s.convertImage(ctx, doc, block, row)
-			continue
+		if active < s.conversionSlots() {
+			doc, b, c, ok := s.claimConversion(ctx)
+			if ok {
+				active++
+				workers.Add(1)
+				go func() {
+					defer workers.Done()
+					s.convertImage(ctx, doc, b, c)
+					done <- struct{}{}
+				}()
+				continue
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-done:
+			active--
+		case <-s.conversionWake:
 		case <-tick.C:
 		}
 	}
@@ -301,6 +383,7 @@ func (s *processingService) convertImage(ctx context.Context, documentID string,
 	attempts := 0
 	if callErr == nil {
 		ready := func() {
+			signalWork(s.conversionWake)
 			if err := s.conversionReady(documentID, claim); err != nil && !errors.Is(err, errStaleConversion) {
 				s.diagnosticEvent(slog.LevelError, "paddle_vl.progress_failed", "documentId", documentID)
 			}
@@ -358,11 +441,21 @@ func (s *processingService) convertImage(ctx context.Context, documentID string,
 // keys. The caller holds only this document's lock. Any accompanying state
 // transition and the resulting counters commit together.
 func (s *processingService) reconcileConversionsLocked(doc string, m layoutManifest, transition func(*sql.Tx, *Processing) error) error {
+	return s.commitConversionProgress(doc, m, "", transition)
+}
+
+func (s *processingService) commitConversionProgress(doc string, m layoutManifest, result string, transition func(*sql.Tx, *Processing) error) error {
 	p, err := s.Store.processing(doc)
 	if err != nil {
 		return err
 	}
-	tx, err := s.Store.DB.Begin()
+	ctx := context.Background()
+	if result == "pending" {
+		cleanup, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		ctx = cleanup
+	}
+	tx, err := s.Store.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -373,7 +466,23 @@ func (s *processingService) reconcileConversionsLocked(doc string, m layoutManif
 			return err
 		}
 	}
-	if err = readConversionProgress(tx, &p, m); err != nil {
+	var counts conversionTotals
+	if v, ok := s.counts.Load(doc); result != "" && ok {
+		counts = v.(conversionTotals)
+		counts.running--
+		switch result {
+		case "complete":
+			counts.done++
+		case "failed":
+			counts.failed++
+		}
+	} else {
+		counts, err = readConversionCounts(tx, doc, m)
+		if err != nil {
+			return err
+		}
+	}
+	if err = counts.project(tx, &p); err != nil {
 		return err
 	}
 	if err = writeProcessing(tx, p); err != nil {
@@ -382,8 +491,9 @@ func (s *processingService) reconcileConversionsLocked(doc string, m layoutManif
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	s.counts.Store(doc, counts)
 	s.Store.recordProcessing(p, nil)
-	if !wasComplete && p.Converting != nil && p.Converting.Status == "complete" && hasOCRCrops(m) {
+	if !wasComplete && p.Converting != nil && p.Converting.Status == "complete" && counts.ocr {
 		if err := s.Store.queueDocumentCorpus(doc); err != nil {
 			s.diagnosticEvent(slog.LevelError, "paddle_vl.progress_failed", "documentId", doc, "phase", "corpus")
 		}
@@ -392,7 +502,7 @@ func (s *processingService) reconcileConversionsLocked(doc string, m layoutManif
 }
 
 const conversionProgressSQL = `SELECT
- count(*) FILTER (WHERE t.status='complete'),count(*) FILTER (WHERE t.status='failed'),count(*)
+ count(*) FILTER (WHERE t.status='complete'),count(*) FILTER (WHERE t.status='failed'),count(*) FILTER (WHERE t.status='running'),count(*)
  FROM json_each(?) k CROSS JOIN translations t
  WHERE t.document_id=? AND t.block_id=json_extract(k.value,'$[0]') AND t.source_hash=json_extract(k.value,'$[1]')
  AND t.status NOT IN ('idle','')`
@@ -402,32 +512,47 @@ func waitingForLayout() *ProcessingStage {
 }
 
 func (s *processingService) conversionProgress(p *Processing, m layoutManifest) error {
-	return readConversionProgress(s.Store.DB, p, m)
+	counts, err := readConversionCounts(s.Store.DB, p.DocumentID, m)
+	if err != nil {
+		return err
+	}
+	s.counts.Store(p.DocumentID, counts)
+	return counts.project(s.Store.DB, p)
 }
 
 type conversionReader interface{ QueryRow(string, ...any) *sql.Row }
 
-func readConversionProgress(db conversionReader, p *Processing, m layoutManifest) error {
+type conversionTotals struct {
+	total, done, failed, running int
+	ocr                          bool
+}
+
+func readConversionCounts(db conversionReader, doc string, m layoutManifest) (conversionTotals, error) {
+	var c conversionTotals
 	// The manifest defines the current source hashes. Older revisions and
 	// captions can share a block ID, so count only exact conversion keys.
 	var keys [][2]string
 	for _, block := range m.Blocks {
 		if item, ok := conversionItem(block); ok {
+			c.ocr = c.ocr || item.Conversion == conversionOCR
 			keys = append(keys, [2]string{block.ID, item.SourceHash})
 		}
 	}
-	var done, failed, total int
-	if len(keys) > 0 {
-		if err := db.QueryRow(conversionProgressSQL, jsonText(keys), p.DocumentID).Scan(&done, &failed, &total); err != nil {
-			return err
-		}
+	if len(keys) == 0 {
+		return c, nil
 	}
+	err := db.QueryRow(conversionProgressSQL, jsonText(keys), doc).Scan(&c.done, &c.failed, &c.running, &c.total)
+	return c, err
+}
+
+func (c conversionTotals) project(db conversionReader, p *Processing) error {
+	done, failed, total := c.done, c.failed, c.total
 	p.ConversionsDone, p.ConversionsTotal = done, total
 	switch {
 	case total == 0:
 		p.Converting = nil
 	case done+failed < total:
-		if p.Converting == nil || p.Converting.Status != "running" {
+		if c.running == 0 || p.Converting == nil || p.Converting.Status != "running" {
 			p.Converting = &ProcessingStage{Status: "queued", Detail: "等待本地识别"}
 		}
 	default:
@@ -483,6 +608,27 @@ func (s *processingService) recoverDocumentConversions(doc string) error {
 	}
 	return s.reconcileConversionsLocked(doc, m, func(tx *sql.Tx, p *Processing) error {
 		p.Converting = nil
+		var missing bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM translations WHERE document_id=? AND conversion_page IS NULL AND json_extract(body,'$.conversion') IS NOT NULL)", doc).Scan(&missing); err != nil {
+			return err
+		}
+		if missing {
+			for i, b := range m.Blocks {
+				if item, ok := conversionItem(b); ok {
+					if _, err := tx.Exec("UPDATE translations SET conversion_page=?,layout_order=? WHERE document_id=? AND block_id=? AND source_hash=? AND conversion_page IS NULL", b.Page, i, doc, b.ID, item.SourceHash); err != nil {
+						return err
+					}
+				}
+			}
+
+			if _, err := tx.Exec(`UPDATE translations SET status='idle',ocr_required=NULL,body=json_set(json_remove(body,'$.claim'),'$.status','idle')
+ WHERE document_id=? AND status IN ('running','pending') AND conversion_page IS NULL AND json_extract(body,'$.conversion') IS NOT NULL`, doc); err != nil {
+				return err
+			}
+		}
+		if err := wakeResolvedOCR(tx, p); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`UPDATE translations SET status='pending',body=json_set(json_remove(body,'$.claim','$.error','$.tableMarkdown','$.formulaMarkdown'),'$.status','pending')
  WHERE document_id=? AND status='running' AND json_extract(body,'$.conversion') IN (?,?,?)`, doc, conversionFormula, conversionTable, conversionOCR)
 		return err
@@ -543,15 +689,6 @@ func (s *processingService) enqueueConversion(doc, blockID string) (int, string)
 		return 202, ""
 	}
 	return 404, "没有可转换的段落"
-}
-
-func hasOCRCrops(m layoutManifest) bool {
-	for _, b := range m.Blocks {
-		if b.OCR {
-			return true
-		}
-	}
-	return false
 }
 
 // Project only matching crop keys. Native text anchors never change.

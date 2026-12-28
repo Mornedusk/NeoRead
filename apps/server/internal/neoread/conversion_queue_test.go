@@ -52,6 +52,10 @@ func TestStaleConversionRowDoesNotBlockQueue(t *testing.T) {
 	if err := s.processing.queueConversions("doc", []PDFBlock{m.Blocks[1]}, true); err != nil {
 		t.Fatal(err)
 	}
+	// Rows from pre-index databases are reconciled before dispatch starts.
+	if err := s.processing.recoverDocumentConversions("doc"); err != nil {
+		t.Fatal(err)
+	}
 	_, block, _, ok := s.processing.claimConversion(t.Context())
 	if !ok || block.ID != m.Blocks[1].ID {
 		t.Fatalf("stale row blocked the queue: %v %s", ok, block.ID)

@@ -176,6 +176,7 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 		work.Status, work.Detail = "complete", "已完成"
 	}
 	defer s.Store.processingLocks.lock(work.DocumentID)()
+	var dependencies []translationKey
 	agentWaiting := work.Status == "waiting" && runErr == nil
 	if runErr == nil && ctx.Err() == nil && !agentWaiting {
 		items, readErr := s.translations(work.DocumentID, m)
@@ -184,21 +185,30 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 			work.Status, work.Detail = "failed", readErr.Error()
 		} else {
 			// The document lock orders this decision with finishConversion.
-			// Wait for the last outstanding crop in layout order to avoid
-			// restarting full-book translation after every recognized paragraph.
-			for i := len(items) - 1; i >= 0; i-- {
-				item := items[i]
+			pending := make(map[string]bool)
+			for _, item := range items {
 				if item.Conversion == conversionOCR && item.OCRStatus == "failed" {
 					runErr = errors.New("扫描文字识别失败，无法翻译")
 					work.Status, work.Detail = "failed", runErr.Error()
 					break
 				}
 				if item.OCRStatus == "pending" || item.OCRStatus == "running" {
-					work.Status, work.Detail, work.WaitReason = "waiting", "等待本地文字识别", ocrWait(item.BlockID)
-					break
+					pending[item.BlockID] = true
 				}
 				if item.Conversion == "" && (item.Status == "pending" || item.Status == "running") {
 					work.Status, work.Detail = "queued", "等待继续翻译"
+				}
+			}
+			if runErr == nil && len(pending) > 0 {
+				for _, b := range m.Blocks {
+					if pending[b.ID] {
+						item, _ := conversionItem(b)
+						dependencies = append(dependencies, item.key())
+					}
+				}
+				work.Status, work.Detail, work.WaitReason = "waiting", "等待本地文字识别", ocrWaitPrefix
+				if len(dependencies) == 1 {
+					work.WaitReason = ocrWait(dependencies[0].block)
 				}
 			}
 		}
@@ -235,7 +245,9 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 	var saveErr error
 	// Capability waits are already published under configMu. Do not overwrite a
 	// configuration wake that requeued this lane between return and finalization.
-	if !agentWaiting {
+	if len(dependencies) > 0 {
+		saveErr = s.waitForOCR(work, dependencies)
+	} else if !agentWaiting {
 		saveErr = s.Store.updateProcessingLocked(work, translationProgress)
 	}
 	latest, readErr := s.Store.processing(p.DocumentID)
@@ -278,5 +290,30 @@ func (s *Store) dropSettlingState() error {
 			return err
 		}
 	}
+	return nil
+}
+
+func (s *processingService) waitForOCR(work Processing, keys []translationKey) error {
+	current, err := s.Store.processing(work.DocumentID)
+	if err != nil {
+		return err
+	}
+	p := mergeProcessing(current, work, translationProgress)
+	tx, err := s.Store.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = markOCRDependencies(tx, p.DocumentID, keys, true); err != nil {
+		return err
+	}
+	if err = writeProcessing(tx, p); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.Store.recordProcessing(p, nil)
+	signalWork(s.conversionWake)
 	return nil
 }

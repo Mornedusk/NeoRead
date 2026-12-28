@@ -2651,6 +2651,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reading-focus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Lease a reading window for 60 seconds. Send an empty documentId and page 0 to retire this session. Older sequence numbers are ignored. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReadingFocus"];
+                };
+            };
+            responses: {
+                /** @description Processed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid focus */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/processing": {
         parameters: {
             query?: never;
@@ -4992,6 +5037,12 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ReadingFocus: {
+            documentId: string;
+            page: number;
+            sessionId: string;
+            seq: number;
+        };
         PaperRefreshProgress: {
             /** @enum {string} */
             status: "idle" | "running" | "done" | "interrupted";

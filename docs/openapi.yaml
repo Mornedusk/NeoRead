@@ -2812,6 +2812,27 @@
                 },
             },
         },
+      "/api/reading-focus":
+        {
+          "put":
+            {
+              "description": "Lease a reading window for 60 seconds. Send an empty documentId and page 0 to retire this session. Older sequence numbers are ignored.",
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        { "schema": { "$ref": "#/components/schemas/ReadingFocus" } },
+                    },
+                },
+              "responses":
+                {
+                  "204": { "description": "Processed" },
+                  "400": { "description": "Invalid focus" },
+                },
+            },
+        },
       "/api/processing":
         {
           "get":
@@ -5435,6 +5456,18 @@
       "securitySchemes": { "session": { "type": "http", "scheme": "bearer" } },
       "schemas":
         {
+          "ReadingFocus":
+            {
+              "type": "object",
+              "required": ["documentId", "page", "sessionId", "seq"],
+              "properties":
+                {
+                  "documentId": { "type": "string", "maxLength": 256 },
+                  "page": { "type": "integer", "minimum": 0 },
+                  "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+                  "seq": { "type": "integer", "minimum": 1 },
+                },
+            },
           "PaperRefreshProgress":
             {
               "type": "object",
