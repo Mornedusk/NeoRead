@@ -132,14 +132,26 @@ func (s *Store) saveProcessing(p Processing) error {
 func (s *Store) updateProcessing(p Processing, op processingUpdate) error {
 	s.processingWriteMu.Lock()
 	defer s.processingWriteMu.Unlock()
+	scopeFinished := op == translationProgress && p.Status == "complete" && len(p.TranslationBlocks) > 0
+	var scopedDone int
 	if op != replaceProcessing {
 		current, err := s.processing(p.DocumentID)
 		if err != nil {
 			return err
 		}
+		scopedDone = current.TranslationsDone
 		p = mergeProcessing(current, p, op)
 	}
-	return writeProcessing(s.DB, p)
+	if err := writeProcessing(s.DB, p); err != nil {
+		return err
+	}
+	// Finishing an explicit scope restores the library-wide counts on the
+	// persisted row. Only the committed in-scope increments belong to this run.
+	if scopeFinished {
+		p.TranslationsDone = scopedDone
+	}
+	s.telemetryFor(p.DocumentID).record(p, time.Now())
+	return nil
 }
 
 type processingWriter interface {
@@ -218,37 +230,60 @@ func (s *Store) enqueueDocument(d Document) error {
 	return e
 }
 func (s *processingService) processingList(w http.ResponseWriter, r *http.Request) {
+	out, e := s.processingViews()
+	if e != nil {
+		fail(w, 500, "无法读取解析进度")
+		return
+	}
+	respond(w, 200, out)
+}
+
+type processingView struct {
+	Processing
+	BookLayout *bookLayoutProgress  `json:"bookLayout,omitempty"`
+	Telemetry  *processingTelemetry `json:"telemetry,omitempty"`
+}
+
+func (s *processingService) processingViews() ([]processingView, error) {
+	s.queue.mu.Lock()
+	defer s.queue.mu.Unlock()
+	s.Store.processingWriteMu.Lock()
+	defer s.Store.processingWriteMu.Unlock()
+	at := time.Now()
 	books, e := s.Store.bookLayoutJobs()
 	if e != nil {
-		fail(w, 500, "无法读取解析进度")
-		return
+		return nil, e
 	}
-	rows, e := s.Store.DB.Query("SELECT p.body FROM document_processing p JOIN documents d ON d.id=p.document_id WHERE d.type='pdf' ORDER BY p.rowid DESC")
+	rows, e := s.Store.DB.Query("SELECT p.body,d.by_chapter FROM document_processing p JOIN documents d ON d.id=p.document_id WHERE d.type='pdf' ORDER BY p.rowid DESC")
 	if e != nil {
-		fail(w, 500, "无法读取解析进度")
-		return
+		return nil, e
 	}
 	defer rows.Close()
-	type processingView struct {
-		Processing
-		BookLayout *bookLayoutProgress `json:"bookLayout,omitempty"`
-	}
+
 	out := []processingView{}
 	for rows.Next() {
 		var b string
 		var p Processing
-		if rows.Scan(&b) != nil || json.Unmarshal([]byte(b), &p) != nil {
-			fail(w, 500, "解析进度损坏")
-			return
+		var book bool
+		if rows.Scan(&b, &book) != nil || json.Unmarshal([]byte(b), &p) != nil {
+			return nil, errors.New("解析进度损坏")
 		}
 		normalizeNoTextProcessing(&p)
 		view := processingView{Processing: p}
 		if job, ok := books[p.DocumentID]; ok {
 			view.BookLayout = &job
 		}
+		sealed := !book || books[p.DocumentID].Status == "complete"
+		if !sealed && p.Converting != nil && p.Converting.Status == "complete" {
+			view.Converting = waitingForLayout()
+		}
+		if t := s.Store.telemetry[p.DocumentID]; t != nil {
+			snapshot := t.snapshot(at, sealed)
+			view.Telemetry = &snapshot
+		}
 		out = append(out, view)
 	}
-	respond(w, 200, out)
+	return out, rows.Err()
 }
 func (s *processingService) retryProcessing(w http.ResponseWriter, r *http.Request) {
 	p, err := s.retryDocument(r.PathValue("id"))
@@ -512,6 +547,19 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 		}
 		_ = s.Store.queueDocumentCorpus(d.ID)
 	}
+	// Corpus preparation may overlap publication and OCR. Commit the counts
+	// and revision from one queue generation.
+	s.queue.mu.Lock()
+	defer s.queue.mu.Unlock()
+	m, e = s.readLayout(d.ID)
+	if e != nil {
+		return e
+	}
+	latest, e := s.Store.processing(d.ID)
+	if e != nil {
+		return e
+	}
+	p.LayoutRevision, p.Converting = latest.LayoutRevision, latest.Converting
 	p.PagesDone = m.Pages
 	p.PagesTotal = m.Pages
 	p.Warning = strings.Join(m.Warnings, " ")
@@ -521,11 +569,12 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 		return e
 	}
 	p.TranslationsDone, p.TranslationsTotal = translationCounts(items)
-	s.queue.mu.Lock()
-	defer s.queue.mu.Unlock()
+
 	if e = s.queueConversions(d.ID, m.Blocks, false); e != nil {
 		return e
 	}
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
 	if e = s.conversionProgress(p, m); e != nil {
 		return e
 	}

@@ -81,6 +81,7 @@ func (s *translationService) respondTranslation(w http.ResponseWriter, req trans
 // A plan is a proposed state transition. Constructing it neither cancels a
 // worker nor writes anything. Only an accepted plan may cross the join barrier.
 type translationPlan struct {
+	newTranslation             bool
 	restart                    *translationRunOptions
 	state                      Processing
 	result                     translationRange
@@ -262,6 +263,7 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 
 func (plan translationPlan) queueText(req translationRequest, p Processing, input layoutManifest, rows translationRows, afterLayout bool) (translationPlan, error) {
 	active := p.Translating != nil && (p.Translating.Status == "running" || p.Translating.Status == "queued")
+	plan.newTranslation = req.replace || p.Translating != nil && p.Translating.Status == "complete"
 	var scope []string
 	for _, para := range input.translationParagraphs() {
 		key := translationKey{para.BlockID, para.SourceHash}

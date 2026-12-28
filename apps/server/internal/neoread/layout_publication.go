@@ -350,10 +350,16 @@ func (s *processingService) publishLayout(ctx context.Context, documentID, work 
 			}
 		}()
 	}
-	if err = atomicFile(filepath.Join(dir, "manifest.json"), draft.data); err != nil {
+	// Serialize the manifest swap with conversion read/count/commit.
+	s.queue.mu.Lock()
+	err = atomicFile(filepath.Join(dir, "manifest.json"), draft.data)
+	if err == nil {
+		s.manifests.invalidate(documentID)
+	}
+	s.queue.mu.Unlock()
+	if err != nil {
 		return err
 	}
-	s.manifests.invalidate(documentID)
 	if os.RemoveAll(work) != nil {
 		s.diagnosticEvent(slog.LevelWarn, "pdf.publish.cleanup_failed", "documentId", documentID)
 	}

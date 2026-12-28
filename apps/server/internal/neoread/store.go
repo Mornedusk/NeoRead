@@ -73,6 +73,7 @@ type Message struct {
 }
 type Store struct {
 	processingWriteMu sync.Mutex
+	telemetry         map[string]*processingTelemetry
 	DB                *sql.DB
 	Root              string
 }

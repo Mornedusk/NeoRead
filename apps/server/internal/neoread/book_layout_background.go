@@ -141,6 +141,9 @@ func (s *processingService) runBookLayoutBatch(ctx context.Context, documentID s
 		s.bookLayout.mu.Unlock()
 		cancel()
 	}()
+	lock := s.bookLayoutLock(documentID)
+	lock.Lock()
+	defer lock.Unlock()
 	_, _ = s.Store.DB.Exec("UPDATE book_layout_jobs SET status='running' WHERE document_id=?", documentID)
 	started := time.Now()
 	batch := bookLayoutBatch{}
@@ -177,8 +180,20 @@ func (s *processingService) runBookLayoutBatch(ctx context.Context, documentID s
 			"pagesDone", progress.PagesDone, "pagesTotal", progress.PagesTotal,
 			"durationMs", time.Since(started).Milliseconds())
 	}
-	_, _ = s.Store.DB.Exec("UPDATE book_layout_jobs SET status=?,pages_done=?,pages_total=? WHERE document_id=?",
-		status, progress.PagesDone, progress.PagesTotal, documentID)
+	s.finishBookLayout(documentID, status, progress)
+}
+
+func (s *processingService) finishBookLayout(documentID, status string, progress bookLayoutProgress) {
+	s.queue.mu.Lock()
+	defer s.queue.mu.Unlock()
+	if _, err := s.Store.DB.Exec("UPDATE book_layout_jobs SET status=?,pages_done=max(pages_done,?),pages_total=max(pages_total,?) WHERE document_id=?", status, progress.PagesDone, progress.PagesTotal, documentID); err != nil {
+		s.diagnosticEvent(slog.LevelError, "book.layout.progress_failed", "documentId", documentID)
+		return
+	}
+	if status == "complete" {
+		s.Store.recordLayout(documentID, progress.PagesDone, false, true)
+		s.updateConversionLocked(documentID, false)
+	}
 }
 
 // bookLayoutBatch locates a background batch for diagnostics: its pages and
@@ -205,9 +220,6 @@ func bookLayoutFailed(phase, reason, code string, err error) error {
 // parseBookBatch parses the next unparsed run of pages and reports how many
 // pages of the book are parsed afterwards. batch receives the chosen pages.
 func (s *processingService) parseBookBatch(ctx context.Context, documentID string, batch *bookLayoutBatch) (bookLayoutProgress, error) {
-	lock := s.bookLayoutLock(documentID)
-	lock.Lock()
-	defer lock.Unlock()
 	progress := bookLayoutProgress{}
 	d, err := s.Store.ActiveDocument(documentID)
 	if err != nil {
@@ -247,7 +259,7 @@ func (s *processingService) parseBookBatch(ctx context.Context, documentID strin
 		if err = s.queueConversions(d.ID, m.Blocks, false); err != nil {
 			return progress, bookLayoutFailed("publish", "conversion_queue_failed", "store", err)
 		}
-		s.refreshConversions(d.ID, m)
+		s.updateConversionProgress(d.ID, false)
 		if err = s.translation.publishParsedTranslations(d.ID, m, from, to); err != nil {
 			return progress, bookLayoutFailed("publish", "publish_failed", "store", err)
 		}

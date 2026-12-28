@@ -158,6 +158,15 @@ func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work 
 	if model.Error != "" {
 		return 0, false, fault.New(fault.ErrorLocalParse, model.Error)
 	}
+	base := 0
+	if from > 0 {
+		if m, e := s.cachedLayout(d.ID); e == nil {
+			base = len(m.ParsedPages)
+		}
+	}
+	done := base
+	s.Store.recordLayout(d.ID, done, true, false)
+	defer func() { s.Store.recordLayout(d.ID, done, false, result == nil && from == 0) }()
 	config := layoutConfig{node, worker, ortProvider, model.Path}
 	var err error
 	exitCode, signal, err = s.layoutJob(child, config, runID, d.ID, args, stderr, func(event layoutDiagnostic) error {
@@ -186,6 +195,8 @@ func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work 
 				return nil
 			}
 			idle.Reset(idleTimeout)
+			done = base + event.Page - max(1, from) + 1
+			s.Store.recordLayout(d.ID, done, true, true)
 			if p == nil {
 				return nil
 			}

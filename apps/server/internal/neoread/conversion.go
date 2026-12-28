@@ -272,20 +272,26 @@ func (s *processingService) convertImage(ctx context.Context, documentID string,
 	}
 	s.diagnosticEvent(level, "paddle_vl.recognition_finish", "documentId", documentID, "blockId", b.ID, "phase", row.Conversion, "durationMs", time.Since(started).Milliseconds(), "status", status, "reasonCode", reason)
 	if ctx.Err() == nil {
-		if m, err := s.readLayout(documentID); err == nil {
-			s.updateConversionProgress(documentID, m, status == "complete" && row.Conversion == conversionOCR)
-		}
+		s.updateConversionProgress(documentID, status == "complete" && row.Conversion == conversionOCR)
 	}
 }
 
-func (s *processingService) refreshConversions(documentID string, m layoutManifest) {
-	s.updateConversionProgress(documentID, m, false)
-}
-
-func (s *processingService) updateConversionProgress(documentID string, m layoutManifest, scanChanged bool) {
+func (s *processingService) updateConversionProgress(documentID string, scanChanged bool) {
 	s.queue.mu.Lock()
 	defer s.queue.mu.Unlock()
-	p, err := s.Store.processing(documentID)
+	s.updateConversionLocked(documentID, scanChanged)
+}
+
+// The queue protects manifest publication. Take feed next so conversion rows
+// and reparse transactions cannot change between counting and committing.
+func (s *processingService) updateConversionLocked(documentID string, scanChanged bool) {
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
+	m, err := s.readLayout(documentID)
+	var p Processing
+	if err == nil {
+		p, err = s.Store.processing(documentID)
+	}
 	if err == nil {
 		err = s.conversionProgress(&p, m)
 	}
@@ -310,6 +316,10 @@ const conversionProgressSQL = `SELECT
  WHERE t.document_id=? AND t.block_id=json_extract(k.value,'$[0]') AND t.source_hash=json_extract(k.value,'$[1]')
  AND t.status NOT IN ('idle','')`
 
+func waitingForLayout() *ProcessingStage {
+	return &ProcessingStage{Status: "waiting", Detail: "等待后续版面"}
+}
+
 func (s *processingService) conversionProgress(p *Processing, m layoutManifest) error {
 	// The manifest defines the current source hashes. Older revisions and
 	// captions can share a block ID, so count only exact conversion keys.
@@ -333,10 +343,19 @@ func (s *processingService) conversionProgress(p *Processing, m layoutManifest) 
 		if p.Converting == nil || p.Converting.Status != "running" {
 			p.Converting = &ProcessingStage{Status: "queued", Detail: "等待本地识别"}
 		}
-	case failed > 0:
-		p.Converting = &ProcessingStage{Status: "complete", Detail: "部分内容识别失败"}
 	default:
-		p.Converting = &ProcessingStage{Status: "complete", Detail: "本地识别完成"}
+		var sealed bool
+		if err := s.Store.DB.QueryRow("SELECT d.by_chapter=0 OR COALESCE(j.status,'')='complete' FROM documents d LEFT JOIN book_layout_jobs j ON j.document_id=d.id WHERE d.id=?", p.DocumentID).Scan(&sealed); err != nil {
+			return err
+		}
+		switch {
+		case !sealed:
+			p.Converting = waitingForLayout()
+		case failed > 0:
+			p.Converting = &ProcessingStage{Status: "complete", Detail: "部分内容识别失败"}
+		default:
+			p.Converting = &ProcessingStage{Status: "complete", Detail: "本地识别完成"}
+		}
 	}
 	return nil
 }
@@ -388,6 +407,8 @@ func (s *processingService) requestConversions(w http.ResponseWriter, r *http.Re
 		fail(w, 400, "转换需要指定段落")
 		return
 	}
+	s.queue.mu.Lock()
+	defer s.queue.mu.Unlock()
 	m, err := s.readLayout(d.ID)
 	if err != nil {
 		fail(w, 409, "正文仍在解析中")
@@ -413,7 +434,12 @@ func (s *processingService) requestConversions(w http.ResponseWriter, r *http.Re
 		fail(w, 500, "无法保存转换任务")
 		return
 	}
-	s.refreshConversions(d.ID, m)
+	s.Store.processingWriteMu.Lock()
+	if t := s.Store.telemetry[d.ID]; t != nil && t.Vision != nil && t.Vision.finished {
+		t.Vision = nil
+	}
+	s.Store.processingWriteMu.Unlock()
+	s.updateConversionLocked(d.ID, false)
 	s.diagnosticEvent(slog.LevelInfo, "translation.conversion_queued", "documentId", d.ID, "blockId", block.ID)
 	respond(w, 202, map[string]bool{"queued": true})
 }

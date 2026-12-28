@@ -166,10 +166,10 @@ ON CONFLICT(document_id) DO UPDATE SET status='queued'`, p.DocumentID); err != n
 	}
 	prepared := *p
 	prepared.LayoutRevision = options.LayoutRun
+	prepared.TranslationsDone, prepared.TranslationsTotal = translationCounts(items)
 	if chapterOnly || manual {
 		prepared.Retranslating = false
 		prepared.CompletedAt = ""
-		prepared.TranslationsDone, prepared.TranslationsTotal = translationCounts(items)
 		prepared.Phase, prepared.Status = "translating", "paused"
 		prepared.Enabled = false
 		prepared.ManualTranslation = manual
@@ -190,6 +190,7 @@ ON CONFLICT(document_id) DO UPDATE SET status='queued'`, p.DocumentID); err != n
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	s.Store.telemetryFor(d.ID).reparsing = false
 	units = len(items)
 	*p = prepared
 	return nil

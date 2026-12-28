@@ -1,6 +1,9 @@
 package neoread
 
-import "database/sql"
+import (
+	"database/sql"
+	"time"
+)
 
 // Project the exact rows that would remain after withdrawing a paragraph
 // scope. The resulting view is also the input to chapter eligibility checks.
@@ -96,6 +99,13 @@ func (s *translationService) commitTranslationPlan(plan translationPlan) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	t := s.Store.telemetryFor(plan.state.DocumentID)
+	if plan.restart != nil {
+		*t = processingTelemetry{reparsing: true}
+	} else if plan.newTranslation {
+		t.Translation = nil
+	}
+	t.record(plan.state, time.Now())
 	s.publishChanges(plan.state.DocumentID, append(plan.restore, plan.pending...))
 	return nil
 }

@@ -5376,9 +5376,33 @@ export interface components {
         };
         ProcessingStage: {
             /** @enum {unknown} */
-            status: "queued" | "running" | "waiting" | "failed" | "complete";
+            status: "queued" | "running" | "waiting" | "failed" | "complete" | "paused";
             detail: string;
             warning?: string;
+        };
+        ProcessingSample: {
+            elapsedMs: number;
+            /** @description Absolute completed pages or blocks. */
+            done: number;
+            rate: number;
+        };
+        /** @description One process-local run. Elapsed time excludes pauses and batch waits. Rates are pages/s for layout and blocks/s otherwise. */
+        ProcessingStageTelemetry: {
+            runId: string;
+            /** Format: date-time */
+            startedAt: string;
+            elapsedMs: number;
+            currentRate: number;
+            averageRate: number;
+            peakRate: number;
+            /** @description False while more work may be discovered, including book vision until layout completes. */
+            totalFinalized: boolean;
+            samples: components["schemas"]["ProcessingSample"][];
+        };
+        ProcessingTelemetry: {
+            layout?: components["schemas"]["ProcessingStageTelemetry"];
+            vision?: components["schemas"]["ProcessingStageTelemetry"];
+            translation?: components["schemas"]["ProcessingStageTelemetry"];
         };
         Processing: {
             enabled?: boolean;
@@ -5394,6 +5418,16 @@ export interface components {
             /** @description Changes when a reparse publishes new source; readers reload source and translations. */
             readonly layoutRevision?: string;
             readonly autoTranslateMaxPages?: number;
+            telemetry?: components["schemas"]["ProcessingTelemetry"];
+            chapter?: {
+                fromPage: number;
+                toPage: number;
+            };
+            /** @enum {string} */
+            waitReason?: "authentication" | "permission" | "billing";
+            converting?: components["schemas"]["ProcessingStage"];
+            conversionsDone?: number;
+            conversionsTotal?: number;
             translating?: components["schemas"]["ProcessingStage"];
             documentId: string;
             /** @enum {string} */
