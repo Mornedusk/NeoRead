@@ -2812,6 +2812,53 @@
                 },
             },
         },
+      "/api/reading-focus":
+        {
+          "put":
+            {
+              "description": "Lease a page for 60 seconds. Increase generation on activation and seq on each update. Expiration preserves the ordering watermark.",
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            { "$ref": "#/components/schemas/ReadingFocus" },
+                        },
+                    },
+                },
+              "responses":
+                {
+                  "204": { "description": "Processed or superseded" },
+                  "400": { "description": "Invalid focus" },
+                },
+            },
+          "delete":
+            {
+              "description": "Retire this activation generation, including when release precedes its first update.",
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "$ref": "#/components/schemas/ReadingFocusLease",
+                            },
+                        },
+                    },
+                },
+              "responses":
+                {
+                  "204": { "description": "Processed or superseded" },
+                  "400": { "description": "Invalid focus" },
+                },
+            },
+        },
       "/api/processing":
         {
           "get":
@@ -5435,6 +5482,72 @@
       "securitySchemes": { "session": { "type": "http", "scheme": "bearer" } },
       "schemas":
         {
+          "ReadingFocusLease":
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sessionId", "generation", "seq"],
+              "properties":
+                {
+                  "sessionId":
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "\\S",
+                    },
+                  "generation":
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991,
+                    },
+                  "seq":
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991,
+                    },
+                },
+            },
+          "ReadingFocus":
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required":
+                ["sessionId", "generation", "seq", "documentId", "page"],
+              "properties":
+                {
+                  "sessionId":
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "\\S",
+                    },
+                  "generation":
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991,
+                    },
+                  "seq":
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991,
+                    },
+                  "documentId":
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256,
+                      "pattern": "\\S",
+                    },
+                  "page":
+                    { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+                },
+            },
           "PaperRefreshProgress":
             {
               "type": "object",

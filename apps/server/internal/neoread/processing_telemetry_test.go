@@ -76,7 +76,7 @@ func TestTelemetryBookConversionSeal(t *testing.T) {
 		if p.ConversionsTotal != i+1 || p.Converting.Status != "queued" {
 			t.Fatal(p)
 		}
-		_, _, claim, ok := s.processing.claimConversion(t.Context())
+		_, _, claim, ok := s.processing.claimForTest(t)
 		if !ok {
 			t.Fatal("missing claim")
 		}

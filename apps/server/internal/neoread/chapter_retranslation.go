@@ -43,6 +43,9 @@ func (plan translationPlan) write(tx *sql.Tx) error {
 	if err := plan.writeRows(tx, id); err != nil {
 		return err
 	}
+	if err := markOCRDependencies(tx, id, plan.ocrKeys, plan.preempt); err != nil {
+		return err
+	}
 	return writeProcessing(tx, plan.state)
 }
 
@@ -106,5 +109,21 @@ func (s *translationService) commitTranslationPlan(plan translationPlan) error {
 	}
 	s.Store.recordProcessing(plan.state, &plan)
 	s.publishChanges(plan.state.DocumentID, append(plan.restore, plan.pending...))
+	return nil
+}
+
+// The flag belongs to the exact crop row. Its partial index is both the
+// dispatch queue and the outstanding set, including already running crops.
+func markOCRDependencies(tx *sql.Tx, doc string, keys []translationKey, reset bool) error {
+	if reset {
+		if _, err := tx.Exec("UPDATE translations SET ocr_required=NULL WHERE document_id=? AND ocr_required=1 AND status IN ('pending','running')", doc); err != nil {
+			return err
+		}
+	}
+	for _, key := range keys {
+		if _, err := tx.Exec("UPDATE translations SET ocr_required=1 WHERE document_id=? AND block_id=? AND source_hash=? AND status IN ('pending','running')", doc, key.block, key.hash); err != nil {
+			return err
+		}
+	}
 	return nil
 }

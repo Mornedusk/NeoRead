@@ -126,7 +126,7 @@ func TestReparseManualPolicyQueuesOfflineFormulaWithoutCloudCalls(t *testing.T) 
 			if p.Converting == nil || p.ConversionsTotal != 1 {
 				t.Fatal(p)
 			}
-			if _, _, _, ok := s.processing.claimConversion(t.Context()); !ok {
+			if _, _, _, ok := s.processing.claimForTest(t); !ok {
 				t.Fatal("reparse skipped image recognition")
 			}
 		})

@@ -152,3 +152,14 @@ export interface ReaderAdapter {
   refreshBlockTools?(): void;
   destroy(): Promise<void>;
 }
+
+export interface ReadingFocusLease {
+  sessionId: string;
+  generation: number;
+  seq: number;
+}
+
+export interface ReadingFocus extends ReadingFocusLease {
+  documentId: string;
+  page: number;
+}

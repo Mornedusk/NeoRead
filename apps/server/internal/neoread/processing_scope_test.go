@@ -135,7 +135,7 @@ func TestBookFailureClosesWaitingVisionUntilRetry(t *testing.T) {
 	if code, msg := s.processing.enqueueConversion("doc", m.Blocks[0].ID); code != 202 {
 		t.Fatal(code, msg)
 	}
-	_, _, claim, ok := s.processing.claimConversion(t.Context())
+	_, _, claim, ok := s.processing.claimForTest(t)
 	if !ok {
 		t.Fatal("missing claim")
 	}

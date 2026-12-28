@@ -81,6 +81,7 @@ func (s *translationService) respondTranslation(w http.ResponseWriter, req trans
 // A plan is a proposed state transition. Constructing it neither cancels a
 // worker nor writes anything. Only an accepted plan may cross the join barrier.
 type translationPlan struct {
+	ocrKeys                    []translationKey
 	newTranslation             bool
 	restart                    *translationRunOptions
 	state                      Processing
@@ -299,6 +300,8 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 			return translationPlan{}, translationRejection{409, "文字识别任务尚未就绪"}
 		}
 		if b.ocrDependency != "failed" {
+			item, _ := conversionItem(b)
+			plan.ocrKeys = append(plan.ocrKeys, item.key())
 			if p.deferredOCR == nil {
 				p.deferredOCR = make(map[string]bool)
 			}
