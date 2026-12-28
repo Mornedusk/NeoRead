@@ -1,3 +1,4 @@
+import { isReaderScrolling } from "../readers/reader-scroll";
 import {
   useEffect,
   useRef,
@@ -204,7 +205,13 @@ export function useParagraphTools({
       }
     },
     pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => {
-      if (!event.buttons && !selecting.current) hover("translation", blockId);
+      if (
+        !event.buttons &&
+        !selecting.current &&
+        pane.current &&
+        !isReaderScrolling(pane.current)
+      )
+        hover("translation", blockId);
     },
     leave: (event?: { relatedTarget: EventTarget | null }) => {
       if (event && movesOntoToolbar(event)) return;

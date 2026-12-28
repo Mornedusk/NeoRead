@@ -1,3 +1,4 @@
+import { firstRowBelow, type ScrollGeometry } from "./pdf-reading";
 import { reducedMotion } from "../motion";
 import type { PDFViewer } from "../pdfjs-viewer";
 
@@ -33,7 +34,7 @@ export class PDFViewport {
     };
     this.capture();
   }
-  remember() {
+  remember(geometry?: ScrollGeometry) {
     if (this.animation || !this.visible()) return;
     if (!this.size) {
       this.reset();
@@ -45,7 +46,7 @@ export class PDFViewport {
       this.size.height !== this.host.clientHeight
     )
       return;
-    this.capture();
+    this.capture(geometry);
   }
   position(live = false): Position | undefined {
     if (!this.visible()) return;
@@ -125,34 +126,49 @@ export class PDFViewport {
       !this.host.closest("[inert], [data-background]")
     );
   }
-  private capture() {
-    const view = this.host.getBoundingClientRect();
-    const x = view.left + this.host.clientLeft + this.host.clientWidth / 2;
-    const y = view.top + this.host.clientTop + this.host.clientHeight / 2;
-    let page = this.host.ownerDocument
-      .elementFromPoint?.(x, y)
-      ?.closest<HTMLElement>(".page");
-    if (!page || !this.host.contains(page)) {
-      let distance = Infinity;
-      page = undefined;
-      for (
-        let n = Math.max(0, this.viewer.currentPageNumber - 3);
-        n <= this.viewer.currentPageNumber + 1;
-        n++
-      ) {
-        const node = this.viewer.getPageView(n)?.div;
+  private capture(geometry?: ScrollGeometry) {
+    const view = geometry?.read(this.host);
+    const origin = view ?? this.host.getBoundingClientRect();
+    const x = origin.left + this.host.clientLeft + this.host.clientWidth / 2;
+    const y = origin.top + this.host.clientTop + this.host.clientHeight / 2;
+    let page: HTMLElement | undefined;
+    let rect: Pick<DOMRect, "left" | "top" | "width" | "height"> | undefined;
+    let distance = Infinity;
+    // At very low zoom several pages fit on screen. The current page can
+    // be far from the center, including before PDF.js handles a long jump.
+    const match = view?.rows && firstRowBelow(view.rows, y, view.rect);
+    const center =
+      match?.index ??
+      (view?.rows?.length
+        ? view.rows.length - 1
+        : this.viewer.currentPageNumber - 1);
+    if (!view) {
+      const hit = this.host.ownerDocument
+        .elementFromPoint?.(x, y)
+        ?.closest<HTMLElement>(".page");
+      if (hit && this.host.contains(hit)) {
+        page = hit;
+        rect = page.getBoundingClientRect();
+      }
+    }
+    if (!page) {
+      for (const delta of [0, -1, 1, -2, 2]) {
+        const n = center + delta;
+        if (n < 0) continue;
+        const node = this.viewer.getPageView(n)?.div as HTMLElement | undefined;
         if (!node) continue;
-        const rect = node.getBoundingClientRect();
+        const box = view?.rect(node) ?? node.getBoundingClientRect();
         const next =
-          Math.max(rect.left - x, x - rect.right, 0) +
-          Math.max(rect.top - y, y - rect.bottom, 0);
-        if (rect.width > 0 && rect.height > 0 && next < distance) {
-          page = node;
+          Math.max(box.left - x, x - box.left - box.width, 0) +
+          Math.max(box.top - y, y - box.bottom, 0);
+        if (box.width > 0 && box.height > 0 && next < distance) {
           distance = next;
+          page = node;
+          rect = box;
+          if (!next) break;
         }
       }
     }
-    const rect = page?.getBoundingClientRect();
     this.anchor =
       page && rect?.width && rect.height
         ? {

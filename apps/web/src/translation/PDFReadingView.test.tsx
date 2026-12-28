@@ -141,15 +141,23 @@ import { PDFReadingView } from "./PDFReadingView";
 import { ReflowBlockOverlay } from "../readers/reflow-block-focus";
 let root: Root, host: HTMLDivElement;
 const events = { location: vi.fn(), selection: vi.fn() };
+const rowResizes = new Map<Element, () => void>();
 beforeEach(async () => {
+  rowResizes.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fixture.setReadingMode = undefined;
   fixture.mounts = 0;
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      observe() {}
-      disconnect() {}
+      constructor(private notify: () => void) {}
+      observe(element: Element) {
+        if (element.tagName === "SECTION") rowResizes.set(element, this.notify);
+      }
+      disconnect() {
+        for (const [row, fn] of rowResizes)
+          if (fn === this.notify) rowResizes.delete(row);
+      }
     },
   );
   vi.stubGlobal("matchMedia", () => ({
@@ -698,6 +706,14 @@ it.each(["重排", "对照", "译文"])(
       () => new DOMRect(40, 600 - pane.scrollTop, 520, height),
     );
     block.getBoundingClientRect = measure;
+    const layout = () => {
+      rowResizes.get(block)!();
+      const body = block.querySelector<HTMLElement>(".translation-body")!;
+      expect(body.style.containIntrinsicBlockSize || "").toBe(
+        label === "对照" ? height + "px" : "",
+      );
+    };
+    layout();
     const burst = async (top: number) => {
       events.location.mockClear();
       measure.mockClear();
@@ -714,7 +730,7 @@ it.each(["重排", "对照", "译文"])(
         expect(measure).not.toHaveBeenCalled();
         await new Promise(requestAnimationFrame);
       });
-      expect(measure).toHaveBeenCalledTimes(1);
+      expect(measure).not.toHaveBeenCalled();
       expect(fixture.renderMarkdown).not.toHaveBeenCalled();
       expect(events.location).toHaveBeenCalledTimes(1);
       expect(adapter.followBlock).toHaveBeenCalledTimes(
@@ -725,6 +741,7 @@ it.each(["重排", "对照", "译文"])(
     expect(await burst(400)).toBeCloseTo(0.35);
     // A resize or a streamed translation changes height without replacing the row.
     height = 400;
+    layout();
     expect(await burst(400)).toBeCloseTo(0.275);
     expect(fixture.mounts).toBe(1);
     expect(pane.querySelector("section")).toBe(block);
@@ -744,6 +761,32 @@ function translationGeometry(height = 200) {
     new DOMRect(40, 600 - pane.scrollTop, 520, height);
   return { pane, block };
 }
+it("follows only the final cached anchor when scrollend precedes every PDF frame", async () => {
+  await click("对照");
+  const { pane, block } = translationGeometry();
+  const source = host.querySelector<HTMLElement>(".translation-source")!;
+  rowResizes.get(block)!();
+  const measure = vi.spyOn(block, "getBoundingClientRect");
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      source.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+      pane.scrollTop = 100;
+      for (let i = 1; i <= 8; i++) {
+        source.dispatchEvent(new Event("scroll"));
+        source.dispatchEvent(new Event("scrollend"));
+        fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: i / 10 });
+        await vi.advanceTimersByTimeAsync(16);
+        expect(pane.scrollTop).toBe(100);
+      }
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    expect(pane.scrollTop).toBe(460);
+    expect(measure).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it.each([false, true])(
   "lets either scrollbar lead without wheel input or follower feedback (swapped: %s)",
   async (swapped) => {

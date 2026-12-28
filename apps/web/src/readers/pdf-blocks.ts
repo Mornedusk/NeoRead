@@ -1,3 +1,4 @@
+import { isReaderScrolling } from "./reader-scroll";
 import { reducedMotion } from "../motion";
 import { DeferredBlockFocus } from "./deferred-block-focus";
 import { createElement } from "react";
@@ -250,6 +251,7 @@ export class PDFBlockOverlay {
     );
   }
   private move = (event: PointerEvent) => {
+    if (event.type === "pointermove" && isReaderScrolling(this.host)) return;
     if ((event.target as Element | null)?.closest(blockActionTarget)) {
       clearTimeout(this.leaving);
       this.leaving = undefined;

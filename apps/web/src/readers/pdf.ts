@@ -10,6 +10,7 @@ import { PDFBlockOverlay, referenceBlock } from "./pdf-blocks";
 import { PDFReadingNavigation } from "./pdf-navigation";
 import { PDFViewport } from "./pdf-viewport";
 import { PDFZoom } from "./pdf-zoom";
+import { recordScroll } from "./reader-scroll";
 import { WindowedPDFViewer } from "./pdf-render-window";
 import { PDFLocationHighlight } from "./pdf-location-highlight";
 import { PDFAnnotationLayer } from "./pdf-annotations";
@@ -213,6 +214,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
       return dims && { width: dims.pageWidth, height: dims.pageHeight };
     });
     this.bus.on("scalechanging", () => {
+      this.navigation.geometry.invalidate();
       if (!this.disposed && !this.resizingViewport)
         this.viewport.scaleChanged();
     });
@@ -221,6 +223,11 @@ export class PDFReaderAdapter implements ReaderAdapter {
       // text rendering to match PDF.js's measurement canvas and stop inheriting
       // the app's zh-CN font choice. PDF metadata may supply the language later.
       viewer.lang = "";
+      this.navigation.geometry.observe(
+        container,
+        Array.from(viewer.querySelectorAll<HTMLElement>(":scope > .page")),
+        { presentation: viewer },
+      );
     });
     this.navigation = new PDFReadingNavigation(
       container,
@@ -275,7 +282,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
         // A detail canvas sharpens part of a page already laid out; overlays
         // are positioned relative to the page and need no repaint.
         if (event?.isDetailView) return;
-        this.paintHighlights();
+        this.annotationLayer.paint(event.source?.div);
         this.locationHighlight.paint();
         this.navigation.repaint();
         this.blocks.repaint();
@@ -535,9 +542,12 @@ export class PDFReaderAdapter implements ReaderAdapter {
     // A focus or navigation motion moves the view every frame; dropping the
     // selection and hit-testing the viewport on each of those frames made the
     // motion stutter, and both are stale once it settles.
+    const started = recordScroll(this.container);
     if (this.navigation.isNavigating) return;
-    this.clearSelection();
-    this.viewportFrame = requestAnimationFrame(() => this.viewport.remember());
+    if (started && !this.selecting) this.clearSelection();
+    this.viewportFrame = requestAnimationFrame(() =>
+      this.viewport.remember(this.navigation.geometry),
+    );
   };
   private onPointerDown = (event: PointerEvent) => {
     this.viewport.cancelAnimation();
@@ -684,9 +694,6 @@ export class PDFReaderAdapter implements ReaderAdapter {
   }
   async highlight(annotations: Annotation[]) {
     this.annotationLayer.setAnnotations(annotations);
-  }
-  private paintHighlights() {
-    this.annotationLayer.paint();
   }
   async setTheme(theme: ReaderTheme) {
     const previous = this.theme;

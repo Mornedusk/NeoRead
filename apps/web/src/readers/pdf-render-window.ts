@@ -1,3 +1,4 @@
+import { isReaderScrolling } from "./reader-scroll";
 import { PDFViewer, type PDFPageView } from "../pdfjs-viewer";
 
 interface VisiblePages {
@@ -35,11 +36,15 @@ export class WindowedPDFViewer extends PDFViewer {
     if (!visible.views.length || !queue) return false;
     // Leave page/detail prioritization, continuation and cancellation
     // exceptions to PDF.js. Only speculate after visible work completes.
+    if (visible.views.some(({ view }) => !queue.isViewFinished(view)))
+      return super.forceRendering(visible);
+    // PDF.js calls update once more 100 ms after the last scroll. Keep the
+    // queue busy until then: whenIdle() gates text and annotation layers.
+    // Base canvases always take priority, even during a fling.
+    if (isReaderScrolling(this.container)) return true;
     if (
       visible.views.some(
-        ({ view }) =>
-          !queue.isViewFinished(view) ||
-          (view.detailView && !queue.isViewFinished(view.detailView)),
+        ({ view }) => view.detailView && !queue.isViewFinished(view.detailView),
       )
     )
       return super.forceRendering(visible);

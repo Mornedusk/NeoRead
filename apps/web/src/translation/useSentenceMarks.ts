@@ -1,3 +1,4 @@
+import { isReaderScrolling } from "../readers/reader-scroll";
 import {
   clearFormulaMarks,
   formulaAwareRects,
@@ -160,8 +161,16 @@ export function useSentenceMarks(
       deferClear();
     };
     const interruptHover = () => {
-      latest.current.events.annotationHover?.(null);
       geometry = new WeakMap();
+      if (
+        !pointer.current &&
+        !activeHover &&
+        !activeAnnotationTarget &&
+        enterTimer === undefined &&
+        leaveTimer === undefined
+      )
+        return;
+      latest.current.events.annotationHover?.(null);
       pointer.current = undefined;
       cancelEnter();
       cancelLeave();
@@ -182,6 +191,7 @@ export function useSentenceMarks(
     // Card placement reads the same ranges repeatedly while scrolling.
     // Rebuild the index only when the marks themselves change.
     const noted = new Map<string, Mark[]>();
+    const markerRects = new WeakMap<Range, DOMRect>();
     const paint = () => {
       frame = 0;
       cache.clear();
@@ -338,6 +348,17 @@ export function useSentenceMarks(
             if (!pane.contains(range.endContainer)) continue;
             const rect = lastRect(range);
             if (!rect) continue;
+            // Keep exact content coordinates with the marker. Asking for
+            // an offscreen Range again would force Chromium to lay it out.
+            markerRects.set(
+              range,
+              new DOMRect(
+                rect.left + left,
+                rect.top + top,
+                rect.width,
+                rect.height,
+              ),
+            );
             const marker = document.createElement("span");
             marker.className = "neoread-note-marker";
             marker.style.setProperty("--annotation-color", annotation.color);
@@ -517,6 +538,10 @@ export function useSentenceMarks(
       if (activeHover) hover.show(activeHover.key, activeHover.ranges);
     };
     const move = (event: PointerEvent) => {
+      const pane =
+        event.target instanceof Element &&
+        event.target.closest(".pdf-container,.translation-document");
+      if (pane && isReaderScrolling(pane)) return;
       if (event.buttons || window.getSelection()?.toString().trim()) {
         interruptHover();
         return;
@@ -623,6 +648,9 @@ export function useSentenceMarks(
     });
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
+    // Resizing a split can rewrap text without resizing the outer reader.
+    const column = host.querySelector(".translation-document");
+    if (column) resize.observe(column);
     repaint.current = paint;
     // Noted text shows its card in the scroll pane it sits in: on the PDF
     // page at the end of its text-layer range (marks made in reflowed text
@@ -666,7 +694,7 @@ export function useSentenceMarks(
       !!elementOf(range.endContainer)?.closest(
         ".translation-sentences, section[data-translation-block]",
       ) === !!annotation.location.translation;
-    const removeNoteAnchors = addNoteAnchorSource((id) => {
+    const removeNoteAnchors = addNoteAnchorSource((id, bounds) => {
       for (const { annotation, range } of noted.get(id) ?? []) {
         if (!onSide(annotation, range)) continue;
         const pane = elementOf(range.endContainer)?.closest<HTMLElement>(
@@ -683,7 +711,18 @@ export function useSentenceMarks(
           );
         const last = ranges().at(-1)!;
         const node = elementOf(last.endContainer)!;
-        const visible = visibleIn(pane, lastRect(last));
+        const marker = markerRects.get(last);
+        const view = marker && pane.getBoundingClientRect();
+        const rect =
+          marker && view
+            ? new DOMRect(
+                marker.x + view.left - pane.scrollLeft,
+                marker.y + view.top - pane.scrollTop,
+                marker.width,
+                marker.height,
+              )
+            : lastRect(last);
+        const visible = visibleIn(pane, rect, bounds, view);
         if (!visible) continue;
         const page = !!node.closest(".textLayer");
         let end = ends.get(id);
@@ -745,7 +784,8 @@ export function useSentenceMarks(
         const pane = badge.closest<HTMLElement>(
           '.translation-panes[data-mode="translation"] .translation-document',
         );
-        const visible = pane && visibleIn(pane, badge.getBoundingClientRect());
+        const visible =
+          pane && visibleIn(pane, badge.getBoundingClientRect(), bounds);
         if (!pane || !visible) continue;
         let end = ends.get(id);
         if (end?.node !== badge) {

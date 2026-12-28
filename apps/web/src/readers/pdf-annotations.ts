@@ -1,3 +1,4 @@
+import { isReaderScrolling } from "./reader-scroll";
 import type {
   Annotation,
   PDFBlock,
@@ -58,9 +59,10 @@ export class PDFAnnotationLayer {
     host.addEventListener("scroll", this.clear, { passive: true });
     this.cardLayer.className = "neoread-card-layer";
     host.append(this.cardLayer);
-    this.removeNoteAnchors = addNoteAnchorSource((id) => {
+    this.removeNoteAnchors = addNoteAnchorSource((id, visible) => {
       const end = this.noteEnd(id);
-      const rect = end && visibleIn(host, end.anchor.getBoundingClientRect());
+      const rect =
+        end && visibleIn(host, end.anchor.getBoundingClientRect(), visible);
       if (!end || !rect) return;
       // PDF.js sets --scale-factor to the zoom times 96/72 CSS px per point.
       const factor = parseFloat(
@@ -144,7 +146,7 @@ export class PDFAnnotationLayer {
     this.figures = new Set([...this.figureBlocks.values()].flat());
     this.paint();
   }
-  paint = () => {
+  paint = (rendered?: HTMLElement) => {
     const figures = this.figureBlocks;
     const byPage = new Map<number, Annotation[]>();
     for (const annotation of this.annotations) {
@@ -157,9 +159,11 @@ export class PDFAnnotationLayer {
 
     // Reconcile against the current page DOM, so page resets/replacements need
     // no cache invalidation and detached pages are never retained by the layer.
-    for (const page of this.host.querySelectorAll<HTMLElement>(
-      ".page[data-page-number]",
-    )) {
+    // A PDF.js draw replaces only its own overlays. Leave the rest of the document alone.
+    if (rendered && !byPage.has(Number(rendered.dataset.pageNumber))) return;
+    for (const page of rendered
+      ? [rendered]
+      : this.host.querySelectorAll<HTMLElement>(".page[data-page-number]")) {
       const remaining = new Map<string, HTMLElement>();
       for (const child of Array.from(page.children)) {
         if (
@@ -321,6 +325,8 @@ export class PDFAnnotationLayer {
   }
   clear = () => {
     this.pressed = undefined;
+    if (!this.hovering) return;
+    this.hovering = false;
     this.host
       .querySelectorAll(".neoread-highlight[data-hovered]")
       .forEach((el) => el.removeAttribute("data-hovered"));
@@ -376,11 +382,15 @@ export class PDFAnnotationLayer {
       },
     };
   }
+  private hovering = false;
   private move = (event: PointerEvent) => {
+    if (event.type === "pointermove" && isReaderScrolling(this.host)) return;
     const hit =
       !event.buttons && !window.getSelection()?.toString().trim()
         ? this.find(event)
         : undefined;
+    if (!this.hovering && !hit) return;
+    this.hovering = !!hit;
     this.host
       .querySelectorAll<HTMLElement>(".neoread-highlight")
       .forEach((el) =>

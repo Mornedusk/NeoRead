@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { recordScroll } from "./reader-scroll";
 import { WindowedPDFViewer } from "./pdf-render-window";
 import type { PDFPageView } from "../pdfjs-viewer";
 
@@ -6,6 +7,7 @@ const draw = vi.hoisted(() => vi.fn());
 const pending = new Map<number, () => void>();
 vi.mock("../pdfjs-viewer", () => ({
   PDFViewer: class {
+    container = {};
     scroll = { down: true };
     renderingQueue = {
       isViewFinished: (page: { finished: boolean }) => page.finished,
@@ -92,6 +94,32 @@ it("renders both neighbors in separate idle periods only after the viewport", ()
   viewer.forceRendering(viewport);
   pending.get(1)!();
   expect(draw.mock.calls.flat()).toEqual([2, 3, 1]);
+});
+
+it("keeps visible canvases live but holds idle layers, detail tiles and neighbors until quiet", () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1);
+  try {
+    const current = page(3);
+    const viewport = visible(current);
+    viewer.getPageView = (index: number) => page(index + 1);
+    recordScroll(viewer.container);
+    viewer.forceRendering(viewport);
+    expect(draw).toHaveBeenCalledExactlyOnceWith(3);
+    current.finished = true;
+    expect(viewer.forceRendering(viewport)).toBe(true);
+    expect(pending.size).toBe(0);
+    Object.assign(current, { detailView: page(3) });
+    viewer.forceRendering(viewport);
+    expect(draw).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(101);
+    viewer.forceRendering(viewport);
+    expect(draw).toHaveBeenCalledTimes(2);
+    current.detailView = null;
+    viewer.forceRendering(viewport);
+    expect(pending.size).toBe(1);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it("withdraws speculative draws on scroll and document detach", () => {

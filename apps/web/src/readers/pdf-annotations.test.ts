@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act } from "react";
 import { PDFBlockOverlay } from "./pdf-blocks";
 import type { Annotation, PDFBlock } from "@neoread/core";
+import { recordScroll } from "./reader-scroll";
 import { PDFAnnotationLayer } from "./pdf-annotations";
 import { readFileSync } from "node:fs";
 import { blockActionsHold } from "../BlockActions";
@@ -67,6 +68,26 @@ afterEach(() => {
   layer.destroy();
   host.remove();
   window.getSelection()?.removeAllRanges();
+});
+it("silences hover during a scroll burst without swallowing annotation clicks", () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1);
+  try {
+    expect(recordScroll(host)).toBe(true);
+    pointer("pointermove");
+    expect(host.querySelector("[data-hovered]")).toBeNull();
+    pointer("pointerdown");
+    expect(pointer("click").defaultPrevented).toBe(true);
+    clock.mockReturnValue(67);
+    expect(recordScroll(host)).toBe(false);
+    clock.mockReturnValue(120);
+    pointer("pointermove");
+    expect(host.querySelector("[data-hovered]")).toBeNull();
+    clock.mockReturnValue(167);
+    pointer("pointermove");
+    expect(host.querySelector("[data-hovered]")).not.toBeNull();
+  } finally {
+    clock.mockRestore();
+  }
 });
 it("highlights all lines of overlapping annotations, but not gaps between lines", () => {
   pointer("pointermove");

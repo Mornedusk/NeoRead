@@ -9,6 +9,7 @@ export function useSettledSourceFollow(documentId: string | undefined) {
     const host = source.current;
     if (!documentId || !host) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let frame = 0;
     const finish = () => {
       clearTimeout(timer);
       scrolling.current = null;
@@ -17,9 +18,9 @@ export function useSettledSourceFollow(documentId: string | undefined) {
       follow?.();
     };
     const scroll = (event: Event) => {
+      cancelAnimationFrame(frame);
       scrolling.current = event.target;
-      // The engine measures this viewport on the next frame. If scrollend
-      // arrives first, that final anchor will follow immediately instead.
+      // The engine will publish a fresh anchor on the next animation frame.
       pending.current = undefined;
       if (!("onscrollend" in host)) {
         clearTimeout(timer);
@@ -27,13 +28,22 @@ export function useSettledSourceFollow(documentId: string | undefined) {
       }
     };
     const end = (event: Event) => {
-      if (scrolling.current === event.target) finish();
+      if (scrolling.current !== event.target) return;
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      // Chromium can emit scroll and scrollend together before each frame.
+      // Require one complete frame without another scroll before starting
+      // the opposite pane's glide, even if the new anchor arrives after end.
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(finish);
+      });
     };
     host.addEventListener("scroll", scroll, true);
     host.addEventListener("scrollend", end, true);
     return () => {
       host.removeEventListener("scroll", scroll, true);
       host.removeEventListener("scrollend", end, true);
+      cancelAnimationFrame(frame);
       clearTimeout(timer);
       scrolling.current = null;
       pending.current = undefined;

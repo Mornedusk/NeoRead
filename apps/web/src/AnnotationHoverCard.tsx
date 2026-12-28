@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -35,6 +36,7 @@ import {
 } from "@neoread/ui/components/tooltip";
 import {
   noteAnchor,
+  NoteWindow,
   subscribeNoteAnchors,
   type NoteAnchorElement,
 } from "./readers/note-anchors";
@@ -370,8 +372,7 @@ function NoteCard({
           x: before.x + left + w * scale - start.right,
           y: before.y + top + h * scale - start.bottom,
         });
-      else if (element)
-        setDelta({ x: left - start.left, y: top - start.top });
+      else if (element) setDelta({ x: left - start.left, y: top - start.top });
       else setDropped({ left, top });
     };
     window.addEventListener("pointermove", move, { capture: true, signal });
@@ -407,6 +408,8 @@ function NoteCard({
       <PopoverContent
         ref={popup}
         container={container}
+        // Pinned anchors and cards share the same scrolled coordinate space.
+        disableAnchorTracking={!!container}
         // Drags move the anchor or its offsets, so positioning and zoom stay
         // in step.
         anchor={
@@ -542,10 +545,14 @@ function NoteCard({
  * one being edited; sources bound the distance, so cards mount before they
  * scroll into view.
  */
-function alwaysShown(annotations: Annotation[], editing?: string) {
+function alwaysShown(
+  annotations: Annotation[],
+  visible: NoteWindow,
+  editing?: string,
+) {
   return annotations.flatMap((annotation) => {
     if (!annotation.note.trim() || annotation.id === editing) return [];
-    const found = noteAnchor(annotation.id);
+    const found = noteAnchor(annotation.id, visible);
     return found ? [{ annotation, ...found }] : [];
   });
 }
@@ -625,40 +632,43 @@ export function AnnotationHoverCard({
   }, []);
   // Pinned cards are page content and scroll with it; scrolling only mounts
   // and unmounts cards as their annotations come near the view.
-  const [, setFrame] = useState(0);
-  const shownIds = useRef("");
-  const latest = useRef({ annotations, editing: editor?.annotationId });
-  latest.current = { annotations, editing: editor?.annotationId };
-  useEffect(() => {
+  const [revision, refresh] = useState(0);
+  const { always, visible } = useMemo(() => {
+    const visible = new NoteWindow();
+    return {
+      visible,
+      always: alwaysShow
+        ? alwaysShown(annotations, visible, editor?.annotationId)
+        : [],
+    };
+  }, [alwaysShow, annotations, editor?.annotationId, revision]);
+  useLayoutEffect(() => {
     if (!alwaysShow) return;
     let frame = 0;
-    const schedule = (refresh: () => void) => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(refresh);
+    const rerender = () => {
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          refresh((n) => n + 1);
+        });
     };
-    const rerender = () => schedule(() => setFrame((n) => n + 1));
-    const scrolled = () =>
-      schedule(() => {
-        const { annotations, editing } = latest.current;
-        const ids = alwaysShown(annotations, editing)
-          .map(({ annotation }) => annotation.id)
-          .join(" ");
-        if (ids !== shownIds.current) setFrame((n) => n + 1);
-      });
+    const scrolled = (event: Event) => {
+      if (event.target instanceof Element && visible.crossed(event.target))
+        rerender();
+    };
     const unsubscribe = subscribeNoteAnchors(rerender);
     window.addEventListener("scroll", scrolled, {
       capture: true,
       passive: true,
     });
     window.addEventListener("resize", rerender);
-    rerender();
     return () => {
       unsubscribe();
       cancelAnimationFrame(frame);
       window.removeEventListener("scroll", scrolled, true);
       window.removeEventListener("resize", rerender);
     };
-  }, [alwaysShow]);
+  }, [alwaysShow, visible]);
 
   const anchor = editor?.anchor;
   const key = anchorKey(anchor);
@@ -682,10 +692,6 @@ export function AnnotationHoverCard({
       box: finite(w) && finite(h) && w > 0 && h > 0 ? { w, h } : undefined,
     };
   };
-  const always = alwaysShow
-    ? alwaysShown(annotations, editor?.annotationId)
-    : [];
-  shownIds.current = always.map(({ annotation }) => annotation.id).join(" ");
   const covered = new Set(always.map(({ annotation }) => annotation.id));
   const notes =
     !editor && shown

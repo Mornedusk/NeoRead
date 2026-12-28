@@ -1,3 +1,4 @@
+import { isReaderScrolling } from "./reader-scroll";
 import { reducedMotion } from "../motion";
 import { DeferredBlockFocus } from "./deferred-block-focus";
 import { createElement } from "react";
@@ -155,6 +156,8 @@ export class ReflowBlockOverlay<Block extends OverlayBlock = PDFBlock> {
   }
 
   private move = (event: PointerEvent) => {
+    if (event.type === "pointermove" && isReaderScrolling(this.container))
+      return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest(blockActionTarget)) {
       clearTimeout(this.leaving);

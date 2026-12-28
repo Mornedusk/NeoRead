@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 
 import type {
   DocumentLocation,
@@ -11,7 +11,7 @@ import { isPDFPageDecoration } from "@neoread/core";
 
 import { toast } from "sonner";
 
-import { firstRowBelow, overlap } from "../readers/pdf-reading";
+import { firstRowBelow, overlap, ScrollGeometry } from "../readers/pdf-reading";
 import { animatePDFScroll } from "../readers/pdf-scroll";
 import { layoutSettled } from "../motion";
 
@@ -77,7 +77,68 @@ export function useReadingSync({
   } = readingSession;
   const { pinPage, recordReading, publishLocation, publishReading } =
     readingPosition;
-  const { visibleBlocks, byId } = translationContent;
+  const { visibleBlocks, byId, error } = translationContent;
+  const geometry = useMemo(() => new ScrollGeometry(), []);
+  useLayoutEffect(() => {
+    const host = pane.current;
+    if (!host) return;
+    const rows = visibleBlocks.flatMap((block) => targetNode(block.id) ?? []);
+    // Loading an embedded PDF font invalidates the entire Chromium document.
+    // Only in parallel view, give the browser exact sizes for offscreen text.
+    // Keep image rows live so late intrinsic dimensions always affect layout.
+    const text = new Map<HTMLElement, HTMLElement>();
+    if (paneMode === "parallel") {
+      for (const row of rows) {
+        if (row.dataset.blockKind === "image") continue;
+        const body = row.querySelector<HTMLElement>(
+          ":scope > .translation-body",
+        );
+        if (body) text.set(row, body);
+      }
+    }
+    const unlock = () => {
+      for (const body of text.values()) {
+        body.style.contentVisibility = "";
+        body.style.containIntrinsicBlockSize = "";
+      }
+    };
+    geometry.observe(host, rows, {
+      beforeResize: unlock,
+      measured(boxes) {
+        for (const [row, body] of text) {
+          const height = boxes.get(row)?.height;
+          if (
+            !height ||
+            (body.style.contentVisibility !== "auto" &&
+              body.querySelector("img"))
+          )
+            continue;
+          body.style.containIntrinsicBlockSize = height + "px";
+          body.style.contentVisibility = "auto";
+        }
+      },
+    });
+    return () => {
+      geometry.disconnect();
+      unlock();
+    };
+  }, [visibleBlocks, paneMode, reflow, theme, geometry, pane, error]);
+  // Streaming replaces individual translations. Release only that paragraph's
+  // measured size before layout. ResizeObserver propagates a changed height
+  // to every later offset, without tearing down the whole column.
+  const previous = useRef(byId);
+  useLayoutEffect(() => {
+    const prior = previous.current;
+    previous.current = byId;
+    if (paneMode !== "parallel" || prior === byId) return;
+    for (const block of visibleBlocks) {
+      if (prior.get(block.id) === byId.get(block.id)) continue;
+      const body = targetNode(block.id)?.querySelector<HTMLElement>(
+        ":scope > .translation-body",
+      );
+      if (body) body.style.contentVisibility = "";
+    }
+  }, [byId, paneMode, visibleBlocks]);
   const followTranslation = (
     anchor: PDFReadingAnchor,
     sentenceIndex?: number,
@@ -93,22 +154,23 @@ export function useReadingSync({
         : (node.querySelector<HTMLElement>(
             `[data-sentence="${sentenceIndex}"]`,
           ) ?? node);
-    const r = target.getBoundingClientRect(),
-      v = host.getBoundingClientRect();
-    const top =
-      host.scrollTop +
-      r.top -
-      v.top -
-      (options.center
-        ? Math.max(0, (v.height - r.height) / 2)
-        : v.height * 0.5 -
-          (sentenceIndex === undefined ? r.height * anchor.fraction : 0));
     if (
       translationMotion.current.moving &&
       translationMotion.current.blockId === anchor.blockId &&
       !options.center
     )
       return;
+    // Only row anchors belong to the scroll index. Direct focus and
+    // sentence jumps need the target's current, possibly nested, box.
+    const v = geometry.read(host, options.center || sentenceIndex !== undefined);
+    const r = v.rect(target);
+    if (!r) return;
+    const top =
+      r.top -
+      (options.center
+        ? Math.max(0, (v.height - r.height) / 2)
+        : v.height * 0.5 -
+          (sentenceIndex === undefined ? r.height * anchor.fraction : 0));
     cancelTranslationMotion();
     if (!options.smooth) {
       host.scrollTop = top;
@@ -121,8 +183,8 @@ export function useReadingSync({
     return animatePDFScroll(
       host,
       options.center
-        ? host.scrollLeft + r.left - v.left + r.width / 2 - host.clientWidth / 2
-        : host.scrollLeft,
+        ? r.left + r.width / 2 - host.clientWidth / 2
+        : v.left,
       top,
       () => operation !== motion.operation || pane.current !== host,
       () => {},
@@ -335,10 +397,10 @@ export function useReadingSync({
       !control.current.canFollow("translation")
     )
       return;
-    const v = pane.current.getBoundingClientRect(),
+    const v = geometry.read(pane.current),
       y = v.top + v.height * 0.5;
     const match = firstRowBelow(visibleBlocks, y, (block) =>
-      targetNode(block.id),
+      v.rect(targetNode(block.id)),
     );
     if (!match) return;
     const { index, rect } = match;

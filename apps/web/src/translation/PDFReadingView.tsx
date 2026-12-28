@@ -1,6 +1,7 @@
 import { useTranslationContent } from "./useTranslationContent";
 import { useReadingSession } from "./useReadingSession";
 import { useReadingPosition } from "./useReadingPosition";
+import { recordScroll } from "../readers/reader-scroll";
 import { useReadingSync } from "./useReadingSync";
 import { useTranslationSelection } from "./useTranslationSelection";
 import { useReadingAdapter } from "./useReadingAdapter";
@@ -337,8 +338,8 @@ export function PDFReadingView({
               ref={pane}
               tabIndex={0}
               aria-label={sourceOnly ? "PDF 原文" : "论文译文"}
-              onScroll={() => {
-                hover("translation");
+              onScroll={(event) => {
+                if (recordScroll(event.currentTarget)) hover("translation");
                 translatedScroll();
               }}
               onPointerLeave={rowEvents.leave}

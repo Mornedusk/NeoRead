@@ -13,9 +13,15 @@ import type {
   PDFSentenceLink,
   TranslationBlock,
 } from "@neoread/core";
-import { firstRowBelow, overlap, type Box } from "./pdf-reading";
+import {
+  firstRowBelow,
+  ScrollGeometry,
+  overlap,
+  type Box,
+} from "./pdf-reading";
 
 export class PDFReadingNavigation {
+  readonly geometry = new ScrollGeometry();
   private moving = false;
   private disposed = false;
   private frame = 0;
@@ -154,7 +160,7 @@ export class PDFReadingNavigation {
     });
   }
   anchor(): PDFReadingAnchor | undefined {
-    const viewport = this.host.getBoundingClientRect(),
+    const viewport = this.geometry.read(this.host),
       y = viewport.top + viewport.height * 0.5,
       x = viewport.left + viewport.width / 2;
     let best: PDFBlock | undefined,
@@ -164,16 +170,14 @@ export class PDFReadingNavigation {
     // Seek the first visible page, then measure each visible page just once.
     const { pages } = this.blockIndex();
     const first = firstRowBelow(pages, viewport.top, ([page]) =>
-      this.pageNode(page),
+      viewport.rect(this.pageNode(page)),
     );
     if (!first) return;
     for (let i = first.index; i < pages.length; i++) {
       const [number, blocks] = pages[i];
       const r =
-        i === first.index
-          ? first.rect
-          : this.pageNode(number)?.getBoundingClientRect();
-      if (!r || r.top > viewport.bottom) break;
+        i === first.index ? first.rect : viewport.rect(this.pageNode(number));
+      if (!r || r.top > viewport.top + viewport.height) break;
       for (const b of blocks) {
         const bx = r.left + b.bounds.x * r.width,
           by = r.top + b.bounds.y * r.height,
@@ -197,6 +201,7 @@ export class PDFReadingNavigation {
     const page = this.pageNode(this.viewer.currentPageNumber);
     const before = page?.getBoundingClientRect();
     this.host.classList.remove("pdf-block-reading");
+    this.geometry.invalidate();
     if (page && before) {
       const after = page.getBoundingClientRect();
       this.host.scrollLeft += after.left - before.left;
@@ -220,6 +225,7 @@ export class PDFReadingNavigation {
       `${this.host.clientHeight / 2}px`,
     );
     this.host.classList.add("pdf-block-reading");
+    this.geometry.invalidate();
   }
   async focusBlock(id: string, layout: "source" | "parallel" = "source") {
     const block = this.blockIndex().byId.get(id);
@@ -420,27 +426,26 @@ export class PDFReadingNavigation {
   async follow(anchor: PDFReadingAnchor, smooth = false) {
     const block = this.blockIndex().byId.get(anchor.blockId);
     if (this.disposed || !block || isPDFPageDecoration(block)) return;
-    this.interrupt();
+    if (this.moving) this.interrupt();
     const operation = ++this.operation;
     const node = this.pageNode(block.page);
     if (!node) return;
-    const r = node.getBoundingClientRect(),
-      v = this.host.getBoundingClientRect();
-    let left = this.host.scrollLeft;
+    const v = this.geometry.read(this.host),
+      r = v.rect(node);
+    if (!r) return;
+    let left = v.left;
     const x = r.left + block.bounds.x * r.width;
-    if (x > v.right || x + block.bounds.width * r.width < v.left)
-      left += x - v.left - 16;
+    if (x > v.left + v.width || x + block.bounds.width * r.width < v.left)
+      left = x - 16;
     const top =
-      this.host.scrollTop +
-      r.top -
-      v.top +
+      r.top +
       (block.bounds.y + anchor.fraction * block.bounds.height) * r.height -
-      this.host.clientHeight * 0.5;
+      v.clientHeight * 0.5;
     // Continuous following is already paced by the driver. Starting a new
     // easing animation every frame leaves the follower stuck on its first tick.
     if (smooth) await this.moveTo(left, top, operation);
     else {
-      this.host.scrollLeft = left;
+      if (left !== v.left) this.host.scrollLeft = left;
       this.host.scrollTop = top;
     }
   }
@@ -726,6 +731,7 @@ export class PDFReadingNavigation {
   }
   destroy() {
     this.stop();
+    this.geometry.disconnect();
     this.disposed = true;
     this.clearLinkedRanges();
     cancelAnimationFrame(this.frame);

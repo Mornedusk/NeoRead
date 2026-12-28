@@ -5,13 +5,16 @@ it("locates a row in logarithmic reads, without keeping stale heights across fra
   const rows = Array.from({ length: 4096 }, (_, i) => i);
   let height = 10,
     reads = 0;
-  const element = (i: number) =>
-    ({
-      getBoundingClientRect: () => {
-        reads++;
-        return { bottom: (i + 1) * height };
-      },
-    }) as HTMLElement;
+  const element = (i: number) => {
+    reads++;
+    return {
+      top: i * height,
+      bottom: (i + 1) * height,
+      left: 0,
+      width: 1,
+      height,
+    };
+  };
   expect(firstRowBelow(rows, 30720, element)?.index).toBe(3072);
   expect(reads).toBeLessThanOrEqual(13);
   height *= 2;

@@ -31,7 +31,32 @@ export interface NoteAnchor {
    */
   container: HTMLElement;
 }
-export type NoteAnchorSource = (id: string) => NoteAnchor | undefined;
+/** The interval of scroll offsets for which the mounted set stays unchanged. */
+export class NoteWindow {
+  private panes = new Map<Element, { min: number; max: number }>();
+  include(pane: Element, start: number, end: number) {
+    let bounds = this.panes.get(pane);
+    if (!bounds)
+      this.panes.set(pane, (bounds = { min: -Infinity, max: Infinity }));
+    const top = pane.scrollTop;
+    if (top <= start) bounds.max = Math.min(bounds.max, start);
+    else if (top >= end) bounds.min = Math.max(bounds.min, end);
+    else {
+      bounds.min = Math.max(bounds.min, start);
+      bounds.max = Math.min(bounds.max, end);
+    }
+  }
+  crossed(pane: Element) {
+    const bounds = this.panes.get(pane);
+    return (
+      bounds && (pane.scrollTop <= bounds.min || pane.scrollTop >= bounds.max)
+    );
+  }
+}
+export type NoteAnchorSource = (
+  id: string,
+  visible?: NoteWindow,
+) => NoteAnchor | undefined;
 
 const sources = new Set<NoteAnchorSource>();
 const listeners = new Set<() => void>();
@@ -56,9 +81,9 @@ export function subscribeNoteAnchors(listener: () => void) {
   };
 }
 
-export function noteAnchor(id: string) {
+export function noteAnchor(id: string, visible?: NoteWindow) {
   for (const source of sources) {
-    const anchor = source(id);
+    const anchor = source(id, visible);
     if (anchor) return anchor;
   }
 }
@@ -71,10 +96,21 @@ export function noteAnchor(id: string) {
  * PDF page kept mounted, 0 px wide, behind reflowed text) shows no card, so
  * the visible text's source can place it.
  */
-export function visibleIn(pane: Element, rect: DOMRect | undefined) {
+export function visibleIn(
+  pane: Element,
+  rect: DOMRect | undefined,
+  visible?: NoteWindow,
+  viewport?: DOMRect,
+) {
   if (!rect || (!rect.width && !rect.height)) return;
-  const view = pane.getBoundingClientRect();
+  const view = viewport ?? pane.getBoundingClientRect();
   if (!view.width || !view.height) return;
+  const offset = pane.scrollTop - view.top;
+  visible?.include(
+    pane,
+    offset + rect.top - 2 * view.height,
+    offset + rect.bottom + view.height,
+  );
   return rect.bottom > view.top - view.height &&
     rect.top < view.bottom + view.height
     ? rect

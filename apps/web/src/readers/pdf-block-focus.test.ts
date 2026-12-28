@@ -159,6 +159,45 @@ function setup() {
     geometryReads: () => geometryReads,
   };
 }
+it("shares cached content offsets across scrolls and discards them on resize, zoom and detach", async () => {
+  let resize!: () => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(cb: () => void) {
+        resize = cb;
+      }
+      observe() {}
+      disconnect = disconnect;
+    },
+  );
+  const s = setup();
+  const { host, nav, viewer } = s;
+  const rows = [0, 1].map((i) => viewer.getPageView(i).div as HTMLElement);
+  nav.geometry.observe(host, rows);
+  resize();
+  const count = s.geometryReads();
+  for (let i = 0; i < 60; i++) {
+    host.scrollTop = i;
+    nav.anchor();
+    await nav.follow({ blockId: "b", fraction: 0.5 });
+    expect(host.scrollTop).toBeCloseTo(540);
+  }
+  expect(s.geometryReads()).toBe(count);
+  s.size.height = 400;
+  viewer.currentScaleValue = "2";
+  resize();
+  await nav.follow({ blockId: "b", fraction: 0.5 });
+  expect(host.scrollTop).toBeCloseTo(1480);
+  expect(s.geometryReads()).toBe(count + 2);
+  nav.geometry.invalidate();
+  viewer.currentScaleValue = "1";
+  await nav.follow({ blockId: "b", fraction: 0.5 });
+  expect(host.scrollTop).toBeCloseTo(640);
+  nav.destroy();
+  expect(disconnect).toHaveBeenCalledOnce();
+});
 it("reads page geometry once per frame regardless of paragraph count and follows without easing", async () => {
   const s = setup();
   try {
