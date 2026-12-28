@@ -156,3 +156,19 @@ func TestInternalMathPairs(t *testing.T) {
 		}
 	}
 }
+
+func TestTeXScopes(t *testing.T) {
+	for _, raw := range []string{`x-y`, `x=\text{if and only if}`, `f (1)`, `x = f (1)`, `x=\text{a \tag{1} b}`} {
+		if got, err := normalizeFormula(raw, raw); err != nil || got != "$$\n"+raw+"\n$$\n" {
+			t.Errorf("%s => %q %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{"Answer: 42", "This is an explanation", "$x", `\text{open`, `\[x\)`} {
+		if _, err := normalizeFormula(raw, ""); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	if got, err := normalizeFormula("$x$ (1) $y$", ""); err != nil || got != "$$\nx\n\\tag*{(1)}\n$$\n\n$$\ny\n$$\n" {
+		t.Fatal(got, err)
+	}
+}

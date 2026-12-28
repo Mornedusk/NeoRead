@@ -45,7 +45,7 @@ func (r *Recognizer) RecognizeFormula(ctx context.Context, crop []byte, source s
 		return "", err
 	}
 	text, err := normalizeFormula(raw, source)
-	if err != nil || !display || formulaTag.MatchString(text) {
+	if err != nil || !display || strings.Contains(text, `\tag*{`) {
 		return text, err
 	}
 	if label := equationNumberCrop(original); label != nil {
