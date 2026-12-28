@@ -10,5 +10,15 @@ func TestMain(m *testing.M) {
 		runMissingPageCorpusProcess()
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	// Fresh test libraries discover installed CLIs. Never persist their
+	// authorizations in the user's actual per-machine directory.
+	dir, err := os.MkdirTemp("", "neoread-test-bindings-*")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	if err := os.Setenv("NEOREAD_HARNESS_DIR", dir); err != nil {
+		panic(err)
+	}
+	m.Run()
 }

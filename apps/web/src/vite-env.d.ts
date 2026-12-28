@@ -39,6 +39,7 @@ interface Window {
         systemDarkContrast?: "high" | "soft";
       },
     ) => Promise<void>;
+    chooseHarnessFile?: () => Promise<string | null>;
     chooseChatWorkDirectory?: () => Promise<string | null>;
     importFiles: (folder?: string) => Promise<void>;
     showDocumentFile: (id: string, type: "pdf") => Promise<void>;

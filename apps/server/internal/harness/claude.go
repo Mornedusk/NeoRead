@@ -4,22 +4,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
 	"neoread.local/server/internal/fault"
 )
 
-type claudeHarness struct{}
+type claudeHarness struct{ Target }
 
-func init()                        { register(claudeHarness{}) }
-func (claudeHarness) ID() string   { return "claude" }
-func (claudeHarness) Name() string { return "Claude Code" }
-func (claudeHarness) Detect(ctx context.Context) Status {
-	return detectCLI(ctx, "claude", filepath.Join(os.Getenv("USERPROFILE"), ".local", "bin", "claude.exe"))
-}
 func (claudeHarness) Models(context.Context) ([]Model, error) {
 	efforts := []string{"low", "medium", "high", "max"}
 	return []Model{{Name: "CLI 默认", SupportedEfforts: efforts}, {ID: "sonnet", Name: "Sonnet", SupportedEfforts: efforts}, {ID: "opus", Name: "Opus", SupportedEfforts: efforts}, {ID: "haiku", Name: "Haiku"}}, nil

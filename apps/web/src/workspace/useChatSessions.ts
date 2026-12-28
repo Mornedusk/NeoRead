@@ -21,6 +21,7 @@ import { getChatSession } from "../chat/session-registry";
 
 import { createDocumentChatSession } from "../chat/create-session";
 
+import { useReaderStore } from "../store";
 import { flushProgress } from "../progress";
 
 export function useChatSessions({
@@ -52,7 +53,10 @@ export function useChatSessions({
   }
   const currentSession =
     sessions.find((s) => s.id === preferred) ?? sessions[0];
-  const provider = aiConfig?.primary ?? "";
+  const entry = useReaderStore((s) =>
+    s.providers.find((p) => p.id === aiConfig?.primary),
+  );
+  const provider = entry?.available ? entry.id : "";
   const sessionListSerial = useRef(0);
   const refreshSessions = useCallback(async () => {
     const serial = ++sessionListSerial.current;
@@ -153,6 +157,7 @@ export function useChatSessions({
     sessions,
     currentSession,
     provider,
+    bindingVersion: entry?.bindingVersion,
     refreshSessions,
     selectSession,
     session,

@@ -10,8 +10,9 @@ import (
 
 type Group struct{ id int }
 
-func isolateProcess(cmd *exec.Cmd) {
+func isolateProcess(cmd *exec.Cmd) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return nil
 }
 
 func attachProcessGroup(cmd *exec.Cmd) (*Group, error) {

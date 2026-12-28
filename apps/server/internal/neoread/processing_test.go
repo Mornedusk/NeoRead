@@ -23,6 +23,7 @@ func processingFixture(t *testing.T) (*Server, Processing) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	seedTestCatalog(t, store)
 	s := NewServer(store, "test", "")
 	t.Cleanup(s.Close)
 	d, _ := store.Document("doc")

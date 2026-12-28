@@ -10,14 +10,8 @@ import (
 	"neoread.local/server/internal/fault"
 )
 
-type codexHarness struct{}
+type codexHarness struct{ Target }
 
-func init()                       { register(codexHarness{}) }
-func (codexHarness) ID() string   { return "codex" }
-func (codexHarness) Name() string { return "Codex" }
-func (codexHarness) Detect(ctx context.Context) Status {
-	return detectCLI(ctx, "codex", filepath.Join(os.Getenv("APPDATA"), "npm", "codex.cmd"))
-}
 func (codexHarness) Models(context.Context) ([]Model, error) {
 	home, _ := os.UserHomeDir()
 	dir := filepath.Join(home, ".codex")

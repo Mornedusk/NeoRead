@@ -27,6 +27,9 @@ import type {
   LibraryResourceRef,
   Annotation,
   Provider,
+  ProviderSnapshot,
+  ProviderCandidate,
+  HarnessKind,
   Message,
   ReaderTheme,
   SourceReference,
@@ -123,6 +126,9 @@ export class RequestError extends Error {
   ) {
     super(message);
   }
+}
+function revisionHeader(revision: number) {
+  return { "If-Match": JSON.stringify(String(revision)) };
 }
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await diagnosticFetch(path, {
@@ -483,20 +489,31 @@ export const api = {
     ),
   aiConfig: (signal?: AbortSignal) =>
     request<AIConfig>("/api/ai/config", { signal }),
-  agentModels: (provider: string, signal?: AbortSignal) =>
+  agentModels: (
+    provider: string,
+    signal?: AbortSignal,
+    bindingVersion?: string,
+  ) =>
     request<AgentModel[]>(
-      `/api/ai/models?provider=${encodeURIComponent(provider)}`,
+      `/api/ai/models?provider=${encodeURIComponent(provider)}` +
+        (bindingVersion
+          ? "&bindingVersion=" + encodeURIComponent(bindingVersion)
+          : ""),
       { signal },
     ),
-  saveAIConfig: (config: AIConfig) =>
-    request<AIConfig>("/api/ai/config", {
+  saveAIConfig: (config: AIConfig, revision: number) =>
+    request<ProviderSnapshot>("/api/ai/config", {
+      headers: revisionHeader(revision),
       method: "PUT",
       body: JSON.stringify(config),
     }),
-  testAI: (provider: string) =>
-    request<{ text: string }>(`/api/ai/test/${encodeURIComponent(provider)}`, {
-      method: "POST",
-    }),
+  testAI: (provider: string, bindingVersion: string) =>
+    request<{ text: string }>(
+      `/api/ai/test/${encodeURIComponent(provider)}?bindingVersion=${encodeURIComponent(bindingVersion)}`,
+      {
+        method: "POST",
+      },
+    ),
   documents: async (): Promise<Document[]> => {
     const { data, error } = await client.GET("/api/documents");
     if (error) throw new Error(error.error);
@@ -725,6 +742,7 @@ export const api = {
     sessionId: string,
     input: {
       provider: string;
+      bindingVersion?: string;
       prompt: string;
       skill?: string;
       context: string;
@@ -773,6 +791,52 @@ export const api = {
       `/api/documents/${encodeURIComponent(id)}/messages/${encodeURIComponent(message)}/sources/${encodeURIComponent(source)}`,
     ),
   providers: () => request<Provider[]>("/api/providers"),
+  providerSnapshot: (signal?: AbortSignal) =>
+    request<ProviderSnapshot>("/api/providers?include=config", { signal }),
+  providerCandidates: (kind: HarnessKind, signal?: AbortSignal) =>
+    request<ProviderCandidate[]>(
+      "/api/providers/candidates?kind=" + encodeURIComponent(kind),
+      { signal },
+    ),
+  scanProviders: (revision: number) =>
+    request<ProviderSnapshot>("/api/providers/scan", {
+      method: "POST",
+      headers: revisionHeader(revision),
+    }),
+  addProvider: (
+    revision: number,
+    entry: { kind: HarnessKind; name?: string; path: string },
+  ) =>
+    request<ProviderSnapshot>("/api/providers", {
+      method: "POST",
+      headers: revisionHeader(revision),
+      body: JSON.stringify(entry),
+    }),
+  editProvider: (
+    revision: number,
+    id: string,
+    entry: { name?: string; path?: string },
+  ) =>
+    request<ProviderSnapshot>("/api/providers/" + encodeURIComponent(id), {
+      method: "PATCH",
+      headers: revisionHeader(revision),
+      body: JSON.stringify(entry),
+    }),
+  deleteProvider: (
+    revision: number,
+    id: string,
+    replacements: { replaceChat?: string; replaceTranslation?: string },
+  ) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(replacements))
+      if (value) query.set(key, value);
+    return request<ProviderSnapshot>(
+      "/api/providers/" +
+        encodeURIComponent(id) +
+        (query.size ? "?" + query : ""),
+      { method: "DELETE", headers: revisionHeader(revision) },
+    );
+  },
   /** Rename a category across a library, or remove it when `to` is omitted. */
   changeLibraryFolder: (
     from: string,
@@ -862,6 +926,7 @@ export async function chat(
   readingLocation?: DocumentLocation,
   userMessageId?: string,
   skill?: string,
+  bindingVersion?: string,
 ) {
   const response = await diagnosticFetch(`/api/documents/${id}/chat`, {
     method: "POST",
@@ -871,6 +936,7 @@ export async function chat(
     },
     body: JSON.stringify({
       provider,
+      bindingVersion,
       prompt,
       context,
       references,

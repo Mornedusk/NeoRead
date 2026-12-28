@@ -2033,6 +2033,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         provider: string;
+                        bindingVersion?: string;
                         attachments?: string[];
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
@@ -2092,9 +2093,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Read existing entries without discovery. include=config returns an atomic snapshot. */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    include?: "config";
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -2104,10 +2108,175 @@ export interface paths {
                 /** @description Success */
                 200: {
                     headers: {
+                        /** @description Quoted catalog revision */
+                        ETag?: string;
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Provider"][];
+                        "application/json": components["schemas"]["Provider"][] | components["schemas"]["ProviderSnapshot"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Bind one local program */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "If-Match": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CreateProvider"];
+                };
+            };
+            responses: {
+                /** @description Success */
+                201: {
+                    headers: {
+                        /** @description Quoted catalog revision */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProviderSnapshot"];
+                    };
+                };
+                /** @description Catalog changed. Reload before retrying. */
+                412: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing If-Match */
+                428: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merge discovered programs without replacing existing entries */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "If-Match": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        /** @description Quoted catalog revision */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProviderSnapshot"];
+                    };
+                };
+                /** @description Catalog changed. Reload before retrying. */
+                412: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing If-Match */
+                428: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect installed candidates without saving */
+        get: {
+            parameters: {
+                query: {
+                    kind: components["schemas"]["HarnessKind"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        /** @description Quoted catalog revision */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProviderCandidate"][];
                     };
                 };
                 /** @description Error */
@@ -2127,6 +2296,127 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove the entry and atomically replace or pause affected tasks */
+        delete: {
+            parameters: {
+                query?: {
+                    replaceChat?: string;
+                    replaceTranslation?: string;
+                };
+                header: {
+                    "If-Match": string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        /** @description Quoted catalog revision */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProviderSnapshot"];
+                    };
+                };
+                /** @description Catalog changed. Reload before retrying. */
+                412: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing If-Match */
+                428: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Edit a display name or binding */
+        patch: {
+            parameters: {
+                query?: never;
+                header: {
+                    "If-Match": string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["UpdateProvider"];
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        /** @description Quoted catalog revision */
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProviderSnapshot"];
+                    };
+                };
+                /** @description Catalog changed. Reload before retrying. */
+                412: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing If-Match */
+                428: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         trace?: never;
     };
     "/api/local-models": {
@@ -2641,6 +2931,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    bindingVersion?: string;
                     provider?: string;
                 };
                 header?: never;
@@ -2675,6 +2966,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Read task preferences */
         get: {
             parameters: {
                 query?: never;
@@ -2687,6 +2979,8 @@ export interface paths {
                 /** @description Success */
                 200: {
                     headers: {
+                        /** @description Quoted catalog revision */
+                        ETag?: string;
                         [name: string]: unknown;
                     };
                     content: {
@@ -2704,10 +2998,13 @@ export interface paths {
                 };
             };
         };
+        /** Save task preferences */
         put: {
             parameters: {
                 query?: never;
-                header?: never;
+                header: {
+                    "If-Match": string;
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -2720,11 +3017,27 @@ export interface paths {
                 /** @description Success */
                 200: {
                     headers: {
+                        /** @description Quoted catalog revision */
+                        ETag?: string;
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["AIConfig"];
+                        "application/json": components["schemas"]["ProviderSnapshot"];
                     };
+                };
+                /** @description Catalog changed. Reload before retrying. */
+                412: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing If-Match */
+                428: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
                 /** @description Error */
                 default: {
@@ -2756,7 +3069,9 @@ export interface paths {
         /** Test a local CLI harness */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    bindingVersion?: string;
+                };
                 header?: never;
                 path: {
                     provider: string;
@@ -4460,6 +4775,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         provider: string;
+                        bindingVersion?: string;
                         attachments?: string[];
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
@@ -4912,12 +5228,41 @@ export interface components {
             workTimeline?: components["schemas"]["WorkTimelinePart"][];
             webSources?: components["schemas"]["WebSource"][];
         };
+        /** @enum {string} */
+        HarnessKind: "agy" | "claude" | "codex" | "dsh";
         Provider: {
             id: string;
+            kind: components["schemas"]["HarnessKind"];
             name: string;
+            /** @enum {unknown} */
+            source: "scan" | "manual";
+            bindingVersion: string;
+            /** @enum {unknown} */
+            statusCode: "available" | "invalid" | "unbound";
             available: boolean;
             binary: string;
             detail: string;
+        };
+        CreateProvider: {
+            kind: components["schemas"]["HarnessKind"];
+            name?: string;
+            path: string;
+        };
+        UpdateProvider: {
+            name?: string;
+            path?: string;
+        };
+        ProviderCandidate: {
+            kind: components["schemas"]["HarnessKind"];
+            path: string;
+            matchedEntryId?: string;
+        };
+        ProviderSnapshot: {
+            revision: number;
+            providers: components["schemas"]["Provider"][];
+            config: components["schemas"]["AIConfig"];
+            addedIds?: string[];
+            affectedTasks?: ("chat" | "translation" | "following")[];
         };
         /** @enum {string} */
         LocalModelSource: "modelscope" | "huggingface" | "hf-mirror";
@@ -5112,6 +5457,8 @@ export interface components {
                     [key: string]: string;
                 };
             };
+            /** @description Pause translation instead of following primary. */
+            translationPaused?: boolean;
             translationProvider?: string;
             translationModels?: {
                 [key: string]: string;
@@ -5278,6 +5625,8 @@ export interface components {
             }[];
         };
         ChatRun: {
+            providerName?: string;
+            providerKind?: components["schemas"]["HarnessKind"];
             id: string;
             sessionId: string;
             documentId: string;

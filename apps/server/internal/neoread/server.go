@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"neoread.local/server/internal/runtimeenv"
@@ -31,7 +32,7 @@ type Server struct {
 }
 
 func NewServer(store *Store, token, web string) *Server {
-	base := &serviceContext{Store: store, Token: token}
+	base := &serviceContext{Store: store, Token: token, HarnessService: newHarnessService(store, os.Getenv("NEOREAD_HARNESS_DIR"))}
 	docs := &documentAccess{serviceContext: base}
 	queue := &processingQueue{serviceContext: base, active: make(map[string]*documentTask), blocked: make(map[string]bool)}
 	feed := &translationFeed{}

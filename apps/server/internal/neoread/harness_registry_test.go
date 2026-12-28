@@ -12,7 +12,7 @@ import (
 func TestHarnessRegistryAPI(t *testing.T) {
 	s := testServer(t)
 	var requests []harness.Request
-	installHarness(t, "new-cli", func(ctx context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
+	installHarness(t, s, "new-cli", func(ctx context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 		requests = append(requests, req)
 		return harnessReply(emit, "OK")
 	})
@@ -73,7 +73,7 @@ func TestHarnessWorkSession(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 	received := make(chan harness.Request, 1)
-	installHarness(t, "codex", func(ctx context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
+	installHarness(t, s, "codex", func(ctx context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 		received <- req
 		return harnessReply(emit, "OK")
 	})

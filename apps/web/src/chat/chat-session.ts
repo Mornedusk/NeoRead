@@ -15,6 +15,7 @@ export type ChatInput = {
   userMessageId?: string;
   readingLocation?: DocumentLocation;
   provider: string;
+  bindingVersion?: string;
   prompt: string;
   context: string;
   references: SourceReference[];
@@ -116,6 +117,7 @@ const transport: ChatTransport = {
         input.readingLocation,
         input.userMessageId,
         input.skill,
+        input.bindingVersion,
       );
     } finally {
       // The server records failed primary attempts even when a fallback succeeds.
@@ -527,7 +529,7 @@ export class ChatSession {
     await this.reconcile(serial, pending);
     if (this.current(serial)) this.publish({ busy: false });
   };
-  regenerate = async (provider: string) => {
+  regenerate = async (provider: string, bindingVersion?: string) => {
     const pending = this.active;
     if (
       !this.alive ||
@@ -559,7 +561,11 @@ export class ChatSession {
           pending,
           run,
         );
-      } else await this.generate({ ...pending.input, provider }, pending);
+      } else
+        await this.generate(
+          { ...pending.input, provider, bindingVersion },
+          pending,
+        );
     } catch (error) {
       if (this.current(serial)) this.publish({ busy: false });
       throw error;

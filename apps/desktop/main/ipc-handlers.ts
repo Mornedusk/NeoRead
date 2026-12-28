@@ -244,6 +244,17 @@ export function registerIpcHandlers({
       }
     },
   );
+  handle("neoread:choose-harness-file", async () => {
+    const selected = await dialog.showOpenDialog(window, {
+      title: "选择助手程序",
+      properties: ["openFile"],
+      filters:
+        process.platform === "win32"
+          ? [{ name: "可执行文件", extensions: ["exe", "cmd", "bat"] }]
+          : undefined,
+    });
+    return selected.canceled ? null : selected.filePaths[0] || null;
+  });
   handle("neoread:choose-chat-work-directory", async () => {
     const selected = await dialog.showOpenDialog(window, {
       title: "选择工作目录",

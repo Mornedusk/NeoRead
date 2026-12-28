@@ -640,7 +640,24 @@ export function locationLabel(location?: DocumentLocation): string {
   if (!location) return "尚未开始";
   return `第 ${location.page} 页`;
 }
+export type HarnessKind = "agy" | "claude" | "codex" | "dsh";
+export interface ProviderSnapshot {
+  revision: number;
+  providers: Provider[];
+  config: AIConfig;
+  addedIds?: string[];
+  affectedTasks?: ("chat" | "translation" | "following")[];
+}
+export interface ProviderCandidate {
+  kind: HarnessKind;
+  path: string;
+  matchedEntryId?: string;
+}
 export interface Provider {
+  kind: HarnessKind;
+  source: "scan" | "manual";
+  bindingVersion: string;
+  statusCode: "available" | "invalid" | "unbound";
   id: string;
   name: string;
   available: boolean;
@@ -847,6 +864,7 @@ export interface AIConfig {
   models: Record<string, string>;
   efforts?: Record<string, Record<string, string>>;
   translationProvider?: string;
+  translationPaused?: boolean;
   translationModels?: Record<string, string>;
   translationEfforts?: Record<string, Record<string, string>>;
   translationPrompt?: string;
@@ -872,6 +890,8 @@ export type {
 export type { CommandLineStatus } from "./command-line";
 
 export interface ChatRun {
+  providerName?: string;
+  providerKind?: HarnessKind;
   id: string;
   sessionId: string;
   documentId: string;

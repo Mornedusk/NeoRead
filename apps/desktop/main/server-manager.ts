@@ -143,6 +143,10 @@ export function createServerManager({
         env: {
           ...childEnv,
           NEOREAD_TOKEN: serverToken,
+          NEOREAD_HARNESS_DIR: join(
+            app.getPath("userData"),
+            "harness-bindings",
+          ),
           NEOREAD_NODE: process.execPath,
           NEOREAD_PADDLE_VL: app.isPackaged
             ? join(process.resourcesPath, "paddle-vl")

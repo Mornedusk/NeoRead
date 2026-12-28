@@ -153,7 +153,12 @@ func TestHarnessLiveImage(t *testing.T) {
 	if os.Getenv("NEOREAD_LIVE_HARNESSES") != "1" {
 		t.Skip("requires local CLI accounts")
 	}
-	for _, h := range Default.All() {
+	for kind, def := range Builtins() {
+		files := Discover(kind)
+		if len(files) == 0 {
+			continue
+		}
+		h := def.Bind(Target{string(kind), def.Name, files[0]})
 		t.Run(h.ID(), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()

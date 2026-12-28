@@ -48,6 +48,7 @@ try {
       env: {
         ...process.env,
         NEOREAD_TOKEN: token,
+        NEOREAD_HARNESS_DIR: join(temporary, "harness-bindings"),
         NEOREAD_NODE: electron,
         NEOREAD_PROCESSOR: join(resources, "processor/main.mjs"),
       },

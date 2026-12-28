@@ -39,7 +39,7 @@ func TestSessionReadSourcesBeforeDone(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(finish) }) }
 
 	defer release()
-	installHarness(t, "codex", func(ctx context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
+	installHarness(t, s, "codex", func(ctx context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 		if !strings.Contains(req.Prompt, read.Text) {
 			t.Error("missing passage")
 		}

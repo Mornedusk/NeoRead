@@ -107,7 +107,7 @@ func imageParagraphs(blocks []PDFBlock, id string) string {
 	return context.String()
 }
 
-func (s *chatService) chatDocument(w http.ResponseWriter, r *http.Request, document Document, provider, question, textContext string, references json.RawMessage, ids []string, readingLocation json.RawMessage, userMessageID string, skill *chatSkill) {
+func (s *chatService) chatDocument(w http.ResponseWriter, r *http.Request, document Document, config AIConfig, question, textContext string, references json.RawMessage, ids []string, readingLocation json.RawMessage, userMessageID string, skill *chatSkill) {
 	documentID := document.ID
 	if len(ids) > 4 {
 		fail(w, 400, "每次最多附加 4 张图片")
@@ -154,8 +154,7 @@ func (s *chatService) chatDocument(w http.ResponseWriter, r *http.Request, docum
 		attachments = append(attachments, ImageAttachment{ID: block.ID, Page: block.Page, Label: block.Label, Caption: block.Caption})
 		fmt.Fprintf(&descriptions, "\n附件 %d · 第 %d 页 · %s\n%s\n%s\n", len(images), block.Page, block.Label, block.Caption, block.Text)
 	}
-	config := s.aiConfig()
-	config.Primary = provider
+	provider := config.Primary
 	if err := s.generationService(config).ValidateInput(AIInput{Images: images}, true); err != nil {
 		s.diagnosticEvent(slog.LevelError, "chat.admission.rejected", "requestId", requestID(r.Context()), "provider", provider, "errorCode", fault.KindOf(err), "vision", len(images) > 0)
 		fail(w, 400, err.Error())

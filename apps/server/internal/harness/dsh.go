@@ -15,14 +15,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-type dshHarness struct{}
-
-func init()                     { register(dshHarness{}) }
-func (dshHarness) ID() string   { return "dsh" }
-func (dshHarness) Name() string { return "DeepSeek Harness (dsh)" }
-func (dshHarness) Detect(ctx context.Context) Status {
-	return detectCLI(ctx, "dsh", filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "DeepSeek Harness", "resources", "runtime", "cli", "bin", "dsh.cmd"))
-}
+type dshHarness struct{ Target }
 
 type dshModel struct {
 	Provider string `yaml:"provider"`

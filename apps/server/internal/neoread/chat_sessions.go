@@ -156,7 +156,7 @@ func (s *chatService) createChatSession(w http.ResponseWriter, r *http.Request) 
 		req.Title = "新会话"
 	}
 	title, err := metadataText(json.RawMessage(jsonText(req.Title)), 80, false)
-	if err != nil || req.Provider != "" && !validAgent(req.Provider) {
+	if err != nil || req.Provider != "" && !s.validAgent(req.Provider) {
 		fail(w, 400, "会话名称或后端无效")
 		return
 	}
@@ -210,7 +210,7 @@ func (s *chatService) updateChatSession(w http.ResponseWriter, r *http.Request) 
 		v.Title = title
 	}
 	if req.Provider != nil {
-		if !validAgent(*req.Provider) {
+		if !s.validAgent(*req.Provider) {
 			fail(w, 400, "后端无效")
 			return
 		}

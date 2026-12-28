@@ -1,8 +1,6 @@
 package neoread
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +10,8 @@ import (
 )
 
 type AIConfig struct {
+	entries             []harnessEntry
+	TranslationPaused   bool                         `json:"translationPaused,omitempty"`
 	Primary             string                       `json:"primary"`
 	Models              map[string]string            `json:"models"`
 	Efforts             map[string]map[string]string `json:"efforts,omitempty"`
@@ -22,57 +22,31 @@ type AIConfig struct {
 }
 
 func (c AIConfig) translationProvider() string {
+	if c.TranslationPaused {
+		return ""
+	}
 	if c.TranslationProvider != "" {
 		return c.TranslationProvider
 	}
 	return c.Primary
 }
-func harnessReady(id string) bool {
-	h := harness.Default.Get(id)
-	return h != nil && h.Detect(context.Background()).Available
-}
-func (s *serviceContext) aiConfig() AIConfig {
-	s.configMu.Lock()
-	defer s.configMu.Unlock()
-	return s.readAIConfig()
-}
-func (s *serviceContext) readAIConfig() AIConfig {
-	var c AIConfig
-	data, err := os.ReadFile(filepath.Join(s.Store.Root, "harnesses.json"))
-	if err != nil || json.Unmarshal(data, &c) != nil {
-		c = AIConfig{}
+func validConfig(w http.ResponseWriter, state catalogState, c AIConfig) bool {
+	if c.TranslationPaused && c.TranslationProvider != "" {
+		fail(w, 400, "翻译设置冲突")
+		return false
 	}
-	if c.Models == nil {
-		c.Models = map[string]string{}
-	}
-	return c
-}
-func (s *serviceContext) writeAIConfig(c AIConfig) error {
-	b, e := json.MarshalIndent(c, "", "  ")
-	if e != nil {
-		return e
-	}
-	return atomicFile(filepath.Join(s.Store.Root, "harnesses.json"), b)
-}
-func (s *chatService) getAIConfig(w http.ResponseWriter, r *http.Request) {
-	respond(w, 200, s.aiConfig())
-}
-func (s *chatService) putAIConfig(w http.ResponseWriter, r *http.Request) {
-	var c AIConfig
-	if !decode(w, r, &c) {
-		return
-	}
+	validAgent := func(key string) bool { return state.entry(key).adapter != nil }
 	for _, p := range []string{c.Primary, c.TranslationProvider} {
 		if p != "" && !validAgent(p) {
 			fail(w, 400, "未知助手")
-			return
+			return false
 		}
 	}
 	for _, choices := range []map[string]string{c.Models, c.TranslationModels} {
 		for p, m := range choices {
 			if !validAgent(p) || m != "" && !harness.ValidOption(m) {
 				fail(w, 400, "无效模型")
-				return
+				return false
 			}
 		}
 	}
@@ -81,30 +55,16 @@ func (s *chatService) putAIConfig(w http.ResponseWriter, r *http.Request) {
 			for m, e := range models {
 				if !validAgent(p) || m != "" && !harness.ValidOption(m) || e != "" && !harness.ValidOption(e) {
 					fail(w, 400, "无效推理强度")
-					return
+					return false
 				}
 			}
 		}
 	}
 	if c.TranslationPrompt != nil && utf8.RuneCountInString(*c.TranslationPrompt) > 6000 {
 		fail(w, 400, "翻译要求不能超过 6000 字")
-		return
+		return false
 	}
-	s.configMu.Lock()
-	if c.TranslationPrompt == nil {
-		c.TranslationPrompt = s.readAIConfig().TranslationPrompt
-	}
-	if c.Models == nil {
-		c.Models = map[string]string{}
-	}
-	err := s.writeAIConfig(c)
-	s.configMu.Unlock()
-	if err != nil {
-		fail(w, 500, "无法保存助手配置")
-		return
-	}
-	respond(w, 200, c)
-	s.queue.wakeProcessing()
+	return true
 }
 func atomicFile(path string, b []byte) error {
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {

@@ -11,30 +11,46 @@ import {
   SelectItem,
 } from "@neoread/ui/components/select";
 import { toast } from "sonner";
-import { useReaderStore } from "./store";
+import { useReaderStore, changeCatalog, translationAssistant } from "./store";
 
 export async function saveConfig(change: (latest: AIConfig) => AIConfig) {
   const store = useReaderStore.getState();
   if (!store.aiConfig || store.aiModelSaving) return false;
-  store.setAIModelSaving(true);
   try {
-    const latest = await api.aiConfig();
-    store.setAIConfig(await api.saveAIConfig(change(latest)));
+    const config = change(store.aiConfig);
+    await changeCatalog((revision) => api.saveAIConfig(config, revision));
     return true;
   } catch (error) {
     toast.error((error as Error).message);
     return false;
-  } finally {
-    store.setAIModelSaving(false);
   }
 }
+export function providerOptions(providers: Provider[]) {
+  return providers.map((p) => {
+    const same = providers.filter((other) => other.name === p.name);
+    const parent = (item: Provider) => item.binary.split(/[\\/]/).at(-2);
+    const folder = parent(p);
+    const suffix =
+      folder && same.filter((other) => parent(other) === folder).length === 1
+        ? folder
+        : String(same.indexOf(p) + 1);
+    return {
+      id: p.id,
+      harness: p.kind,
+      disabled: !p.available,
+      name: same.length === 1 ? p.name : p.name + " · " + suffix,
+      title: p.binary,
+    };
+  });
+}
 type Option = {
+  title?: string;
   id: string;
   name: string;
   disabled?: boolean;
   harness?: string;
 };
-function Picker({
+export function Picker({
   label,
   value,
   options,
@@ -62,7 +78,7 @@ function Picker({
         className="min-w-0 max-w-full"
       >
         <SelectValue className="min-w-0">
-          {selected?.harness && <HarnessIcon id={selected.harness} />}
+          {selected?.harness && <HarnessIcon kind={selected.harness} />}
           <span className="truncate">
             {selected?.name || value || "请选择"}
           </span>
@@ -80,8 +96,8 @@ function Picker({
             label={o.name}
             disabled={o.disabled}
           >
-            {o.harness && <HarnessIcon id={o.harness} />}
-            <span className="truncate" title={o.id || o.name}>
+            {o.harness && <HarnessIcon kind={o.harness} />}
+            <span className="truncate" title={o.title || o.name}>
               {o.name}
             </span>
           </SelectItem>
@@ -90,46 +106,90 @@ function Picker({
     </Select>
   );
 }
+// One lookup per live binding. The last picker to detach cancels the request.
+const lookups = new Map<
+  string,
+  {
+    controller: AbortController;
+    readers: number;
+    models: Promise<AgentModel[]>;
+  }
+>();
+function subscribeModels(
+  provider: string,
+  version: string,
+  refresh: number,
+  show: (models: AgentModel[]) => void,
+  fail: (error: string) => void,
+) {
+  const key = JSON.stringify([provider, version, refresh]);
+  let lookup = lookups.get(key);
+  if (!lookup) {
+    const controller = new AbortController();
+    lookup = {
+      controller,
+      readers: 0,
+      models: api.agentModels(provider, controller.signal, version),
+    };
+    lookups.set(key, lookup);
+  }
+  lookup.readers++;
+  let active = true;
+  void lookup.models.then(
+    (models) => {
+      if (active) show(models);
+    },
+    (error) => {
+      if (active) fail(error.message);
+    },
+  );
+  return () => {
+    active = false;
+    if (--lookup.readers === 0) {
+      lookup.controller.abort();
+      lookups.delete(key);
+    }
+  };
+}
 export function ModelSelector({
   task = "chat",
   providers,
   disabled,
   onSettings,
-  revision = 0,
 }: {
   task?: ModelTask;
   providers?: Provider[];
   disabled?: boolean;
   onSettings?: () => void;
-  revision?: number;
 }) {
   const config = useReaderStore((s) => s.aiConfig);
   const saving = useReaderStore((s) => s.aiModelSaving);
   const translation = task === "translation";
   const selected = (c: AIConfig) =>
-    translation ? c.translationProvider || c.primary : c.primary;
+    translation ? translationAssistant(c) : c.primary;
   const provider = config ? selected(config) : "";
+  const list = useReaderStore((s) => s.providers);
+  const revision = useReaderStore((s) => s.modelRefresh);
+  const current = list.find((p) => p.id === provider);
+  const primary = list.find((p) => p.id === config?.primary);
   const modelsKey = translation ? "translationModels" : "models";
   const effortsKey = translation ? "translationEfforts" : "efforts";
   const label = translation ? "翻译" : "问答";
   const [models, setModels] = useState<AgentModel[]>([]);
   const [error, setError] = useState("");
   useEffect(() => {
-    const controller = new AbortController();
     setModels([]);
     setError("");
-    if (provider)
-      void api
-        .agentModels(provider, controller.signal)
-        .then((list) => {
-          if (!controller.signal.aborted) setModels(list);
-        })
-        .catch((e) => {
-          if (!controller.signal.aborted) setError(e.message);
-        });
-    return () => controller.abort();
-  }, [provider, revision]);
-  if (!config || (!providers && !provider))
+    if (provider && current?.available)
+      return subscribeModels(
+        provider,
+        current.bindingVersion,
+        revision,
+        setModels,
+        setError,
+      );
+  }, [provider, current?.bindingVersion, current?.available, revision]);
+  if (!config || (!providers && !current?.available))
     return (
       <Button variant="ghost" size="sm" onClick={onSettings}>
         选择助手
@@ -172,21 +232,35 @@ export function ModelSelector({
           <Picker
             label={label + "助手"}
             disabled={locked}
-            value={translation ? (config.translationProvider ?? "") : provider}
+            value={
+              translation
+                ? config.translationPaused
+                  ? "paused"
+                  : (config.translationProvider ?? "")
+                : provider
+            }
             options={[
               ...(translation
-                ? [{ id: "", name: "跟随问答", harness: config.primary }]
+                ? [
+                    {
+                      id: "",
+                      name: primary ? "跟随问答 · " + primary.name : "跟随问答",
+                      harness: primary?.kind,
+                    },
+                    { id: "paused", name: "暂停翻译" },
+                  ]
                 : []),
-              ...providers.map((p) => ({
-                ...p,
-                harness: p.id,
-                disabled: !p.available,
-              })),
+              ...providerOptions(providers),
             ]}
             onChange={(id) =>
               void saveConfig((c) => ({
                 ...c,
-                [translation ? "translationProvider" : "primary"]: id,
+                ...(translation
+                  ? {
+                      translationProvider: id === "paused" ? "" : id,
+                      translationPaused: id === "paused",
+                    }
+                  : { primary: id }),
               }))
             }
           />
@@ -200,7 +274,7 @@ export function ModelSelector({
           options={
             providers
               ? choices
-              : choices.map((m) => ({ ...m, harness: provider }))
+              : choices.map((m) => ({ ...m, harness: current?.kind }))
           }
           onChange={(v) => update("model", v)}
         />

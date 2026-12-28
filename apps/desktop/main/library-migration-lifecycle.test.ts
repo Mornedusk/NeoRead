@@ -311,6 +311,30 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("only lets the main frame choose a single local harness executable", async () => {
+  const choose = handlers.get("neoread:choose-harness-file")!;
+  expect(() => choose({ ...event(), senderFrame: {} })).toThrow();
+  expect(showOpenDialog).not.toHaveBeenCalled();
+  showOpenDialog
+    .mockResolvedValueOnce({ canceled: true, filePaths: [] })
+    .mockResolvedValueOnce({
+      canceled: false,
+      filePaths: ["/my tools/claude"],
+    });
+  expect(await choose(event())).toBeNull();
+  expect(await choose(event())).toBe("/my tools/claude");
+  expect(showOpenDialog).toHaveBeenCalledWith(
+    window,
+    expect.objectContaining({
+      properties: ["openFile"],
+      filters:
+        process.platform === "win32"
+          ? [expect.objectContaining({ extensions: ["exe", "cmd", "bat"] })]
+          : undefined,
+    }),
+  );
+});
+
 it("waits for flushed reading data, then copies once despite repeated quit events", async () => {
   let complete!: () => void;
   migrate.mockImplementation(async (_u, _s, _d, _b, shutdown) => {

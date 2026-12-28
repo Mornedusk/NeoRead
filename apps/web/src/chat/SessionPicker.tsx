@@ -67,7 +67,12 @@ export function SessionPicker({
   const create = async () => {
     setSaving(true);
     try {
-      await createDocumentChatSession(documentId, provider, onRefresh, onChange);
+      await createDocumentChatSession(
+        documentId,
+        provider,
+        onRefresh,
+        onChange,
+      );
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
@@ -130,7 +135,17 @@ export function SessionPicker({
                 value={s.id}
                 className="pr-1 [&_[data-slot=select-item-indicator]]:hidden!"
               >
-                <span className="max-w-44 truncate">{s.title}</span>
+                <span
+                  className="max-w-44 truncate"
+                  title={
+                    s.latestRun?.providerName ||
+                    s.latestRun?.provider ||
+                    s.provider ||
+                    undefined
+                  }
+                >
+                  {s.title}
+                </span>
                 <span className="ml-2 flex items-center gap-1 text-xs text-muted-foreground">
                   {s.latestRun?.status === "running" ? (
                     <Spinner className="size-4" aria-label="运行中" />

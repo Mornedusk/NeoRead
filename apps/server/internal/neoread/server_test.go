@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"neoread.local/server/internal/harness"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -13,6 +14,18 @@ import (
 	"testing"
 )
 
+// Seed before opening the server so unrelated tests never discover or
+// authorize programs from the developer's PATH.
+func seedTestCatalog(t *testing.T, store *Store) {
+	t.Helper()
+	state := catalogState{LibraryID: id(), Revision: 1}
+	for k, def := range harness.Builtins() {
+		state.Entries = append(state.Entries, harnessEntry{ID: string(k), Kind: k, Name: def.Name, Source: "scan"})
+	}
+	if _, err := store.DB.Exec("INSERT INTO settings(key,value) VALUES('ai:catalog',?)", jsonText(state)); err != nil {
+		t.Fatal(err)
+	}
+}
 func testServer(t *testing.T) *Server {
 	t.Helper()
 	store, e := OpenStore(t.TempDir())
@@ -20,6 +33,7 @@ func testServer(t *testing.T) *Server {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { store.DB.Close() })
+	seedTestCatalog(t, store)
 	server := NewServer(store, "test-secret", "")
 	t.Cleanup(server.Close)
 	return server
@@ -28,6 +42,9 @@ func request(t *testing.T, s *Server, method, path string, body io.Reader) *http
 	t.Helper()
 	r := httptest.NewRequest(method, "http://127.0.0.1:17840"+path, body)
 	r.Header.Set("Authorization", "Bearer test-secret")
+	if path == "/api/ai/config" && method == "PUT" {
+		r.Header.Set("If-Match", s.snapshot().etag())
+	}
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, r)
 	return w

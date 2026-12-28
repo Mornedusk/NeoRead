@@ -127,7 +127,7 @@ func TestPaperRefreshUsesTitleSuggestion(t *testing.T) {
 	s.library.scholar.SemanticScholar = titles.URL + "/"
 	var captured []harness.Request
 	calls := func() []harness.Request { return captured }
-	installHarness(t, "codex", func(_ context.Context, r harness.Request, emit func(harness.Event) error) (harness.Result, error) {
+	installHarness(t, s, "codex", func(_ context.Context, r harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 		captured = append(captured, r)
 		return harnessReply(emit, `{"title":"A Reliable Paper Title"}`)
 	})

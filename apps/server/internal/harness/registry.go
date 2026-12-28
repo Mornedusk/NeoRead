@@ -2,10 +2,12 @@ package harness
 
 import (
 	"context"
-	"os/exec"
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
-	"slices"
-	"sync"
+	"runtime"
+	"strings"
 )
 
 type Adapter interface {
@@ -16,6 +18,7 @@ type Adapter interface {
 	Stream(context.Context, Request, func(Event) error) (Result, error)
 }
 type Status struct {
+	file      *File
 	Available bool   `json:"available"`
 	Binary    string `json:"binary"`
 	Detail    string `json:"detail"`
@@ -35,63 +38,108 @@ type Model struct {
 	ContextWindow    int      `json:"contextWindow,omitempty"`
 }
 
-// Adapters register once from their own files. Lookups take an immutable
-// snapshot, so a running request keeps its adapter across registry changes.
-type Registry struct {
-	mu      sync.RWMutex
-	entries []Adapter
+type Kind string
+type Definition struct {
+	Name string
+	Bind func(Target) Adapter
 }
 
-var Default Registry
+// A fresh value per service. Definitions never hold user choices.
+type Catalog map[Kind]Definition
 
-func register(h Adapter) {
-	if h.ID() == "" || Default.Get(h.ID()) != nil {
-		panic("empty or duplicate harness id: " + h.ID())
+func Builtins() Catalog {
+	return Catalog{
+		"agy":    {"Antigravity (agy)", func(t Target) Adapter { return agyHarness{t} }},
+		"claude": {"Claude Code", func(t Target) Adapter { return claudeHarness{t} }},
+		"codex":  {"Codex", func(t Target) Adapter { return codexHarness{t} }},
+		"dsh":    {"DeepSeek Harness (dsh)", func(t Target) Adapter { return dshHarness{t} }},
 	}
-	Default.Install(h)
 }
 
-// Install replaces or adds an adapter. Calling the returned function restores
-// the previous registry snapshot. Overrides are scoped in LIFO order.
-func (r *Registry) Install(h Adapter) func() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	old := r.entries
-	r.entries = slices.Clone(old)
-	i := slices.IndexFunc(old, func(other Adapter) bool { return other.ID() == h.ID() })
-	if i < 0 {
-		r.entries = append(r.entries, h)
+type File struct {
+	Path, Real, Identity string
+}
+type Target struct {
+	EntryID, Label string
+	File           File
+}
+
+func (t Target) ID() string   { return t.EntryID }
+func (t Target) Name() string { return t.Label }
+func (t Target) Detect(context.Context) Status {
+	st := Status{Binary: t.File.Path, Detail: "需重新定位助手程序"}
+	if t.File.Path == "" {
+		return st
+	}
+	f, err := Inspect(t.File.Path)
+	if err != nil {
+		st.Detail = err.Error()
+		return st
+	}
+	if f != t.File {
+		st.Detail = "程序已变化，请编辑并重新确认路径"
+		return st
+	}
+	return Status{Available: true, Binary: f.Path, Detail: "已安装", file: &f}
+}
+
+// Capture the selected path as well as the actual file behind any links.
+// Execution never falls back to a similarly named command on PATH.
+func Inspect(path string) (File, error) {
+	if !filepath.IsAbs(path) || strings.ContainsAny(path, "\x00\r\n") {
+		return File{}, errors.New("请填写可执行文件的绝对路径")
+	}
+	path = filepath.Clean(path)
+	if err := checkPath(path); err != nil {
+		return File{}, err
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return File{}, errors.New("找不到程序或无权访问")
+	}
+	if err := checkPath(real); err != nil {
+		return File{}, err
+	}
+	info, err := os.Stat(real)
+	if err != nil || !info.Mode().IsRegular() {
+		return File{}, errors.New("请选择普通可执行文件")
+	}
+	key, err := fileID(real, info)
+	if err != nil {
+		return File{}, err
+	}
+	return File{path, real, fmt.Sprintf("%s:%d:%d", key, info.Size(), info.ModTime().UnixNano())}, nil
+}
+
+func Discover(kind Kind) []File {
+	dirs := filepath.SplitList(os.Getenv("PATH"))
+	home, _ := os.UserHomeDir()
+	names := []string{string(kind)}
+	if runtime.GOOS == "windows" {
+		names = []string{string(kind) + ".exe", string(kind) + ".cmd", string(kind) + ".bat"}
+		local := os.Getenv("LOCALAPPDATA")
+		dirs = append(dirs, map[Kind]string{
+			"agy":    filepath.Join(local, "agy", "bin"),
+			"claude": filepath.Join(home, ".local", "bin"),
+			"codex":  filepath.Join(os.Getenv("APPDATA"), "npm"),
+			"dsh":    filepath.Join(local, "Programs", "DeepSeek Harness", "resources", "runtime", "cli", "bin"),
+		}[kind])
 	} else {
-		r.entries[i] = h
+		dirs = append(dirs, filepath.Join(home, ".local", "bin"), "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin")
 	}
-	return func() { r.mu.Lock(); r.entries = old; r.mu.Unlock() }
-}
-
-func (r *Registry) All() []Adapter {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return slices.Clone(r.entries)
-}
-
-func (r *Registry) Get(id string) Adapter {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	for _, h := range r.entries {
-		if h.ID() == id {
-			return h
-		}
-	}
-	return nil
-}
-
-func detectCLI(ctx context.Context, name, local string) Status {
-	for _, candidate := range []string{name, local} {
-		if candidate == "" || candidate != name && !filepath.IsAbs(candidate) || ctx.Err() != nil {
+	var out []File
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		if !filepath.IsAbs(dir) {
 			continue
 		}
-		if binary, err := exec.LookPath(candidate); err == nil {
-			return Status{true, binary, "已安装"}
+		for _, name := range names {
+			f, err := Inspect(filepath.Join(dir, name))
+			if err == nil && !seen[f.Identity] {
+				seen[f.Identity] = true
+				out = append(out, f)
+			}
 		}
 	}
-	return Status{Detail: "未找到 " + name}
+	return out
 }

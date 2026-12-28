@@ -11,19 +11,20 @@ import (
 // and secrets come from the configured provider when the job runs or resumes.
 type translationRunOptions struct {
 	// One full layout parse per explicit restart; retries resume the same run.
-	LayoutRun   string `json:"layoutRun,omitempty"`
-	LayoutReady bool   `json:"layoutReady,omitempty"`
-	Automatic   bool   `json:"automatic,omitempty"`
-	Provider    string `json:"provider"`
-	Model       string `json:"model"`
-	Effort      string `json:"effort"`
-	Prompt      string `json:"prompt"`
+	LayoutRun      string `json:"layoutRun,omitempty"`
+	LayoutReady    bool   `json:"layoutReady,omitempty"`
+	Automatic      bool   `json:"automatic,omitempty"`
+	BindingVersion string `json:"bindingVersion,omitempty"`
+	Provider       string `json:"provider"`
+	Model          string `json:"model"`
+	Effort         string `json:"effort"`
+	Prompt         string `json:"prompt"`
 }
 
 func snapshotTranslationOptions(c AIConfig) translationRunOptions {
 	c.Primary = c.translationProvider()
 	model := c.TranslationModels[c.Primary]
-	o := translationRunOptions{Provider: c.Primary, Model: model, Effort: c.TranslationEfforts[c.Primary][model]}
+	o := translationRunOptions{BindingVersion: c.entry(c.Primary).BindingVersion, Provider: c.Primary, Model: model, Effort: c.TranslationEfforts[c.Primary][model]}
 	if c.TranslationPrompt != nil {
 		o.Prompt = *c.TranslationPrompt
 	}
@@ -31,9 +32,10 @@ func snapshotTranslationOptions(c AIConfig) translationRunOptions {
 }
 
 func (o *translationRunOptions) apply(c AIConfig) AIConfig {
-	if o == nil || o.Provider == "" {
+	if o == nil || o.Automatic || o.Provider == "" {
 		return c
 	}
+	c.TranslationPaused = o.BindingVersion != "" && c.entry(o.Provider).BindingVersion != o.BindingVersion
 	c.TranslationProvider = o.Provider
 	c.TranslationModels = maps.Clone(c.TranslationModels)
 	if c.TranslationModels == nil {
@@ -101,7 +103,7 @@ func (s *translationService) requestReparseAndTranslation(w http.ResponseWriter,
 	}
 	defer lock.Unlock()
 	config := s.aiConfig()
-	providerReady := harnessReady(config.translationProvider())
+	providerReady := config.ready(config.translationProvider())
 	if requireProvider && !providerReady {
 		fail(w, 409, "请先配置并检测翻译模型")
 		return

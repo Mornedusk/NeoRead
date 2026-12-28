@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,16 +38,37 @@ func (f adapterFunc) Name() string                                    { return "
 func (f adapterFunc) Detect(context.Context) harness.Status           { return harness.Status{Available: true} }
 func (f adapterFunc) Models(context.Context) ([]harness.Model, error) { return nil, nil }
 
-func installHarness(t *testing.T, key string, f adapterFunc) {
+func installHarness(t *testing.T, s *Server, key string, f adapterFunc) {
 	t.Helper()
-	t.Cleanup(harness.Default.Install(testHarness{key, f}))
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	a := testHarness{key, f}
+	entry := harnessEntry{ID: key, Name: a.Name(), Kind: harness.Kind(key), Source: "manual", adapter: a}
+	entries := slices.Clone(s.state.Entries)
+	for i, e := range entries {
+		if e.ID == key {
+			entries[i] = entry
+			s.state.Entries = entries
+			return
+		}
+	}
+	s.state.Entries = append(entries, entry)
+}
+func (s *Server) writeAIConfig(c AIConfig) error {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	st := s.state
+	c.entries = nil
+	st.Config = c
+	st.Entries = slices.Clone(st.Entries)
+	return s.commit(st)
 }
 func harnessReply(emit func(harness.Event) error, text string) (harness.Result, error) {
 	err := emit(harness.Event{Text: text})
 	return harness.Result{Text: text, FinishReason: "stop"}, err
 }
 func fixtureHarness(t *testing.T, s *Server, p, mode string) {
-	installHarness(t, p, func(ctx context.Context, r harness.Request, emit func(harness.Event) error) (harness.Result, error) {
+	installHarness(t, s, p, func(ctx context.Context, r harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 		if mode == "cancel" {
 			_ = emit(harness.Event{Text: "partial"})
 			<-ctx.Done()
@@ -71,8 +93,8 @@ func (f apiRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { re
 
 // Test-only transport for the concurrent/interruptible processing fixtures.
 // Each line carries a text chunk, followed by a separate completion record.
-func configureTestStream(t *testing.T, s *Server, url, imageURL string) {
-	installHarness(t, "codex", func(ctx context.Context, r harness.Request, emit func(harness.Event) error) (harness.Result, error) {
+func testStream(url, imageURL string) adapterFunc {
+	return func(ctx context.Context, r harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 		target := url
 		if len(r.Images) > 0 {
 			if imageURL == "" {
@@ -115,7 +137,10 @@ func configureTestStream(t *testing.T, s *Server, url, imageURL string) {
 			}
 		}
 		return harness.Result{}, errors.New("missing terminal")
-	})
+	}
+}
+func configureTestStream(t *testing.T, s *Server, url, imageURL string) {
+	installHarness(t, s, "codex", testStream(url, imageURL))
 	if err := s.writeAIConfig(AIConfig{Primary: "codex", Models: map[string]string{"codex": "test"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +153,12 @@ func TestHarnessLive(t *testing.T) {
 	if os.Getenv("NEOREAD_LIVE_HARNESSES") != "1" {
 		t.Skip("requires local CLI accounts")
 	}
-	for _, h := range harness.Default.All() {
+	for kind, def := range harness.Builtins() {
+		files := harness.Discover(kind)
+		if len(files) == 0 {
+			continue
+		}
+		h := def.Bind(harness.Target{EntryID: string(kind), Label: def.Name, File: files[0]})
 		t.Run(h.ID(), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()

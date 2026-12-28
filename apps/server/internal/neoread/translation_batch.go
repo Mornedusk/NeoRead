@@ -502,7 +502,7 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 		if len(batches) == 0 {
 			return nil
 		}
-		config, waiting, err := s.translationAgentConfig(p, options)
+		_, waiting, err := s.translationAgentConfig(p, options)
 		if err != nil || waiting {
 			return err
 		}
@@ -528,7 +528,6 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 			workers.Add(1)
 			go func() {
 				defer workers.Done()
-				service := s.taskGenerationService(config, taskTranslation)
 				for batch := range jobs {
 					if work.Err() != nil {
 						return
@@ -543,6 +542,8 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 					}
 					s.queue.mu.Unlock()
 					if startErr == nil {
+						config := options.apply(s.aiConfig())
+						service := s.taskGenerationService(config, taskTranslation)
 						startErr = s.translateBatch(work, doc, m, batch, service, progress)
 					}
 					if startErr != nil {
@@ -615,7 +616,7 @@ func translationCounts(items []TranslationBlock) (done, total int) {
 }
 
 func translationAgentReady(c AIConfig) bool {
-	return harnessReady(c.translationProvider())
+	return c.ready(c.translationProvider())
 }
 
 // translationAgentConfig returns the config translation work should use. When
@@ -642,6 +643,9 @@ func (s *translationService) agentConfigOrWait(p *Processing, options *translati
 	defer s.queue.mu.Unlock()
 	p.Status = "waiting"
 	p.Detail = detail
+	if options != nil && !options.Automatic && options.Provider != "" {
+		p.Detail = "原助手不可用或已变化，请重新发起翻译"
+	}
 	p.WaitReason = ""
 	s.diagnosticEvent(slog.LevelWarn, "translation.agent_waiting", "documentId", p.DocumentID, "reasonCode", reason)
 	return config, true, s.Store.saveProcessing(*p)

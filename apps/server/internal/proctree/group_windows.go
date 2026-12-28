@@ -3,6 +3,7 @@
 package proctree
 
 import (
+	"errors"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -14,20 +15,31 @@ import (
 type Group struct{ job windows.Handle }
 
 // Start suspended so even a fast .cmd shim cannot spawn outside the job.
-func isolateProcess(cmd *exec.Cmd) {
+func isolateProcess(cmd *exec.Cmd) error {
 	attr := &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_SUSPENDED, HideWindow: true}
 	if strings.HasSuffix(strings.ToLower(cmd.Path), ".cmd") || strings.HasSuffix(strings.ToLower(cmd.Path), ".bat") {
-		args := append([]string(nil), cmd.Args[1:]...)
-		for i, arg := range args {
-			if strings.ContainsAny(arg, " &()^") {
-				args[i] = `"` + arg + `"`
-			}
+		// cmd is mandatory for batch files. Keep the command line constant: a
+		// single environment expansion, with delayed expansion and AutoRun disabled.
+		if strings.ContainsAny(cmd.Path, "\x00\r\n\"") {
+			return errors.New("invalid batch path")
 		}
-		attr.CmdLine = `cmd.exe /d /v:off /s /c ""` + cmd.Path + `" ` + strings.Join(args, " ") + `"`
-		system, _ := windows.GetSystemDirectory()
+		var args []string
+		for _, arg := range cmd.Args[1:] {
+			if strings.ContainsAny(arg, "\x00\r\n\"") {
+				return errors.New("invalid batch argument")
+			}
+			args = append(args, `"`+arg+`"`)
+		}
+		system, err := windows.GetSystemDirectory()
+		if err != nil {
+			return err
+		}
+		cmd.Env = append(cmd.Environ(), "NEOREAD_BATCH="+cmd.Path, "NEOREAD_ARGS="+strings.Join(args, " "))
+		attr.CmdLine = `cmd.exe /d /v:off /s /c ""%NEOREAD_BATCH%" %NEOREAD_ARGS%"`
 		cmd.Path = system + `\cmd.exe`
 	}
 	cmd.SysProcAttr = attr
+	return nil
 }
 func resumeProcess(pid uint32) error {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)

@@ -2,7 +2,8 @@
 import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-import type { AIConfig } from "@neoread/core";
+import { useReaderStore } from "./store";
+import type { AIConfig, Provider, HarnessKind } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Settings } from "./Settings";
 vi.mock("./LocalModelSettings", () => ({ LocalModelSettings: () => null }));
@@ -15,8 +16,12 @@ vi.mock("@neoread/api", () => ({
       selected: [],
       available: [],
     })),
-    providers: vi.fn(),
-    aiConfig: vi.fn(),
+    providerSnapshot: vi.fn(),
+    scanProviders: vi.fn(),
+    deleteProvider: vi.fn(),
+    editProvider: vi.fn(),
+    addProvider: vi.fn(),
+    providerCandidates: vi.fn(),
     testAI: vi.fn(),
     saveAIConfig: vi.fn(async (c) => c),
     agentModels: vi.fn(async () => []),
@@ -54,6 +59,7 @@ vi.mock("@neoread/ui/components/tabs", async (importOriginal) => {
 let root: Root;
 let host: HTMLDivElement;
 let config: AIConfig;
+let providers: Provider[];
 const render = async (open = true) => {
   await act(async () =>
     root.render(<Settings open={open} onOpenChange={() => {}} />),
@@ -68,7 +74,12 @@ beforeEach(() => {
     models: {},
     translationProvider: "translate-cli",
   };
-  vi.mocked(api.providers).mockResolvedValue([
+  useReaderStore.setState({
+    catalogRevision: 0,
+    providers: [],
+    aiConfig: undefined,
+  });
+  providers = [
     {
       id: "another-cli",
       name: "Example",
@@ -90,8 +101,24 @@ beforeEach(() => {
       binary: "",
       detail: "not found",
     },
-  ]);
-  vi.mocked(api.aiConfig).mockResolvedValue(config);
+  ].map((p) => ({
+    ...p,
+    kind: "unknown" as HarnessKind,
+    bindingVersion: p.id,
+    source: "manual" as const,
+    statusCode: p.available ? ("available" as const) : ("invalid" as const),
+  }));
+  vi.mocked(api.providerSnapshot).mockImplementation(async () => ({
+    revision: 1,
+    config,
+    providers,
+  }));
+  vi.mocked(api.scanProviders).mockImplementation(async (revision) => ({
+    revision,
+    config,
+    providers,
+  }));
+  vi.mocked(api.providerCandidates).mockResolvedValue([]);
   vi.mocked(api.agentModels).mockImplementation(async (provider) => [
     {
       provider,
@@ -112,22 +139,24 @@ afterEach(async () => {
 });
 
 it("shows each built-in harness icon in local assistant settings", async () => {
-  const ids = ["agy", "dsh", "codex", "claude"];
-  vi.mocked(api.providers).mockResolvedValue(
-    ids.map((id) => ({
-      id,
-      name: id,
-      available: true,
-      binary: id,
-      detail: "",
-    })),
-  );
+  const ids: HarnessKind[] = ["agy", "dsh", "codex", "claude"];
+  providers = ids.map((id) => ({
+    id: "entry-" + id,
+    kind: id,
+    source: "scan",
+    bindingVersion: id,
+    statusCode: "available",
+    name: id,
+    available: true,
+    binary: id,
+    detail: "",
+  }));
   await render();
   expect(host.querySelector("#settings-agent-connection h3")?.textContent).toBe(
     "本机助手",
   );
   for (const id of ids) {
-    const icon = host.querySelector('[data-agent="' + id + '"] .size-5');
+    const icon = host.querySelector('[data-agent="entry-' + id + '"] .size-5');
     if (id === "codex") {
       expect((icon as HTMLElement).style.mask).toContain("url(");
       expect(icon?.parentElement?.dataset.tone).toBe("library");
@@ -161,14 +190,17 @@ it("renders arbitrary registered harnesses and probes only the requested binary"
     host.querySelector(
       '[data-agent="missing-cli"] .tone-soft[data-tone="attention"]',
     )?.textContent,
-  ).toBe("未安装");
+  ).toBe("路径无效");
   expect(api.testAI).not.toHaveBeenCalled();
   await act(async () =>
     host
       .querySelector<HTMLButtonElement>('[aria-label="测试 Example"]')!
       .click(),
   );
-  expect(api.testAI).toHaveBeenCalledExactlyOnceWith("another-cli");
+  expect(api.testAI).toHaveBeenCalledExactlyOnceWith(
+    "another-cli",
+    "another-cli",
+  );
   expect(
     host.querySelector('[role="status"][data-tone="positive"]')?.textContent,
   ).toBe("测试通过");
@@ -191,4 +223,127 @@ it("loads each task's model and effort from its own harness", async () => {
   }
   expect(host.textContent).toContain("another-cli default");
   expect(host.textContent).toContain("translate-cli default");
+});
+
+it("only rescans on open or explicit refresh and applies removal atomically", async () => {
+  config.translationProvider = "";
+  await render();
+  expect(api.scanProviders).toHaveBeenCalledExactlyOnceWith(1);
+  expect(api.agentModels).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="删除 Example"]')!
+      .click(),
+  );
+  expect(host.textContent).toContain("问答、翻译跟随问答");
+  expect(host.textContent).toContain("不会卸载本机程序或删除聊天记录");
+  vi.mocked(api.deleteProvider).mockResolvedValue({
+    revision: 2,
+    providers: providers.slice(1),
+    config: { primary: "", models: {} },
+  });
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(),
+  );
+  expect(api.deleteProvider).toHaveBeenCalledWith(1, "another-cli", {
+    replaceChat: "",
+    replaceTranslation: "",
+  });
+  expect(host.querySelector('[data-agent="another-cli"]')).toBeNull();
+  expect(useReaderStore.getState().aiConfig?.primary).toBe("");
+  expect(api.scanProviders).toHaveBeenCalledTimes(1);
+  await render(false);
+  vi.mocked(api.providerSnapshot).mockResolvedValue({
+    revision: 2,
+    config: { primary: "", models: {} },
+    providers: providers.slice(1),
+  });
+  await render();
+  expect(api.scanProviders).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    [...host.querySelectorAll("button")]
+      .find((b) => b.textContent === "扫描本机")!
+      .click(),
+  );
+  expect(api.scanProviders).toHaveBeenCalledTimes(3);
+});
+it("keeps a typed path after cancelling the native chooser and submits it once", async () => {
+  const chooseHarnessFile = vi.fn(async () => null);
+  vi.stubGlobal("neoreadDesktop", { chooseHarnessFile });
+  await render();
+  const click = async (text: string) =>
+    act(async () =>
+      [...host.querySelectorAll("button")]
+        .find((b) => b.textContent === text)!
+        .click(),
+    );
+  await click("添加助手");
+  const input = host.querySelector<HTMLInputElement>("#harness-file")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, "/my tools/claude");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("浏览…");
+  expect(input.value).toBe("/my tools/claude");
+  vi.mocked(api.addProvider).mockResolvedValue({
+    config,
+    revision: 2,
+    providers,
+  });
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(),
+  );
+  expect(api.addProvider).toHaveBeenCalledWith(1, {
+    kind: "claude",
+    path: "/my tools/claude",
+    name: "",
+  });
+  expect(api.scanProviders).toHaveBeenCalledTimes(1);
+});
+
+it("does not authorize a changed program on rename or replay a stale draft", async () => {
+  providers[0] = {
+    ...providers[0],
+    kind: "claude",
+    available: false,
+    statusCode: "invalid",
+  };
+  await render();
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="编辑 Example"]')!
+      .click(),
+  );
+  const name = host.querySelector<HTMLInputElement>(
+    'input[placeholder="Claude Code"]',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(name, "My Claude");
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  vi.mocked(api.editProvider).mockRejectedValueOnce(
+    Object.assign(new Error("conflict"), { status: 412 }),
+  );
+  vi.mocked(api.providerSnapshot).mockResolvedValueOnce({
+    revision: 2,
+    providers,
+    config,
+  });
+  const submit = host.querySelector<HTMLButtonElement>(
+    'button[type="submit"]',
+  )!;
+  await act(async () => submit.click());
+  expect(api.editProvider).toHaveBeenCalledExactlyOnceWith(1, "another-cli", {
+    name: "My Claude",
+  });
+  expect(name.value).toBe("My Claude");
+  expect(submit.disabled).toBe(true);
+  expect(host.textContent).toContain("清单已更新");
+  expect(api.scanProviders).toHaveBeenCalledTimes(1);
 });

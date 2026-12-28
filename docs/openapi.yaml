@@ -2178,10 +2178,8 @@
                               "type": "object",
                               "properties":
                                 {
-                                  "provider":
-                                    {
-                                      "type":"string",
-                                    },
+                                  "provider": { "type": "string" },
+                                  "bindingVersion": { "type": "string" },
                                   "attachments":
                                     {
                                       "type": "array",
@@ -2260,43 +2258,363 @@
                 },
             },
         },
-      "/api/providers":
-        {
-          "get":
+      "/api/providers": {
+        "get": {
+          "summary": "Read existing entries without discovery. include=config returns an atomic snapshot.",
+          "parameters": [
             {
-              "responses":
-                {
-                  "200":
-                    {
-                      "description": "Success",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                {
-                                  "type": "array",
-                                  "items":
-                                    { "$ref": "#/components/schemas/Provider" },
-                                },
-                            },
-                        },
-                    },
-                  "default":
-                    {
-                      "description": "Error",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/Error" },
-                            },
-                        },
-                    },
-                },
+              "name": "include",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "enum": [
+                  "config"
+                ]
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Success",
+              "headers": {
+                "ETag": {
+                  "schema": {
+                    "type": "string"
+                  },
+                  "description": "Quoted catalog revision"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "oneOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/Provider"
+                        }
+                      },
+                      {
+                        "$ref": "#/components/schemas/ProviderSnapshot"
+                      }
+                    ]
+                  }
+                }
+              }
             },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
         },
+        "post": {
+          "summary": "Bind one local program",
+          "parameters": [
+            {
+              "name": "If-Match",
+              "in": "header",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateProvider"
+                }
+              }
+            }
+          },
+          "responses": {
+            "201": {
+              "description": "Success",
+              "headers": {
+                "ETag": {
+                  "schema": {
+                    "type": "string"
+                  },
+                  "description": "Quoted catalog revision"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ProviderSnapshot"
+                  }
+                }
+              }
+            },
+            "412": {
+              "description": "Catalog changed. Reload before retrying."
+            },
+            "428": {
+              "description": "Missing If-Match"
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/providers/scan": {
+        "post": {
+          "summary": "Merge discovered programs without replacing existing entries",
+          "parameters": [
+            {
+              "name": "If-Match",
+              "in": "header",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Success",
+              "headers": {
+                "ETag": {
+                  "schema": {
+                    "type": "string"
+                  },
+                  "description": "Quoted catalog revision"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ProviderSnapshot"
+                  }
+                }
+              }
+            },
+            "412": {
+              "description": "Catalog changed. Reload before retrying."
+            },
+            "428": {
+              "description": "Missing If-Match"
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/providers/candidates": {
+        "get": {
+          "summary": "Inspect installed candidates without saving",
+          "parameters": [
+            {
+              "name": "kind",
+              "in": "query",
+              "required": true,
+              "schema": {
+                "$ref": "#/components/schemas/HarnessKind"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Success",
+              "headers": {
+                "ETag": {
+                  "schema": {
+                    "type": "string"
+                  },
+                  "description": "Quoted catalog revision"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ProviderCandidate"
+                    }
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/providers/{id}": {
+        "patch": {
+          "summary": "Edit a display name or binding",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "If-Match",
+              "in": "header",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateProvider"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Success",
+              "headers": {
+                "ETag": {
+                  "schema": {
+                    "type": "string"
+                  },
+                  "description": "Quoted catalog revision"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ProviderSnapshot"
+                  }
+                }
+              }
+            },
+            "412": {
+              "description": "Catalog changed. Reload before retrying."
+            },
+            "428": {
+              "description": "Missing If-Match"
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "delete": {
+          "summary": "Remove the entry and atomically replace or pause affected tasks",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "If-Match",
+              "in": "header",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "replaceChat",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "replaceTranslation",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Success",
+              "headers": {
+                "ETag": {
+                  "schema": {
+                    "type": "string"
+                  },
+                  "description": "Quoted catalog revision"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ProviderSnapshot"
+                  }
+                }
+              }
+            },
+            "412": {
+              "description": "Catalog changed. Reload before retrying."
+            },
+            "428": {
+              "description": "Missing If-Match"
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "/api/local-models": {
         "get": {
           "responses": {
@@ -2779,6 +3097,7 @@
           "get": {
             "summary": "List harness models",
             "parameters": [
+              { "name": "bindingVersion", "in": "query", "schema": { "type": "string" } },
               {
                 "name": "provider",
                 "in": "query",
@@ -2804,85 +3123,107 @@
             }
           }
         },
-      "/api/ai/config":
-        {
-          "get":
-            {
-              "responses":
-                {
-                  "200":
-                    {
-                      "description": "Success",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/AIConfig" },
-                            },
-                        },
-                    },
-                  "default":
-                    {
-                      "description": "Error",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/Error" },
-                            },
-                        },
-                    },
-                },
+      "/api/ai/config": {
+        "get": {
+          "summary": "Read task preferences",
+          "parameters": [],
+          "responses": {
+            "200": {
+              "description": "Success",
+              "headers": {
+                "ETag": {
+                  "schema": {
+                    "type": "string"
+                  },
+                  "description": "Quoted catalog revision"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/AIConfig"
+                  }
+                }
+              }
             },
-          "put":
-            {
-              "requestBody":
-                {
-                  "required": true,
-                  "content":
-                    {
-                      "application/json":
-                        {
-                          "schema": { "$ref": "#/components/schemas/AIConfig" },
-                        },
-                    },
-                },
-              "responses":
-                {
-                  "200":
-                    {
-                      "description": "Success",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/AIConfig" },
-                            },
-                        },
-                    },
-                  "default":
-                    {
-                      "description": "Error",
-                      "content":
-                        {
-                          "application/json":
-                            {
-                              "schema":
-                                { "$ref": "#/components/schemas/Error" },
-                            },
-                        },
-                    },
-                },
-            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
         },
+        "put": {
+          "summary": "Save task preferences",
+          "parameters": [
+            {
+              "name": "If-Match",
+              "in": "header",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIConfig"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Success",
+              "headers": {
+                "ETag": {
+                  "schema": {
+                    "type": "string"
+                  },
+                  "description": "Quoted catalog revision"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ProviderSnapshot"
+                  }
+                }
+              }
+            },
+            "412": {
+              "description": "Catalog changed. Reload before retrying."
+            },
+            "428": {
+              "description": "Missing If-Match"
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "/api/ai/test/{provider}":
         {
           "post": {
             "summary": "Test a local CLI harness",
             "parameters": [
+              { "name": "bindingVersion", "in": "query", "schema": { "type": "string" } },
               {
                 "name": "provider",
                 "in": "path",
@@ -4860,10 +5201,8 @@
                               "type": "object",
                               "properties":
                                 {
-                                  "provider":
-                                    {
-                                      "type":"string",
-                                    },
+                                  "provider": { "type": "string" },
+                                  "bindingVersion": { "type": "string" },
                                   "attachments":
                                     {
                                       "type": "array",
@@ -5696,34 +6035,155 @@
                 },
               "required": ["id", "documentId", "role", "content", "createdAt"],
             },
-          "Provider":
-            {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "available": {
-                  "type": "boolean"
-                },
-                "binary": {
-                  "type": "string"
-                },
-                "detail": {
+          "HarnessKind": {
+            "type": "string",
+            "enum": [
+              "agy",
+              "claude",
+              "codex",
+              "dsh"
+            ]
+          },
+          "Provider": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/HarnessKind"
+              },
+              "name": {
+                "type": "string"
+              },
+              "source": {
+                "enum": [
+                  "scan",
+                  "manual"
+                ]
+              },
+              "bindingVersion": {
+                "type": "string"
+              },
+              "statusCode": {
+                "enum": [
+                  "available",
+                  "invalid",
+                  "unbound"
+                ]
+              },
+              "available": {
+                "type": "boolean"
+              },
+              "binary": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "name",
+              "source",
+              "bindingVersion",
+              "statusCode",
+              "available",
+              "binary",
+              "detail"
+            ]
+          },
+          "CreateProvider": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "$ref": "#/components/schemas/HarnessKind"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 60
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          "UpdateProvider": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 60
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "minProperties": 1,
+            "additionalProperties": false
+          },
+          "ProviderCandidate": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "$ref": "#/components/schemas/HarnessKind"
+              },
+              "path": {
+                "type": "string"
+              },
+              "matchedEntryId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ]
+          },
+          "ProviderSnapshot": {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "integer"
+              },
+              "providers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Provider"
+                }
+              },
+              "config": {
+                "$ref": "#/components/schemas/AIConfig"
+              },
+              "addedIds": {
+                "type": "array",
+                "items": {
                   "type": "string"
                 }
               },
-              "required": [
-                "id",
-                "name",
-                "available",
-                "binary",
-                "detail"
-              ]
+              "affectedTasks": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "chat",
+                    "translation",
+                    "following"
+                  ]
+                }
+              }
             },
+            "required": [
+              "revision",
+              "providers",
+              "config"
+            ]
+          },
           "LocalModelSource": {
             "type": "string",
             "enum": [
@@ -6246,6 +6706,7 @@
                     }
                   }
                 },
+                "translationPaused": {"type":"boolean","description":"Pause translation instead of following primary."},
                 "translationProvider": {
                   "type": "string"
                 },
@@ -6686,6 +7147,8 @@
                 ],
               "properties":
                 {
+                  "providerName":{"type":"string"},
+                  "providerKind":{"$ref":"#/components/schemas/HarnessKind"},
                   "id": { "type": "string" },
                   "sessionId": { "type": "string" },
                   "documentId": { "type": "string" },

@@ -21,6 +21,7 @@ const (
 type GenerationService struct {
 	primary, model, effort  string
 	harness                 harness.Adapter
+	bindingCurrent          func() bool
 	translationInstructions string
 	timeout                 time.Duration
 	usageSink               func(UsageCall) error
@@ -39,14 +40,24 @@ func (s *serviceContext) taskGenerationService(c AIConfig, task modelTask) *Gene
 		}
 	}
 	g.primary = p
-	g.harness = harness.Default.Get(p)
+	entry := c.entry(p)
+	g.harness = entry.adapter
+	if entry.BindingVersion != "" {
+		g.bindingCurrent = func() bool { return s.snapshot().entry(p).BindingVersion == entry.BindingVersion }
+	}
 	g.model = models[p]
 	g.effort = efforts[p][g.model]
 	return g
 }
 func (g *GenerationService) ValidateInput(_ AIInput, _ bool) error {
+	if g.bindingCurrent != nil && !g.bindingCurrent() {
+		return fault.New(fault.ErrorConfiguration, "原助手已移除或路径已变化，请重新选择")
+	}
 	if g.harness == nil {
 		return fault.New(fault.ErrorConfiguration, "请在设置中选择助手")
+	}
+	if st := g.harness.Detect(context.Background()); !st.Available {
+		return fault.New(fault.ErrorConfiguration, st.Detail)
 	}
 	return nil
 }

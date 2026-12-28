@@ -4,6 +4,8 @@ import {
   type Document,
   type ReaderTheme,
   type AIConfig,
+  type Provider,
+  type ProviderSnapshot,
   type LibraryPreferences,
   type NeoReadLinkTarget,
   type DocumentLocation,
@@ -57,6 +59,9 @@ export const useReaderStore = create<{
   closedTabGroups: ClosedTabGroup[];
   theme: ReaderTheme;
   aiConfig?: AIConfig;
+  providers: Provider[];
+  catalogRevision: number;
+  modelRefresh: number;
   aiModelSaving: boolean;
   libraryPreferences: LibraryPreferences;
   trash: Document[];
@@ -65,7 +70,6 @@ export const useReaderStore = create<{
   linkTarget: ReaderLinkTarget | null;
   setLinkTarget: (target: ReaderLinkTarget | null) => void;
   setLibraryPreferences: (preferences: LibraryPreferences) => void;
-  setAIConfig: (config: AIConfig) => void;
   setAIModelSaving: (saving: boolean) => void;
   setDocuments: (documents: Document[]) => void;
   open: (active: Document | null) => void;
@@ -198,13 +202,15 @@ export const useReaderStore = create<{
   },
   theme: defaultTheme,
   aiModelSaving: false,
+  providers: [],
+  catalogRevision: 0,
+  modelRefresh: 0,
   libraryPreferences: {},
   trash: [],
   setTrash: (trash) => set({ trash }),
   linkTarget: null,
   setLinkTarget: (linkTarget) => set({ linkTarget }),
   setLibraryPreferences: (libraryPreferences) => set({ libraryPreferences }),
-  setAIConfig: (aiConfig) => set({ aiConfig }),
   setAIModelSaving: (aiModelSaving) => set({ aiModelSaving }),
   setDocuments: (documents) =>
     set((state) => {
@@ -268,13 +274,41 @@ export async function refreshLibrary() {
   if (revision === libraryRevision)
     useReaderStore.getState().setDocuments(documents);
 }
-export async function refreshAIConfig() {
-  const before = useReaderStore.getState().aiConfig;
-  const config = await api.aiConfig();
-  // A concurrent settings save owns its newer snapshot.
-  if (useReaderStore.getState().aiConfig === before)
-    useReaderStore.getState().setAIConfig(config);
+function publishCatalog(snapshot: ProviderSnapshot, refreshModels = false) {
+  useReaderStore.setState((current) =>
+    snapshot.revision < current.catalogRevision
+      ? current
+      : {
+          aiConfig: snapshot.config,
+          providers: snapshot.providers,
+          catalogRevision: snapshot.revision,
+          modelRefresh: current.modelRefresh + Number(refreshModels),
+        },
+  );
 }
+export async function refreshAIConfig() {
+  publishCatalog(await api.providerSnapshot());
+}
+export async function changeCatalog(
+  send: (revision: number) => Promise<ProviderSnapshot>,
+  scan = false,
+) {
+  const store = useReaderStore.getState();
+  if (store.aiModelSaving) throw new Error("正在保存助手设置");
+  store.setAIModelSaving(true);
+  try {
+    const snapshot = await send(store.catalogRevision);
+    publishCatalog(snapshot, scan);
+    return snapshot;
+  } catch (error) {
+    if ((error as { status?: number }).status === 412) await refreshAIConfig();
+    throw error;
+  } finally {
+    store.setAIModelSaving(false);
+  }
+}
+export const translationAssistant = (c: AIConfig) =>
+  c.translationPaused ? "" : c.translationProvider || c.primary;
 export async function loadLibraryPreferences() {
   const preferences = await api.libraryPreferences();
   useReaderStore.getState().setLibraryPreferences({
@@ -406,7 +440,7 @@ useReaderStore.subscribe((state, previous) => {
       chatModel: state.aiConfig?.models[state.aiConfig.primary],
       translationModel:
         state.aiConfig?.translationModels?.[
-          state.aiConfig.translationProvider || state.aiConfig.primary
+          translationAssistant(state.aiConfig)
         ],
     });
 });

@@ -13,15 +13,15 @@ const brands = new Map([
 ]);
 
 export function HarnessIcon({
-  id,
+  kind,
   className = "size-4 shrink-0",
   framed = false,
 }: {
-  id: string;
+  kind: string;
   className?: string;
   framed?: boolean;
 }) {
-  const icon = brands.get(id);
+  const icon = brands.get(kind);
   const logo = !icon ? (
     <Terminal aria-hidden className={className} />
   ) : icon === openai ? (

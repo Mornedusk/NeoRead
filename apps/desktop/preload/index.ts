@@ -74,6 +74,8 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
   ) => ipcRenderer.invoke("neoread:appearance", appearance, palettes),
   setDocumentTabActive: (active: boolean) =>
     ipcRenderer.invoke("neoread:document-tab-active", active),
+  chooseHarnessFile: (): Promise<string | null> =>
+    ipcRenderer.invoke("neoread:choose-harness-file"),
   chooseChatWorkDirectory: (): Promise<string | null> =>
     ipcRenderer.invoke("neoread:choose-chat-work-directory"),
   importFiles: (folder = "") => ipcRenderer.invoke("neoread:import", folder),

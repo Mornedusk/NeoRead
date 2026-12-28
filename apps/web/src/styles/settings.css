@@ -75,6 +75,7 @@
   gap: 8px;
   padding-inline: 10px;
 }
+#settings-agent-connection,
 #settings-task-models {
   container-type: inline-size;
 }
@@ -88,6 +89,16 @@
   width: 100%;
 }
 @container (width < 30rem) {
+  .harness-tasks {
+    display: none;
+  }
+  #settings-agent-connection [data-agent] {
+    flex-wrap: wrap;
+    padding-inline: 8px;
+  }
+  #settings-agent-connection [data-agent] > div {
+    min-width: 9rem;
+  }
   .task-model-row {
     grid-template-columns: auto minmax(0, 1fr) 6.5rem;
   }

@@ -70,7 +70,6 @@ export function Workspace({
 }) {
   const aiConfig = useReaderStore((s) => s.aiConfig);
   const aiModelSaving = useReaderStore((s) => s.aiModelSaving);
-  const setAIConfig = useReaderStore((s) => s.setAIConfig);
   const storedReadingMode = useReaderStore(
     (state) => state.theme.documentReadingModes?.[doc.id] ?? "source",
   );
@@ -150,7 +149,6 @@ export function Workspace({
     annotationState,
     readerPanels,
     doc,
-    setAIConfig,
     adapter,
     aiModelSaving,
     onSettings,

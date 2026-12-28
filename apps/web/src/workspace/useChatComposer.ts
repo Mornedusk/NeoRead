@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { api } from "@neoread/api";
 import {
-  type AIConfig,
   type Document as ReaderDocument,
   type ReaderAdapter,
   type ReaderSelection,
@@ -25,7 +23,6 @@ export function useChatComposer({
   annotationState,
   readerPanels,
   doc,
-  setAIConfig,
   adapter,
   aiModelSaving,
   onSettings,
@@ -35,7 +32,6 @@ export function useChatComposer({
   annotationState: ReturnType<typeof useAnnotationState>;
   readerPanels: ReturnType<typeof useReaderPanels>;
   doc: ReaderDocument;
-  setAIConfig: (config: AIConfig) => void;
   adapter: ReaderAdapter | undefined;
   aiModelSaving: boolean;
   onSettings: () => void;
@@ -82,20 +78,6 @@ export function useChatComposer({
       composerDrafts.current.set(composerKey, composerValue.current);
     };
   }, [composerKey]);
-  useEffect(() => {
-    let alive = true;
-    void api
-      .aiConfig()
-      .then((config) => {
-        if (alive) setAIConfig(config);
-      })
-      .catch((error) => {
-        if (alive) toast.error(error.message);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [setAIConfig]);
   const addQuote = () => {
     if (selection) {
       setQuotes((items) => [...items, selection].slice(-6));
@@ -146,6 +128,7 @@ export function useChatComposer({
       }
       await session.send({
         provider,
+        bindingVersion: chatSessions.bindingVersion,
         prompt: question,
         skill: directImage ? undefined : skill,
         context,
@@ -190,7 +173,7 @@ export function useChatComposer({
     const serial = ++sendSerial.current;
     setSending(true);
     try {
-      await session.regenerate(provider);
+      await session.regenerate(provider, chatSessions.bindingVersion);
     } catch (error) {
       if (serial === sendSerial.current) toast.error((error as Error).message);
     } finally {

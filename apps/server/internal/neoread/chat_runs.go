@@ -19,6 +19,8 @@ type ChatRun struct {
 	SessionID     string `json:"sessionId"`
 	DocumentID    string `json:"documentId"`
 	UserMessageID string `json:"userMessageId"`
+	ProviderName  string `json:"providerName,omitempty"`
+	ProviderKind  string `json:"providerKind,omitempty"`
 	Provider      string `json:"provider"`
 	Status        string `json:"status"`
 	Error         string `json:"error,omitempty"`
@@ -148,7 +150,7 @@ func (s *chatService) startSessionChat(w http.ResponseWriter, r *http.Request, d
 		return
 	}
 	stamp := now()
-	record := chatRunRecord{ChatRun: ChatRun{ID: id(), SessionID: sessionID, DocumentID: document.ID, UserMessageID: user.ID, Provider: config.Primary, Status: "running", StartedAt: stamp}, Events: []chatRunEvent{}}
+	record := chatRunRecord{ChatRun: ChatRun{ID: id(), SessionID: sessionID, DocumentID: document.ID, UserMessageID: user.ID, Provider: config.Primary, ProviderName: config.entry(config.Primary).Name, ProviderKind: string(config.entry(config.Primary).Kind), Status: "running", StartedAt: stamp}, Events: []chatRunEvent{}}
 	tx, err := s.Store.DB.BeginTx(ctx, nil)
 	if err != nil {
 		abandon()

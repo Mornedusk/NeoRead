@@ -7,11 +7,12 @@ import (
 	"strings"
 )
 
-var chatMessageIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
+var generatedIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 func (s *chatService) chat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		UserMessageID   string          `json:"userMessageId"`
+		BindingVersion  string          `json:"bindingVersion"`
 		Provider        string          `json:"provider"`
 		Prompt          string          `json:"prompt"`
 		Skill           string          `json:"skill"`
@@ -27,11 +28,18 @@ func (s *chatService) chat(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "缺少 context 字段")
 		return
 	}
-	if !validAgent(req.Provider) {
+	config := s.aiConfig()
+	entry := config.entry(req.Provider)
+	if req.BindingVersion != "" && req.BindingVersion != entry.BindingVersion {
+		fail(w, 409, "助手已变化，请重新选择")
+		return
+	}
+	config.Primary = req.Provider
+	if entry.adapter == nil {
 		fail(w, 400, "未知 AI 服务")
 		return
 	}
-	if req.UserMessageID != "" && !chatMessageIDPattern.MatchString(req.UserMessageID) {
+	if req.UserMessageID != "" && !generatedIDPattern.MatchString(req.UserMessageID) {
 		fail(w, 400, "问题消息编号无效")
 		return
 	}
@@ -67,5 +75,5 @@ func (s *chatService) chat(w http.ResponseWriter, r *http.Request) {
 			r.SetPathValue("legacy", "true")
 		}
 	}
-	s.chatDocument(w, r, d, req.Provider, req.Prompt, *req.Context, req.References, req.Attachments, req.ReadingLocation, req.UserMessageID, skill)
+	s.chatDocument(w, r, d, config, req.Prompt, *req.Context, req.References, req.Attachments, req.ReadingLocation, req.UserMessageID, skill)
 }

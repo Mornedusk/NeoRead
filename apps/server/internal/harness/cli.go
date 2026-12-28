@@ -148,12 +148,20 @@ func runCLI(ctx context.Context, status Status, dir, input string, args []string
 		defer os.RemoveAll(temp)
 		dir = temp
 	}
-	cmd := exec.Command(status.Binary, args...)
+	binary := status.Binary
+	if status.file != nil {
+		current, err := Inspect(binary)
+		if err != nil || current != *status.file {
+			return fault.New(fault.ErrorConfiguration, "助手程序已变化，请重新确认路径")
+		}
+		binary = current.Real
+	}
+	cmd := exec.Command(binary, args...)
 	cmd.Dir = dir
 	for _, kv := range cmd.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(key) {
-		case "NEOREAD_TOKEN", "ELECTRON_RUN_AS_NODE", "NEOREAD_PROCESSOR", "NEOREAD_NODE":
+		case "NEOREAD_HARNESS_DIR", "NEOREAD_TOKEN", "ELECTRON_RUN_AS_NODE", "NEOREAD_PROCESSOR", "NEOREAD_NODE":
 			continue
 		}
 		cmd.Env = append(cmd.Env, kv)
@@ -206,8 +214,8 @@ func runCLI(ctx context.Context, status Status, dir, input string, args []string
 	}
 	exit := cmd.Wait()
 	code := cmd.ProcessState.ExitCode()
-	binary := filepath.Base(status.Binary)
-	slog.Info("harness.exit", "binary", binary, "exitCode", code, "requestId", diagnostics.RequestID(ctx))
+	binary = filepath.Base(status.Binary)
+	slog.Info("harness.exit", "exitCode", code, "requestId", diagnostics.RequestID(ctx))
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

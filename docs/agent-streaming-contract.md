@@ -2,17 +2,24 @@
 
 ## 添加助手
 
-在 apps/server/internal/neoread 新增一个 Go 文件，实现 Harness，在 init 中调用 RegisterHarness。ID 是稳定的配置键，Name 用于界面。Detect 只检查可执行文件，Models 返回可选模型及各自支持的推理强度。空模型和空强度使用 CLI 默认值。Stream 接收上下文、HarnessRequest 和事件回调。可以沿用 runCLI、streamCLI 和附件辅助函数，解析器需根据实际版本的命令行输出编写。设置和阅读器都从注册表读取选项。
+在 apps/server/internal/harness 的 Builtins 协议目录声明名称与绑定构造器。kind 决定协议，provider 是当前库的稳定实例 ID。Detect 只复核已授权的本机目标。Models 与 Stream 使用同一份绑定快照，命令和流解析沿用 runCLI 与 streamCLI。
 
 | 接口 | 用途 |
 | --- | --- |
-| GET /api/providers | 返回每个助手的 id、name、available、binary、detail |
+| GET /api/providers | 只读现有成员，带 include=config 时返回含配置的完整快照 |
+| POST /api/providers/scan | 打开设置或主动扫描时幂等补入本机安装，不覆盖已有条目 |
+| GET /api/providers/candidates?kind=codex | 只读列出某协议的候选 |
+| POST /api/providers | 添加协议与绝对程序路径 |
+| PATCH /api/providers/{id} | 更新名称或重新绑定路径 |
+| DELETE /api/providers/{id} | 连同替代助手 replaceChat、replaceTranslation 一起提交，仅移出当前库 |
 | GET /api/ai/models | 列出所有助手的模型，可用 provider 查询参数筛选 |
-| GET /api/ai/config | 读取当前书库的 harnesses.json |
-| PUT /api/ai/config | 保存问答及翻译配置、联网偏好与翻译要求 |
+| GET /api/ai/config | 读取 SQLite settings 中 ai:catalog 的配置 |
+| PUT /api/ai/config | 保存问答与翻译的助手、模型、强度及翻译要求 |
 | POST /api/ai/test/{provider} | 真正发送一次 Reply with OK only，请求可能产生费用 |
 
-所有请求沿用本地服务认证。终端工具自行管理登录和模型服务。书库中只保存偏好，不导入 CLI 账号或令牌。翻译未指定助手时跟随问答，模型及推理强度独立保存。修改设置只影响后续调用。
+首次创建 ai:catalog 时自动发现本机安装，已有引用的旧协议短 ID 保留给该协议的首个安装。此后重启和查询只读取已有清单，删除的默认安装会在重开设置或主动扫描时重新加入，不会自动恢复任务选择。
+
+所有请求沿用本地服务认证。终端工具自行管理登录和模型服务。书库中只保存偏好，不导入 CLI 账号或令牌。清单与配置共用修订号，写入必须附上读取时的 ETag 作为 If-Match。旧 harnesses.json 只在首次迁移时读取。绑定文件保存在库外的本机用户目录，缺少授权时必须重新选择路径。删除独立翻译助手且不指定替代时 translationPaused 为 true，否则翻译未指定助手时跟随问答，模型及推理强度独立保存。修改设置只影响后续调用。
 
 ## 输入与附件
 

@@ -48,7 +48,7 @@ func (s *libraryService) quickPaperMetadata(ctx context.Context, d Document) (qu
 // lookupDocument resolves the suggested title before saving its translation.
 func (s *libraryService) suggestPaperTitle(ctx context.Context, id string, quick quickPaperMetadata) (title, translated string) {
 	config := s.aiConfig()
-	if !harnessReady(config.translationProvider()) || len(quick.Pages) == 0 || strings.TrimSpace(quick.Pages[0]) == "" {
+	if !config.ready(config.translationProvider()) || len(quick.Pages) == 0 || strings.TrimSpace(quick.Pages[0]) == "" {
 		return "", ""
 	}
 	runes := []rune(quick.Pages[0])

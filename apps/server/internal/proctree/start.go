@@ -5,7 +5,9 @@ import "os/exec"
 
 // Start ensures the child cannot run outside its group, even on startup failure.
 func Start(cmd *exec.Cmd) (*Group, error) {
-	isolateProcess(cmd)
+	if err := isolateProcess(cmd); err != nil {
+		return nil, err
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

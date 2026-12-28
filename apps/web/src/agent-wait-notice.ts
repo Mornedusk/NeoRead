@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import type { Processing } from "@neoread/core";
-import { useReaderStore } from "./store";
+import { useReaderStore, translationAssistant } from "./store";
 
 const toastId = "agent-waiting";
 /** A retry briefly leaves waiting before the provider rejects it again. */
@@ -53,9 +53,7 @@ export function useAgentWaitNotice(
 ) {
   const documents = useReaderStore((s) => s.documents);
   const primary =
-    useReaderStore(
-      (s) => s.aiConfig?.translationProvider || s.aiConfig?.primary,
-    ) ?? "";
+    useReaderStore((s) => s.aiConfig && translationAssistant(s.aiConfig)) ?? "";
   const announced = useRef(new Set<string>());
   const shown = useRef(false);
   const open = useRef(openSettings);

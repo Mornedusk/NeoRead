@@ -411,7 +411,7 @@ func TestTranslationPausesOnProviderFailure(t *testing.T) {
 			s, p, m := translationFixture(t)
 			const detail = "codex: unknown provider failure 732"
 			calls := 0
-			installHarness(t, "codex", func(_ context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
+			installHarness(t, s, "codex", func(_ context.Context, req harness.Request, emit func(harness.Event) error) (harness.Result, error) {
 				calls++
 				if calls == 1 {
 					if failAt == 2 {

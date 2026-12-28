@@ -2,21 +2,13 @@ package harness
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"neoread.local/server/internal/fault"
 )
 
-type agyHarness struct{}
+type agyHarness struct{ Target }
 
-func init()                     { register(agyHarness{}) }
-func (agyHarness) ID() string   { return "agy" }
-func (agyHarness) Name() string { return "Antigravity (agy)" }
-func (agyHarness) Detect(ctx context.Context) Status {
-	return detectCLI(ctx, "agy", filepath.Join(os.Getenv("LOCALAPPDATA"), "agy", "bin", "agy.exe"))
-}
 func (h agyHarness) Models(ctx context.Context) ([]Model, error) {
 	efforts := []string{"none", "low", "medium", "high", "xhigh", "max"}
 	models := []Model{{Name: "CLI 默认", SupportedEfforts: efforts}}

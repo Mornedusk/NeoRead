@@ -5,13 +5,18 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { randomBytes } from "node:crypto";
-const data = await mkdtemp(join(tmpdir(), "neoread-smoke-"));
+const temporary = await mkdtemp(join(tmpdir(), "neoread-smoke-"));
+const data = join(temporary, "library");
 const token = randomBytes(32).toString("hex");
 const child = spawn(
   `./apps/desktop/bin/neoread-server${process.platform === "win32" ? ".exe" : ""}`,
   ["--port", "0", "--data", data, "--web", "apps/web/dist"],
   {
-    env: { ...process.env, NEOREAD_TOKEN: token },
+    env: {
+      ...process.env,
+      NEOREAD_TOKEN: token,
+      NEOREAD_HARNESS_DIR: join(temporary, "harness-bindings"),
+    },
     stdio: ["ignore", "pipe", "inherit"],
   },
 );
@@ -49,11 +54,7 @@ try {
   const providers = await (await api("/api/providers")).json();
   console.log(
     "Model connections:",
-    providers.map(({ id, installed, authenticated }) => ({
-      id,
-      configured: installed,
-      authenticated,
-    })),
+    providers.map(({ id, kind, available }) => ({ id, kind, available })),
   );
   const root = await fetch(url);
   if (!root.ok || !(await root.text()).includes("root"))
@@ -63,6 +64,6 @@ try {
   const exited = once(child, "exit");
   child.kill("SIGTERM");
   await exited;
-  await rm(data, { recursive: true, force: true });
+  await rm(temporary, { recursive: true, force: true });
   console.log("Sidecar stopped and temporary library removed.");
 }

@@ -2,7 +2,6 @@ import { tone } from "./tone";
 import { AgentDeck } from "./AgentDeck";
 import { ModelSelector, saveConfig } from "./ModelSelector";
 import { Switch } from "@neoread/ui/components/switch";
-import { Spinner } from "@neoread/ui/components/spinner";
 import { Slider } from "@neoread/ui/components/slider";
 import { PaperServiceSettings } from "./papers/PaperServiceSettings";
 import { AutoTranslationSettings } from "./papers/AutoTranslationSettings";
@@ -13,14 +12,7 @@ import type { SettingsTarget } from "./settings-destinations";
 import { LocalModelSettings } from "./LocalModelSettings";
 import { LayoutSettings } from "./LayoutSettings";
 import { FormulaSettings } from "./FormulaSettings";
-import {
-  FileText,
-  Bot,
-  Highlighter,
-  Monitor,
-  RefreshCw,
-  RotateCcw,
-} from "lucide-react";
+import { FileText, Bot, Highlighter, Monitor, RotateCcw } from "lucide-react";
 import { LegacyAnnotationMigration } from "./LegacyAnnotationMigration";
 import { DiagnosticExport } from "./DiagnosticExport";
 import { PaperRefreshSettings } from "./PaperRefreshSettings";
@@ -34,7 +26,6 @@ import { api } from "@neoread/api";
 import {
   validBrandColor,
   type JournalRankConfig,
-  type Provider,
   type ReaderTheme,
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
@@ -154,30 +145,6 @@ export function Settings({
     // Runs after the tab switch above, so the panel the block lives in is shown.
   }, [open, tab, target?.anchor, target?.tab]);
 
-  const [providers, setProviders] = useState<Provider[]>([]);
-  const [revision, setRevision] = useState(0);
-  const [loading, setLoading] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    const before = useReaderStore.getState().aiConfig;
-    setLoading(true);
-    void Promise.all([api.providers(), api.aiConfig()])
-      .then(([list, c]) => {
-        if (!active) return;
-        setProviders(list);
-        if (useReaderStore.getState().aiConfig === before) setAIConfig(c);
-      })
-      .catch((e) => {
-        if (active) toast.error(e.message);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [open, revision]);
   const [journalRank, setJournalRank] = useState<JournalRankConfig | null>(
     null,
   );
@@ -224,7 +191,7 @@ export function Settings({
     theme,
     setTheme,
     aiConfig: config,
-    setAIConfig,
+    providers,
     aiModelSaving,
     libraryPreferences,
   } = useReaderStore();
@@ -707,32 +674,14 @@ export function Settings({
           </TabsContent>
           <TabsContent value="agent" className="settings-panel" keepMounted>
             <section>
-              <div id="settings-agent-connection">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-medium">本机助手</h3>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="重新检测 Agent"
-                    disabled={loading}
-                    onClick={() => setRevision((r) => r + 1)}
-                  >
-                    {loading ? <Spinner /> : <RefreshCw />}
-                  </Button>
-                </div>
-                <AgentDeck providers={providers} />
-              </div>
+              <AgentDeck open={open} />
               {config && (
                 <div
                   className="mt-4 flex flex-col gap-3"
                   id="settings-task-models"
                 >
-                  <ModelSelector providers={providers} revision={revision} />
-                  <ModelSelector
-                    task="translation"
-                    providers={providers}
-                    revision={revision}
-                  />
+                  <ModelSelector providers={providers} />
+                  <ModelSelector task="translation" providers={providers} />
                 </div>
               )}
             </section>

@@ -128,6 +128,7 @@ func TestForcedTranslationRunsOnlyRequestedUnitAcrossRestart(t *testing.T) {
 			}
 			defer store.DB.Close()
 			reopened := NewServer(store, "test-secret", "")
+			installHarness(t, reopened, "codex", testStream(provider.URL, ""))
 			if _, err = store.DB.Exec("UPDATE documents SET classification_status='done'"); err != nil {
 				t.Fatal(err)
 			}

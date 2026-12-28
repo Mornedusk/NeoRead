@@ -40,6 +40,7 @@ import { Toaster } from "@neoread/ui/components/sonner";
 import { NoteImagePreviewHost } from "./NoteImage";
 import {
   useReaderStore,
+  refreshAIConfig,
   refreshLibrary,
   loadLibraryPreferences,
   refreshTrash,
@@ -107,6 +108,13 @@ export function App() {
   useShortcut("libraryLeft", () => setNav((value) => !value), !active);
   useShortcut("search", () => setCommand(true), !active);
   useShortcut("settings", () => setSettings(true), !settings);
+  useEffect(() => {
+    const refresh = () =>
+      void refreshAIConfig().catch((error) => toast.error(error.message));
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, []);
   const fileRef = useRef<HTMLInputElement>(null);
   const fileFolderRef = useRef("");
   useEffect(() => {
