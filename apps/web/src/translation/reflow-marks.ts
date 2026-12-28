@@ -25,6 +25,7 @@ export function reflowQuoteRanges(
   const texts = sentences.map((s) => compact(sentenceText(s)));
   const needle = compact(quote);
   const at = needle ? texts.join("").indexOf(needle) : -1;
+  if (at >= 0 && texts.join("").lastIndexOf(needle) !== at) return [];
   if (at >= 0) return spanRanges(sentences, texts, at, at + needle.length);
   return searchRanges(reflowSourceRanges(host, blockId), quote);
 }

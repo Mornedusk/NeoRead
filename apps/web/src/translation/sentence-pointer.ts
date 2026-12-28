@@ -11,7 +11,6 @@ import type {
   ReaderAnnotationTarget,
   TranslationBlock,
 } from "@neoread/core";
-import { segmentSentences } from "./reflow";
 import { figureNoteAttribute } from "../readers/figure-notes";
 import type { SentenceIndex, MarkData } from "./sentence-index";
 // Controls, block actions and annotation cards (rendered inside the reader
@@ -117,7 +116,7 @@ export function installSentencePointer(
     latest.current.events.annotationHover?.(activeAnnotationTarget);
   };
   const resolveHover = (point: { target: Element; x: number; y: number }) => {
-    const { blocks, translations, marks } = indexes;
+    const { translations, marks } = indexes;
     const target =
       document.elementFromPoint?.(point.x, point.y) ?? point.target;
     const event = { clientX: point.x, clientY: point.y };
@@ -145,19 +144,7 @@ export function installSentencePointer(
     if (reflowed) {
       const blockId = reflowed.closest<HTMLElement>("[data-reflow-source]")
         ?.dataset.reflowSource;
-      const block = blocks.get(blockId ?? "");
-      t = translations.get(blockId ?? "");
-      if (!t && block?.text)
-        t = {
-          blockId: block.id,
-          sourceHash: "",
-          status: "complete",
-          sentences: segmentSentences(
-            block.image
-              ? (block as { caption?: string }).caption || block.text
-              : block.text,
-          ),
-        };
+      t = indexes.hoverSource(blockId ?? "");
       index = Number(reflowed.dataset.sourceSentence);
       if (
         t &&
@@ -198,15 +185,7 @@ export function installSentencePointer(
             y >= b.bounds.y &&
             y <= b.bounds.y + b.bounds.height,
         );
-      t = translations.get(block?.id ?? "");
-      if (!t && block?.text && !block.image) {
-        t = {
-          blockId: block.id,
-          sourceHash: "",
-          status: "complete",
-          sentences: segmentSentences(block.text),
-        };
-      }
+      t = indexes.hoverSource(block?.id ?? "");
       if (t)
         index = t.sentences.findIndex((_, i) =>
           sourceRanges(t!, i).some((r) =>

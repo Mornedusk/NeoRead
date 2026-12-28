@@ -1,3 +1,5 @@
+import { recognizedText } from "../block-content";
+import { formulaGaps } from "./reflow-alignment";
 import { sentenceDOM } from "./sentence-dom";
 import type { TranslationBlock, TranslationSentence } from "@neoread/core";
 import { sentenceAnchor } from "@neoread/core";
@@ -49,6 +51,43 @@ const repairChars = (text: string) =>
       .toLowerCase()
       .replace(/[\s\u00ad]/g, ""),
   );
+function splitAtAnchors(text: string, parts: string[]) {
+  let at = 0;
+  const result: string[] = [];
+  for (const part of parts) {
+    const start = at;
+    while (at < text.length && /\s/.test(text[at])) at++;
+    const value = part.trim();
+    if (!value || !text.startsWith(value, at)) return;
+    at += value.length;
+    while (at < text.length && /\s/.test(text[at])) at++;
+    result.push(text.slice(start, at));
+  }
+  if (at !== text.length) return;
+  if (parts.length > 1 && markdownSource.test(text)) {
+    const spans = protectedSpans(text);
+    let i = 0,
+      boundary = 0;
+    for (const part of result) {
+      boundary += part.length;
+      while (i < spans.length && spans[i].end <= boundary) i++;
+      if (i < spans.length && spans[i].start < boundary) return;
+    }
+  }
+  return result;
+}
+
+function literalRuns(text: string) {
+  let at = 0;
+  const runs: string[] = [];
+  for (const span of protectedSpans(text, true)) {
+    runs.push(text.slice(at, span.start).replace(/\s/g, ""));
+    at = span.end;
+  }
+  runs.push(text.slice(at).replace(/\s/g, ""));
+  return runs;
+}
+
 /**
  * Sentence parts shown for a reflowed source paragraph. A completed
  * translation supplies the extracted text of each sentence, so part `i`
@@ -65,6 +104,28 @@ export function reflowSourceParts(
     translation?.status === "complete" && translation.sentences.length
       ? translation.sentences
       : undefined;
+  const ocr = recognizedText(translation);
+  if (ocr) {
+    const native = text.trim() ? text : ocr;
+    const anchors = sentences?.map(sentenceAnchor);
+    const original = anchors && splitAtAnchors(native, anchors);
+    const display =
+      ocr === native ? original : anchors && splitAtAnchors(ocr, anchors);
+    const originals = original ?? segmentSentences(native).map((s) => s.source);
+    const shown =
+      display ??
+      (ocr === native ? originals : segmentSentences(ocr).map((s) => s.source));
+    if (
+      (!sentences || original || display) &&
+      originals.length === shown.length &&
+      originals.every(
+        (part, i) =>
+          part === shown[i] || formulaGaps(part, literalRuns(shown[i])),
+      )
+    )
+      return originals.map((part, i) => ({ text: part, display: shown[i] }));
+    return [{ text: native, display: ocr }];
+  }
   if (!sentences)
     return segmentSentences(text).map((s) => ({ text: s.source }));
   const anchors = sentences.map(sentenceAnchor);
@@ -77,11 +138,38 @@ export function reflowSourceParts(
   });
 }
 
+// Lazily project only rows used by PDF hit testing or selection. Avoid
+// inventing sentence offsets when only the entire paragraph was aligned.
+const projected = new WeakMap<
+  TranslationBlock,
+  { text: string; row?: TranslationBlock }
+>();
+export function nativeTranslation(text: string, translation: TranslationBlock) {
+  if (!recognizedText(translation)) return translation;
+  const cached = projected.get(translation);
+  if (cached?.text === text) return cached.row;
+  const parts = reflowSourceParts(text, translation);
+  const row =
+    parts.length === translation.sentences.length
+      ? {
+          ...translation,
+          sentences: translation.sentences.map((sentence, i) => ({
+            ...sentence,
+            anchor: parts[i].text,
+          })),
+        }
+      : undefined;
+  projected.set(translation, { text, row });
+  return row;
+}
+
 /**
  * A source paragraph with the repairs its translation made, inline formulas
  * as TeX; the same text reflow shows, whether or not reflow is on.
  */
 export function restoredSource(text: string, translation?: TranslationBlock) {
+  const ocr = recognizedText(translation);
+  if (ocr) return ocr.trim();
   return reflowSourceParts(text, translation)
     .map((part) => part.display ?? part.text)
     .join("")

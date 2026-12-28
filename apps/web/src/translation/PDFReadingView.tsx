@@ -206,7 +206,6 @@ export function PDFReadingView({
     readingSession,
     translationContent,
     events,
-    reflow,
     policy,
   });
   const { sourceSelection, translatedSelection, bindPane } =

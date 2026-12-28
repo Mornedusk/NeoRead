@@ -46,6 +46,32 @@ function foldedKeys(text: string) {
   }
   return keys;
 }
+// Dense UTF-16 ends of the formula gaps. Exact runs on both sides pin
+// the paragraph edges. Interior repeats must have a unique ordered placement.
+export function formulaGaps(text: string, runs: string[]) {
+  const source = text.replace(/\s/g, "");
+  if (runs.length === 1) return source === runs[0] ? [] : undefined;
+  const last = runs.length - 1;
+  if (!source.startsWith(runs[0]) || !source.endsWith(runs[last])) return;
+  const ends: number[] = [];
+  let at = runs[0].length;
+  for (let i = 1; i <= last; i++) {
+    const start =
+      i === last
+        ? source.length - runs[i].length
+        : source.indexOf(runs[i], at + 1);
+    if (start <= at || (i !== last && !runs[i])) return;
+    ends.push(start);
+    at = start + runs[i].length;
+  }
+  for (let i = last - 1; i > 0; i--)
+    if (
+      source.lastIndexOf(runs[i], ends[i] - runs[i].length - 1) !== ends[i - 1]
+    )
+      return;
+  return ends;
+}
+
 /**
  * Aligns a restored sentence's rendered text with its extracted text: plain
  * characters by longest common subsequence, and each formula to the extracted
@@ -54,6 +80,7 @@ function foldedKeys(text: string) {
 function sentenceUnits(sentence: HTMLElement): Unit[] {
   const source = sentence.dataset.anchor ?? "";
   const units: Unit[] = [];
+  const runs = sentence.hasAttribute("data-ocr") ? [""] : undefined;
   // Rendered keys, and the unit each comes from.
   const keys: string[] = [];
   const owners: number[] = [];
@@ -63,6 +90,7 @@ function sentenceUnits(sentence: HTMLElement): Unit[] {
     const span = node.parentElement?.closest<HTMLElement>("[data-tex]");
     if (span) {
       if (units.at(-1)?.atomic === span) continue;
+      runs?.push("");
       units.push({
         node: span,
         offset: 0,
@@ -77,14 +105,28 @@ function sentenceUnits(sentence: HTMLElement): Unit[] {
     let offset = 0;
     for (const ch of text) {
       if (!/\s/.test(ch)) {
-        for (const { key } of foldedKeys(ch)) {
-          keys.push(key);
-          owners.push(units.length);
-        }
+        if (runs) runs[runs.length - 1] += ch;
+        else
+          for (const { key } of foldedKeys(ch)) {
+            keys.push(key);
+            owners.push(units.length);
+          }
         units.push({ node, offset, length: ch.length, from: 0, to: 0 });
       }
       offset += ch.length;
     }
+  }
+  if (runs) {
+    const gaps = formulaGaps(source, runs);
+    if (!gaps) return [];
+    let at = 0,
+      atom = 0;
+    for (const unit of units) {
+      unit.from = at;
+      at = unit.atomic ? gaps[atom++] : at + unit.length;
+      unit.to = at;
+    }
+    return units;
   }
   const anchor = foldedKeys(source);
   const size = source.replace(/\s/g, "").length;
@@ -144,7 +186,13 @@ const unitIn = (u: Unit, s: number, e: number) =>
 function restoredRanges(sentence: HTMLElement, s: number, e: number) {
   const ranges: Range[] = [];
   let run: Range | undefined;
-  for (const u of sentenceUnits(sentence)) {
+  const units = sentenceUnits(sentence);
+  if (!units.length && sentence.hasAttribute("data-ocr")) {
+    const range = document.createRange();
+    range.selectNodeContents(sentence);
+    return [range];
+  }
+  for (const u of units) {
     if (!unitIn(u, s, e)) {
       run = undefined;
       continue;
@@ -174,16 +222,25 @@ function restoredRanges(sentence: HTMLElement, s: number, e: number) {
  * characters, and any touched formula whole.
  */
 export function restoredSelection(sentence: HTMLElement, range: Range) {
-  const touched = sentenceUnits(sentence).filter((u) =>
+  const units = sentenceUnits(sentence);
+  const touched = units.filter((u) =>
     u.atomic
       ? range.intersectsNode(u.atomic)
       : range.comparePoint(u.node, u.offset) === 0 &&
         range.comparePoint(u.node, u.offset + u.length) === 0,
   );
-  if (!touched.length) return "";
-  const s = Math.min(...touched.map((u) => u.from)),
-    e = Math.max(...touched.map((u) => Math.max(u.to, u.from)));
-  return compactSlice(sentence.dataset.anchor ?? "", s, e);
+  if (!touched.length) return;
+  const s = touched[0].from,
+    e = touched[touched.length - 1].to;
+  if (s >= e) return;
+  const text = sentence.dataset.anchor ?? "";
+  let at = 0,
+    start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (/\s/.test(text[i])) continue;
+    if (at === s) start = i;
+    if (++at === e) return { start, end: i + 1 };
+  }
 }
 
 /** Ranges of the span [start, end) of text without spaces across sentences. */
@@ -229,20 +286,4 @@ function plainRanges(sentence: HTMLElement, a: number, b: number) {
     ranges.push(range);
   }
   return ranges;
-}
-
-// The text between non-space code units `a` and `b`, spaces inside kept; the
-// same count `compact` and unit spans use.
-function compactSlice(text: string, a: number, b: number) {
-  let n = 0,
-    out = "";
-  for (const ch of text) {
-    if (/\s/.test(ch)) {
-      if (n > a && n < b) out += ch;
-      continue;
-    }
-    if (n >= a && n < b) out += ch;
-    n += ch.length;
-  }
-  return out;
 }

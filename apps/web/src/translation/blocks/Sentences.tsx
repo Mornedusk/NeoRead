@@ -1,3 +1,4 @@
+import { recognizedText } from "../../block-content";
 import type { ReactNode } from "react";
 import type { TranslationBlock } from "@neoread/core";
 import { reflowSourceParts } from "../reflow";
@@ -37,8 +38,9 @@ function sourceText(
   text: string,
   blockId: string,
   onCitation?: (blockId: string, label: string) => void,
+  markdown = false,
 ): ReactNode {
-  if (markdownSource.test(text))
+  if (markdown || markdownSource.test(text))
     return (
       <>
         <ReadingMarkdown
@@ -99,18 +101,23 @@ export function ReflowSource({
   text?: string;
   caption?: boolean;
 }) {
-  if (!text.trim()) return null;
-  const render = (part: string) => sourceText(part, block.id, onCitation);
+  const ocr = recognizedText(translation);
+  if (!text.trim() && !ocr) return null;
+  const render = (part: string) =>
+    sourceText(part, block.id, onCitation, !!ocr);
   return (
     <div className="reflow-source" data-reflow-source={block.id}>
-      {reflowSourceParts(text, translation).map(
+      {reflowSourceParts(text, block.ocr && !ocr ? undefined : translation).map(
         ({ text: part, display }, i) => (
           <span
             key={i}
             className="reflow-sentence"
+            data-ocr={ocr ? "" : undefined}
             data-source-sentence={i}
             data-anchor={
-              display || markdownSource.test(part) ? part : undefined
+              block.ocr || display || markdownSource.test(part)
+                ? part
+                : undefined
             }
           >
             {caption && !i

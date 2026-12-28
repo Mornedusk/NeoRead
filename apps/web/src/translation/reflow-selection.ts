@@ -3,7 +3,7 @@ import type { PDFBlock, PDFLocation, ReaderSelection } from "@neoread/core";
 import { selectionContext } from "../readers/selection-context";
 import { texText } from "../chat/tex-text";
 import { clipRange, textOffset } from "./dom-ranges";
-import { needsSpace, sentenceNodes } from "./reflow";
+import { sentenceText, sentenceNodes } from "./reflow";
 import { restoredSelection } from "./reflow-alignment";
 
 /**
@@ -28,20 +28,14 @@ export function reflowSourceSelection(
         });
       continue;
     }
-    const source = selectedSource(node, range).trim();
-    if (source) {
-      const clipped = clipRange(node, range);
-      const start = textOffset(node, clipped);
+    const selected = selectedSource(node, range);
+    if (selected)
       anchors.push({
         blockId: block.id,
-        source,
         page: block.page,
         bounds: block.bounds,
-        start,
-        end: start + clipped.toString().length,
-        text: node.textContent ?? "",
+        ...selected,
       });
-    }
   }
   // Read text keeps restored formulas as TeX; anchors keep extracted text.
   const text = (logical.crossesRows ? logical.text : texText(range)).trim();
@@ -64,23 +58,32 @@ export function reflowSourceSelection(
   };
 }
 
-const clip = (node: Node, range: Range) => clipRange(node, range).toString();
-
-/**
- * Selected extracted text of one reflowed paragraph; a restored sentence maps
- * its selection back through its alignment.
- */
 function selectedSource(node: HTMLElement, range: Range) {
   const sentences = sentenceNodes(node);
-  if (!sentences.some((s) => s.dataset.anchor)) return clip(node, range);
-  return sentences
-    .filter((s) => range.intersectsNode(s))
-    .map((s) =>
-      s.dataset.anchor ? restoredSelection(s, range) : clip(s, range),
-    )
-    .reduce(
-      (all, next) =>
-        all + (all && next && needsSpace(all, next) ? " " : "") + next,
-      "",
-    );
+  if (!sentences.length) sentences.push(node);
+  const text = sentences.map(sentenceText).join("");
+  let offset = 0,
+    start: number | undefined,
+    end = 0;
+  for (const sentence of sentences) {
+    if (range.intersectsNode(sentence)) {
+      const clipped = clipRange(sentence, range);
+      if (!clipped.collapsed) {
+        const from = textOffset(sentence, clipped);
+        const span = sentence.dataset.anchor
+          ? restoredSelection(sentence, range)
+          : { start: from, end: from + clipped.toString().length };
+        if (!span) {
+          if (clipped.toString().trim()) return { source: text };
+        } else {
+          start ??= offset + span.start;
+          end = offset + span.end;
+        }
+      }
+    }
+    offset += sentenceText(sentence).length;
+  }
+  if (start === undefined) return;
+  const source = text.slice(start, end).trim();
+  if (source) return { text, start, end, source };
 }

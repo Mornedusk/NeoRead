@@ -16,13 +16,11 @@ export function useTranslationSelection({
   readingSession,
   translationContent,
   events,
-  reflow,
   policy,
 }: {
   readingSession: ReturnType<typeof useReadingSession>;
   translationContent: ReturnType<typeof useTranslationContent>;
   events: ReaderEvents;
-  reflow: boolean;
 
   policy: BlockPolicy;
 }) {
@@ -78,7 +76,7 @@ export function useTranslationSelection({
       return;
     const range = selected.getRangeAt(0);
     const logical = resolve(pane.current, range);
-    const source = reflow
+    const source = logical.source.length
       ? reflowSourceSelection(pane.current, range, blocks, logical)
       : undefined;
     const target = policy.translate

@@ -1,3 +1,4 @@
+import { blockAsset } from "../block-content";
 import type { Annotation, PDFBlock, ReaderAdapter } from "@neoread/core";
 import { overlap } from "../readers/pdf-reading";
 import { textRange } from "./annotations";
@@ -28,15 +29,17 @@ export function pdfSourceMarkRanges(
     (location.translation && !location.sourceAnchors?.length)
   )
     return [];
+  function anchorText(block: PDFBlock) {
+    if (blockAsset(block)) return block.caption ?? block.text;
+    if (block.text.trim() || !block.ocr) return block.text;
+    const node = reflowSourceElement(host, block.id);
+    return node ? sentenceNodes(node).map(sentenceText).join("") : "";
+  }
   const passages = (location.sourceAnchors ?? []).flatMap((anchor) => {
     const candidates = blocks.filter(
       (block) =>
         block.page === anchor.page &&
-        compact(
-          block.image && !block.ocr
-            ? (block.caption ?? block.text)
-            : block.text,
-        ).includes(compact(anchor.source)),
+        compact(anchorText(block)).includes(compact(anchor.source)),
     );
     const block =
       candidates.find((block) => block.id === anchor.blockId) ??

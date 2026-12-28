@@ -1,3 +1,4 @@
+import { nativeTranslation } from "./reflow";
 import { formulaCoordinates } from "./formula-coordinates";
 import { selectionContext } from "../readers/selection-context";
 import type {
@@ -45,6 +46,10 @@ export function translatedSelection(
         ? sentenceIndexesIn(node, clipped)
         : translation.sentences.map((_, i) => i);
     if (!sentenceIndexes.length) continue;
+    const native = nativeTranslation(block.text, translation);
+    const sources = native
+      ? sentenceIndexes.map((i) => sentenceAnchor(native.sentences[i]))
+      : [block.text];
     text.push(part);
     ranges.push({
       blockId: block.id,
@@ -61,9 +66,7 @@ export function translatedSelection(
             )
             .join("")
             .trim(),
-      sourceText: sentenceIndexes
-        .map((i) => sentenceAnchor(translation.sentences[i]))
-        .join(""),
+      sourceText: sources.join(""),
       // Offsets are paragraph-relative: an earlier sentence can move this mark.
       targetText,
       renderedText: coordinates?.text,
@@ -73,10 +76,8 @@ export function translatedSelection(
     });
     passages.push({
       blockId: block.id,
-      sources: sentenceIndexes.map((i) =>
-        sentenceAnchor(translation.sentences[i]),
-      ),
-      sourceOffset: translation.sentences
+      sources,
+      sourceOffset: native?.sentences
         .slice(0, sentenceIndexes[0])
         .map(sentenceAnchor)
         .join("")
