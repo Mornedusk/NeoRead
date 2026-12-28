@@ -10,16 +10,21 @@ import (
 // Recognizer normalizes image-first responses from a local inference backend.
 type Recognizer struct {
 	runtime *paddleVL
-	infer   func(context.Context, string, []byte, func()) (string, error)
+	infer   inference
 }
 
 // FromInference applies the same decoding rules to an externally managed backend.
-func FromInference(infer func(context.Context, string, []byte, func()) (string, error)) *Recognizer {
+func FromInference(infer inference) *Recognizer {
 	return &Recognizer{infer: infer}
 }
 
 func (r *Recognizer) RecognizeText(ctx context.Context, crop []byte, ready func()) (string, error) {
-	raw, err := r.infer(ctx, "OCR:", crop, ready)
+	infer, release, err := r.lease(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	raw, err := infer(ctx, "OCR:", crop, ready)
 	if err != nil {
 		return "", err
 	}
@@ -36,7 +41,12 @@ func (r *Recognizer) RecognizeText(ctx context.Context, crop []byte, ready func(
 }
 
 func (r *Recognizer) RecognizeTable(ctx context.Context, crop []byte, ready func()) (string, error) {
-	raw, err := r.infer(ctx, tableTask, crop, ready)
+	infer, release, err := r.lease(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	raw, err := infer(ctx, tableTask, crop, ready)
 	if err != nil {
 		return "", err
 	}
@@ -49,7 +59,12 @@ func (r *Recognizer) RecognizeTable(ctx context.Context, crop []byte, ready func
 
 func (r *Recognizer) RecognizeFormula(ctx context.Context, crop []byte, source string, display bool, ready func()) (string, error) {
 	crop, original := formulaCrop(crop)
-	raw, err := r.infer(ctx, formulaTask, crop, ready)
+	infer, release, err := r.lease(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	raw, err := infer(ctx, formulaTask, crop, ready)
 	if err != nil {
 		return "", err
 	}
@@ -62,7 +77,13 @@ func (r *Recognizer) RecognizeFormula(ctx context.Context, crop []byte, source s
 		if parent, ok := ctx.Value(metricsKey{}).(*Metrics); ok {
 			stats.DocumentID, stats.BlockID, stats.Attempt = parent.DocumentID, parent.BlockID, parent.Attempt
 		}
-		n, readErr := r.infer(WithMetrics(ctx, stats), "OCR:", label, func() {})
+		n, readErr := infer(WithMetrics(ctx, stats), "OCR:", label, func() {})
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if readErr == context.Canceled {
+			return "", readErr
+		}
 		n = strings.Join(strings.Fields(n), "")
 		if readErr == nil && ValidFormulaNumber(n) {
 			return normalizeFormula(raw, n)

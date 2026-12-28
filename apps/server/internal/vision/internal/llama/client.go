@@ -30,13 +30,13 @@ type Client struct {
 	log        func(slog.Level, string, ...any)
 }
 
-func New(port int, token string, log func(slog.Level, string, ...any)) *Client {
+func New(port, slots int, token string, log func(slog.Level, string, ...any)) *Client {
 	return &Client{
 		url:   fmt.Sprintf("http://127.0.0.1:%d", port),
 		token: token,
 		log:   log,
 		client: http.Client{
-			Transport:     &http.Transport{},
+			Transport:     &http.Transport{MaxIdleConnsPerHost: slots, MaxConnsPerHost: slots},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
@@ -80,6 +80,7 @@ func (p *Client) Complete(ctx context.Context, prompt string, image []byte, stat
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		status := resp.StatusCode
+		stats.HTTPStatus = status
 		if p.log != nil {
 			p.log(slog.LevelError, "paddle_vl.request_failed", "status", status)
 		}
@@ -89,6 +90,7 @@ func (p *Client) Complete(ctx context.Context, prompt string, image []byte, stat
 }
 
 type Stats struct {
+	HTTPStatus       int
 	MaxTokens        int
 	FinishReason     string
 	PromptTokens     int

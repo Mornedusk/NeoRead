@@ -30,7 +30,7 @@ func TestPaddleVLProtocol(t *testing.T) {
 		_, _ = w.Write([]byte(`data: {"choices":[{"delta":{"content":"x"},"finish_reason":"` + finish + `"}]}` + "\n\n"))
 	}))
 	defer server.Close()
-	p := New(server.Listener.Addr().(*net.TCPAddr).Port, "local", func(slog.Level, string, ...any) {})
+	p := New(server.Listener.Addr().(*net.TCPAddr).Port, 1, "local", func(slog.Level, string, ...any) {})
 	defer p.Close()
 	call := func() (string, error) {
 		return p.Complete(t.Context(), "Formula Recognition:", []byte{1, 2, 3}, &Stats{MaxTokens: 1024})
@@ -53,7 +53,7 @@ func TestRefuseInferenceRedirect(t *testing.T) {
 		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
 	}))
 	defer source.Close()
-	p := New(source.Listener.Addr().(*net.TCPAddr).Port, "local", func(slog.Level, string, ...any) {})
+	p := New(source.Listener.Addr().(*net.TCPAddr).Port, 1, "local", func(slog.Level, string, ...any) {})
 	defer p.Close()
 	if p.Ready(t.Context()) {
 		t.Fatal("redirect counted as healthy")
@@ -98,7 +98,7 @@ func TestRepetitionClosesRequest(t *testing.T) {
 		close(released)
 	}))
 	defer server.Close()
-	p := New(server.Listener.Addr().(*net.TCPAddr).Port, "local", nil)
+	p := New(server.Listener.Addr().(*net.TCPAddr).Port, 1, "local", nil)
 	defer p.Close()
 	p.client.Timeout = 3 * time.Second
 	_, err := p.Complete(t.Context(), "OCR:", nil, &Stats{MaxTokens: 2048})
@@ -146,7 +146,7 @@ func TestStreamProgressAndReadErrors(t *testing.T) {
 func TestRetryHTTPStatus(t *testing.T) {
 	for _, status := range []int{400, 408, 429, 500, 501, 502, 503, 504} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
-		p := New(srv.Listener.Addr().(*net.TCPAddr).Port, "local", nil)
+		p := New(srv.Listener.Addr().(*net.TCPAddr).Port, 1, "local", nil)
 		_, err := p.Complete(t.Context(), OCRPrompt, nil, &Stats{MaxTokens: 64})
 		p.Close()
 		srv.Close()

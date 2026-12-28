@@ -1,4 +1,4 @@
-// A single-slot backend that deliberately ignores socket cancellation.
+// Test backend with a barrier for simultaneous requests.
 package main
 
 import (
@@ -6,21 +6,43 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
+	"time"
 )
 
 func main() {
 	var port, key string
+	var slots, size int
 	for i, arg := range os.Args {
 		switch arg {
+		case "--list-devices":
+			fmt.Println(" Vulkan0: NVIDIA RTX (7802 MiB, 7034 MiB free)")
+			return
 		case "--port":
 			port = os.Args[i+1]
 		case "--api-key":
 			key = os.Args[i+1]
+		case "--parallel":
+			slots, _ = strconv.Atoi(os.Args[i+1])
+		case "--ctx-size":
+			size, _ = strconv.Atoi(os.Args[i+1])
 		}
 	}
-	var slot sync.Mutex
+	if size != max(8192, slots*4096) {
+		panic("wrong context")
+	}
+	f, err := os.OpenFile("starts", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Fprintln(f, slots)
+	f.Close()
+	if os.Getenv("FAIL_MULTI") != "" && slots > 1 {
+		os.Exit(1)
+	}
+	var active atomic.Int32
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+key {
 			w.WriteHeader(401)
@@ -29,18 +51,45 @@ func main() {
 		if r.URL.Path == "/health" {
 			return
 		}
-		slot.Lock()
-		defer slot.Unlock()
 		data, _ := io.ReadAll(r.Body)
-		if strings.Contains(string(data), "Formula Recognition:") {
-			fmt.Fprintf(w, "data: %s\n\n", `{"choices":[{"delta":{"content":"x=1"},"finish_reason":"stop"}]}`)
+		body := string(data)
+		n := active.Add(1)
+		defer active.Add(-1)
+		if n > int32(slots) {
+			w.WriteHeader(429)
 			return
 		}
-		fmt.Fprintf(w, "data: %s\n\n", `{"choices":[{"delta":{"content":"`+strings.Repeat("loop", 160)+`"}}]}`)
-		w.(http.Flusher).Flush()
-		select {}
+		if n == int32(slots) {
+			os.WriteFile("full", nil, 0600)
+		}
+		for os.Getenv("BARRIER") != "" {
+			if _, err := os.Stat("resume"); err == nil {
+				break
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		switch {
+		case strings.Contains(body, "base64,ZmFpbA=="): // fail
+			w.WriteHeader(500)
+			return
+		case strings.Contains(body, "base64,bG9vcA=="): // loop
+			fmt.Fprintf(w, "data: %s\n\n", `{"choices":[{"delta":{"content":"`+strings.Repeat("loop", 160)+`"}}]}`)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		out := "ok"
+		if strings.Contains(body, "Formula Recognition:") {
+			out = "x=1"
+		}
+		if strings.Contains(body, `"max_tokens":64`) {
+			out = "(7.1)"
+		}
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q},\"finish_reason\":\"stop\"}]}\n\n", out)
 	})
-	if err := http.ListenAndServe("127.0.0.1:"+port, nil); err != nil {
-		panic(err)
-	}
+	panic(http.ListenAndServe("127.0.0.1:"+port, nil))
 }

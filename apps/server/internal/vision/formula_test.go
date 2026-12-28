@@ -86,7 +86,7 @@ func TestFormulaKeepsOneEquationNumber(t *testing.T) {
 	}
 }
 
-func TestFormulaReadsIsolatedScanNumberOnlyWhenMissing(t *testing.T) {
+func numberedFormula(t *testing.T) []byte {
 	img := image.NewRGBA(image.Rect(0, 0, 500, 80))
 	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
 	for _, box := range []image.Rectangle{image.Rect(0, 0, 500, 1), image.Rect(0, 78, 500, 80), image.Rect(10, 20, 414, 55), image.Rect(460, 20, 490, 55)} {
@@ -96,6 +96,11 @@ func TestFormulaReadsIsolatedScanNumberOnlyWhenMissing(t *testing.T) {
 	if err := png.Encode(&data, img); err != nil {
 		t.Fatal(err)
 	}
+	return data.Bytes()
+}
+
+func TestFormulaReadsIsolatedScanNumberOnlyWhenMissing(t *testing.T) {
+	crop := numberedFormula(t)
 	failed := FromInference(func(_ context.Context, prompt string, _ []byte, _ func()) (string, error) {
 		if prompt == formulaTask {
 			return "x=1", nil
@@ -113,7 +118,7 @@ func TestFormulaReadsIsolatedScanNumberOnlyWhenMissing(t *testing.T) {
 		}
 	}}
 	ctx := WithMetrics(t.Context(), &Metrics{DocumentID: "doc", BlockID: "b", Attempt: 2})
-	if got, err := failed.RecognizeFormula(ctx, data.Bytes(), "", true, nil); err != nil || got != "$$\nx=1\n$$\n" {
+	if got, err := failed.RecognizeFormula(ctx, crop, "", true, nil); err != nil || got != "$$\nx=1\n$$\n" {
 		t.Fatal(got, err)
 	}
 	if fields["documentId"] != "doc" || fields["blockId"] != "b" || fields["attempt"] != 2 || fields["substage"] != "number" {
@@ -134,7 +139,7 @@ func TestFormulaReadsIsolatedScanNumberOnlyWhenMissing(t *testing.T) {
 			}
 			return "(7.1)", nil
 		})
-		got, err := s.RecognizeFormula(t.Context(), data.Bytes(), source, true, func() {})
+		got, err := s.RecognizeFormula(t.Context(), crop, source, true, func() {})
 		s.Close()
 		if err != nil || got != "$$\nx=1\n\\tag*{(7.1)}\n$$\n" || (strings.HasSuffix(source, "(7.1)") && labels != 0) || (!strings.HasSuffix(source, "(7.1)") && labels != 1) {
 			t.Fatal(got, labels, err)
