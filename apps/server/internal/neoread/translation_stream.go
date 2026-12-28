@@ -11,40 +11,54 @@ import (
 	"time"
 )
 
-// Snapshot and subscription share the lock with all writes and publications.
+// Register before reading the snapshot so concurrent commits queue behind it.
 type translationFeed struct {
 	mu          sync.Mutex
 	subscribers map[string]map[*translationSubscription]struct{}
 }
 type translationSubscription struct {
-	ch             chan TranslationBlock
+	*translationQueue
+	baseline       map[string]translationDescription
 	blocks         map[string]translationDescription
 	idle, replaced bool
 }
 
 func (s *translationService) subscribeTranslations(id string) ([]TranslationBlock, <-chan TranslationBlock, func(), error) {
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
-	m, err := s.readLayout(id)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, nil, nil, err
-	}
 	d, err := s.Store.ActiveDocument(id)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return s.feed.subscribe(id, m, d.ByChapter, func() ([]TranslationBlock, error) { return s.visibleTranslations(id, m) })
-}
-
-func (s *translationFeed) subscribe(id string, m layoutManifest, byChapter bool, snapshot func() ([]TranslationBlock, error)) ([]TranslationBlock, <-chan TranslationBlock, func(), error) {
-	items, err := snapshot()
-	if err != nil {
+	initial, err := s.cachedLayout(id)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, nil, err
 	}
-	sub := &translationSubscription{ch: make(chan TranslationBlock, 64), blocks: map[string]translationDescription{}, idle: byChapter || m.Run != "", replaced: m.Run != ""}
-	for _, b := range m.Blocks {
-		sub.blocks[b.ID] = describeTranslation(b)
+	sub := &translationSubscription{translationQueue: newTranslationQueue(), blocks: map[string]translationDescription{}, idle: d.ByChapter || initial.Run != "", replaced: initial.Run != ""}
+	sub.buffering = true
+	unsubscribe := s.feed.register(id, sub)
+	// Read again after registration to include pages published during setup.
+	m, err := s.readLayout(id)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		unsubscribe()
+		return nil, nil, nil, err
 	}
+	baseline := make(map[string]translationDescription, len(m.Blocks))
+	for _, b := range m.Blocks {
+		baseline[b.ID] = describeTranslation(b)
+	}
+	items, err := s.visibleTranslations(id, m)
+	if err != nil {
+		unsubscribe()
+		return nil, nil, nil, err
+	}
+	s.feed.mu.Lock()
+	sub.baseline = baseline
+	sub.resume()
+	s.feed.mu.Unlock()
+	return items, sub.ch, unsubscribe, nil
+}
+func (s *translationFeed) register(id string, sub *translationSubscription) func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.subscribers == nil {
 		s.subscribers = map[string]map[*translationSubscription]struct{}{}
 	}
@@ -52,19 +66,18 @@ func (s *translationFeed) subscribe(id string, m layoutManifest, byChapter bool,
 		s.subscribers[id] = map[*translationSubscription]struct{}{}
 	}
 	s.subscribers[id][sub] = struct{}{}
-	unsubscribe := func() {
+	return func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		sub.stop()
 		delete(s.subscribers[id], sub)
 		if len(s.subscribers[id]) == 0 {
 			delete(s.subscribers, id)
 		}
 	}
-	return items, sub.ch, unsubscribe, nil
 }
 
-// Read only affected rows once for all subscribers. A slow reader reconnects
-// for a fresh snapshot. A committed write is never reported as a save failure
+// Read only affected rows once for all subscribers. A committed write is never reported as a save failure
 // if a subsequent refresh fails.
 func (s *translationService) publishChanges(id string, changes []TranslationBlock) {
 	if len(changes) == 0 || len(s.feed.subscribers[id]) == 0 {
@@ -86,7 +99,7 @@ func (s *translationService) publishChanges(id string, changes []TranslationBloc
 	if err != nil {
 		s.diagnosticEvent(slog.LevelError, "translation.stream_refresh_failed", "documentId", id, "phase", "snapshot")
 		for sub := range s.feed.subscribers[id] {
-			close(sub.ch)
+			sub.stop()
 		}
 		delete(s.feed.subscribers, id)
 	}
@@ -111,10 +124,12 @@ func (s *translationService) publishBlocks(id string, m layoutManifest, changes 
 	if err != nil {
 		return err
 	}
-subscribers:
 	for sub := range s.feed.subscribers[id] {
 		for i, blockID := range ids {
 			d, known := sub.blocks[blockID]
+			if !known {
+				d, known = sub.baseline[blockID]
+			}
 			// A scan gains a text key only once its crop is recognized.
 			next := descriptions[blockID]
 			if !known || (d.kind == conversionOCR && d.conversionHash == next.conversionHash) {
@@ -138,13 +153,7 @@ subscribers:
 			if !ok {
 				continue
 			}
-			select {
-			case sub.ch <- item:
-			default:
-				delete(s.feed.subscribers[id], sub)
-				close(sub.ch)
-				continue subscribers
-			}
+			sub.push(item)
 		}
 	}
 	return nil
