@@ -167,15 +167,6 @@ export function PDFReadingView({
   });
   const { geometry, input, translatedScroll, changeMode, activePopup } =
     readingSync;
-  const translationSelection = useTranslationSelection({
-    readingSession,
-    translationContent,
-    events,
-    reflow,
-    sourceOnly,
-  });
-  const { sourceSelection, translatedSelection, bindPane } =
-    translationSelection;
   const readingAdapter = useReadingAdapter({
     readingSync,
     readingSession,
@@ -208,6 +199,15 @@ export function PDFReadingView({
       theme.tableOriginal,
     ],
   );
+  const translationSelection = useTranslationSelection({
+    readingSession,
+    translationContent,
+    events,
+    reflow,
+    policy,
+  });
+  const { sourceSelection, translatedSelection, bindPane } =
+    translationSelection;
   const paragraphTools = useParagraphTools({
     readingSession,
     translationContent,

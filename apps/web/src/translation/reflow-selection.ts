@@ -1,4 +1,4 @@
-import { selectedRows } from "./selection";
+import { logicalSelection, type LogicalSelection } from "./logical-selection";
 import type { PDFBlock, PDFLocation, ReaderSelection } from "@neoread/core";
 import { selectionContext } from "../readers/selection-context";
 import { texText } from "../chat/tex-text";
@@ -14,30 +14,20 @@ export function reflowSourceSelection(
   host: HTMLElement,
   range: Range,
   blocks: PDFBlock[],
+  logical: LogicalSelection = logicalSelection(host, range, blocks, new Map()),
 ): ReaderSelection | undefined {
   const anchors: NonNullable<PDFLocation["sourceAnchors"]> = [];
-  const selected: string[] = [];
-  let missing = false;
-  for (const { block, node } of selectedRows(
-    host,
-    range,
-    blocks,
-    "[data-reflow-source]",
-  )) {
+  for (const { block, node, source: full } of logical.source) {
     if (!node) {
-      if (block.text.trim() && (!block.image || block.ocr)) {
-        missing = true;
-        selected.push(block.text);
+      if (full)
         anchors.push({
           blockId: block.id,
-          source: block.text,
+          source: full,
           page: block.page,
           bounds: block.bounds,
         });
-      }
       continue;
     }
-    selected.push(texText(clipRange(node, range)));
     const source = selectedSource(node, range).trim();
     if (source) {
       const clipped = clipRange(node, range);
@@ -54,7 +44,7 @@ export function reflowSourceSelection(
     }
   }
   // Read text keeps restored formulas as TeX; anchors keep extracted text.
-  const text = (missing ? selected.join("\n\n") : texText(range)).trim();
+  const text = (logical.crossesRows ? logical.text : texText(range)).trim();
   if (!anchors.length || !text) return;
   const rect = range.getBoundingClientRect();
   return {

@@ -32,7 +32,11 @@ export function pdfSourceMarkRanges(
     const candidates = blocks.filter(
       (block) =>
         block.page === anchor.page &&
-        compact(block.text).includes(compact(anchor.source)),
+        compact(
+          block.image && !block.ocr
+            ? (block.caption ?? block.text)
+            : block.text,
+        ).includes(compact(anchor.source)),
     );
     const block =
       candidates.find((block) => block.id === anchor.blockId) ??

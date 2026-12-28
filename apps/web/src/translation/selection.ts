@@ -9,72 +9,16 @@ import type {
   TranslationLocation,
 } from "@neoread/core";
 import { sentenceAnchor } from "@neoread/core";
-import { texText } from "../chat/tex-text";
+
 import { clipRange, sentenceIndexesIn } from "./dom-ranges";
 
-/** Range endpoints stay mounted. Resolve fully selected rows between them
- * from the same reading order even if they have already left the DOM. */
-export function* selectedRows(
-  host: HTMLElement,
-  range: Range,
-  blocks: PDFBlock[],
-  selector: string,
-) {
-  const nodes = [...host.querySelectorAll<HTMLElement>(selector)].filter(
-    (node) => range.intersectsNode(node),
-  );
-  const byId = new Map(
-    nodes.map((node) => [
-      node.dataset.translationBlock ?? node.dataset.reflowSource,
-      node,
-    ]),
-  );
-  const first = nodes[0],
-    last = nodes.at(-1);
-  if (!first || !last) return;
-  const start = blocks.findIndex((b) => byId.get(b.id) === first);
-  if (start < 0) return;
-  const mounted = new Set(
-    Array.from(
-      host.querySelectorAll<HTMLElement>("[data-reader-row]"),
-      (row) => row.dataset.readerRow,
-    ),
-  );
-  for (let i = start; i < blocks.length; i++) {
-    const block = blocks[i],
-      node = byId.get(block.id);
-    if (node || !mounted.has(block.id)) yield { block, node };
-    if (node === last) break;
-  }
-}
-/** The selected text on one side of an interleaved reflow view. */
-export function selectedSideText(
-  host: HTMLElement,
-  range: Range,
-  selector: string,
-  blocks: PDFBlock[],
-  byId: ReadonlyMap<string, TranslationBlock>,
-) {
-  return [...selectedRows(host, range, blocks, selector)]
-    .map(({ block, node }) =>
-      node
-        ? texText(clipRange(node, range)).trim()
-        : selector === "[data-reflow-source]"
-          ? block.text
-          : byId
-              .get(block.id)
-              ?.sentences.map((s) => s.target)
-              .join(""),
-    )
-    .filter(Boolean)
-    .join("\n\n");
-}
-
+import { logicalSelection, type LogicalSelection } from "./logical-selection";
 export function translatedSelection(
   host: HTMLElement,
   range: Range,
   blocks: PDFBlock[],
   translations: TranslationBlock[] | ReadonlyMap<string, TranslationBlock>,
+  logical?: LogicalSelection,
 ) {
   const text: string[] = [];
   const ranges: NonNullable<TranslationLocation["ranges"]> = [];
@@ -83,12 +27,9 @@ export function translatedSelection(
   const byId = Array.isArray(translations)
     ? new Map(translations.map((t) => [t.blockId, t]))
     : translations;
-  for (const { block, node } of selectedRows(
-    host,
-    range,
-    blocks,
-    "[data-translation-block]",
-  )) {
+  for (const { block, node, text: part } of (
+    logical ?? logicalSelection(host, range, blocks, byId)
+  ).target) {
     const translation = byId.get(block.id);
     if (translation?.status !== "complete") continue;
     const clipped = node ? clipRange(node, range) : undefined;
@@ -104,7 +45,7 @@ export function translatedSelection(
         ? sentenceIndexesIn(node, clipped)
         : translation.sentences.map((_, i) => i);
     if (!sentenceIndexes.length) continue;
-    text.push(clipped ? texText(clipped) : quote);
+    text.push(part);
     ranges.push({
       blockId: block.id,
       sourceHash: translation.sourceHash,

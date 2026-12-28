@@ -3415,3 +3415,80 @@ it("resolves duplicate chapter citations before mounting the linked remote entry
     delete adapter.resolveCitation;
   }
 });
+
+it("copies and annotates a virtual bilingual span including a detached caption", async () => {
+  const bounds = { x: 0, y: 0, width: 1, height: 0.1 };
+  const blocks: PDFBlock[] = Array.from({ length: 200 }, (_, i) => ({
+    id: "row" + i,
+    page: i + 2,
+    bounds,
+    label: "text",
+    text: "Source " + i + ".",
+  }));
+  blocks[100] = {
+    ...blocks[100],
+    label: "image",
+    text: "OCR noise",
+    image: "figure.png",
+    caption: "Figure 7. Offscreen caption.",
+  };
+  await renderView(defaultTheme, blocks);
+  await click("重排");
+  await act(async () =>
+    fixture.push!({
+      event: "snapshot",
+      data: [
+        fixture.translations[0],
+        {
+          blockId: "row100",
+          sourceHash: "figure",
+          status: "complete",
+          sentences: [
+            { source: "Figure 7. Offscreen caption.", target: "图七。" },
+          ],
+        },
+      ],
+    }),
+  );
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  const start = pane.querySelector(
+    '[data-translation-block="p1-b1"] [data-sentence]',
+  )!;
+  const selected = window.getSelection()!;
+  const range = document.createRange();
+  range.selectNodeContents(start);
+  selected.removeAllRanges();
+  selected.addRange(range);
+  await act(async () => {
+    pane.scrollTop = 100000;
+    pane.dispatchEvent(new Event("scroll"));
+  });
+  expect(pane.querySelector('[data-reader-row="row100"]')).toBeNull();
+  const end = pane.querySelector(
+    '[data-reflow-source="row199"] [data-source-sentence]',
+  )!;
+  range.setEnd(end.firstChild!, 6);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  const setData = vi.fn();
+  const event = Object.assign(
+    new Event("copy", { bubbles: true, cancelable: true }),
+    { clipboardData: { setData } },
+  );
+  document.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  const text = setData.mock.calls[0][1];
+  expect(text).toContain("Figure 7. Offscreen caption.");
+  expect(text).toContain("图七。");
+  expect(text).not.toContain("OCR noise");
+  expect(text).toContain("Source 98.");
+  await act(async () =>
+    end.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+  );
+  const parts = fixture.ready!.getSelection()!.parts!;
+  expect(
+    parts[0].location.sourceAnchors?.some((a) => a.blockId === "row100"),
+  ).toBe(true);
+  expect(
+    parts[1].location.translation?.ranges?.some((a) => a.blockId === "row100"),
+  ).toBe(true);
+});
