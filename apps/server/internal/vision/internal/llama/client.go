@@ -217,7 +217,10 @@ func decode(ctx context.Context, body io.Reader, stats *Stats, prompt string) (s
 var tableToken = regexp.MustCompile(`(?i)<(/?)(td|th)(?:\s+[^>]*)?>|<[felux]cel>|\|[^|\r\n]*\|`)
 var matrixUnits = regexp.MustCompile(`(?:^|[^\\])&|\\\\`)
 var matrixRow = regexp.MustCompile(`\\\\`)
-var tableRow = regexp.MustCompile(`(?i)</tr\s*>|<nl>|\r?\n`)
+var htmlCell = regexp.MustCompile(`(?i)</?t[hdr](?:\s+[^>]*)?>`)
+var htmlRow = regexp.MustCompile(`(?i)</tr\s*>`)
+var otslRow = regexp.MustCompile(`(?i)<nl>`)
+var markdownRow = regexp.MustCompile(`\r?\n`)
 var tableMarkup = regexp.MustCompile(`<[^>]*>`)
 
 // Ignore the partial rows at either end of the periodic suffix. A row
@@ -225,7 +228,15 @@ var tableMarkup = regexp.MustCompile(`<[^>]*>`)
 func populatedRows(prompt, tail string) bool {
 	separator := matrixRow
 	if prompt == TablePrompt {
-		separator = tableRow
+		// A periodic suffix can begin mid-row, after the opening <tr>.
+		switch {
+		case htmlCell.MatchString(tail):
+			separator = htmlRow
+		case otslRow.MatchString(tail):
+			separator = otslRow
+		default:
+			separator = markdownRow
+		}
 	}
 	rows := separator.Split(tail, -1)
 	if len(rows) >= 3 {

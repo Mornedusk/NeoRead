@@ -192,3 +192,16 @@ func TestEmptyRowsDoNotAdvanceGeneration(t *testing.T) {
 		t.Fatal("rejected populated matrix")
 	}
 }
+
+func TestFormattedHeaderCellsStayInOneLogicalRow(t *testing.T) {
+	row := "<tr>\n"
+	for range 60 {
+		row += "<th></th>\n"
+		if repeating(TablePrompt, row) {
+			t.Fatal("layout whitespace ended an HTML row")
+		}
+	}
+	if !repeating(TablePrompt, strings.Repeat("<tr>\n<th></th>\n</tr>\n", 60)) {
+		t.Fatal("missed empty logical rows")
+	}
+}
