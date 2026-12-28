@@ -113,7 +113,7 @@ func TestRepetitionClosesRequest(t *testing.T) {
 }
 
 func TestTableStructureIsNotAContentLoop(t *testing.T) {
-	for _, row := range []string{"<ecel><ecel><nl>", "| 0 | 0 |\n", "<tr><td>0</td></tr>"} {
+	for _, row := range []string{"<ecel><fcel>0<nl>", "| 0 | 0 |\n", "<tr><td>0</td></tr>"} {
 		if repeating(TablePrompt, strings.Repeat(row, 200)) {
 			t.Fatal(row)
 		}
@@ -176,5 +176,19 @@ func TestStreamedTableHeadersAndLoop(t *testing.T) {
 		} else if err != nil || got != strings.Repeat(tc.unit, tc.count) {
 			t.Fatal(tc.unit, err)
 		}
+	}
+}
+
+func TestEmptyRowsDoNotAdvanceGeneration(t *testing.T) {
+	for _, tc := range []struct{ prompt, unit string }{
+		{FormulaPrompt, "\\\\\n"}, {FormulaPrompt, " & & \\\\ \n"},
+		{TablePrompt, "<tr><td></td></tr>"}, {TablePrompt, "<ecel><ecel><nl>"}, {TablePrompt, "| | |\n"},
+	} {
+		if !repeating(tc.prompt, strings.Repeat(tc.unit, 200)) {
+			t.Errorf("accepted empty rows %q", tc.unit)
+		}
+	}
+	if repeating(FormulaPrompt, strings.Repeat("0&0&1\\\\\n", 200)) {
+		t.Fatal("rejected populated matrix")
 	}
 }

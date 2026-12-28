@@ -216,8 +216,39 @@ func decode(ctx context.Context, body io.Reader, stats *Stats, prompt string) (s
 // A line break on its own never advances a row.
 var tableToken = regexp.MustCompile(`(?i)<(/?)(td|th)(?:\s+[^>]*)?>|<[felux]cel>|\|[^|\r\n]*\|`)
 var matrixUnits = regexp.MustCompile(`(?:^|[^\\])&|\\\\`)
+var matrixRow = regexp.MustCompile(`\\\\`)
+var tableRow = regexp.MustCompile(`(?i)</tr\s*>|<nl>|\r?\n`)
+var tableMarkup = regexp.MustCompile(`<[^>]*>`)
+
+// Ignore the partial rows at either end of the periodic suffix. A row
+// delimiter alone contributes nothing, even if it repeats many times.
+func populatedRows(prompt, tail string) bool {
+	separator := matrixRow
+	if prompt == TablePrompt {
+		separator = tableRow
+	}
+	rows := separator.Split(tail, -1)
+	if len(rows) >= 3 {
+		rows = rows[1 : len(rows)-1]
+	} else if prompt == TablePrompt {
+		// Complete column headers can legitimately be empty.
+		return true
+	}
+	for _, row := range rows {
+		if prompt == TablePrompt {
+			row = tableMarkup.ReplaceAllString(row, "")
+		}
+		if strings.Trim(row, " \t\r\n&|{}\\") != "" {
+			return true
+		}
+	}
+	return false
+}
 
 func structuralProgress(prompt, tail string) bool {
+	if !populatedRows(prompt, tail) {
+		return false
+	}
 	switch prompt {
 	case TablePrompt:
 		// The suffix may start inside a cell. Count only complete HTML pairs,
