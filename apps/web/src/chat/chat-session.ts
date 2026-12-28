@@ -1,79 +1,15 @@
+import {
+  finishAttempt,
+  reduceAttempt,
+  type PendingAnswer,
+  type ChatInput,
+} from "./attempt";
+export type { PendingAnswer, LiveReadSources, ChatInput } from "./attempt";
+import { matchesRun } from "./run-stream";
+import { reportDiagnostic } from "../diagnostics";
 import { api, chat, type ChatStreamEvent } from "@neoread/api";
-import type {
-  ChatRun,
-  ToolActivity,
-  DocumentLocation,
-  ImageAttachment,
-  Message,
-  SourceReference,
-  WorkTimelinePart,
-} from "@neoread/core";
+import type { ChatRun, Message } from "@neoread/core";
 import { refreshAIConfig } from "../store";
-export type ChatInput = {
-  skill?: string;
-  /** Stable identity of the question across explicit regeneration attempts. */
-  userMessageId?: string;
-  readingLocation?: DocumentLocation;
-  provider: string;
-  bindingVersion?: string;
-  prompt: string;
-  context: string;
-  references: SourceReference[];
-  attachments: ImageAttachment[];
-};
-/**
- * Passages the current attempt of an unsaved answer has actually read. `keys`
- * keeps its identity until it changes, so renderers can memoize on it.
- */
-export type LiveReadSources = {
-  runId: string;
-  attemptId: string;
-  keys: readonly string[];
-};
-type LiveWorkPart = WorkTimelinePart | { kind: "draft"; text: string };
-
-export type PendingAnswer = {
-  tools?: ToolActivity[];
-  workTimeline?: LiveWorkPart[];
-  reasoning?: string;
-  draft?: string;
-  key: string;
-  content: string;
-  phase:
-    | "generating"
-    | "syncing"
-    | "saved"
-    | "incomplete"
-    | "unconfirmed"
-    | "cancelled";
-  notice: string;
-  activity?: Extract<ChatStreamEvent, { event: "activity" }>["data"];
-  fallback: string;
-  input: ChatInput;
-  savedId?: string;
-  error?: string;
-  regenerationBlocked?: boolean;
-  run?: ChatRun;
-  reconnectable?: boolean;
-  runStatusUnconfirmed?: boolean;
-  readSources?: LiveReadSources;
-  controller: AbortController;
-};
-
-function appendWorkText(
-  parts: LiveWorkPart[],
-  kind: "reasoning" | "draft",
-  text: string,
-  separate: boolean,
-) {
-  if (!text) return;
-  const last = parts.at(-1);
-  if (!separate && last?.kind === kind) {
-    parts[parts.length - 1] = { kind, text: last.text + text };
-  } else {
-    parts.push({ kind, text });
-  }
-}
 export type ChatSnapshot = {
   messages: Message[];
   messageKeys: Record<string, string>;
@@ -91,12 +27,13 @@ export interface ChatTransport {
     signal: AbortSignal,
     emit: (event: ChatStreamEvent) => void,
   ) => Promise<void>;
-  cancel?: () => Promise<unknown>;
+  cancel?: (userMessageId: string) => Promise<unknown>;
   stream: (
     id: string,
-    input: ChatInput,
+    input: PendingAnswer["input"],
     signal: AbortSignal,
     emit: (event: ChatStreamEvent) => void,
+    onStarted: (run: ChatRun) => void,
   ) => Promise<void>;
 }
 const transport: ChatTransport = {
@@ -157,9 +94,7 @@ export class ChatSession {
     this.state = {
       ...this.state,
       ...patch,
-      pending: this.active
-        ? { ...this.active, workTimeline: this.active.workTimeline?.slice() }
-        : undefined,
+      pending: this.active ? { ...this.active } : undefined,
     };
     for (const listener of this.listeners) listener();
   }
@@ -180,19 +115,21 @@ export class ChatSession {
     if (this.state.busy) return;
     const serial = ++this.serial;
     try {
+      const signal = this.querySignal();
       const [messages, run] = await Promise.all([
-        this.io.messages(this.documentId, this.querySignal()),
-        this.io.latestRun?.(),
+        this.io.messages(this.documentId, signal),
+        this.io.latestRun?.(signal),
       ]);
       if (this.alive && serial === this.serial) {
+        this.validateHistory(messages);
         const last = messages.at(-1);
         const messageKeys = { ...this.state.messageKeys };
-        if (!this.active && last?.role === "user") {
+        if ((!this.active || this.active.savedId) && last?.role === "user") {
           this.active = {
             key: `question-${last.id}`,
             content: "",
             phase: "incomplete",
-            notice: "上一轮回答未完成，可重新生成。",
+            notice: "",
             fallback: "",
             input: {
               userMessageId: last.id,
@@ -206,36 +143,31 @@ export class ChatSession {
             },
             controller: new AbortController(),
           };
-          messageKeys[last.id] = `${this.active.key}-user`;
         }
+        if (this.active && !this.active.savedId)
+          this.applyHistory(messages, this.active, messageKeys);
         this.publish({
           messages,
           messageKeys,
           loaded: true,
           loadError: undefined,
         });
+        const pending = this.active;
         if (
-          run &&
           this.current(serial) &&
-          (run.status === "running" ||
-            (last?.role === "user" && run.userMessageId === last.id))
+          this.io.resume &&
+          pending &&
+          !pending.regenerationBlocked &&
+          !pending.savedId &&
+          last?.role === "user" &&
+          pending.input.userMessageId === last.id &&
+          this.acceptsRun(run, pending)
         ) {
-          const question = messages.find((m) => m.id === run.userMessageId);
-          if (question)
-            void this.generate(
-              {
-                userMessageId: question.id,
-                provider: run.provider,
-                prompt: question.content,
-                context: question.context ?? "",
-                references: question.references ?? [],
-                attachments: question.attachments ?? [],
-                readingLocation: question.readingLocation,
-                skill: question.skill,
-              },
-              this.active,
-              run,
-            );
+          void this.generate(
+            { ...pending.input, provider: run.provider },
+            pending,
+            run,
+          );
         }
       }
     } catch (error) {
@@ -263,7 +195,7 @@ export class ChatSession {
     });
   }
   private async generate(
-    input: ChatInput,
+    input: PendingAnswer["input"],
     replacing?: PendingAnswer,
     resumeRun?: ChatRun,
   ) {
@@ -282,185 +214,74 @@ export class ChatSession {
     const prior = this.state.pending;
     this.active = pending;
     this.publish({
-      pending,
       busy: true,
       archived:
         prior && !prior.savedId && !replacing
-          ? [...this.state.archived, prior]
+          ? [
+              ...this.state.archived,
+              {
+                ...prior,
+                notice:
+                  prior.phase === "cancelled"
+                    ? "已停止生成。"
+                    : prior.phase === "syncing"
+                      ? "回答已保存，尚未同步。"
+                      : prior.error || "回答未完成。",
+              },
+            ]
           : this.state.archived,
     });
-    let terminal = false,
-      received = false;
-    let nextWorkBlock = false;
+    let received = false;
     const emit = (event: ChatStreamEvent) => {
-      if (!this.current(serial) || controller.signal.aborted || terminal)
-        return;
+      if (!this.current(serial) || controller.signal.aborted) return;
+      const next = reduceAttempt(pending, event);
+      if (next === pending) return;
       received = true;
-      if (event.event === "fallback") pending.readSources = undefined;
-      if (event.event === "read_sources") {
-        const { runId, attemptId, keys } = event.data;
-        if (pending.run && pending.run.id !== runId) return;
-        const current = pending.readSources;
-        if (current?.runId === runId && current.attemptId === attemptId) {
-          // The same attempt only grows; replays and repeats are idempotent.
-          const merged = new Set(current.keys);
-          for (const key of keys) merged.add(key);
-          if (merged.size === current.keys.length) return;
-          pending.readSources = { runId, attemptId, keys: [...merged] };
-        } else
-          pending.readSources = { runId, attemptId, keys: [...new Set(keys)] };
-        this.flush();
-        return;
-      }
-      if (event.event === "tool") {
-        const tools = [...(pending.tools ?? [])];
-        const index = tools.findIndex((t) => t.id === event.data.id);
-        if (index < 0) {
-          tools.push(event.data);
-          if (
-            pending.workTimeline &&
-            !pending.workTimeline.some(
-              (part) => part.kind === "tool" && part.toolId === event.data.id,
-            )
-          ) {
-            pending.workTimeline.push({ kind: "tool", toolId: event.data.id });
-          }
-        } else tools[index] = event.data;
-        pending.tools = tools;
-        this.flush();
-        return;
-      }
-      if (event.event === "reasoning") {
-        if (pending.workTimeline) {
-          appendWorkText(
-            pending.workTimeline,
-            "reasoning",
-            event.data.text,
-            nextWorkBlock,
-          );
-          if (event.data.text) nextWorkBlock = false;
-        } else pending.reasoning = (pending.reasoning || "") + event.data.text;
-        pending.notice = "";
-        pending.activity = undefined;
+      Object.assign(pending, next);
+      if (["draft", "reasoning", "delta"].includes(event.event)) {
         if (!this.frame) this.frame = requestAnimationFrame(this.flush);
-        return;
-      }
-      if (event.event === "draft") {
-        if (pending.workTimeline) {
-          if (event.data.reset) {
-            nextWorkBlock = true;
-            pending.workTimeline = pending.workTimeline.flatMap<LiveWorkPart>(
-              (part) =>
-                part.kind !== "draft"
-                  ? [part]
-                  : event.data.keep && part.text.trim()
-                    ? [{ kind: "commentary", text: part.text }]
-                    : [],
-            );
-          } else {
-            appendWorkText(
-              pending.workTimeline,
-              "draft",
-              event.data.text,
-              nextWorkBlock,
-            );
-            if (event.data.text) nextWorkBlock = false;
-          }
-        }
-        pending.draft = event.data.reset
-          ? ""
-          : (pending.draft || "") + event.data.text;
-        if (pending.draft) {
-          pending.notice = "";
-          pending.activity = undefined;
-        }
-        if (!this.frame) this.frame = requestAnimationFrame(this.flush);
-        return;
-      }
-      if (event.event === "delta") {
-        if (pending.draft && pending.workTimeline)
-          pending.workTimeline = pending.workTimeline.filter(
-            (part) => part.kind !== "draft",
-          );
-        pending.draft = "";
-        pending.content += event.data.text;
-        pending.notice = "";
-        pending.activity = undefined;
-        if (!this.frame) this.frame = requestAnimationFrame(this.flush);
-        return;
-      }
-      if (event.event === "status") {
-        if (event.data.workTimeline) {
-          pending.workTimeline = [...event.data.workTimeline];
-          nextWorkBlock = true;
-        }
-        pending.activity = undefined;
-        pending.notice =
-          event.data.status === "reading-image"
-            ? "正在阅读图片…"
-            : "正在阅读上下文…";
-      }
-      if (event.event === "fallback") {
-        pending.activity = undefined;
-        pending.fallback = event.data.message;
-      }
-      if (event.event === "activity") {
-        pending.activity = event.data;
-        pending.notice = event.data.message;
-      }
-      if (event.event === "error") {
-        pending.tools = pending.tools?.map((t) =>
-          t.status === "running" ? { ...t, status: "failed" } : t,
-        );
-        pending.error = event.data.error;
-        pending.activity = undefined;
-        terminal = true;
-        pending.phase = "incomplete";
-        // A failed or cancelled attempt no longer serves its read passages.
-        pending.readSources = undefined;
-        pending.notice = this.io.latestRun
-          ? "回答中断，正在检查可继续的进度…"
-          : `${event.data.error}（回答未完成）`;
-      }
-      if (event.event === "done") {
-        pending.activity = undefined;
-        terminal = true;
-        pending.phase = "syncing";
-        pending.notice = "回答已保存，正在同步…";
-      }
-      this.flush();
+      } else this.flush();
     };
+    let failure: string | undefined;
     try {
-      if (resumeRun && this.io.resume)
+      if (resumeRun) {
+        if (!this.io.resume) throw new Error("无法恢复当前回答。");
         await this.io.resume(resumeRun, controller.signal, emit);
-      else
-        await this.io.stream(this.documentId, input, controller.signal, emit);
-      if (!this.current(serial)) return;
-      if (!terminal && !controller.signal.aborted) {
-        pending.tools = pending.tools?.map((t) =>
-          t.status === "running" ? { ...t, status: "failed" } : t,
+      } else
+        await this.io.stream(
+          this.documentId,
+          input,
+          controller.signal,
+          emit,
+          (run) => {
+            if (!this.current(serial) || controller.signal.aborted) return;
+            if (!this.acceptsRun(run, pending))
+              throw new Error("回答与当前问题不匹配。");
+            pending.run = run;
+          },
         );
-        pending.phase = "unconfirmed";
-        pending.notice = "正在确认回答状态…";
-      }
     } catch (error) {
-      if (!this.current(serial)) return;
-      if (!terminal && !controller.signal.aborted) {
-        pending.tools = pending.tools?.map((t) =>
-          t.status === "running" ? { ...t, status: "failed" } : t,
-        );
-        pending.phase = "unconfirmed";
-        pending.error = (error as Error).message;
-        pending.notice = `${(error as Error).message}；正在确认回答状态…`;
-      }
+      failure = (error as Error).message;
     } finally {
       if (this.current(serial)) {
-        if (replacing && !received) {
+        if (pending.phase === "generating")
+          Object.assign(
+            pending,
+            finishAttempt(pending, "unconfirmed", "正在确认回答状态…", failure),
+          );
+        if (
+          replacing &&
+          (!received ||
+            (resumeRun &&
+              pending.phase !== "syncing" &&
+              !pending.content &&
+              !pending.draft))
+        ) {
           pending.content = replacing.content;
           pending.draft = replacing.draft;
           pending.reasoning = replacing.reasoning;
           pending.workTimeline = replacing.workTimeline;
-          pending.readSources = replacing.readSources;
+          pending.tools = replacing.tools;
         }
         this.flush();
         // Refresh checkpoint availability only after this attempt has ended.
@@ -478,12 +299,10 @@ export class ChatSession {
       this.serial++;
       this.regeneration = undefined;
       this.query?.abort();
-      pending.tools = pending.tools?.map((t) =>
-        t.status === "running" ? { ...t, status: "cancelled" } : t,
+      Object.assign(
+        pending,
+        finishAttempt(pending, "cancelled", "已取消重新生成。"),
       );
-      pending.phase = "cancelled";
-      pending.readSources = undefined;
-      pending.notice = "已取消重新生成。";
       this.publish({ busy: false });
       return;
     }
@@ -493,94 +312,122 @@ export class ChatSession {
         !(this.io.cancel && pending.phase === "unconfirmed"))
     )
       return;
-    pending.tools = pending.tools?.map((t) =>
-      t.status === "running" ? { ...t, status: "cancelled" } : t,
+    Object.assign(
+      pending,
+      finishAttempt(pending, "cancelled", "已停止生成，正在同步…"),
     );
-    pending.phase = "cancelled";
-    pending.readSources = undefined;
-    pending.notice = "已停止生成，正在同步…";
     const serial = this.serial;
     pending.controller.abort();
     if (this.io.cancel) {
-      void this.io.cancel().catch((error: Error) => {
-        if (!this.current(serial) || this.active !== pending) return;
-        pending.tools = pending.tools?.map((t) =>
-          t.status === "running" ? { ...t, status: "failed" } : t,
+      void this.io.cancel(pending.input.userMessageId).catch((error: Error) => {
+        if (!this.current(serial) || pending.phase !== "cancelled") return;
+        Object.assign(
+          pending,
+          finishAttempt(pending, "unconfirmed", `停止失败：${error.message}`),
         );
-        pending.phase = "unconfirmed";
-        pending.notice = `停止失败：${error.message}`;
         this.flush();
       });
     }
     this.flush();
   }
-  retrySync = async () => {
-    if (!this.alive || this.state.busy) return;
-    if (!this.state.loaded) {
-      await this.load();
-      return;
-    }
-    if (this.state.busy || !this.active) return;
-    const serial = this.serial,
-      pending = this.active;
+  private target(userMessageId: string) {
+    const pending = this.active;
+    if (
+      this.alive &&
+      this.state.loaded &&
+      !this.state.busy &&
+      pending?.input.userMessageId === userMessageId &&
+      !pending.savedId &&
+      !pending.regenerationBlocked
+    )
+      return pending;
+  }
+  async retrySync(userMessageId: string) {
+    const pending = this.target(userMessageId);
+    if (!pending) return;
+    const serial = ++this.serial;
     this.publish({ busy: true });
     await this.refreshRun(serial, pending);
     if (!this.current(serial)) return;
     await this.reconcile(serial, pending);
     if (this.current(serial)) this.publish({ busy: false });
-  };
-  regenerate = async (provider: string, bindingVersion?: string) => {
-    const pending = this.active;
+  }
+  regenerate(userMessageId: string, provider: string, bindingVersion?: string) {
+    return this.retry(userMessageId, { provider, bindingVersion });
+  }
+  reconnect(userMessageId: string) {
+    return this.retry(userMessageId);
+  }
+  private async retry(
+    userMessageId: string,
+    model?: { provider: string; bindingVersion?: string },
+  ) {
+    const pending = this.target(userMessageId);
     if (
-      !this.alive ||
-      this.state.busy ||
-      !this.state.loaded ||
-      !provider ||
       !pending ||
-      ["generating", "syncing", "saved"].includes(pending.phase)
+      (model
+        ? !model.provider || chatRetryAction(this.state) !== "regenerate"
+        : !pending.reconnectable || !pending.run)
     )
       return;
     const serial = ++this.serial;
     this.regeneration = serial;
     this.publish({ busy: true });
-    // A disconnect can race a successful save. Never replay until history is
-    // reachable, and let the server enforce the unanswered-tail boundary again.
-    const synced = await this.reconcile(serial, pending);
-    if (this.regeneration === serial) this.regeneration = undefined;
-    if (!this.current(serial)) return;
-    if (!synced || pending.savedId || pending.regenerationBlocked) {
-      this.publish({ busy: false });
-      return;
-    }
     try {
-      const run = await this.io.latestRun?.();
+      if (
+        !(await this.reconcile(serial, pending)) ||
+        !this.current(serial) ||
+        pending.savedId ||
+        pending.regenerationBlocked
+      )
+        return;
+      const run = await this.io.latestRun?.(this.querySignal());
       if (!this.current(serial)) return;
-      if (run?.status === "running" && this.io.resume) {
-        await this.generate(
-          { ...pending.input, provider: run.provider },
-          pending,
-          run,
-        );
-      } else
-        await this.generate(
-          { ...pending.input, provider, bindingVersion },
-          pending,
-        );
+      if (
+        (run && !this.acceptsRun(run, pending)) ||
+        (!model && run?.status !== "running")
+      ) {
+        pending.reconnectable = false;
+        if (typeof window !== "undefined")
+          reportDiagnostic({
+            level: "warn",
+            event: "chat.retry_rejected",
+            detail: "run_mismatch",
+          });
+        await this.reconcile(serial, pending);
+        if (this.current(serial) && !pending.savedId)
+          pending.notice = "回答状态已更新，请重新加载对话。";
+        return;
+      }
+      this.regeneration = undefined;
+      if (run?.status === "running") {
+        if (this.io.resume)
+          await this.generate(
+            { ...pending.input, provider: run.provider },
+            pending,
+            run,
+          );
+      } else if (model)
+        await this.generate({ ...pending.input, ...model }, pending);
     } catch (error) {
+      if (!this.current(serial)) return;
+      if (model) throw error;
+      pending.notice = (error as Error).message;
+    } finally {
+      if (this.regeneration === serial) this.regeneration = undefined;
       if (this.current(serial)) this.publish({ busy: false });
-      throw error;
     }
-  };
+  }
   private acceptsRun(
     run: ChatRun | undefined,
     pending: PendingAnswer,
   ): run is ChatRun {
-    return (
-      !!run &&
-      run.documentId === this.documentId &&
-      (!this.sessionId || run.sessionId === this.sessionId) &&
-      run.userMessageId === pending.input.userMessageId
-    );
+    return matchesRun(run, {
+      documentId: this.documentId,
+      sessionId: this.sessionId ?? pending.run?.sessionId,
+      userMessageId: pending.input.userMessageId,
+      id: pending.run?.id,
+    });
   }
   private async refreshRun(serial: number, pending: PendingAnswer) {
     if (!this.io.latestRun || !this.current(serial)) return;
@@ -603,53 +450,66 @@ export class ChatSession {
         pending.runStatusUnconfirmed = true;
     }
   }
-  reconnect = () => this.resumePending();
-  private async resumePending() {
-    const pending = this.active;
+  private validateHistory(messages: Message[]) {
     if (
-      !this.alive ||
-      this.state.busy ||
-      !this.state.loaded ||
-      !pending ||
-      !pending.run ||
-      !this.io.resume
-    )
-      return;
-    const originalRun = pending.run;
-    const serial = ++this.serial;
-    this.regeneration = serial;
-    this.publish({ busy: true });
-    try {
-      if (
-        !(await this.reconcile(serial, pending)) ||
-        !this.current(serial) ||
-        pending.savedId ||
-        pending.regenerationBlocked
+      !messages.every(
+        (message) =>
+          message.documentId === this.documentId &&
+          (!this.sessionId || message.sessionId === this.sessionId),
       )
-        return;
-      const run = await this.io.latestRun?.(this.querySignal());
-      if (!this.current(serial)) return;
-      if (!this.acceptsRun(run, pending) || run.id !== originalRun.id)
-        throw new Error("回答状态已更新，请重新加载对话。");
-      if (run.status === "running") {
-        this.regeneration = undefined;
-        await this.generate(
-          { ...pending.input, provider: run.provider },
-          pending,
-          run,
-        );
-      } else {
-        pending.reconnectable = false;
-        throw new Error("当前回答无法继续，请重新加载对话。");
-      }
-    } catch (error) {
-      if (this.current(serial)) {
-        pending.notice = (error as Error).message;
-        this.flush();
-      }
-    } finally {
-      if (this.regeneration === serial) this.regeneration = undefined;
-      if (this.current(serial)) this.publish({ busy: false });
+    )
+      throw new Error("对话记录与当前会话不匹配。");
+  }
+  private applyHistory(
+    messages: Message[],
+    pending: PendingAnswer,
+    messageKeys: Record<string, string>,
+  ) {
+    const userIndex = messages.findIndex(
+      (message) =>
+        message.id === pending.input.userMessageId && message.role === "user",
+    );
+    const turn = userIndex < 0 ? [] : messages.slice(userIndex + 1);
+    const nextUser = turn.findIndex((message) => message.role === "user");
+    const assistants = (nextUser < 0 ? turn : turn.slice(0, nextUser)).filter(
+      (message) => message.role === "assistant",
+    );
+    const user = messages[userIndex],
+      assistant = assistants[0];
+    const sameUser =
+      !!user &&
+      user.content === pending.input.prompt &&
+      user.skill === pending.input.skill;
+    const associated = sameUser && assistants.length === 1;
+    pending.regenerationBlocked =
+      userIndex >= 0 &&
+      !associated &&
+      (userIndex !== messages.length - 1 || !sameUser);
+
+    if (sameUser) messageKeys[user.id] = `${pending.key}-user`;
+    if (associated) {
+      messageKeys[assistant.id] = pending.key;
+      pending.savedId = assistant.id;
+      pending.content = assistant.content;
+      pending.reasoning = assistant.reasoning;
+      pending.tools = assistant.tools;
+      pending.workTimeline = assistant.workTimeline;
+      pending.draft = "";
+      Object.assign(pending, finishAttempt(pending, "saved", ""));
+    } else {
+      pending.notice = pending.regenerationBlocked
+        ? "这轮问题已有后续记录，无法重新生成。"
+        : pending.phase === "syncing"
+          ? "回答已保存，暂未读取到对应记录，请重试。"
+          : pending.runStatusUnconfirmed
+            ? "暂时无法确认回答状态，请恢复连接后重试。"
+            : pending.reconnectable
+              ? "连接暂时断开，回答还在生成中，点击重连即可继续查看。"
+              : pending.phase === "cancelled"
+                ? "已停止生成。"
+                : pending.error
+                  ? `${pending.error}（回答未完成，可重新生成）`
+                  : "回答未完成，可重新生成。";
     }
   }
   private async reconcile(serial: number, pending: PendingAnswer) {
@@ -659,60 +519,9 @@ export class ChatSession {
         this.querySignal(),
       );
       if (!this.current(serial) || this.active !== pending) return false;
-      const userIndex = messages.findIndex(
-        (message) =>
-          message.id === pending.input.userMessageId && message.role === "user",
-      );
-      const turn = userIndex < 0 ? [] : messages.slice(userIndex + 1);
-      const nextUser = turn.findIndex((message) => message.role === "user");
-      const assistants = (nextUser < 0 ? turn : turn.slice(0, nextUser)).filter(
-        (message) => message.role === "assistant",
-      );
-      const user = messages[userIndex],
-        assistant = assistants[0];
-      const sameUser =
-        !!user &&
-        user.content === pending.input.prompt &&
-        user.skill === pending.input.skill;
-      const associated =
-        sameUser &&
-        assistants.length === 1 &&
-        messages.every(
-          (message) =>
-            message.documentId === this.documentId &&
-            (!this.sessionId || message.sessionId === this.sessionId),
-        );
-      pending.regenerationBlocked =
-        userIndex >= 0 &&
-        !associated &&
-        (userIndex !== messages.length - 1 || !sameUser);
+      this.validateHistory(messages);
       const messageKeys = { ...this.state.messageKeys };
-      if (sameUser) messageKeys[user.id] = `${pending.key}-user`;
-      if (associated) {
-        messageKeys[assistant.id] = pending.key;
-        pending.savedId = assistant.id;
-        pending.content = assistant.content;
-        pending.reasoning = assistant.reasoning;
-        pending.tools = assistant.tools;
-        pending.workTimeline = assistant.workTimeline;
-        pending.draft = "";
-        pending.phase = "saved";
-        pending.notice = "";
-      } else {
-        pending.notice = pending.regenerationBlocked
-          ? "这轮问题已有后续记录，无法重新生成。"
-          : pending.phase === "syncing"
-            ? "回答已保存，暂未读取到对应记录，请重试。"
-            : pending.runStatusUnconfirmed
-              ? "暂时无法确认回答状态，请恢复连接后重试。"
-              : pending.reconnectable
-                ? "连接暂时断开，回答还在生成中，点击重连即可继续查看。"
-                : pending.phase === "cancelled"
-                  ? "已停止生成。"
-                  : pending.error
-                    ? `${pending.error}（回答未完成，可重新生成）`
-                    : "回答未完成，可重新生成。";
-      }
+      this.applyHistory(messages, pending, messageKeys);
       this.publish({ messages, messageKeys });
       return true;
     } catch {
@@ -721,7 +530,7 @@ export class ChatSession {
         pending.phase === "syncing"
           ? "回答已保存，暂时无法读取，请稍后重试。"
           : "暂时无法读取对话记录，请稍后重试。";
-      this.publish({ pending: { ...pending } });
+      this.publish();
       return false;
     }
   }

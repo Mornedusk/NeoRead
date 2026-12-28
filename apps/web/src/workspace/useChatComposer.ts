@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import {
   type Document as ReaderDocument,
@@ -162,7 +168,18 @@ export function useChatComposer({
       }
     }
   };
+  // Bind the sidebar command to the rendered question, never to a later click-time snapshot.
+  const userMessageId = useSyncExternalStore(
+    session.subscribe,
+    () => session.getSnapshot().pending?.input.userMessageId,
+  );
   const regenerate = async () => {
+    if (
+      !userMessageId ||
+      session.documentId !== doc.id ||
+      session.sessionId !== currentSession?.id
+    )
+      return;
     const current = useReaderStore.getState();
     if (abort.current || session.getSnapshot().busy || current.aiModelSaving)
       return;
@@ -173,7 +190,11 @@ export function useChatComposer({
     const serial = ++sendSerial.current;
     setSending(true);
     try {
-      await session.regenerate(provider, chatSessions.bindingVersion);
+      await session.regenerate(
+        userMessageId,
+        provider,
+        chatSessions.bindingVersion,
+      );
     } catch (error) {
       if (serial === sendSerial.current) toast.error((error as Error).message);
     } finally {

@@ -1,6 +1,24 @@
 import type { ChatRun } from "@neoread/core";
 import { ChatStreamError, type ChatStreamEvent } from "@neoread/api";
 
+export function matchesRun(
+  run: ChatRun | undefined,
+  target: {
+    documentId: string;
+    sessionId?: string;
+    userMessageId: string;
+    id?: string;
+  },
+): run is ChatRun {
+  return (
+    !!run &&
+    run.documentId === target.documentId &&
+    (!target.sessionId || run.sessionId === target.sessionId) &&
+    run.userMessageId === target.userMessageId &&
+    (!target.id || run.id === target.id)
+  );
+}
+
 type RunWatcher = (
   run: ChatRun,
   signal: AbortSignal,
@@ -77,13 +95,7 @@ export async function watchRunWithReconnect(
           continue;
         }
         signal.throwIfAborted();
-        if (
-          !current ||
-          current.id !== run.id ||
-          current.documentId !== run.documentId ||
-          current.sessionId !== run.sessionId ||
-          current.userMessageId !== run.userMessageId
-        )
+        if (!matchesRun(current, run))
           throw new ChatStreamError(
             "回答状态已更新，请重新加载对话。",
             "protocol",

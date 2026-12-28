@@ -80,9 +80,14 @@ it.each(["error", "cancel", "eof"] as const)(
     await h.session.load();
     await h.session.send(input);
     expect(chatRetryAction(h.session.getSnapshot())).toBe("regenerate");
-    await h.session.retrySync();
+    await h.session.retrySync(
+      h.session.getSnapshot().pending!.input.userMessageId,
+    );
     expect(h.stream).toHaveBeenCalledTimes(1);
-    await h.session.regenerate("api");
+    await h.session.regenerate(
+      h.session.getSnapshot().pending!.input.userMessageId,
+      "api",
+    );
     expect(h.stream).toHaveBeenCalledTimes(2);
     expect(h.requests[1]).toEqual({ ...h.requests[0], provider: "api" });
     expect(h.session.getSnapshot().archived).toEqual([]);
@@ -99,7 +104,10 @@ it.each(["error", "cancel", "eof"] as const)(
     await h.session.send(input);
     expect(chatRetryAction(h.session.getSnapshot())).toBe("regenerate");
     h.messages.mockRejectedValueOnce(new Error("offline before regeneration"));
-    await h.session.regenerate("api");
+    await h.session.regenerate(
+      h.session.getSnapshot().pending!.input.userMessageId,
+      "api",
+    );
     expect(h.stream).toHaveBeenCalledTimes(1);
     expect(h.session.getSnapshot()).toMatchObject({
       busy: false,
@@ -109,7 +117,10 @@ it.each(["error", "cancel", "eof"] as const)(
       },
     });
     expect(chatRetryAction(h.session.getSnapshot())).toBe("regenerate");
-    await h.session.regenerate("api");
+    await h.session.regenerate(
+      h.session.getSnapshot().pending!.input.userMessageId,
+      "api",
+    );
     expect(h.stream).toHaveBeenCalledTimes(2);
     expect(h.requests[1]).toEqual({ ...h.requests[0], provider: "api" });
     h.session.dispose();
@@ -123,7 +134,10 @@ it.each(["cancel", "eof"] as const)(
     await h.session.load();
     await h.session.send(input);
     h.save();
-    await h.session.regenerate("api");
+    await h.session.regenerate(
+      h.session.getSnapshot().pending!.input.userMessageId,
+      "api",
+    );
     expect(h.stream).toHaveBeenCalledTimes(1);
     expect(h.session.getSnapshot().pending).toMatchObject({
       phase: "saved",
@@ -140,9 +154,14 @@ it("only synchronizes after done even when the message query fails", async () =>
   h.messages.mockRejectedValueOnce(new Error("offline"));
   await h.session.send(input);
   expect(chatRetryAction(h.session.getSnapshot())).toBe("sync");
-  await h.session.regenerate("api");
+  await h.session.regenerate(
+    h.session.getSnapshot().pending!.input.userMessageId,
+    "api",
+  );
   expect(h.stream).toHaveBeenCalledTimes(1);
-  await h.session.retrySync();
+  await h.session.retrySync(
+    h.session.getSnapshot().pending!.input.userMessageId,
+  );
   expect(h.session.getSnapshot().pending?.phase).toBe("saved");
   h.session.dispose();
 });
@@ -152,7 +171,7 @@ it("retries a history load failure without generating", async () => {
   h.messages.mockRejectedValueOnce(new Error("offline"));
   await h.session.load();
   expect(chatRetryAction(h.session.getSnapshot())).toBe("reload");
-  await h.session.retrySync();
+  await h.session.load();
   expect(h.session.getSnapshot().loaded).toBe(true);
   expect(h.stream).not.toHaveBeenCalled();
   h.session.dispose();
@@ -165,8 +184,14 @@ it("serializes double clicks through preflight and ignores old attempt callbacks
   const late = h.callbacks[0];
   const query = deferred<Message[]>();
   h.messages.mockReturnValueOnce(query.promise);
-  const first = h.session.regenerate("api");
-  await h.session.regenerate("another-cli");
+  const first = h.session.regenerate(
+    h.session.getSnapshot().pending!.input.userMessageId,
+    "api",
+  );
+  await h.session.regenerate(
+    h.session.getSnapshot().pending!.input.userMessageId,
+    "another-cli",
+  );
   await h.session.send({ ...input, prompt: "another question" });
   expect(h.stream).toHaveBeenCalledTimes(1);
   query.resolve([user(h.requests[0].userMessageId!)]);
@@ -189,7 +214,10 @@ it("preserves the failed output when another question has since been sent", asyn
     user(h.requests[0].userMessageId!),
     { ...user("another"), content: "another question" },
   ]);
-  await h.session.regenerate("api");
+  await h.session.regenerate(
+    h.session.getSnapshot().pending!.input.userMessageId,
+    "api",
+  );
   expect(h.stream).toHaveBeenCalledTimes(1);
   expect(h.session.getSnapshot().pending?.content).toBe("partial");
   expect(chatRetryAction(h.session.getSnapshot())).toBeUndefined();
@@ -202,7 +230,10 @@ it("does not send after disposal while checking saved state", async () => {
   await h.session.send(input);
   const query = deferred<Message[]>();
   h.messages.mockReturnValueOnce(query.promise);
-  const retry = h.session.regenerate("api");
+  const retry = h.session.regenerate(
+    h.session.getSnapshot().pending!.input.userMessageId,
+    "api",
+  );
   h.session.dispose();
   const snapshot = h.session.getSnapshot();
   query.resolve([]);
@@ -217,7 +248,10 @@ it("stops regeneration during the history check without losing the previous outp
   await h.session.send(input);
   const query = deferred<Message[]>();
   h.messages.mockReturnValueOnce(query.promise);
-  const retry = h.session.regenerate("api");
+  const retry = h.session.regenerate(
+    h.session.getSnapshot().pending!.input.userMessageId,
+    "api",
+  );
   h.session.cancel();
   query.resolve([user(h.requests[0].userMessageId!)]);
   await retry;
@@ -234,7 +268,10 @@ it("keeps the previous output when a retry is rejected before the stream starts"
   await h.session.load();
   await h.session.send(input);
   h.stream.mockRejectedValueOnce(new Error("model configuration invalid"));
-  await h.session.regenerate("api");
+  await h.session.regenerate(
+    h.session.getSnapshot().pending!.input.userMessageId,
+    "api",
+  );
   expect(h.session.getSnapshot().pending).toMatchObject({
     content: "partial",
     phase: "unconfirmed",
@@ -274,7 +311,10 @@ it("restores the unanswered tail after reopening without duplicating its row", a
   expect(session.getSnapshot().messageKeys[savedUser.id]).toBe(
     `${session.getSnapshot().pending?.key}-user`,
   );
-  await session.regenerate("api");
+  await session.regenerate(
+    session.getSnapshot().pending!.input.userMessageId,
+    "api",
+  );
   expect(session.getSnapshot().messages).toHaveLength(2);
   expect(session.getSnapshot().pending?.phase).toBe("saved");
   session.dispose();

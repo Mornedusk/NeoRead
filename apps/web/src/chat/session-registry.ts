@@ -2,7 +2,7 @@ import { api, watchChatRun } from "@neoread/api";
 import type { ChatRun } from "@neoread/core";
 import { ChatSession, type ChatTransport } from "./chat-session";
 import { refreshAIConfig } from "../store";
-import { watchRunWithReconnect } from "./run-stream";
+import { matchesRun, watchRunWithReconnect } from "./run-stream";
 
 const sessions = new Map<string, ChatSession>();
 /** Viewer lifetime is independent of run lifetime. Active stores are never evicted. */
@@ -41,7 +41,13 @@ export function getChatSession(
       run = active;
       await watch(active, signal, emit);
     },
-    stream: async (_id, input, signal, emit) => {
+    stream: async (_id, input, signal, emit, onStarted) => {
+      const target = {
+        documentId,
+        sessionId,
+        userMessageId: input.userMessageId,
+      };
+      run = undefined;
       starting = api
         .startChatRun(documentId, sessionId, {
           ...input,
@@ -51,23 +57,24 @@ export function getChatSession(
           // POST may have been accepted before its response was lost. Query by
           // stable question ID; never retry the POST automatically.
           const accepted = await latestRun();
-          if (accepted && accepted.userMessageId === input.userMessageId)
-            return accepted;
+          if (matchesRun(accepted, target)) return accepted;
           throw error;
         });
       try {
         run = await starting;
+        onStarted(run);
         await watch(run, signal, emit);
       } finally {
         starting = undefined;
         if (!signal.aborted) void refreshAIConfig().catch(() => {});
       }
     },
-    cancel: async () => {
+    cancel: async (userMessageId) => {
       const active = starting
         ? await starting.catch(() => run ?? latestRun())
         : (run ?? (await latestRun()));
-      if (active) await api.cancelChatRun(documentId, sessionId, active.id);
+      if (matchesRun(active, { documentId, sessionId, userMessageId }))
+        await api.cancelChatRun(documentId, sessionId, active.id);
     },
   };
   const session = new ChatSession(documentId, io, sessionId);

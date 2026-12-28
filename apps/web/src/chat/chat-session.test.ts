@@ -108,7 +108,10 @@ describe("chat request lifecycle", () => {
       ],
     };
     await session.send(original);
-    await session.regenerate("api");
+    await session.regenerate(
+      session.getSnapshot().pending!.input.userMessageId,
+      "api",
+    );
     expect(stream).toHaveBeenCalledTimes(2);
     expect(requests[0].userMessageId).toMatch(/^[a-f0-9]{32}$/);
     expect(requests[1]).toEqual({ ...requests[0], provider: "api" });
@@ -303,7 +306,9 @@ describe("chat request lifecycle", () => {
       ),
       message("a", "assistant", "**answer**"),
     ]);
-    await h.session.retrySync();
+    await h.session.retrySync(
+      h.session.getSnapshot().pending!.input.userMessageId,
+    );
     expect(h.session.getSnapshot().pending).toMatchObject({
       content: "**answer**",
       phase: "saved",
@@ -494,7 +499,12 @@ it("releases the busy flag when checking an existing run fails before regenerati
       .mockRejectedValueOnce(new Error("offline")),
   });
   await session.load();
-  await expect(session.regenerate("api")).rejects.toThrow("offline");
+  await expect(
+    session.regenerate(
+      session.getSnapshot().pending!.input.userMessageId,
+      "api",
+    ),
+  ).rejects.toThrow("offline");
   expect(session.getSnapshot().busy).toBe(false);
   expect(stream).not.toHaveBeenCalled();
   session.dispose();
@@ -583,7 +593,7 @@ it("manual reconnect attaches an existing running run without a new generation",
   await session.load();
   await session.send(input);
   expect(chatRetryAction(session.getSnapshot())).toBe("reconnect");
-  await session.reconnect();
+  await session.reconnect(session.getSnapshot().pending!.input.userMessageId);
   expect(stream).toHaveBeenCalledOnce();
   expect(resume).toHaveBeenCalledOnce();
   expect(session.getSnapshot().pending?.content).toBe("same run");
@@ -612,4 +622,134 @@ it("does not offer regeneration while checkpoint status cannot be confirmed", as
   expect(chatRetryAction(session.getSnapshot())).toBe("sync");
   expect(session.getSnapshot().pending?.notice).not.toContain("重新生成");
   session.dispose();
+});
+
+it.each(["userMessageId", "documentId", "sessionId"] as const)(
+  "refreshes history without resuming or posting on %s mismatch",
+  async (field) => {
+    const run: ChatRun = {
+      id: "run",
+      documentId: "doc",
+      sessionId: "s",
+      userMessageId: "q",
+      provider: "api",
+      status: "running",
+      startedAt: "now",
+    };
+    const messages = vi
+      .fn()
+      .mockResolvedValue([
+        { ...message("q", "user", "question"), sessionId: "s" },
+      ]);
+    const stream = vi.fn(),
+      resume = vi.fn();
+    const session = new ChatSession(
+      "doc",
+      {
+        messages,
+        stream,
+        resume,
+        latestRun: vi
+          .fn()
+          .mockResolvedValueOnce(undefined)
+          .mockResolvedValue({ ...run, [field]: "other" }),
+      },
+      "s",
+    );
+    await session.load();
+    await session.regenerate("q", "api");
+    expect(messages).toHaveBeenCalledTimes(3);
+    expect(stream).not.toHaveBeenCalled();
+    expect(resume).not.toHaveBeenCalled();
+    expect(session.getSnapshot().busy).toBe(false);
+  },
+);
+it.each(["cancel", "disconnect", "eof", "error"])(
+  "clears live progress, tools and sources on %s",
+  async (mode) => {
+    const h = setup();
+    await h.session.load();
+    const sent = h.session.send(input);
+    h.emit({ event: "delta", data: { text: "partial" } });
+    h.emit({
+      event: "read_sources",
+      data: { runId: "r", attemptId: "a", keys: ["S1"] },
+    });
+    h.emit({
+      event: "tool",
+      data: {
+        id: "t",
+        kind: "tool",
+        tool: "read",
+        title: "read",
+        status: "running",
+        startedAt: "now",
+      },
+    });
+    h.emit({
+      event: "activity",
+      data: { phase: "reading", message: "reading" },
+    });
+    if (mode === "cancel") h.session.cancel();
+    if (mode === "error") h.emit({ event: "error", data: { error: "failed" } });
+    if (mode === "disconnect") h.wait.reject(new Error("timeout"));
+    else h.wait.resolve();
+    await sent;
+    const { pending, busy } = h.session.getSnapshot();
+    expect(busy).toBe(false);
+    expect(pending?.activity).toBeUndefined();
+    expect(pending?.readSources).toBeUndefined();
+    expect(pending?.content).toBe("partial");
+    expect(pending?.tools?.[0].status).toBe(
+      mode === "cancel" ? "cancelled" : "failed",
+    );
+  },
+);
+
+it("pins a started run before the first status query and never subscribes to its replacement", async () => {
+  let current: ChatRun | undefined;
+  const resume = vi.fn();
+  const session = new ChatSession(
+    "doc",
+    {
+      messages: async () => [],
+      latestRun: async () => current,
+      resume,
+      stream: async (_, request, _signal, _emit, onStarted) => {
+        const run: ChatRun = {
+          id: "started",
+          sessionId: "s",
+          documentId: "doc",
+          userMessageId: request.userMessageId,
+          provider: "api",
+          status: "running",
+          startedAt: "now",
+        };
+        onStarted(run);
+        current = { ...run, id: "replacement" };
+      },
+    },
+    "s",
+  );
+  await session.load();
+  await session.send(input);
+  const pending = session.getSnapshot().pending!;
+  expect(pending.run?.id).toBe("started");
+  expect(pending.reconnectable).toBe(false);
+  await session.regenerate(pending.input.userMessageId, "api");
+  expect(resume).not.toHaveBeenCalled();
+});
+it("never appends fallback deltas after visible output", async () => {
+  const h = setup();
+  await h.session.load();
+  const sent = h.session.send(input);
+  h.emit({ event: "delta", data: { text: "original" } });
+  h.emit({ event: "fallback", data: { message: "fallback" } });
+  h.emit({ event: "delta", data: { text: "different answer" } });
+  h.wait.resolve();
+  await sent;
+  expect(h.session.getSnapshot().pending).toMatchObject({
+    phase: "incomplete",
+    content: "original",
+  });
 });

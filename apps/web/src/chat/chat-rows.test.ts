@@ -9,6 +9,7 @@ it("keeps local user/answer row identity during persistence replacement and the 
     notice: "",
     fallback: "",
     input: {
+      userMessageId: "u",
       provider: "codex",
       prompt: "question",
       context: "",
@@ -60,7 +61,11 @@ it("keeps local user/answer row identity during persistence replacement and the 
     "request-1-user",
     "request-1",
   ]);
-  state.pending = { ...pending, key: "request-2" };
+  state.pending = {
+    ...pending,
+    input: { ...pending.input, userMessageId: "q2" },
+    key: "request-2",
+  };
   expect(chatRows(state).map((row) => row.key)).toEqual([
     "request-1-user",
     "request-1",

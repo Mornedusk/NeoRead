@@ -156,8 +156,8 @@ it("shows regeneration for failures, disables it during model saving, and replac
         extras={() => null}
         references={() => null}
         regenerateDisabled={saving}
-        onRegenerate={() => {
-          completion = session.regenerate(selected);
+        onRegenerate={(id) => {
+          completion = session.regenerate(id, selected);
         }}
       />,
     );
@@ -232,8 +232,8 @@ it.each(["error", "cancel", "eof"] as const)(
           empty={null}
           extras={() => null}
           references={() => null}
-          onRegenerate={() => {
-            retry = session.regenerate("api");
+          onRegenerate={(id) => {
+            retry = session.regenerate(id, "api");
           }}
         />,
       ),
@@ -306,4 +306,47 @@ it("offers to restore a saved answer without generating again", async () => {
   expect(button("恢复回答")).toBeUndefined();
   expect(stream).toHaveBeenCalledTimes(1);
   expect(regenerate).not.toHaveBeenCalled();
+});
+
+it("binds the sole retry to B after failures of A and B, rejecting a stale A command", async () => {
+  const history: Message[] = [];
+  const prompts: string[] = [];
+  session = new ChatSession("doc", {
+    messages: async () => history.slice(),
+    stream: async (_, input, _signal, emit) => {
+      prompts.push(input.prompt);
+      if (!history.some((m) => m.id === input.userMessageId))
+        history.push({
+          id: input.userMessageId,
+          documentId: "doc",
+          role: "user",
+          content: input.prompt,
+          createdAt: "",
+        });
+      emit({ event: "delta", data: { text: input.prompt + " partial" } });
+      emit({ event: "error", data: { error: "lost" } });
+    },
+  });
+  await session.load();
+  for (const prompt of ["A", "B"]) await session.send({ ...question, prompt });
+  await session.regenerate(history[0].id, "api");
+  expect(prompts).toEqual(["A", "B"]);
+  const retry = vi.fn();
+  await act(async () =>
+    root.render(
+      <AssistantPanel
+        session={session}
+        empty={null}
+        extras={() => null}
+        references={() => null}
+        onRegenerate={retry}
+      />,
+    ),
+  );
+  const rows = host.querySelectorAll(".chat-message.assistant");
+  expect(rows).toHaveLength(2);
+  expect(rows[0].querySelector('[aria-label="重新生成"]')).toBeNull();
+  expect(host.querySelectorAll('[aria-label="重新生成"]')).toHaveLength(1);
+  act(() => button("重新生成")!.click());
+  expect(retry).toHaveBeenCalledWith(history[1].id);
 });

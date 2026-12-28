@@ -263,6 +263,8 @@ it("keeps the read-source set stable for repeats and replaces it per attempt", a
     "S2",
   ]);
   await readSources("a2", []);
+  await readSources("a1", ["S1"]);
+  await readSources("a2", ["S2"], "other-run");
   expect(session!.getSnapshot().pending!.readSources).toEqual({
     runId: "run",
     attemptId: "a2",
