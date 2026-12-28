@@ -17,8 +17,8 @@ import (
 	"neoread.local/server/internal/vision/internal/llama"
 )
 
-const formulaTask = "Formula Recognition:"
-const tableTask = "Table Recognition:"
+const formulaTask = llama.FormulaPrompt
+const tableTask = llama.TablePrompt
 
 // Weights identifies the verified model and projection in the local catalog.
 type Weights struct{ Directory, Model, Projection string }
@@ -81,10 +81,16 @@ func (p *paddleVL) stop() {
 		return
 	}
 	_ = p.cmd.Process.Kill()
-	<-p.exited
+	exitCode := -1
+	select {
+	case <-p.exited:
+		exitCode = p.cmd.ProcessState.ExitCode()
+	case <-time.After(5 * time.Second):
+		p.log(slog.LevelError, "paddle_vl.stop_timeout")
+	}
 	p.client.Close()
 	p.client = nil
-	p.log(slog.LevelInfo, "paddle_vl.stopped", "exitCode", p.cmd.ProcessState.ExitCode())
+	p.log(slog.LevelInfo, "paddle_vl.stopped", "exitCode", exitCode)
 	p.cmd = nil
 }
 
@@ -210,6 +216,12 @@ func (p *paddleVL) recognize(ctx context.Context, prompt string, image []byte, r
 		p.stop()
 		return "", ctx.Err()
 	}
+	// Without acknowledgement the server may still own the only slot.
+	// Retire it under the slot lock before accepting more work.
+	if err != nil && metrics.FinishReason == "" {
+		p.stop()
+		return "", err
+	}
 	var timer *time.Timer
 	timer = time.AfterFunc(5*time.Minute, func() {
 		p.mu.Lock()
@@ -225,7 +237,9 @@ func (p *paddleVL) recognize(ctx context.Context, prompt string, image []byte, r
 type Failure = llama.Failure
 type Metrics struct {
 	llama.Stats
-	Number bool
+	Number              bool
+	DocumentID, BlockID string
+	Attempt             int
 }
 
 // Diagnostic keys containing "token" are reserved for secrets. Keep the

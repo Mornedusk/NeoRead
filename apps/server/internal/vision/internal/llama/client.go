@@ -13,9 +13,15 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
+const (
+	FormulaPrompt = "Formula Recognition:"
+	TablePrompt   = "Table Recognition:"
+	OCRPrompt     = "OCR:"
+)
 const Model = "PaddleOCR-VL-1.8-0.9B"
 
 type Client struct {
@@ -74,10 +80,12 @@ func (p *Client) Complete(ctx context.Context, prompt string, image []byte, stat
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		status := resp.StatusCode
-		p.log(slog.LevelError, "paddle_vl.request_failed", "status", status)
-		return "", &Failure{Code: "transport", Message: fmt.Sprintf("本地识别失败（HTTP %d）", status), Retry: status == 408 || status == 429 || status >= 500}
+		if p.log != nil {
+			p.log(slog.LevelError, "paddle_vl.request_failed", "status", status)
+		}
+		return "", &Failure{Code: "transport", Message: fmt.Sprintf("本地识别失败（HTTP %d）", status), Retry: transientStatus(status)}
 	}
-	return decode(ctx, resp.Body, stats)
+	return decode(ctx, resp.Body, stats, prompt)
 }
 
 type Stats struct {
@@ -115,19 +123,36 @@ type chunk struct {
 	}
 }
 
-func decode(ctx context.Context, body io.Reader, stats *Stats) (string, error) {
+func transientStatus(status int) bool {
+	switch status {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
+func decode(ctx context.Context, body io.Reader, stats *Stats, prompt string) (string, error) {
 	const limit = 2 << 20
 	reader := &io.LimitedReader{R: body, N: limit + 1}
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(nil, limit+2)
+	stream := bufio.NewReader(reader)
 	var out strings.Builder
 	var finishErr error
 	invalid := &Failure{"invalid_choices", "本地识别响应选项异常", false}
-	for scanner.Scan() {
+	for {
+		line, readErr := stream.ReadString('\n')
 		if reader.N == 0 {
 			return "", &Failure{"response_too_large", "本地识别响应过大", false}
 		}
-		line := scanner.Text()
+		// An interrupted SSE frame is a transport failure, even when the
+		// partial payload would also fail JSON decoding.
+		if readErr != nil {
+			if readErr == io.EOF && line == "" {
+				break
+			}
+			return "", transport(ctx)
+		}
+		line = strings.TrimRight(line, "\r\n")
 		if line == "" || strings.HasPrefix(line, ":") {
 			continue
 		}
@@ -167,7 +192,7 @@ func decode(ctx context.Context, body io.Reader, stats *Stats) (string, error) {
 			stats.FinishReason = "other"
 			finishErr = &Failure{"unexpected_finish", "本地识别异常结束", false}
 		}
-		if choice.Finish == "" && repeating(out.String()) {
+		if choice.Finish == "" && repeating(prompt, out.String()) {
 			return "", &Failure{"repetition", "本地识别输出持续重复", false}
 		}
 	}
@@ -177,7 +202,7 @@ func decode(ctx context.Context, body io.Reader, stats *Stats) (string, error) {
 	if finishErr != nil {
 		return "", finishErr
 	}
-	if scanner.Err() != nil || stats.FinishReason == "" {
+	if stats.FinishReason == "" {
 		return "", transport(ctx)
 	}
 	if strings.TrimSpace(out.String()) == "" {
@@ -186,9 +211,39 @@ func decode(ctx context.Context, body io.Reader, stats *Stats) (string, error) {
 	return out.String(), nil
 }
 
-// Require an exact periodic suffix with no new content. Row and cell
-// separators are expected to repeat even in valid sparse matrices.
-func repeating(s string) bool {
+// A repeated period is progress only if it advances the output grammar.
+// Count completed cells rather than arbitrary fragments of markup.
+// A line break on its own never advances a row.
+var tableToken = regexp.MustCompile(`(?i)<(/?)(td|th)(?:\s+[^>]*)?>|<[felux]cel>|\|[^|\r\n]*\|`)
+var matrixUnits = regexp.MustCompile(`(?:^|[^\\])&|\\\\`)
+
+func structuralProgress(prompt, tail string) bool {
+	switch prompt {
+	case TablePrompt:
+		// The suffix may start inside a cell. Count only complete HTML pairs,
+		// standalone OTSL cells or delimited Markdown fields.
+		cells, open := 0, ""
+		for _, tok := range tableToken.FindAllStringSubmatch(tail, -1) {
+			switch {
+			case tok[2] == "":
+				cells++
+			case tok[1] == "":
+				open = tok[2]
+			case strings.EqualFold(open, tok[2]):
+				cells++
+				open = ""
+			}
+			if cells >= 3 {
+				return true
+			}
+		}
+	case FormulaPrompt:
+		return len(matrixUnits.FindAllStringIndex(tail, 3)) >= 3
+	}
+	return false
+}
+
+func repeating(prompt, s string) bool {
 	const window = 512
 	if len(s) < window {
 		return false
@@ -196,14 +251,8 @@ func repeating(s string) bool {
 	for period := 1; period <= min(256, len(s)/8); period++ {
 		n := max(window, period*8)
 		tail := s[len(s)-n:]
-		if tail[period:] != tail[:n-period] {
-			continue
-		}
-		// Inspect a full cycle on both sides of the boundary, including
-		// delimiters split across two streaming chunks.
-		cycle := tail[:2*period]
-		if !strings.ContainsAny(cycle, "&|\n") && !strings.Contains(cycle, `\\`) && !strings.Contains(cycle, "<td") && !strings.Contains(cycle, "<tr") && !strings.Contains(cycle, "cel>") && !strings.Contains(cycle, "<nl>") {
-			return true
+		if tail[period:] == tail[:n-period] {
+			return !structuralProgress(prompt, tail)
 		}
 	}
 	return false

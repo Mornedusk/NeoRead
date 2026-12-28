@@ -50,6 +50,9 @@ func (r *Recognizer) RecognizeFormula(ctx context.Context, crop []byte, source s
 	}
 	if label := equationNumberCrop(original); label != nil {
 		stats := &Metrics{Number: true}
+		if parent, ok := ctx.Value(metricsKey{}).(*Metrics); ok {
+			stats.DocumentID, stats.BlockID, stats.Attempt = parent.DocumentID, parent.BlockID, parent.Attempt
+		}
 		n, readErr := r.infer(WithMetrics(ctx, stats), "OCR:", label, func() {})
 		n = strings.Join(strings.Fields(n), "")
 		if readErr == nil && ValidFormulaNumber(n) {
@@ -59,7 +62,7 @@ func (r *Recognizer) RecognizeFormula(ctx context.Context, crop []byte, source s
 			readErr = &Failure{Code: "invalid_format", Message: "公式编号无效"}
 		}
 		if r.runtime != nil {
-			r.runtime.log(slog.LevelWarn, "paddle_vl.number_failed", "substage", "number", "reasonCode", ErrorCode(readErr), "finishReason", stats.FinishReason, "usage", stats.Usage())
+			r.runtime.log(slog.LevelWarn, "paddle_vl.number_failed", "documentId", stats.DocumentID, "blockId", stats.BlockID, "attempt", stats.Attempt, "substage", "number", "reasonCode", ErrorCode(readErr), "finishReason", stats.FinishReason, "usage", stats.Usage())
 		}
 	}
 	return text, nil

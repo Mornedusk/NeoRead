@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"log/slog"
 	"strings"
 	"testing"
 )
@@ -101,8 +102,22 @@ func TestFormulaReadsIsolatedScanNumberOnlyWhenMissing(t *testing.T) {
 		}
 		return "", context.DeadlineExceeded
 	})
-	if got, err := failed.RecognizeFormula(t.Context(), data.Bytes(), "", true, nil); err != nil || got != "$$\nx=1\n$$\n" {
+	var fields map[string]any
+	failed.runtime = &paddleVL{log: func(_ slog.Level, event string, attrs ...any) {
+		if event != "paddle_vl.number_failed" {
+			t.Fatal(event)
+		}
+		fields = make(map[string]any)
+		for i := 0; i < len(attrs); i += 2 {
+			fields[attrs[i].(string)] = attrs[i+1]
+		}
+	}}
+	ctx := WithMetrics(t.Context(), &Metrics{DocumentID: "doc", BlockID: "b", Attempt: 2})
+	if got, err := failed.RecognizeFormula(ctx, data.Bytes(), "", true, nil); err != nil || got != "$$\nx=1\n$$\n" {
 		t.Fatal(got, err)
+	}
+	if fields["documentId"] != "doc" || fields["blockId"] != "b" || fields["attempt"] != 2 || fields["substage"] != "number" {
+		t.Fatal(fields)
 	}
 	for _, source := range []string{"", "x=1 (7.1) R M", "x=1 (7.1)"} {
 

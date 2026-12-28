@@ -244,7 +244,7 @@ func (s *processingService) convertImage(ctx context.Context, documentID string,
 		}
 		for attempts < 3 && ctx.Err() == nil {
 			attempts++
-			stats = vision.Metrics{}
+			stats = vision.Metrics{DocumentID: documentID, BlockID: b.ID, Attempt: attempts}
 			markdown, callErr = s.recognizeCrop(vision.WithMetrics(ctx, &stats), b, image, ready)
 			reason = vision.ErrorCode(callErr)
 			if !vision.Retryable(callErr) || attempts == 3 {
