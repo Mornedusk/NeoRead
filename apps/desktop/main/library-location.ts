@@ -43,7 +43,10 @@ export async function libraryDirectory(userData: string): Promise<string> {
 }
 
 /** Stdin EOF works on Windows too, unlike SIGTERM's forced termination there. */
-export function stopLibraryServer(child: ChildProcess): Promise<void> {
+export function stopLibraryServer(
+  child: ChildProcess,
+  timeoutMs = 30_000,
+): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null)
     return child.exitCode === 0
       ? Promise.resolve()
@@ -62,7 +65,7 @@ export function stopLibraryServer(child: ChildProcess): Promise<void> {
     const failed = (error: Error) => finish(error);
     const timer = setTimeout(
       () => finish(new Error("本地服务停止超时，未迁移文献库")),
-      30_000,
+      timeoutMs,
     );
     child.once("close", closed);
     child.once("error", failed);

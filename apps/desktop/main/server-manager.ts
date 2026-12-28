@@ -1,6 +1,6 @@
 import { nativeTarget } from "../native-target";
 import { app } from "electron";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { startLibraryRecoveryServer } from "./library-recovery-server";
@@ -220,12 +220,12 @@ export function createServerManager({
       });
     });
   }
-  function stopBackend() {
+  function stopBackend(timeoutMs?: number) {
     const server = child;
     if (!server) return Promise.resolve();
     // A rejected stop during a library move falls through to quit's force-stop
     // path, rather than spending the shutdown timeout a second time.
-    return (serverStop ??= stopLibraryServer(server).then(() => {
+    return (serverStop ??= stopLibraryServer(server, timeoutMs).then(() => {
       if (child === server) child = undefined;
     }));
   }
@@ -249,13 +249,35 @@ export function createServerManager({
     const server = child;
     // Stdin EOF gives Go time to close Work sessions before the desktop exits.
     // On Windows, ChildProcess.kill() otherwise terminates Go immediately.
-    return stopBackend()
-      .catch(() => {
+    return stopBackend(5000)
+      .catch(async () => {
         diagnostics.logs.record("desktop", {
           level: "warn",
           event: "server.stop_failed",
         });
-        server.kill();
+        // Go owns kill-on-close jobs for inference, but the processor is
+        // a direct child. Terminate the tree while its root still exists.
+        if (process.platform === "win32" && server.pid && child === server) {
+          const pid = String(server.pid);
+          const killed = await new Promise<boolean>((resolve) => {
+            execFile(
+              join(
+                process.env.SystemRoot ?? "C:\\Windows",
+                "System32",
+                "taskkill.exe",
+              ),
+              ["/PID", pid, "/T", "/F"],
+              { windowsHide: true, timeout: 1500 },
+              (error) => resolve(!error),
+            );
+          });
+          if (killed) return;
+          diagnostics.record(
+            "server.tree_stop_failed",
+            new Error("taskkill failed"),
+          );
+        }
+        if (child === server) server.kill("SIGKILL");
       })
       .finally(() => {
         if (child === server) child = undefined;

@@ -42,12 +42,12 @@ class TestWindow extends EventEmitter {
         prevented = true;
       },
     });
-    if (!prevented) {
-      this.destroyed = true;
-      this.emit("closed");
-      if (!auxiliaryWindowOpen && !quittingWindows)
-        app.emit("window-all-closed");
-    }
+    if (!prevented) this.destroy();
+  }
+  destroy() {
+    this.destroyed = true;
+    this.emit("closed");
+    if (!auxiliaryWindowOpen && !quittingWindows) app.emit("window-all-closed");
   }
 }
 let window: TestWindow;
@@ -64,6 +64,7 @@ let ipc: EventEmitter;
 let handlers: Map<string, (...args: any[]) => any>;
 let migrate: ReturnType<typeof vi.fn>;
 let stop: ReturnType<typeof vi.fn>;
+let taskkill: ReturnType<typeof vi.fn>;
 let serverSpawn: ReturnType<typeof vi.fn>;
 let libraryDirectory: ReturnType<typeof vi.fn>;
 let openProxy: ReturnType<typeof vi.fn>;
@@ -211,7 +212,11 @@ beforeEach(async ({ task }) => {
     });
     return child;
   });
-  vi.doMock("node:child_process", () => ({ spawn: serverSpawn }));
+  taskkill = vi.fn();
+  vi.doMock("node:child_process", () => ({
+    spawn: serverSpawn,
+    execFile: taskkill,
+  }));
   vi.doMock("node:fs/promises", () => ({
     readFile: vi.fn(),
     realpath: vi.fn(async (path: string) => path),
@@ -312,6 +317,7 @@ beforeEach(async ({ task }) => {
   await vi.waitFor(() => expect(exitAnimation).toHaveBeenCalledOnce());
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -550,7 +556,7 @@ it("exits after saving the main window even with an auxiliary window open", asyn
   expect(quit).not.toHaveBeenCalled();
   ipc.emit("neoread:flushed", event(), null);
   await vi.waitFor(() => expect(quit).toHaveBeenCalled());
-  expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
+  expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value, 5000);
 });
 
 it("server failure prompts then quits", async () => {
@@ -956,3 +962,88 @@ it("opens the whole system batch in order with one refresh", async () => {
     ]),
   );
 });
+
+it.each([
+  "already hung",
+  "hangs during flush",
+  "silent renderer",
+  "send failed",
+])("destroys a stuck window and shuts down once: %s", async (scenario) => {
+  vi.useFakeTimers();
+  if (scenario === "already hung") window.emit("unresponsive");
+  if (scenario === "send failed")
+    window.webContents.send.mockImplementationOnce(() => {
+      throw new Error("gone");
+    });
+  expect(window.destroyed).toBe(false);
+  window.close();
+  app.quit();
+  if (scenario === "hangs during flush") window.emit("unresponsive");
+  await vi.advanceTimersByTimeAsync(scenario === "silent renderer" ? 2000 : 0);
+  expect(window.destroyed).toBe(true);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(ipc.listenerCount("neoread:flushed")).toBe(0);
+  expect(showMessageBox).not.toHaveBeenCalled();
+  ipc.emit("neoread:flushed", event(), "late");
+  await vi.runAllTimersAsync();
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+it("resumes normal saving after the renderer recovers", async () => {
+  window.emit("unresponsive");
+  window.emit("responsive");
+  app.quit();
+  expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush");
+  expect(stop).not.toHaveBeenCalled();
+  ipc.emit("neoread:flushed", event(), null);
+  await vi.waitFor(() => expect(window.destroyed).toBe(true));
+});
+
+it("cancels a pending library move if the renderer hangs", async () => {
+  const result = move();
+  await vi.waitFor(() =>
+    expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush"),
+  );
+  window.emit("unresponsive");
+  expect(await result).toBe(false);
+  expect(migrate).not.toHaveBeenCalled();
+  expect(app.relaunch).not.toHaveBeenCalled();
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+it.runIf(process.platform === "win32")(
+  "kills the backend tree after the graceful deadline",
+  async () => {
+    const child = serverSpawn.mock.results[0].value;
+    child.pid = 1234;
+    stop.mockRejectedValueOnce(new Error("timeout"));
+    taskkill.mockImplementation((_exe, _args, _options, done) => done(null));
+    app.quit();
+    ipc.emit("neoread:flushed", event(), null);
+    await vi.waitFor(() =>
+      expect(taskkill).toHaveBeenCalledWith(
+        expect.stringMatching(/taskkill.exe$/),
+        ["/PID", "1234", "/T", "/F"],
+        expect.objectContaining({ timeout: 1500 }),
+        expect.any(Function),
+      ),
+    );
+    expect(child.kill).not.toHaveBeenCalled();
+  },
+);
+
+it.runIf(process.platform === "win32")(
+  "falls back to the owned child handle if taskkill fails",
+  async () => {
+    const child = serverSpawn.mock.results[0].value;
+    child.pid = 1234;
+    stop.mockRejectedValueOnce(new Error("timeout"));
+    taskkill.mockImplementation((_exe, _args, _options, done) =>
+      done(new Error("denied")),
+    );
+    app.quit();
+    ipc.emit("neoread:flushed", event(), null);
+    await vi.waitFor(() => expect(child.kill).toHaveBeenCalledWith("SIGKILL"));
+    expect(taskkill).toHaveBeenCalledOnce();
+  },
+);
