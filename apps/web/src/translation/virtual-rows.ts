@@ -16,7 +16,10 @@ export function estimateRow(
         ? 1.2
         : 1;
   const gap = font * (heading > 1 ? 2.5 : 1.25);
-  if ((block.image && !block.ocr) || block.label === "display_formula") {
+  if (
+    (block.image && (!block.ocr || !block.text.trim())) ||
+    block.label === "display_formula"
+  ) {
     return (
       gap + Math.max(font * line, width / blockRatio(block.bounds, pageRatio))
     );

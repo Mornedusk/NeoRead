@@ -1,3 +1,4 @@
+import { blockAsset } from "../block-content";
 import { useEffect } from "react";
 
 import { blockImageURL } from "@neoread/api";
@@ -82,15 +83,16 @@ export function useBlockActions({
     translation?: ReaderSelection,
   ) => {
     if (action === "copy") {
-      if (block.image)
+      const asset = blockAsset(block);
+      if (asset)
         void copyImage(
-          blockImageURL(doc.id, block.id, block.image),
+          blockImageURL(doc.id, block.id, asset),
           (block.caption || block.text).trim(),
         );
       else void copyText(block.text.trim());
       return;
     }
-    if (!block.image) {
+    if (!blockAsset(block)) {
       if (action === "explain")
         explainBlock(
           {

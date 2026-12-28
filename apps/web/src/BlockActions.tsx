@@ -1,5 +1,12 @@
+import { blockAsset } from "./block-content";
 import { useSyncExternalStore, type ReactNode } from "react";
-import { Code2, Expand, MessageSquarePlus, Sparkles, Trash2 } from "lucide-react";
+import {
+  Code2,
+  Expand,
+  MessageSquarePlus,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import type { PDFBlockAction, SelectionAnchor } from "@neoread/core";
 import { copyText } from "./chat/clipboard";
@@ -72,7 +79,7 @@ export function BlockActions<Block extends { image?: string }>({
   shared?: boolean;
 }) {
   const noted = useSyncExternalStore(subscribeNoted, () =>
-    block.image ? notedFigure(block) : false,
+    blockAsset(block) ? notedFigure(block) : false,
   );
   const action = (name: PDFBlockAction, label: string, icon: ReactNode) => (
     <Button
@@ -129,15 +136,17 @@ export function BlockActions<Block extends { image?: string }>({
         ),
       )}
       {shared &&
-        block.image &&
+        blockAsset(block) &&
         action("note", "批注此图", <MessageSquarePlus />)}
       {shared && noted && action("removeNote", "删除批注", <Trash2 />)}
-      {shared && block.image && action("preview", "放大查看原图", <Expand />)}
+      {shared &&
+        blockAsset(block) &&
+        action("preview", "放大查看原图", <Expand />)}
       {shared && (
         <CopyButton
           data-block-action="copy"
           variant="secondary"
-          label={block.image ? "复制图片" : "复制此段"}
+          label={blockAsset(block) ? "复制图片" : "复制此段"}
           onCopy={(event) => {
             event.stopPropagation();
             // The host copies asynchronously and reports failures itself.
@@ -149,7 +158,7 @@ export function BlockActions<Block extends { image?: string }>({
       {shared &&
         action(
           "explain",
-          block.image ? "AI 解释此图" : "询问 AI 此段",
+          blockAsset(block) ? "AI 解释此图" : "询问 AI 此段",
           <Sparkles />,
         )}
     </div>

@@ -1,3 +1,4 @@
+import { blockAsset } from "../block-content";
 import { isReaderScrolling } from "../readers/reader-scroll";
 import {
   useEffect,
@@ -118,7 +119,7 @@ export function useParagraphTools({
         },
         () => state.current.blocks,
         (block, action) => {
-          if (action === "copy" && !block.image) {
+          if (action === "copy" && !blockAsset(block)) {
             const { translation, view } = presentationFor(block);
             void copyText(
               view.target

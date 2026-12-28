@@ -1,3 +1,4 @@
+import { blockAsset } from "../block-content";
 import { isReaderScrolling } from "./reader-scroll";
 import { reducedMotion } from "../motion";
 import { DeferredBlockFocus } from "./deferred-block-focus";
@@ -122,7 +123,9 @@ export class ReflowBlockOverlay<Block extends OverlayBlock = PDFBlock> {
       height: `${rect.height}px`,
     });
     element.dataset.blockId = id;
-    element.dataset.blockKind = this.blocks().find((b) => b.id === id)?.image
+    element.dataset.blockKind = blockAsset(
+      this.blocks().find((b) => b.id === id),
+    )
       ? "image"
       : "text";
     if (element === this.hover) {

@@ -1,3 +1,4 @@
+import { blockAsset } from "../block-content";
 import { isReaderScrolling } from "./reader-scroll";
 import { reducedMotion } from "../motion";
 import { DeferredBlockFocus } from "./deferred-block-focus";
@@ -221,7 +222,7 @@ export class PDFBlockOverlay {
     if (!block || block.id !== pressed.id) return;
     if ((event.target as Element)?.closest("a, button, input, [role=button]"))
       return;
-    if (!block.image) {
+    if (!blockAsset(block)) {
       this.pendingFocus.schedule(event.detail, () => {
         if (this.onFocus(block)) this.clear();
       });
@@ -298,7 +299,7 @@ export class PDFBlockOverlay {
       height: `${b.height * 100}%`,
     });
     this.overlay.dataset.blockId = block.id;
-    this.overlay.dataset.blockKind = block.image ? "image" : "text";
+    this.overlay.dataset.blockKind = blockAsset(block) ? "image" : "text";
     this.show(this.overlay, page);
     if (this.hovered !== block.id) {
       this.hovered = block.id;
@@ -371,7 +372,7 @@ export class PDFBlockOverlay {
       height: `${b.height * 100}%`,
     });
     this.focus.dataset.blockId = block.id;
-    this.focus.dataset.blockKind = block.image ? "image" : "text";
+    this.focus.dataset.blockKind = blockAsset(block) ? "image" : "text";
     page.append(this.focus);
   }
   repaint() {
@@ -414,7 +415,7 @@ export class PDFBlockOverlay {
       height: `${b.height * 100}%`,
     });
     this.linked.dataset.blockId = block.id;
-    this.linked.dataset.blockKind = block.image ? "image" : "text";
+    this.linked.dataset.blockKind = blockAsset(block) ? "image" : "text";
     this.show(this.linked, page);
   }
   destroy() {

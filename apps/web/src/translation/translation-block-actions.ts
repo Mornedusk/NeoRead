@@ -1,3 +1,4 @@
+import { blockAsset } from "../block-content";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type {
@@ -160,7 +161,7 @@ export function translationBlockAction<B extends PDFBlock>(
     translation?: ReaderSelection,
   ) => void,
 ) {
-  if (block.image) {
+  if (blockAsset(block)) {
     forward(block, action);
     return;
   }
