@@ -1,10 +1,10 @@
 package neoread
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -19,8 +19,19 @@ type translationFeed struct {
 	// Protect only the subscriber registry and in-memory delivery. Never nest SQLite resources.
 	mu          sync.Mutex
 	sequence    uint64
-	subscribers map[string]map[*translationSubscription]struct{}
+	subscribers map[string]translationSubscribers
 }
+type translationSubscribers map[*translationSubscription]struct{}
+
+// All queues are already stopped. Only frames admitted before retirement
+// can hold a write lock, each with its own deadline. Never wait under feed.mu.
+func (retired translationSubscribers) waitWrites() {
+	for sub := range retired {
+		sub.writeMu.Lock()
+		sub.writeMu.Unlock()
+	}
+}
+
 type translationSubscription struct {
 	*translationQueue
 	generation     string
@@ -121,14 +132,17 @@ func (s *translationFeed) hasSubscribers(id string) bool {
 }
 func (s *translationFeed) reset(id string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.resetLocked(id)
+	retired := s.resetLocked(id)
+	s.mu.Unlock()
+	retired.waitWrites()
 }
-func (s *translationFeed) resetLocked(id string) {
-	for sub := range s.subscribers[id] {
+func (s *translationFeed) resetLocked(id string) translationSubscribers {
+	retired := s.subscribers[id]
+	for sub := range retired {
 		sub.stop()
 	}
 	delete(s.subscribers, id)
+	return retired
 }
 func (s *translationFeed) register(id string) (*translationSubscription, func()) {
 	sub := &translationSubscription{translationQueue: newTranslationQueue(), blocks: map[string]translationDescription{}}
@@ -136,10 +150,10 @@ func (s *translationFeed) register(id string) (*translationSubscription, func())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.subscribers == nil {
-		s.subscribers = map[string]map[*translationSubscription]struct{}{}
+		s.subscribers = map[string]translationSubscribers{}
 	}
 	if s.subscribers[id] == nil {
-		s.subscribers[id] = map[*translationSubscription]struct{}{}
+		s.subscribers[id] = translationSubscribers{}
 	}
 	sub.watermark = s.sequence
 	s.subscribers[id][sub] = struct{}{}
@@ -254,22 +268,31 @@ func (s *translationService) streamTranslations(w http.ResponseWriter, r *http.R
 	defer unsubscribe()
 	controller := http.NewResponseController(w)
 	defer controller.SetWriteDeadline(time.Time{})
-	send := func(event string, value any) error {
-		_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		data, err := json.Marshal(value)
-		if err != nil {
+	// Prepare the entire frame before admission, including the SSE terminator.
+	writeFrame := func(frame []byte) error {
+		if err := controller.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
 			return err
 		}
-		// A closed buffered channel can still win select. Check the generation
-		// after serialization as reset may also race an already dequeued event.
+		events.writeMu.Lock()
+		defer events.writeMu.Unlock()
 		if events.stopped() {
 			return io.ErrClosedPipe
 		}
-		_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
-		if err == nil {
-			err = controller.Flush()
+		if _, err := w.Write(frame); err != nil {
+			return err
 		}
-		return err
+		return controller.Flush()
+	}
+	send := func(event string, value any) error {
+		var frame bytes.Buffer
+		frame.WriteString("event: ")
+		frame.WriteString(event)
+		frame.WriteString("\ndata: ")
+		if err := json.NewEncoder(&frame).Encode(value); err != nil {
+			return err
+		}
+		frame.WriteByte('\n')
+		return writeFrame(frame.Bytes())
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -297,14 +320,7 @@ func (s *translationService) streamTranslations(w http.ResponseWriter, r *http.R
 				_ = send("error", map[string]string{"error": "文档不存在"})
 				return
 			}
-			_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if events.stopped() {
-				return
-			}
-			if _, err = fmt.Fprint(w, ": keepalive\n\n"); err != nil {
-				return
-			}
-			if controller.Flush() != nil {
+			if writeFrame([]byte(": keepalive\n\n")) != nil {
 				return
 			}
 		}

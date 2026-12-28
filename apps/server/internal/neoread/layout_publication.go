@@ -351,6 +351,7 @@ func (s *processingService) publishLayout(ctx context.Context, documentID, work 
 		}()
 	}
 	// Stage and sync outside the feed lock. Only the rename changes generation.
+	var retired translationSubscribers
 	if err = commitFile(filepath.Join(dir, "manifest.json"), draft.data, func(tmp, path string) error {
 		s.Store.translationWriteMu.Lock()
 		defer s.Store.translationWriteMu.Unlock()
@@ -361,12 +362,13 @@ func (s *processingService) publishLayout(ctx context.Context, documentID, work 
 		}
 		s.manifests.invalidate(documentID)
 		if target.span.From == 0 {
-			s.feed.resetLocked(documentID)
+			retired = s.feed.resetLocked(documentID)
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
+	retired.waitWrites()
 	if os.RemoveAll(work) != nil {
 		s.diagnosticEvent(slog.LevelWarn, "pdf.publish.cleanup_failed", "documentId", documentID)
 	}

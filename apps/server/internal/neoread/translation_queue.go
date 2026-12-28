@@ -8,6 +8,7 @@ type translationQueue struct {
 	ch        chan TranslationBlock
 	done      chan struct{}
 	mu        sync.Mutex
+	writeMu   sync.Mutex // serializes frame admission and I/O with retirement, independently of delivery
 	buffering bool
 	pending   map[string]TranslationBlock
 	order     []string
