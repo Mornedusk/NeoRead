@@ -207,3 +207,15 @@ func TestConsecutiveExercisePrefixes(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestSpacedExercisePrefixes(t *testing.T) {
+	for raw, want := range map[string]string{
+		"( 1 ) $x=1$":             "$$\n(1) x=1\n$$\n",
+		"(1) $x=1$ ( 2 ) $y=2$":   "$$\n(1) x=1\n$$\n\n$$\n(2) y=2\n$$\n",
+		`(1) $x=1$ \tag{2} $y=2$`: "$$\n(1) x=1\n\\tag*{(2)}\n$$\n\n$$\ny=2\n$$\n",
+	} {
+		if got, err := normalizeFormula(raw, ""); err != nil || got != want {
+			t.Errorf("%q => %q, %v", raw, got, err)
+		}
+	}
+}

@@ -115,7 +115,10 @@ func scanTeX(text string) ([]texAtom, error) {
 	return atoms, err
 }
 
-type equation struct{ body, number string }
+type equation struct {
+	body, number    string
+	standaloneLabel bool
+}
 
 func (a texAtom) tag() string {
 	_, arg, _ := strings.Cut(a.raw, "{")
@@ -205,6 +208,7 @@ func parseEquation(atoms []texAtom, outside bool) (equation, error) {
 		body = rest
 		if e.number == "" {
 			e.number = n
+			e.standaloneLabel = len(rest) == 0
 		}
 	}
 	if outside {
@@ -288,17 +292,15 @@ func normalizeFormula(raw, source string) (string, error) {
 	prefix := ""
 	previousPrefixed := false
 	gap := func(tokens []texAtom, beforeFormula bool) error {
-		// A series of leading exercise labels continues only before another
-		// expression. Explicit tags and trailing labels stay with the previous one.
-		if beforeFormula && (len(parts) == 0 || previousPrefixed) {
-			if label := atomText(tokens); exercisePrefix.MatchString(label) {
-				prefix = label
-				return nil
-			}
-		}
 		extra, err := parseEquation(tokens, true)
 		if err != nil {
 			return err
+		}
+		// A series of leading exercise labels continues only before another
+		// expression. Explicit tags and trailing labels stay with the previous one.
+		if beforeFormula && (len(parts) == 0 || previousPrefixed) && extra.standaloneLabel && exercisePrefix.MatchString(extra.number) {
+			prefix = extra.number
+			return nil
 		}
 		if extra.number != "" {
 			if len(parts) == 0 {
