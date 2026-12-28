@@ -172,19 +172,24 @@ export class PDFReadingNavigation {
     const blocks = this.blocks();
     if (this.index?.blocks === blocks) return this.index;
     const byId = new Map<string, PDFBlock>();
+    const byPage = new Map<number, PDFBlock[]>();
     const pages = new Map<number, PDFBlock[]>();
     for (const block of blocks) {
       byId.set(block.id, block);
-      if (isPDFPageDecoration(block) || (!block.image && !block.text.trim()))
-        continue;
-      const page = pages.get(block.page);
-      if (page) page.push(block);
-      else pages.set(block.page, [block]);
+      if (isPDFPageDecoration(block)) continue;
+      const page = block.page;
+      const candidates = byPage.get(page);
+      if (candidates) candidates.push(block);
+      else byPage.set(page, [block]);
+      if (!block.image && !block.text.trim()) continue;
+      const anchors = pages.get(page);
+      if (anchors) anchors.push(block);
+      else pages.set(page, [block]);
     }
     return (this.index = {
       blocks,
       byId,
-      byPage: pages,
+      byPage,
       pages: [...pages].sort(([a], [b]) => a - b),
     });
   }

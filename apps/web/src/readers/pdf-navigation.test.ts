@@ -227,3 +227,55 @@ it("reuses page and translation indexes for 15,000 blocks across 1,000 pages", a
     nav.destroy();
   }
 });
+
+it("matches across sentences on blank non-decoration blocks and invalidates both indexes", async () => {
+  const rect = { x: 0.1, y: 0.1, width: 0.5, height: 0.2 };
+  const blank = {
+    id: "empty",
+    page: 3,
+    label: "text",
+    bounds: rect,
+    text: "  ",
+  } as PDFBlock;
+  let blocks = [blank];
+  const translated = {
+    blockId: blank.id,
+    status: "complete",
+    sourceHash: "hash",
+    sentences: [
+      { source: "Alpha beta", target: "甲" },
+      { source: "gamma delta", target: "乙" },
+    ],
+  } as TranslationBlock;
+  const nav = new PDFReadingNavigation(
+    document.createElement("div"),
+    { getPageView: () => undefined } as unknown as PDFViewer,
+    async () => ({}) as PDFPageProxy,
+    () => blocks,
+    { location: vi.fn(), selection: vi.fn() },
+  );
+  const location = {
+    type: "pdf" as const,
+    page: 3,
+    rects: [rect],
+    quote: "beta gamma",
+  };
+  const translations = [translated];
+  try {
+    expect(await nav.matchSentences(location, translations)).toEqual([
+      { blockId: blank.id, sentenceIndexes: [0, 1] },
+    ]);
+    expect(
+      await nav.matchSentences(location, [
+        { ...translated, status: "pending" },
+      ]),
+    ).toEqual([]);
+    blocks = [{ ...blank, page: 4 }];
+    expect(await nav.matchSentences(location, translations)).toEqual([]);
+    expect(
+      await nav.matchSentences({ ...location, page: 4 }, translations),
+    ).toEqual([{ blockId: blank.id, sentenceIndexes: [0, 1] }]);
+  } finally {
+    nav.destroy();
+  }
+});
