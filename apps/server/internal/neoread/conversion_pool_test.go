@@ -146,7 +146,7 @@ func TestReadingFocusOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, page := range []int{300, 250, 249, 251, 248, 252, 1} {
-		_, b, _, ok := s.processing.claimConversion(t.Context())
+		_, b, _, ok := s.processing.claimForTest(t)
 		if !ok || b.Page != page {
 			t.Fatalf("want %d got %d", page, b.Page)
 		}
@@ -192,7 +192,7 @@ func TestOutOfOrderOCRDependencies(t *testing.T) {
 	}
 	var claims []conversionClaim
 	for _, page := range []int{1, 2, 3} {
-		_, b, c, ok := s.processing.claimConversion(t.Context())
+		_, b, c, ok := s.processing.claimForTest(t)
 		if !ok || b.Page != page {
 			t.Fatal(page, b)
 		}

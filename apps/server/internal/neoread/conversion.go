@@ -145,9 +145,13 @@ func wakeResolvedOCR(tx *sql.Tx, p *Processing) error {
 }
 
 func writeConversionResult(tx *sql.Tx, doc string, claim conversionClaim, row TranslationBlock) error {
+	if row.Status != "pending" && claim.ctx.Err() != nil {
+		return claim.ctx.Err()
+	}
 	row.Sentences, row.Table = []TranslationSentence{}, nil
 	result, err := tx.Exec(`UPDATE translations SET status=?,body=?,ocr_required=CASE WHEN ?='pending' THEN ocr_required END
- WHERE document_id=? AND block_id=? AND source_hash=? AND status='running' AND json_extract(body,'$.claim')=?`, row.Status, jsonText(row), row.Status, doc, claim.BlockID, claim.SourceHash, claim.token)
+ WHERE document_id=? AND block_id=? AND source_hash=? AND status='running' AND json_extract(body,'$.claim')=?
+ AND (?='pending' OR EXISTS(SELECT 1 FROM documents WHERE id=translations.document_id AND deleted_at=''))`, row.Status, jsonText(row), row.Status, doc, claim.BlockID, claim.SourceHash, claim.token, row.Status)
 	if err != nil {
 		return err
 	}
@@ -209,10 +213,17 @@ func (s *processingService) claimConversion(ctx context.Context) (string, PDFBlo
 				}
 				break
 			}
-			b, c, err := s.claimCandidate(ctx, doc, key)
+			work, release, err := s.beginDocumentTask(ctx, doc)
+			if err != nil {
+				skip++
+				continue
+			}
+			b, c, err := s.claimCandidate(work, doc, key)
 			if err == nil {
+				c.ctx, c.release = work, release
 				return doc, b, c, true
 			}
+			release()
 			// A superseded row disappeared from the index. Skip only unreadable layouts.
 			if !errors.Is(err, errStaleConversion) {
 				if ctx.Err() == nil && !errors.Is(err, os.ErrNotExist) {
@@ -228,6 +239,8 @@ func (s *processingService) claimConversion(ctx context.Context) (string, PDFBlo
 type conversionClaim struct {
 	TranslationBlock
 	generation, token string
+	ctx               context.Context
+	release           func()
 }
 
 // A reparse changes the manifest run even when the crop has the same key.
@@ -262,7 +275,8 @@ func (s *processingService) claimCandidate(ctx context.Context, doc string, key 
 	// during shutdown. The dispatcher hands it to a worker for CAS requeue.
 	token := id()
 	err = s.Store.DB.writer().QueryRow(`UPDATE translations SET status='running',body=json_set(body,'$.status','running','$.claim',?)
- WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending' RETURNING priority`, token, doc, key.block, key.hash).Scan(&row.Priority)
+ WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'
+ AND EXISTS(SELECT 1 FROM documents WHERE id=translations.document_id AND deleted_at='') RETURNING priority`, token, doc, key.block, key.hash).Scan(&row.Priority)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = errStaleConversion
 	}
@@ -276,7 +290,7 @@ func (s *processingService) claimCandidate(ctx context.Context, doc string, key 
 		s.counts.Store(doc, c)
 	}
 	s.translation.publishChanges(doc, []TranslationBlock{row})
-	return block, conversionClaim{row, m.Run, token}, nil
+	return block, conversionClaim{TranslationBlock: row, generation: m.Run, token: token}, nil
 }
 
 var errStaleConversion = errors.New("superseded conversion")
@@ -344,7 +358,7 @@ func (s *processingService) conversionWorker(ctx context.Context) {
 				workers.Add(1)
 				go func() {
 					defer workers.Done()
-					s.convertImage(ctx, doc, b, c)
+					s.convertImage(doc, b, c)
 					done <- struct{}{}
 				}()
 				continue
@@ -372,7 +386,9 @@ func (s *processingService) recognizeCrop(ctx context.Context, b PDFBlock, crop 
 	}
 }
 
-func (s *processingService) convertImage(ctx context.Context, documentID string, b PDFBlock, claim conversionClaim) {
+func (s *processingService) convertImage(documentID string, b PDFBlock, claim conversionClaim) {
+	defer claim.release()
+	ctx := claim.ctx
 	row := claim.TranslationBlock
 	started := time.Now()
 	s.diagnosticEvent(slog.LevelInfo, "paddle_vl.recognition_start", "documentId", documentID, "blockId", b.ID, "phase", row.Conversion)
@@ -425,7 +441,7 @@ func (s *processingService) convertImage(ctx context.Context, documentID string,
 		}
 	}
 	level := slog.LevelInfo
-	err := s.finishConversion(documentID, claim, row)
+	err := s.settleConversion(documentID, claim, row)
 	if errors.Is(err, errStaleConversion) {
 		status, reason = "canceled", "superseded"
 	} else if err != nil {
@@ -435,6 +451,73 @@ func (s *processingService) convertImage(ctx context.Context, documentID string,
 		level = slog.LevelError
 	}
 	s.diagnosticEvent(level, "paddle_vl.recognition_finish", "documentId", documentID, "blockId", b.ID, "phase", row.Conversion, "durationMs", time.Since(started).Milliseconds(), "status", status, "reasonCode", reason, "attempts", attempts, "finishReason", stats.FinishReason, "usage", stats.Usage())
+}
+
+// Keep ownership through persistence. Retries never repeat inference or hold a
+// document lock during backoff. Cancellation and exhausted retries return only
+// the original token, including when trashing raced the terminal CAS.
+func (s *processingService) settleConversion(doc string, c conversionClaim, row TranslationBlock) error {
+	var saveErr error
+	for attempt := 1; attempt <= 3 && c.ctx.Err() == nil; attempt++ {
+		saveErr = s.finishConversion(doc, c, row)
+		if saveErr == nil {
+			return nil
+		}
+		if errors.Is(saveErr, errStaleConversion) || attempt == 3 {
+			break
+		}
+		delay := time.Duration(attempt) * 50 * time.Millisecond
+		s.diagnosticEvent(slog.LevelWarn, "paddle_vl.retry", "documentId", doc, "blockId", c.BlockID, "attempt", attempt, "reasonCode", "save_failed", "delayMs", delay.Milliseconds())
+		select {
+		case <-c.ctx.Done():
+		case <-time.After(delay):
+		}
+	}
+	pending := c.TranslationBlock
+	pending.Status = "pending"
+	// Preserve progress and telemetry on ordinary cancellation. A failing
+	// document_processing write must never prevent release of the row itself.
+	if err := s.finishConversion(doc, c, pending); err != nil {
+		for {
+			err = s.releaseConversion(doc, c)
+			if err == nil {
+				break
+			}
+			s.diagnosticEvent(slog.LevelError, "paddle_vl.progress_failed", "documentId", doc, "blockId", c.BlockID, "phase", "requeue")
+			// A writer outage cannot be fixed by running inference again. Retain the
+			// slot until the row is released or the service itself is stopping.
+			select {
+			case <-c.ctx.Done():
+				return err
+			case <-time.After(time.Second):
+			}
+		}
+	}
+	return saveErr
+}
+
+func (s *processingService) releaseConversion(doc string, c conversionClaim) error {
+	pending := c.TranslationBlock
+	pending.Status = "pending"
+	defer s.Store.processingLocks.lock(doc)()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tx, err := s.Store.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = writeConversionResult(tx, doc, c, pending); errors.Is(err, errStaleConversion) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.counts.Delete(doc)
+	s.translation.publishChanges(doc, []TranslationBlock{pending})
+	return nil
 }
 
 // Reconcile a publication or a recovered queue against exact current source

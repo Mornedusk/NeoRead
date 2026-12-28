@@ -53,6 +53,16 @@ func (s *processingService) saveConversionRow(doc string, row TranslationBlock) 
 	return nil
 }
 
+// Low-level tests drive readiness and commit independently of convertImage.
+func (s *processingService) claimForTest(t *testing.T) (string, PDFBlock, conversionClaim, bool) {
+	t.Helper()
+	doc, b, c, ok := s.claimConversion(t.Context())
+	if ok {
+		t.Cleanup(c.release)
+	}
+	return doc, b, c, ok
+}
+
 func drainConversions(t *testing.T, s *Server) {
 	t.Helper()
 	for i := 0; i < 10; i++ {
@@ -60,7 +70,7 @@ func drainConversions(t *testing.T, s *Server) {
 		if !ok {
 			return
 		}
-		s.processing.convertImage(t.Context(), doc, b, row)
+		s.processing.convertImage(doc, b, row)
 	}
 	t.Fatal("conversion queue did not drain")
 }
@@ -142,11 +152,11 @@ func TestConversionPauseDoesNotInterruptImage(t *testing.T) {
 	if !ok {
 		t.Fatal("missing conversion")
 	}
-	s.processing.convertImage(t.Context(), doc, b, row)
+	s.processing.convertImage(doc, b, row)
 	if conversionStatus(t, s, m.Blocks[0]).Status != "complete" {
 		t.Fatal("text pause interrupted OCR")
 	}
-	if _, _, _, ok = s.processing.claimConversion(t.Context()); !ok {
+	if _, _, _, ok = s.processing.claimForTest(t); !ok {
 		t.Fatal("text pause blocked OCR")
 	}
 	s.processing.recoverConversions()
@@ -168,7 +178,7 @@ func TestConversionFailureDoesNotWaitForAgent(t *testing.T) {
 	if got := conversionStatus(t, s, m.Blocks[0]); got.Status != "failed" || got.Error != "unavailable" {
 		t.Fatal(got)
 	}
-	if _, _, _, ok := s.processing.claimConversion(t.Context()); ok {
+	if _, _, _, ok := s.processing.claimForTest(t); ok {
 		t.Fatal("unexpected retry")
 	}
 }
@@ -273,7 +283,7 @@ func TestNativeOCRTranslationDependency(t *testing.T) {
 		}
 		defer unsubscribe()
 		s.processing.vision = vision.FromInference(func(_ context.Context, _ string, _ []byte, ready func()) (string, error) { ready(); return raw, nil })
-		s.processing.convertImage(t.Context(), doc, crop, claim)
+		s.processing.convertImage(doc, crop, claim)
 		p, err = s.Store.processing(doc)
 		if err != nil || p.LayoutRevision != "layout" || p.Status != "queued" {
 			t.Fatal(p, err)

@@ -113,7 +113,7 @@ func TestConversionClaimGenerationAndRecovery(t *testing.T) {
 	if err := s.processing.queueConversions("doc", m.Blocks[:1], false); err != nil {
 		t.Fatal(err)
 	}
-	_, _, old, ok := s.processing.claimConversion(t.Context())
+	_, _, old, ok := s.processing.claimForTest(t)
 	if !ok {
 		t.Fatal("claim")
 	}
@@ -125,7 +125,7 @@ func TestConversionClaimGenerationAndRecovery(t *testing.T) {
 	if err != nil || p.Converting.Status != "queued" {
 		t.Fatal(p, err)
 	}
-	_, _, current, ok := s.processing.claimConversion(t.Context())
+	_, _, current, ok := s.processing.claimForTest(t)
 	if !ok {
 		t.Fatal("reclaim")
 	}
@@ -273,7 +273,7 @@ func TestConversionCommitRollsBackWithProgress(t *testing.T) {
 	if code, msg := s.processing.enqueueConversion("doc", m.Blocks[0].ID); code != 202 {
 		t.Fatal(code, msg)
 	}
-	_, _, claim, ok := s.processing.claimConversion(t.Context())
+	_, _, claim, ok := s.processing.claimForTest(t)
 	if !ok {
 		t.Fatal("no claim")
 	}

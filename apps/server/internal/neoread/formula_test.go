@@ -242,7 +242,7 @@ func TestFormulaCancellationResumesWithoutSavingPartialResult(t *testing.T) {
 	if !ok {
 		t.Fatal("not claimed")
 	}
-	s.processing.convertImage(ctx, doc, b, row)
+	s.processing.convertImage(doc, b, row)
 	if item := conversionStatus(t, s, b); item.Status != "pending" || item.FormulaMarkdown != "" {
 		t.Fatal(item)
 	}

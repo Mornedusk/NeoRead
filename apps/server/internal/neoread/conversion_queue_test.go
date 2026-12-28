@@ -56,7 +56,7 @@ func TestStaleConversionRowDoesNotBlockQueue(t *testing.T) {
 	if err := s.processing.recoverDocumentConversions("doc"); err != nil {
 		t.Fatal(err)
 	}
-	_, block, _, ok := s.processing.claimConversion(t.Context())
+	_, block, _, ok := s.processing.claimForTest(t)
 	if !ok || block.ID != m.Blocks[1].ID {
 		t.Fatalf("stale row blocked the queue: %v %s", ok, block.ID)
 	}
@@ -155,7 +155,7 @@ func TestConversionRequestKeepsRunningRow(t *testing.T) {
 	if err := s.processing.queueConversions("doc", []PDFBlock{m.Blocks[1]}, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, ok := s.processing.claimConversion(t.Context()); !ok {
+	if _, _, _, ok := s.processing.claimForTest(t); !ok {
 		t.Fatal("not claimed")
 	}
 	if w := request(t, s, "POST", "/api/documents/doc/conversions", strings.NewReader(`{"blockId":"p1-b2"}`)); w.Code != 202 {
@@ -164,7 +164,7 @@ func TestConversionRequestKeepsRunningRow(t *testing.T) {
 	if row := conversionStatus(t, s, m.Blocks[1]); row.Status != "running" {
 		t.Fatalf("running conversion reset: %+v", row)
 	}
-	if _, _, _, ok := s.processing.claimConversion(t.Context()); ok {
+	if _, _, _, ok := s.processing.claimForTest(t); ok {
 		t.Fatal("running conversion claimed twice")
 	}
 }
