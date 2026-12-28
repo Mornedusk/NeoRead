@@ -50,6 +50,7 @@ it("forwards the PDF block events the engine emits", async () => {
         annotations={[]}
         events={events}
         onReady={() => {}}
+        onOutlineChange={() => {}}
       />,
     ),
   );
@@ -69,7 +70,8 @@ it("opens and synchronizes blocks while the outline is pending, ignoring late di
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div"),
     root = createRoot(host);
-  const ready = vi.fn();
+  const ready = vi.fn(),
+    outline = vi.fn();
   const render = (blocks: PDFBlock[], id = "doc") =>
     act(async () =>
       root.render(
@@ -80,6 +82,7 @@ it("opens and synchronizes blocks while the outline is pending, ignoring late di
           blocks={blocks}
           events={{ location: vi.fn(), selection: vi.fn() }}
           onReady={ready}
+          onOutlineChange={outline}
         />,
       ),
     );
@@ -96,19 +99,30 @@ it("opens and synchronizes blocks while the outline is pending, ignoring late di
   const blocks = [{ id: "new" } as PDFBlock];
   await render(blocks);
   expect(engine.blocks).toHaveBeenLastCalledWith(blocks);
-  expect(ready.mock.calls[0][1]).toEqual([]);
+  expect(outline).not.toHaveBeenCalled();
   await act(async () => finish([{ label: "Chapter" } as TOCItem]));
-  expect(ready).toHaveBeenCalledTimes(2);
+  expect(ready).toHaveBeenCalledTimes(1);
   engine.toc.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         finish = resolve;
       }),
   );
-  expect(ready.mock.calls[1][1][0].label).toBe("Chapter");
+  expect(outline.mock.calls[0][0][0].label).toBe("Chapter");
   await render([], "other");
+  const stale = finish;
+  engine.toc.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await render([], "third");
+  await act(async () => stale([{ label: "stale" } as TOCItem]));
+  expect(outline).toHaveBeenCalledTimes(1);
   await act(async () => root.unmount());
   await act(async () => finish([{ label: "Chapter" } as TOCItem]));
   expect(ready).toHaveBeenCalledTimes(3);
+  expect(outline).toHaveBeenCalledTimes(1);
   vi.unstubAllGlobals();
 });

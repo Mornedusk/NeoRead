@@ -44,6 +44,7 @@ function readers(active: string, ids = ["a", "b"]) {
           theme={defaultTheme}
           annotations={[]}
           onReady={() => {}}
+          onOutlineChange={() => {}}
           events={{
             location: (next) => location(id, next),
             selection: () => {},

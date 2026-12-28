@@ -72,6 +72,7 @@ export function PDFReadingView({
   searchResults = [],
   searchQuery = "",
   onReady,
+  onOutlineChange,
   events,
 }: {
   document: ReaderDocument;
@@ -90,7 +91,8 @@ export function PDFReadingView({
   pageNavigation?: ReactNode;
   searchResults?: SearchResult[];
   searchQuery?: string;
-  onReady: (adapter: ReaderAdapter, toc: TOCItem[]) => void;
+  onReady: (adapter: ReaderAdapter) => void;
+  onOutlineChange: (items: TOCItem[]) => void;
   events: ReaderEvents;
 }) {
   const { swapped, sourceWidth } = readerLayout(theme.readerLayout);
@@ -191,8 +193,9 @@ export function PDFReadingView({
     events,
     setEngine,
     onReady,
+    onOutlineChange,
   });
-  const { visitCitation, ready } = readingAdapter;
+  const { visitCitation, ready, outlineChange } = readingAdapter;
   const paused =
     processing?.enabled === false || processing?.status === "paused";
   const policy = useMemo<BlockPolicy>(
@@ -279,7 +282,7 @@ export function PDFReadingView({
     () => annotations.filter((a) => !a.location.translation),
     [annotations],
   );
-  const source = useStableHandlers({ ready });
+  const source = useStableHandlers({ ready, outlineChange });
   const sourceEvents = useSourceEvents(
     readingSession,
     readingSync,
@@ -332,6 +335,7 @@ export function PDFReadingView({
               annotations={sourceAnnotations}
               blocks={blocks}
               onReady={source.ready}
+              onOutlineChange={source.outlineChange}
               events={sourceEvents}
             />
             {mode !== "translation" && !reflow && (

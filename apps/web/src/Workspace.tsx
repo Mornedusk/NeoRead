@@ -29,7 +29,6 @@ import {
   type ReaderAdapter,
   type ReaderTheme,
   type Processing,
-  type TOCItem,
 } from "@neoread/core";
 
 import {
@@ -198,10 +197,8 @@ export function Workspace({
   const readingTheme = selectReadingTheme(theme);
   const handlers = useStableHandlers({
     onReadingModeChange: setReadingMode,
-    onReady: (engine: ReaderAdapter, items: TOCItem[]) => {
-      setAdapter(engine);
-      setTOC(items);
-    },
+    onReady: setAdapter,
+    onOutlineChange: setTOC,
   });
   const readerEvents = useStableHandlers({
     zoom: onZoom,
@@ -331,6 +328,7 @@ export function Workspace({
               searchResults={results}
               searchQuery={searchedQuery}
               onReady={handlers.onReady}
+              onOutlineChange={handlers.onOutlineChange}
               events={readerEvents}
             />
             {active && processing?.documentId === doc.id && (
