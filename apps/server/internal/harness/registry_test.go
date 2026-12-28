@@ -29,13 +29,13 @@ func TestHarnessParsers(t *testing.T) {
 		kind  fault.Kind
 	}{
 		{"agy", parseAgy, []string{`{"event":"step_update","step_update":{"step_type":"user_input","text_delta":"ignore"}}`, `{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"OK"}}`, `{"event":"result","result":{"status":"SUCCESS","response":"OK"}}`}, ""},
-		{"dsh", parseDSH, []string{`{"type":"thinking","text":"thought"}`, `{"type":"text","text":"OK"}`, `{"type":"final","reason":{"kind":"completed"},"text":"OK"}`}, ""},
+		{"dsh", new(dshParser).parse, []string{`{"type":"thinking","text":"thought"}`, `{"type":"text","text":"OK"}`, `{"type":"final","reason":{"kind":"completed"},"text":"OK"}`}, ""},
 		{"codex", parseCodex, []string{`{"type":"item.completed","item":{"type":"agent_message","text":"OK","phase":"final_answer"}}`, `{"type":"turn.completed","usage":{"input_tokens":12,"output_tokens":1}}`}, ""},
 		{"claude", parseClaude, []string{`{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"thought"},{"type":"text","text":"OK"}]}}`, `{"type":"result","subtype":"success","is_error":false,"result":"OK"}`}, ""},
 		{"claude-login", parseClaude, []string{`{"type":"assistant","error":"authentication_failed","message":{"content":[{"type":"text","text":"Not logged in"}]}}`}, fault.ErrorAuthentication},
 		{"claude-false-success", parseClaude, []string{`{"type":"result","subtype":"success","is_error":true}`}, fault.ErrorUpstream},
-		{"dsh-login", parseDSH, []string{`{"type":"final","reason":{"kind":"error","error":{"code":"MISSING_CREDENTIAL"}},"text":""}`}, fault.ErrorAuthentication},
-		{"dsh-account", parseDSH, []string{`{"type":"final","reason":{"kind":"error","error":{"code":"ACCOUNT_SIGN_IN_REQUIRED"}},"text":""}`}, fault.ErrorAuthentication},
+		{"dsh-login", new(dshParser).parse, []string{`{"type":"final","reason":{"kind":"error","error":{"code":"MISSING_CREDENTIAL"}},"text":""}`}, fault.ErrorAuthentication},
+		{"dsh-account", new(dshParser).parse, []string{`{"type":"final","reason":{"kind":"error","error":{"code":"ACCOUNT_SIGN_IN_REQUIRED"}},"text":""}`}, fault.ErrorAuthentication},
 		{"codex-failure", parseCodex, []string{`{"type":"turn.failed"}`}, fault.ErrorUpstream},
 		{"agy-failure", parseAgy, []string{`{"event":"result","result":{"status":"ERROR"}}`}, fault.ErrorUpstream},
 		{"malformed", parseCodex, []string{"{"}, fault.ErrorProtocol},

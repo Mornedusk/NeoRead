@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -190,7 +191,7 @@ func runCLI(ctx context.Context, status Status, dir, input string, args []string
 			continue
 		}
 		if err = consume(scanner.Bytes()); err != nil {
-			if fault.KindOf(err) == fault.ErrorProtocol {
+			if err == errNonJSON {
 				badStdout = string(scanner.Bytes())
 			}
 			break
@@ -227,14 +228,23 @@ func runCLI(ctx context.Context, status Status, dir, input string, args []string
 		if err.Error() != "" {
 			raw = err.Error()
 		}
-	} else if kind == fault.ErrorProtocol && cleanCLIText(raw) == "" && cleanCLIText(badStdout) != "" {
-		raw = badStdout
-	} else if err != nil && (kind != fault.ErrorProtocol || cleanCLIText(raw) == "") {
+	} else if err == errNonJSON {
+		// A startup failure can be plain text on either pipe. A decoded
+		// event or consumer failure already has an authoritative cause.
+		if cleanCLIText(raw) == "" {
+			if cleanCLIText(badStdout) == "" {
+				return err
+			}
+			raw = badStdout
+		}
+	} else if err != nil {
 		return err
 	}
 	name := strings.TrimSuffix(binary, filepath.Ext(binary))
 	return fault.New(kind, formatCLIError(name, raw, code))
 }
+
+const cliTextLimit = 1 << 20
 
 type cliStream struct {
 	emit            func(Event) error
@@ -243,7 +253,7 @@ type cliStream struct {
 }
 
 func (s *cliStream) send(e Event) error {
-	if s.done || s.text.Len()+len(e.Text) > 1<<20 || s.reasoning.Len()+len(e.Reasoning) > 1<<20 {
+	if s.done || s.text.Len()+len(e.Text) > cliTextLimit || s.reasoning.Len()+len(e.Reasoning) > cliTextLimit {
 		return fault.New(fault.ErrorProtocol, "助手输出超限或已结束")
 	}
 	s.text.WriteString(e.Text)
@@ -254,20 +264,30 @@ func (s *cliStream) send(e Event) error {
 	return nil
 }
 func (s *cliStream) finish(final string) error {
-	if final != "" && s.text.Len() == 0 {
-		if err := s.send(Event{Text: final}); err != nil {
+	// Some CLIs only signal completion. Others repeat the whole answer,
+	// including any prefix already delivered as bounded previews or deltas.
+	final = cmp.Or(final, s.text.String())
+	suffix, matches := strings.CutPrefix(final, s.text.String())
+	if s.done || final == "" || !matches {
+		return fault.New(fault.ErrorProtocol, "助手最终回答与流式内容不一致")
+	}
+	if suffix != "" {
+		if err := s.send(Event{Text: suffix}); err != nil {
 			return err
 		}
-	}
-	if s.done || s.text.Len() == 0 || final != "" && strings.TrimSpace(final) != strings.TrimSpace(s.text.String()) {
-		return fault.New(fault.ErrorProtocol, "助手最终回答与流式内容不一致")
 	}
 	s.done = true
 	return nil
 }
+
+var errNonJSON = fault.New(fault.ErrorProtocol, "助手输出不是有效的 JSON 事件")
+
 func decodeEvent(line []byte, v any) error {
-	if json.Unmarshal(line, v) != nil {
-		return fault.New(fault.ErrorProtocol, "助手输出不是有效的 JSON 事件")
+	if err := json.Unmarshal(line, v); err != nil {
+		if _, syntax := err.(*json.SyntaxError); syntax {
+			return errNonJSON
+		}
+		return fault.New(fault.ErrorProtocol, "助手 JSON 事件字段格式无效")
 	}
 	return nil
 }

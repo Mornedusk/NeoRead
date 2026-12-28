@@ -185,14 +185,28 @@ func (h dshHarness) Stream(ctx context.Context, r Request, emit func(Event) erro
 	}
 	defer cleanup()
 	args = append(args, "-")
-	return streamCLI(ctx, h, r, args, r.FullPrompt(), parseDSH, emit)
+	return streamCLI(ctx, h, r, args, r.FullPrompt(), new(dshParser).parse, emit)
 }
-func parseDSH(s *cliStream, line []byte) error {
+
+// Headless projects each committed assistant step, including tool preambles,
+// but final.text contains only the answer. Keep the preview until step_end
+// tells us whether it belongs to a tool call.
+type dshParser struct {
+	step *dshStep
+}
+
+type dshStep struct {
+	preview         strings.Builder
+	tool, truncated bool
+}
+
+func (p *dshParser) parse(s *cliStream, line []byte) error {
 	var e struct {
-		Type, Text, Message string
-		Code                errorCode
-		Error               errorDetail
-		Reason              struct {
+		Type, Phase, Text, Message string
+		Truncated                  bool
+		Code                       errorCode
+		Error                      errorDetail
+		Reason                     struct {
 			Kind  string
 			Error errorDetail
 		}
@@ -201,10 +215,39 @@ func parseDSH(s *cliStream, line []byte) error {
 		return err
 	}
 	switch e.Type {
+	case "status":
+		switch e.Phase {
+		case "step_start":
+			if p.step != nil || s.done {
+				return fault.New(fault.ErrorProtocol, "助手步骤未结束或已完成")
+			}
+			p.step = &dshStep{}
+		case "step_end":
+			step := p.step
+			p.step = nil
+			if step != nil && !step.tool {
+				return s.send(Event{Text: step.preview.String()})
+			}
+		}
+	case "tool_call":
+		if p.step != nil {
+			p.step.tool = true
+		}
 	case "thinking":
 		return s.send(Event{Reasoning: e.Text})
 	case "text":
-		return s.send(Event{Text: e.Text})
+		if p.step == nil {
+			return s.send(Event{Text: e.Text})
+		}
+		// A truncated block ends the contiguous prefix. Later blocks
+		// follow a gap and can only be recovered from the lossless final.
+		if !p.step.truncated {
+			if p.step.preview.Len()+len(e.Text) > cliTextLimit {
+				return fault.New(fault.ErrorProtocol, "助手输出超限或已结束")
+			}
+			p.step.preview.WriteString(e.Text)
+			p.step.truncated = e.Truncated
+		}
 	case "final", "error":
 		code := string(cmp.Or(e.Reason.Error.Code, e.Error.Code, e.Code))
 		kind := fault.ErrorUpstream
@@ -217,6 +260,9 @@ func parseDSH(s *cliStream, line []byte) error {
 				message = code + ": " + message
 			}
 			return cliError(kind, message, code)
+		}
+		if p.step != nil {
+			return fault.New(fault.ErrorProtocol, "助手缺少步骤结束事件")
 		}
 		return s.finish(e.Text)
 	}
