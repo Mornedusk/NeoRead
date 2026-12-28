@@ -1,16 +1,16 @@
-// Elsevier's Distiller-era math fonts (Adv*, not AdvOT*) map their glyphs to
+// Elsevier's Distiller-era math fonts and some TeX fonts map their glyphs to
 // Latin codes, so PDF.js reports ε as "e", "(" as "ð" and "=" as "¼", with or
 // without a ToUnicode map. Fonts are identified by name; prose fonts and the
 // italic Latin variables beside them are never touched, so a real "e" stays
 // "e". Every replacement is one UTF-16 unit for one, keeping text-layer
-// offsets and glyph positions intact. Entries were checked against rendered
-// glyphs in three papers.
+// offsets and glyph positions intact.
 
 const keep = "\0";
 // TeX's 128-glyph math encodings, indexed by code; keep = leave as extracted.
 function cm(rows: string[]) {
   const table = Array.from(rows.join(""));
-  if (table.length !== 128) throw new Error("CM table needs 128 entries");
+  if (table.length !== 128 || table.some((char) => char.length !== 1))
+    throw new Error("CM table needs 128 single-unit entries");
   return table;
 }
 const cal = keep.repeat(26);
@@ -115,6 +115,38 @@ interface LoadedFont {
 }
 const resolved = new WeakMap<object, Map<string, string> | null>();
 
+// Standard TeX slots need no Differences array. PDF.js fills gaps in a
+// partial ToUnicode with the original character code. A decoded character
+// shared with a valid mapping cannot be disambiguated in the text stream.
+function standardTable(
+  font: LoadedFont,
+  slots: Readonly<Record<number, string>>,
+) {
+  const unicode = font.toUnicode?._map;
+  const out = new Map<string, string>();
+  const protectedText = new Set<string>();
+  for (let code = 0; code < 256; code++) {
+    const raw = String.fromCharCode(code);
+    const mapped = unicode?.[code];
+    const extracted = mapped || raw;
+    const target = slots[code];
+    if (
+      !target ||
+      target === keep ||
+      /\s/.test(extracted) ||
+      (extracted !== raw && !/^[A-Za-zÀ-ÖØ-öø-ÿ]$/u.test(extracted))
+    ) {
+      if (mapped) for (const char of mapped) protectedText.add(char);
+      continue;
+    }
+    if (out.has(extracted) && out.get(extracted) !== target)
+      protectedText.add(extracted);
+    out.set(extracted, target);
+  }
+  for (const char of protectedText) out.delete(char);
+  return out;
+}
+
 function codeTable(font: LoadedFont, table: CodeTable) {
   // Without the glyph names, renumbered codes cannot be told apart.
   const unicode = font.toUnicode?._map;
@@ -130,7 +162,13 @@ function codeTable(font: LoadedFont, table: CodeTable) {
       keep;
     const extracted = unicode[code] || String.fromCharCode(code);
     // Word spacing is real space, not CM's glyph in that slot.
-    if (target === keep || extracted.length !== 1 || /\s/.test(extracted))
+    const namedControl =
+      original && code < 0x20 && extracted.charCodeAt(0) === code;
+    if (
+      target === keep ||
+      extracted.length !== 1 ||
+      (/\s/.test(extracted) && !namedControl)
+    )
       continue;
     if (!out.has(extracted)) out.set(extracted, target);
   }
@@ -141,11 +179,14 @@ function codeTable(font: LoadedFont, table: CodeTable) {
 export function pdfFontMathTable(font: unknown) {
   if (!font || typeof font !== "object") return;
   if (resolved.has(font)) return resolved.get(font) ?? undefined;
-  const { name } = font as LoadedFont;
+  const loaded = font as LoadedFont;
+  const { name } = loaded;
   const key = typeof name === "string" ? name.replace(/^[A-Z]{6}\+/, "") : "";
-  const table = coded[key]
-    ? codeTable(font as LoadedFont, coded[key])
-    : (lettered[key] ?? null);
+  let table;
+  if (/^CMEX\d*$/.test(key)) table = standardTable(loaded, cmex);
+  else if (key === "MSBM10") table = standardTable(loaded, { 0x52: "ℝ" });
+  else if (coded[key]) table = codeTable(loaded, coded[key]);
+  else table = lettered[key] ?? null;
   resolved.set(font, table);
   return table ?? undefined;
 }
