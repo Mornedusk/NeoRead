@@ -100,11 +100,12 @@ function formulaGroups(items: NumberCandidate[], spans: TextSpan[]) {
   // taken by the line above it: the nearest block to its left must be a formula.
   for (const c of items.filter(numberLike)) {
     const b = c.bounds;
-    const inside = formulas.find(
-      (f) => intersection(f.bounds, b) >= b.width * b.height * 0.5,
-    );
-    if (inside) {
-      claim(c, inside);
+    const inside = formulas
+      .map((f) => ({ f, area: intersection(f.bounds, b) }))
+      .filter((candidate) => candidate.area >= b.width * b.height * 0.5)
+      .sort((a, z) => z.area - a.area);
+    if (inside.length) {
+      if (inside[0].area !== inside[1]?.area) claim(c, inside[0].f);
       continue;
     }
     const left = items

@@ -76,3 +76,30 @@ it("keeps the wrapped number in its own column", () => {
   expect(right.mathText).toContain("2. y²=2");
   expect(right.mathText).not.toContain("x");
 });
+
+it("preserves both rows of matrices and systems with a central gutter", () => {
+  const region = { ...formula, bounds: { ...formula.bounds, height: 0.1 } };
+  const row = (texts: string[], y: number) =>
+    texts.map((text, i) => ({
+      text,
+      bounds: { x: i ? 0.65 : 0.07, y, width: 0.24, height: 0.03 },
+    }));
+  for (const [top, bottom] of [
+    [
+      ["1. a=1", "2. b=2"],
+      ["c=3", "d=4"],
+    ],
+    [
+      ["⎡ x", "y ⎤"],
+      ["⎣ z", "w ⎦"],
+    ],
+  ]) {
+    const { blocks } = readingRegions(
+      [region],
+      [...row(top, 0.21), ...row(bottom, 0.26)],
+    );
+    expect(blocks).toHaveLength(1);
+    for (const cell of [...top, ...bottom])
+      expect(blocks[0].text).toContain(cell);
+  }
+});
