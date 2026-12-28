@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { startupAppearanceFromHash } from "../startup-appearance";
-import type { DesktopBridge } from "../bridge";
+import type { DesktopBridge, FlushResult } from "../bridge";
 async function proxyRequest(channel: string, ...args: unknown[]) {
   try {
     return await ipcRenderer.invoke(channel, ...args);
@@ -59,16 +59,27 @@ const bridge: DesktopBridge = {
   writeClipboardImage: (data, text) =>
     ipcRenderer.invoke("neoread:clipboard-write-image", data, text),
   onBeforeClose: (callback) => {
-    const listener = () => {
-      void callback().then(
-        (result) =>
-          ipcRenderer.send(
-            "neoread:flushed",
-            null,
-            result?.noteSaveDiscarded === true,
-          ),
-        (error) => ipcRenderer.send("neoread:flushed", String(error)),
-      );
+    const acknowledge = () => ipcRenderer.send("neoread:flush-ack");
+    const listener = async () => {
+      // Respond on the renderer thread even while an asynchronous write is pending.
+      ipcRenderer.on("neoread:flush-ping", acknowledge);
+      acknowledge();
+      let result: FlushResult;
+      try {
+        const saved = await callback();
+        result = {
+          ok: true,
+          noteSaveDiscarded: saved?.noteSaveDiscarded === true,
+        };
+      } catch (error) {
+        result = {
+          ok: false,
+          error: String(error ?? "").trim() || "保存失败，请重试。",
+        };
+      } finally {
+        ipcRenderer.removeListener("neoread:flush-ping", acknowledge);
+      }
+      ipcRenderer.send("neoread:flushed", result);
     };
     ipcRenderer.on("neoread:flush", listener);
     return () => ipcRenderer.removeListener("neoread:flush", listener);

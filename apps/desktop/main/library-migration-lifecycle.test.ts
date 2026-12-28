@@ -1,3 +1,4 @@
+import type { DesktopBridge } from "../bridge";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
@@ -42,12 +43,12 @@ class TestWindow extends EventEmitter {
         prevented = true;
       },
     });
-    if (!prevented) {
-      this.destroyed = true;
-      this.emit("closed");
-      if (!auxiliaryWindowOpen && !quittingWindows)
-        app.emit("window-all-closed");
-    }
+    if (!prevented) this.destroy();
+  }
+  destroy() {
+    this.destroyed = true;
+    this.emit("closed");
+    if (!auxiliaryWindowOpen && !quittingWindows) app.emit("window-all-closed");
   }
 }
 let window: TestWindow;
@@ -84,6 +85,8 @@ const event = () => ({
 });
 const move = () => handlers.get("neoread:move-library")!(event());
 async function launchDesktop() {
+  // Relaunch scenarios share the Electron mock, but each process owns one lifecycle.
+  app.removeAllListeners();
   const { createStartupWindow } = await import("./startup-window");
   const { startDesktop } = await import("./index");
   startDesktop({
@@ -196,7 +199,15 @@ beforeEach(async ({ task }) => {
       stdin: new PassThrough(),
       stdout: new PassThrough(),
       stderr: new PassThrough(),
-      kill: vi.fn(),
+      pid: 1234,
+      exitCode: null,
+      signalCode: null,
+      kill: vi.fn(() => {
+        queueMicrotask(() => {
+          child.emit("exit", null, "SIGKILL");
+        });
+        return true;
+      }),
     });
     queueMicrotask(() => {
       if (task.name.includes("server exits before readiness"))
@@ -211,7 +222,10 @@ beforeEach(async ({ task }) => {
     });
     return child;
   });
-  vi.doMock("node:child_process", () => ({ spawn: serverSpawn }));
+  vi.doMock("node:child_process", () => ({
+    spawn: serverSpawn,
+    execFile: vi.fn(),
+  }));
   vi.doMock("node:fs/promises", () => ({
     readFile: vi.fn(),
     realpath: vi.fn(async (path: string) => path),
@@ -312,6 +326,7 @@ beforeEach(async ({ task }) => {
   await vi.waitFor(() => expect(exitAnimation).toHaveBeenCalledOnce());
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -353,13 +368,17 @@ it("waits for flushed reading data, then copies once despite repeated quit event
     expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush"),
   );
   expect(migrate).not.toHaveBeenCalled();
-  ipc.emit("neoread:flushed", event(), null);
+  ipc.emit("neoread:flushed", event(), { ok: true });
   await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
   app.quit();
-  ipc.emit("neoread:flushed", event(), null);
+  ipc.emit("neoread:flushed", event(), { ok: true });
   expect(migrate).toHaveBeenCalledOnce();
   expect(app.relaunch).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(complete).toBeTypeOf("function"));
+  vi.useFakeTimers();
+  window.emit("unresponsive");
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(window.destroyed).toBe(false);
   complete();
   expect(await result).toBe(true);
   expect(migrate).toHaveBeenCalledWith(
@@ -377,7 +396,7 @@ it("cancels migration after a save failure and allows returning to reading", asy
   await vi.waitFor(() =>
     expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush"),
   );
-  ipc.emit("neoread:flushed", event(), "save failed");
+  ipc.emit("neoread:flushed", event(), { ok: false, error: "save failed" });
   expect(await result).toBe(false);
   expect(migrate).not.toHaveBeenCalled();
   expect(app.relaunch).not.toHaveBeenCalled();
@@ -396,7 +415,7 @@ it("reopens the old library after shutdown or copy fails", async () => {
   await vi.waitFor(() =>
     expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush"),
   );
-  ipc.emit("neoread:flushed", event(), null);
+  ipc.emit("neoread:flushed", event(), { ok: true });
   expect(await result).toBe(false);
   expect(showMessageBox).toHaveBeenCalledWith(
     window,
@@ -477,7 +496,7 @@ it("validates an imported library before shutdown and saves only after flush", a
   );
   expect(validate).toHaveBeenCalledOnce();
   expect(saveLocation).not.toHaveBeenCalled();
-  ipc.emit("neoread:flushed", event(), null);
+  ipc.emit("neoread:flushed", event(), { ok: true });
   expect(await result).toBe(true);
   expect(stop).toHaveBeenCalledOnce();
   expect(validate).toHaveBeenCalledTimes(2);
@@ -500,7 +519,7 @@ it("keeps the original configuration when imported library changes before switch
   await vi.waitFor(() =>
     expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush"),
   );
-  ipc.emit("neoread:flushed", event(), null);
+  ipc.emit("neoread:flushed", event(), { ok: true });
   expect(await result).toBe(false);
   expect(saveLocation).not.toHaveBeenCalled();
 });
@@ -516,7 +535,7 @@ it("recovery: opens settings without starting a library and can import an existi
   await vi.waitFor(() =>
     expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush"),
   );
-  ipc.emit("neoread:flushed", event(), null);
+  ipc.emit("neoread:flushed", event(), { ok: true });
   expect(await result).toBe(true);
   expect(stop).not.toHaveBeenCalled();
   expect(saveLocation).toHaveBeenCalledWith("/userdata", "/destination");
@@ -524,7 +543,7 @@ it("recovery: opens settings without starting a library and can import an existi
 });
 it("recovery: restart retries without replacing the saved library", async () => {
   handlers.get("neoread:restart")!(event());
-  ipc.emit("neoread:flushed", event(), null);
+  ipc.emit("neoread:flushed", event(), { ok: true });
   expect(saveLocation).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(app.relaunch).toHaveBeenCalledOnce());
 });
@@ -548,9 +567,9 @@ it("exits after saving the main window even with an auxiliary window open", asyn
   expect(window.hide).toHaveBeenCalledOnce();
   expect(stop).not.toHaveBeenCalled();
   expect(quit).not.toHaveBeenCalled();
-  ipc.emit("neoread:flushed", event(), null);
+  ipc.emit("neoread:flushed", event(), { ok: true });
   await vi.waitFor(() => expect(quit).toHaveBeenCalled());
-  expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
+  expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value, 5000);
 });
 
 it("server failure prompts then quits", async () => {
@@ -590,7 +609,7 @@ it("server exits before readiness: reports only the startup failure", () => {
 
 it("normal shutdown does not report a server failure", async () => {
   app.quit();
-  ipc.emit("neoread:flushed", event(), null);
+  ipc.emit("neoread:flushed", event(), { ok: true });
   await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
   serverSpawn.mock.results[0].value.emit("exit", 0);
   expect(diagnostics.failure).not.toHaveBeenCalled();
@@ -664,7 +683,7 @@ it.each([true, false])(
       bounds: { x: 50, y: 60, width: 1440, height: 940 },
       maximized,
     });
-    ipc.emit("neoread:flushed", event(), null);
+    ipc.emit("neoread:flushed", event(), { ok: true });
   },
 );
 
@@ -789,7 +808,11 @@ it.each([null, "save failed"])(
     finishMinimum();
     await vi.waitFor(() => expect(dispose).toHaveBeenCalled());
     expect(window.show).not.toHaveBeenCalled();
-    ipc.emit("neoread:flushed", event(), error);
+    ipc.emit(
+      "neoread:flushed",
+      event(),
+      error === null ? { ok: true } : { ok: false, error },
+    );
     if (error)
       await vi.waitFor(() => expect(window.show).toHaveBeenCalledOnce());
   },
@@ -801,12 +824,12 @@ it("does not show the real window when quitting while waiting for the first appl
   await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
   expect(exitAnimation).not.toHaveBeenCalled();
   expect(window.show).not.toHaveBeenCalled();
-  ipc.emit("neoread:flushed", event(), null);
+  ipc.emit("neoread:flushed", event(), { ok: true });
 });
 
 it("returns to reading after cancelling quit while waiting for the first application frame", async () => {
   app.quit();
-  ipc.emit("neoread:flushed", event(), "save failed");
+  ipc.emit("neoread:flushed", event(), { ok: false, error: "save failed" });
   await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalled());
   finishFrame();
   await vi.waitFor(() => expect(exitAnimation).toHaveBeenCalledOnce());
@@ -816,7 +839,7 @@ it("returns to reading after cancelling quit while waiting for the first applica
 it("acknowledges a discarded note warning and continues closing without a retry choice", async () => {
   const quit = vi.spyOn(app, "quit");
   window.close();
-  ipc.emit("neoread:flushed", event(), null, true);
+  ipc.emit("neoread:flushed", event(), { ok: true, noteSaveDiscarded: true });
   await vi.waitFor(() => expect(quit).toHaveBeenCalled());
   expect(showMessageBox).toHaveBeenCalledWith(
     window,
@@ -878,12 +901,12 @@ it("rejects stale invocations and ignores invalid frame acknowledgements", async
   await vi.waitFor(() =>
     expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush"),
   );
-  ipc.emit("neoread:flushed", stale, null);
+  ipc.emit("neoread:flushed", stale, { ok: true });
   window.webContents.mainFrame.url = "https://example.org";
-  ipc.emit("neoread:flushed", event(), null);
+  ipc.emit("neoread:flushed", event(), { ok: true });
   expect(ipc.listenerCount("neoread:flushed")).toBe(1);
   window.webContents.mainFrame.url = previous.url;
-  ipc.emit("neoread:flushed", event(), null);
+  ipc.emit("neoread:flushed", event(), { ok: true });
   expect(await result).toBe(true);
 });
 
@@ -955,4 +978,253 @@ it("opens the whole system batch in order with one refresh", async () => {
       ["neoread:open-files", { documents: ["b"] }],
     ]),
   );
+});
+
+it.each([
+  "already hung",
+  "hangs during flush",
+  "silent renderer",
+  "send failed",
+])("destroys a stuck window and shuts down once: %s", async (scenario) => {
+  vi.useFakeTimers();
+  if (scenario === "already hung") window.emit("unresponsive");
+  if (scenario === "send failed")
+    window.webContents.send.mockImplementationOnce(() => {
+      throw new Error("gone");
+    });
+  expect(window.destroyed).toBe(false);
+  const destroy = vi.spyOn(window, "destroy");
+  window.close();
+  app.quit();
+  if (scenario === "hangs during flush") window.emit("unresponsive");
+  await vi.advanceTimersByTimeAsync(scenario === "silent renderer" ? 2000 : 0);
+  expect(window.destroyed).toBe(true);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(ipc.listenerCount("neoread:flushed")).toBe(0);
+  expect(showMessageBox).not.toHaveBeenCalled();
+  ipc.emit("neoread:flushed", event(), { ok: false, error: "late" });
+  await vi.runAllTimersAsync();
+  expect(destroy).toHaveBeenCalledOnce();
+  expect(ipc.listenerCount("neoread:flush-ack")).toBe(0);
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+it("resumes normal saving after the renderer recovers", async () => {
+  window.emit("unresponsive");
+  window.emit("responsive");
+  app.quit();
+  expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush");
+  expect(stop).not.toHaveBeenCalled();
+  ipc.emit("neoread:flushed", event(), { ok: true });
+  await vi.waitFor(() => expect(window.destroyed).toBe(true));
+});
+
+it("cancels a pending library move if the renderer hangs", async () => {
+  const result = move();
+  await vi.waitFor(() =>
+    expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush"),
+  );
+  window.emit("unresponsive");
+  expect(await result).toBe(false);
+  expect(migrate).not.toHaveBeenCalled();
+  expect(app.relaunch).not.toHaveBeenCalled();
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+it("uses the real five second EOF deadline and waits for exit confirmation", async () => {
+  const { stopLibraryServer } =
+    await vi.importActual<typeof import("./library-location")>(
+      "./library-location",
+    );
+  stop.mockImplementationOnce(stopLibraryServer);
+  const child = serverSpawn.mock.results[0].value;
+  child.kill.mockReturnValue(true);
+  if (process.platform === "win32") {
+    const [launcher, args] = serverSpawn.mock.calls[0];
+    expect(launcher).toMatch(/neoread-job\.exe$/);
+    expect(args[0]).toMatch(/neoread-server\.exe$/);
+  }
+  vi.useFakeTimers();
+  window.close();
+  ipc.emit("neoread:flushed", event(), { ok: true });
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(child.stdin.writableEnded).toBe(true);
+  expect(child.kill).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
+  expect(child.stdin.listenerCount("error")).toBe(0);
+  expect(child.listenerCount("close")).toBe(1); // stderr reader only
+  expect(diagnostics.record).not.toHaveBeenCalledWith("desktop.stopping");
+  child.emit("exit", null, "SIGKILL");
+  child.emit("close", null, "SIGKILL");
+  await vi.runAllTimersAsync();
+  expect(child.listenerCount("exit")).toBe(0);
+  expect(child.listenerCount("close")).toBe(0);
+  expect(child.listenerCount("error")).toBe(0);
+  expect(diagnostics.record).toHaveBeenCalledWith("desktop.stopping");
+  expect(diagnostics.record).not.toHaveBeenCalledWith(
+    "server.exit_unconfirmed",
+    expect.anything(),
+  );
+});
+
+it("never sends a kill after exit races a failed graceful stop", async () => {
+  const child = serverSpawn.mock.results[0].value;
+  stop.mockImplementationOnce(async () => {
+    child.emit("exit", 1);
+    throw new Error("abnormal exit");
+  });
+  window.close();
+  ipc.emit("neoread:flushed", event(), { ok: true });
+  await vi.waitFor(() =>
+    expect(diagnostics.record).toHaveBeenCalledWith("desktop.stopping"),
+  );
+  expect(child.kill).not.toHaveBeenCalled();
+});
+
+it.each(["denied", "throws"])(
+  "bounds failed termination and still observes a late exit: %s",
+  async (failure) => {
+    const child = serverSpawn.mock.results[0].value;
+    stop.mockRejectedValueOnce(new Error("timeout"));
+    child.kill.mockImplementationOnce(() => {
+      if (failure === "throws") throw new Error("denied");
+      child.emit("error", new Error("denied"));
+      return false;
+    });
+    vi.useFakeTimers();
+    window.close();
+    ipc.emit("neoread:flushed", event(), { ok: true });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(diagnostics.record).toHaveBeenCalledWith(
+      "server.terminate_failed",
+      expect.any(Error),
+    );
+    expect(diagnostics.record).toHaveBeenCalledWith(
+      "server.exit_unconfirmed",
+      expect.any(Error),
+    );
+    expect(diagnostics.record).toHaveBeenCalledWith("desktop.stopping");
+    expect(child.listenerCount("exit")).toBe(1);
+    child.emit("exit", 1);
+    expect(child.listenerCount("exit")).toBe(0);
+  },
+);
+
+async function connectPreload() {
+  const renderer = Object.assign(new EventEmitter(), {
+    send: vi.fn((channel: string, ...args: unknown[]) =>
+      ipc.emit(channel, event(), ...args),
+    ),
+  });
+  let bridge!: DesktopBridge;
+  vi.stubGlobal("location", { hash: "" });
+  vi.doMock("electron", () => ({
+    ipcRenderer: renderer,
+    contextBridge: {
+      exposeInMainWorld: (_name: string, value: DesktopBridge) => {
+        bridge = value;
+      },
+    },
+  }));
+  await import("../preload/index");
+  window.webContents.send.mockImplementation((channel: string) =>
+    renderer.emit(channel),
+  );
+  return { bridge, renderer };
+}
+
+it("acknowledges before application code and keeps slow saves alive through preload", async () => {
+  const { bridge, renderer } = await connectPreload();
+  let complete!: () => void;
+  const save = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        complete = resolve;
+      }),
+  );
+  bridge.onBeforeClose(save);
+  vi.useFakeTimers();
+  app.quit();
+  expect(renderer.send).toHaveBeenCalledExactlyOnceWith("neoread:flush-ack");
+  expect(renderer.send.mock.invocationCallOrder[0]).toBeLessThan(
+    save.mock.invocationCallOrder[0],
+  );
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(save).toHaveBeenCalledOnce();
+  expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush-ping");
+  expect(stop).not.toHaveBeenCalled();
+  expect(window.destroyed).toBe(false);
+  complete();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(renderer.listenerCount("neoread:flush-ping")).toBe(0);
+  expect(ipc.listenerCount("neoread:flush-ack")).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("rejects empty save errors through preload without migrating", async () => {
+  const { bridge, renderer } = await connectPreload();
+  bridge.onBeforeClose(() => Promise.reject(""));
+  expect(await move()).toBe(false);
+  expect(renderer.send).toHaveBeenLastCalledWith("neoread:flushed", {
+    ok: false,
+    error: "保存失败，请重试。",
+  });
+  expect(showMessageBox).toHaveBeenCalledWith(
+    window,
+    expect.objectContaining({ detail: "保存失败，请重试。" }),
+  );
+  expect(migrate).not.toHaveBeenCalled();
+  expect(window.destroyed).toBe(false);
+  expect(renderer.listenerCount("neoread:flush-ping")).toBe(0);
+});
+
+it("cancels a move when a renderer stops answering after dispatch", async () => {
+  const result = move();
+  await vi.waitFor(() =>
+    expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush"),
+  );
+
+  vi.useFakeTimers();
+  ipc.emit("neoread:flush-ack", event());
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(window.webContents.send).toHaveBeenLastCalledWith(
+    "neoread:flush-ping",
+  );
+  app.quit();
+  await vi.advanceTimersByTimeAsync(1999);
+  ipc.emit("neoread:flush-ack", { ...event(), senderFrame: {} });
+  expect(window.destroyed).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await result).toBe(false);
+  expect(window.destroyed).toBe(true);
+  expect(migrate).not.toHaveBeenCalled();
+  expect(ipc.listenerCount("neoread:flush-ack")).toBe(0);
+  expect(ipc.listenerCount("neoread:flushed")).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+it("shows save failures immediately despite stalled placement and waits for a decision", async () => {
+  vi.useFakeTimers();
+  savePlacement.mockReturnValueOnce(new Promise(() => {}));
+  let dismiss!: () => void;
+  showMessageBox.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        dismiss = () => resolve({ response: 0 });
+      }),
+  );
+  window.close();
+  ipc.emit("neoread:flush-ack", event());
+  ipc.emit("neoread:flushed", event(), { ok: false, error: "write failed" });
+  expect(showMessageBox).toHaveBeenCalledOnce();
+  app.quit();
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(stop).not.toHaveBeenCalled();
+  dismiss();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(window.destroyed).toBe(false);
+  expect(window.focus).toHaveBeenCalled();
 });

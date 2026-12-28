@@ -1,3 +1,4 @@
+import type { FlushResult } from "../bridge";
 import { appIPC } from "./ipc-source";
 import { app, dialog, ipcMain } from "electron";
 import { resolve } from "node:path";
@@ -99,6 +100,7 @@ export function installLifecycle(
   }
   async function fail(title: string, detail: string) {
     if (signal.aborted || phase === "flushed") return;
+    if (forceClose) return forceClose("runtime_failure");
     phase = "flushed";
     pendingLibraryMove?.resolve(false);
     pendingLibraryMove = undefined;
@@ -111,34 +113,74 @@ export function installLifecycle(
     }
   }
   const window = windows.main;
-  let canFlush = false;
+  let unresponsive = false;
+  let forceClose: ((reason: string) => void) | undefined;
+  window.on("unresponsive", () => {
+    unresponsive = true;
+    forceClose?.("unresponsive");
+  });
+  window.on("responsive", () => {
+    unresponsive = false;
+  });
+  let flush: (() => void) | undefined;
+  window.on("close", (event) => {
+    if (phase === "stopped" || phase === "stopping") return;
+    event.preventDefault();
+    if (phase !== "running") return;
+    if (flush) flush();
+    else queueMicrotask(() => app.quit());
+  });
   function bindClose(origin: string, savePlacement: () => Promise<void>) {
-    canFlush = true;
-    window.on("close", (event) => {
-      if (phase !== "running" && phase !== "flushing") return;
-      event.preventDefault();
-      if (phase === "flushing") return;
+    flush = () => {
       phase = "flushing";
       const savingPlacement = savePlacement();
       // Close the visible UI immediately, but keep its renderer and local
       // server alive until the final save acknowledges completion.
       if (!pendingLibraryMove) window.hide();
-      const timer = setTimeout(() => {
-        void finish("保存超时，请重试。");
-      }, 10000);
-      const handler = appIPC(window, origin).listen(
-        (error: string | null, noteSaveDiscarded?: boolean) => {
-          void finish(error, noteSaveDiscarded === true);
-        },
-      );
-      const finish = async (
-        error: string | null,
-        noteSaveDiscarded = false,
-      ) => {
+      const ipc = appIPC(window, origin);
+      // One outstanding probe at a time. The main process owns the clock
+      // so background timer throttling cannot expire a healthy renderer.
+      let timer: ReturnType<typeof setTimeout>;
+      const probe = (channel: "neoread:flush" | "neoread:flush-ping") => {
+        timer = setTimeout(() => forceClose?.("ack_timeout"), 2000);
+        try {
+          window.webContents.send(channel);
+        } catch {
+          forceClose?.("send_failed");
+        }
+      };
+      const ack = ipc.listen(() => {
         clearTimeout(timer);
+        timer = setTimeout(() => probe("neoread:flush-ping"), 1000);
+      });
+      const closed = () => forceClose?.("window_closed");
+      const cleanup = () => {
+        clearTimeout(timer);
+        window.removeListener("closed", closed);
+        ipcMain.removeListener("neoread:flush-ack", ack);
+        forceClose = undefined;
         ipcMain.removeListener("neoread:flushed", handler);
+      };
+      forceClose = (reason) => {
+        cleanup();
+        diagnostics.logs.record("desktop", {
+          level: "warn",
+          event: "reading.flush_aborted",
+          reason,
+        });
+        pendingLibraryMove?.resolve(false);
+        pendingLibraryMove = undefined;
+        restartRequested = false;
+        phase = "flushed";
+        // Leave the native close / before-quit stack before quitting again.
+        queueMicrotask(() => app.quit());
+      };
+      const handler = ipc.listen((result: FlushResult) => void finish(result));
+      const finish = async (saved: FlushResult) => {
+        cleanup();
         if (phase !== "flushing") return;
-        if (error) {
+        if (saved?.ok !== true) {
+          const error = saved?.error || "保存失败，请重试。";
           // A failed flush must never produce a migrated, stale snapshot.
           pendingLibraryMove?.resolve(false);
           pendingLibraryMove = undefined;
@@ -159,7 +201,7 @@ export function installLifecycle(
             return;
           }
         }
-        if (noteSaveDiscarded) {
+        if (saved?.ok && saved.noteSaveDiscarded) {
           window.show();
           await dialog.showMessageBox(window, {
             type: "warning",
@@ -168,7 +210,16 @@ export function installLifecycle(
             buttons: ["知道了"],
           });
         }
-        await savingPlacement;
+
+        if (phase !== "flushing") return;
+        // Placement is a cache. Give it a bounded drain after all user decisions.
+        await new Promise<void>((resolve) => {
+          const deadline = setTimeout(resolve, 500);
+          void savingPlacement.then(() => {
+            clearTimeout(deadline);
+            resolve();
+          });
+        });
         if (phase !== "flushing") return;
         if (pendingLibraryMove) {
           const move = pendingLibraryMove;
@@ -190,9 +241,12 @@ export function installLifecycle(
         phase = "flushed";
         app.quit();
       };
+      window.once("closed", closed);
+      ipcMain.on("neoread:flush-ack", ack);
       ipcMain.on("neoread:flushed", handler);
-      window.webContents.send("neoread:flush");
-    });
+      if (unresponsive) return forceClose("unresponsive");
+      probe("neoread:flush");
+    };
   }
   app.on("before-quit", (event) => {
     if (phase === "stopping") {
@@ -200,13 +254,15 @@ export function installLifecycle(
       return;
     }
     if (phase === "stopped") return;
-    if (canFlush && !window.isDestroyed() && phase !== "flushed") {
+    if (flush && !window.isDestroyed() && phase !== "flushed") {
       event.preventDefault();
-      window.close();
+      if (phase === "running") flush();
       return;
     }
     phase = "stopping";
     stop();
+    // Desktop saves explicitly via IPC. Never wait for Chromium unload again.
+    if (!window.isDestroyed()) window.destroy();
     const shutdown = server.shutdown();
     if (shutdown) {
       event.preventDefault();
