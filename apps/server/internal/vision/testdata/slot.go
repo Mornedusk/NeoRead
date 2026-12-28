@@ -13,13 +13,17 @@ import (
 )
 
 func main() {
-	var port, key string
+	var port, key, device, layers string
 	var slots, size int
 	for i, arg := range os.Args {
 		switch arg {
 		case "--list-devices":
-			fmt.Println(" Vulkan0: NVIDIA RTX (7802 MiB, 7034 MiB free)")
+			fmt.Println(" Vulkan0: AMD Radeon(TM) 610M (16280 MiB, 15466 MiB free)\n Vulkan1: NVIDIA RTX (7802 MiB, 7034 MiB free)")
 			return
+		case "--device":
+			device = os.Args[i+1]
+		case "--n-gpu-layers":
+			layers = os.Args[i+1]
 		case "--port":
 			port = os.Args[i+1]
 		case "--api-key":
@@ -39,6 +43,9 @@ func main() {
 	}
 	fmt.Fprintln(f, slots)
 	f.Close()
+	if err := os.WriteFile(fmt.Sprintf("device-%d", slots), []byte(device+" "+layers), 0600); err != nil {
+		panic(err)
+	}
 	if os.Getenv("FAIL_MULTI") != "" && slots > 1 {
 		os.Exit(1)
 	}

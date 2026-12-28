@@ -42,8 +42,8 @@ type paddleVL struct {
 	generation uint64
 	backoff    time.Duration
 	idleDelay  time.Duration
-	plan       func() int
-	effective  atomic.Int32
+	plan       func() slotPlan
+	effective  atomic.Pointer[slotPlan]
 	resolve    func() (Weights, error)
 	lifetime   context.Context
 	cancel     context.CancelFunc
@@ -59,12 +59,13 @@ type instance struct {
 	failures, inFlight              int
 	idleEpoch                       uint64
 	idle                            *time.Timer
-	slots, slotCtx                  int
-	sem                             chan struct{}
-	cmd                             *exec.Cmd
-	group                           *proctree.Group
-	client                          *llama.Client
-	exited                          chan struct{}
+	slotPlan
+	slotCtx int
+	sem     chan struct{}
+	cmd     *exec.Cmd
+	group   *proctree.Group
+	client  *llama.Client
+	exited  chan struct{}
 }
 
 func New(resolve func() (Weights, error), log func(slog.Level, string, ...any)) *Recognizer {
@@ -76,7 +77,7 @@ func New(resolve func() (Weights, error), log func(slog.Level, string, ...any)) 
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &paddleVL{resolve: resolve, lifetime: ctx, cancel: cancel, log: log}
 	p.idleDelay = 5 * time.Minute
-	p.plan = sync.OnceValue(func() int { return detectSlotPlan(os.Getenv("NEOREAD_PADDLE_VL")) })
+	p.plan = sync.OnceValue(func() slotPlan { return detectSlotPlan(os.Getenv("NEOREAD_PADDLE_VL")) })
 	return &Recognizer{runtime: p}
 }
 
@@ -86,8 +87,12 @@ func (r *Recognizer) Slots() int {
 	if p == nil || r.infer != nil {
 		return 1
 	}
-	if n := p.effective.Load(); n > 0 {
-		return int(n)
+	return p.currentPlan().slots
+}
+
+func (p *paddleVL) currentPlan() slotPlan {
+	if plan := p.effective.Load(); plan != nil {
+		return *plan
 	}
 	return p.plan()
 }
@@ -257,7 +262,7 @@ func (r *Recognizer) supervise(g *instance, delay time.Duration) {
 	}
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(p.lifetime, 90*time.Second)
-	err := p.start(ctx, g, r.Slots())
+	err := p.start(ctx, g, p.currentPlan())
 	cancel()
 	p.stateMu.Lock()
 	published := err == nil && g.phase == starting && p.lifetime.Err() == nil
@@ -281,9 +286,9 @@ func (r *Recognizer) supervise(g *instance, delay time.Duration) {
 		}
 		p.log(slog.LevelError, "paddle_vl.start_failed", "generation", g.generation, "slots", g.slots, "durationMs", time.Since(started).Milliseconds())
 		if g.cmd != nil && g.slots > 1 {
-			next := lowerPlan(g.slots)
-			p.effective.Store(int32(next))
-			p.log(slog.LevelWarn, "paddle_vl.downgrade", "generation", g.generation, "slots", g.slots, "nextSlots", next)
+			next := g.lower()
+			p.effective.Store(&next)
+			p.log(slog.LevelWarn, "paddle_vl.downgrade", "generation", g.generation, "slots", g.slots, "nextSlots", next.slots, "device", next.device)
 		} else {
 			g.startErr = err
 		}
@@ -346,25 +351,31 @@ func slotContext(slots int) int {
 	return 4096
 }
 
-func paddleCommand(dir string, weights Weights, port, token string, slots int) *exec.Cmd {
+func paddleCommand(dir string, weights Weights, port, token string, plan slotPlan) *exec.Cmd {
+	slots := plan.slots
+	layers := "99"
+	if plan.device == "none" {
+		layers = "0"
+	}
 	cmd := exec.Command(filepath.Join(dir, "llama-server.exe"),
 		"--model", filepath.Join(weights.Directory, weights.Model),
 		"--mmproj", filepath.Join(weights.Directory, weights.Projection),
-		"--alias", llama.Model, "--n-gpu-layers", "99", "--host", "127.0.0.1", "--port", port,
+		"--alias", llama.Model, "--device", plan.device, "--n-gpu-layers", layers, "--host", "127.0.0.1", "--port", port,
 		"--ctx-size", strconv.Itoa(slots*slotContext(slots)), "--no-context-shift", "--temp", "0", "--parallel", strconv.Itoa(slots), "--api-key", token, "--no-webui")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "NEOREAD_TOKEN=")
 	return cmd
 }
 
-func (p *paddleVL) start(ctx context.Context, g *instance, slots int) error {
-	g.slots = slots
+func (p *paddleVL) start(ctx context.Context, g *instance, plan slotPlan) error {
+	g.slotPlan = plan
+	slots := plan.slots
 	g.slotCtx = slotContext(slots)
 	g.sem = make(chan struct{}, slots)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	p.log(slog.LevelInfo, "paddle_vl.start", "model", llama.Model, "slots", slots, "generation", g.generation)
+	p.log(slog.LevelInfo, "paddle_vl.start", "model", llama.Model, "device", plan.device, "slots", slots, "generation", g.generation)
 	dir := os.Getenv("NEOREAD_PADDLE_VL")
 	if dir == "" {
 		return errors.New("未配置本地识别引擎")
@@ -386,7 +397,7 @@ func (p *paddleVL) start(ctx context.Context, g *instance, slots int) error {
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 	token := rand.Text()
-	cmd := paddleCommand(dir, model, strconv.Itoa(port), token, slots)
+	cmd := paddleCommand(dir, model, strconv.Itoa(port), token, plan)
 	if err = listener.Close(); err != nil {
 		return err
 	}

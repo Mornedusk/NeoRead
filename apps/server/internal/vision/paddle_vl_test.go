@@ -25,7 +25,7 @@ func TestPaddleVLClose(t *testing.T) {
 func TestPaddleCommand(t *testing.T) {
 	dir := t.TempDir()
 	weights := Weights{t.TempDir(), "model.gguf", "projection.gguf"}
-	cmd := paddleCommand(dir, weights, "1234", "key", 4)
+	cmd := paddleCommand(dir, weights, "1234", "key", slotPlan{slots: 4, device: "Vulkan1"})
 	if cmd.Dir != dir || cmd.Path != filepath.Join(dir, "llama-server.exe") || cmd.Args[2] != filepath.Join(weights.Directory, weights.Model) || cmd.Args[4] != filepath.Join(weights.Directory, weights.Projection) {
 		t.Fatal(cmd)
 	}
@@ -41,13 +41,13 @@ func TestPlans(t *testing.T) {
 		"Vulkan0: Intel(R) Arc(TM) A770 Graphics (16000 MiB, 3000 MiB free)":              8,
 		"Vulkan0: NVIDIA GTX (2048 MiB, 1900 MiB free)":                                   2,
 	} {
-		if n := deviceSlots(input); n != want {
+		if n := selectDevice(input).slots; n != want {
 			t.Errorf("%q: %d", input, n)
 		}
 	}
 	for value, want := range map[string]int{"0": 1, "13": 1, "-1": 1, "+4": 1, "4x": 1, "12": 12, "3": 3} {
 		t.Setenv("NEOREAD_PADDLE_VL_SLOTS", value)
-		if got := detectSlotPlan(""); got != want {
+		if got := detectSlotPlan("").slots; got != want {
 			t.Fatal(value, got)
 		}
 	}
@@ -106,6 +106,12 @@ func TestEngine(t *testing.T) {
 			t.Fatal(err)
 		}
 		starts(t, dir, "8,4,2,1")
+		for n, want := range map[string]string{"8": "Vulkan1 99", "4": "Vulkan1 99", "2": "Vulkan1 99", "1": "none 0"} {
+			got, err := os.ReadFile(filepath.Join(dir, "device-"+n))
+			if err != nil || string(got) != want {
+				t.Fatal(n, string(got), err)
+			}
+		}
 		if r.Slots() != 1 {
 			t.Fatal(r.Slots())
 		}
@@ -248,6 +254,7 @@ func TestEngine(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	})
+
 	t.Run("circuit", func(t *testing.T) {
 		r, ctx, dir := setup(t, "2", "")
 		for _, s := range []string{"fail", "fail", "", "fail", "fail", "fail", ""} {
