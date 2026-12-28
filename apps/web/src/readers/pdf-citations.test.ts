@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentProxy } from "../pdfjs";
 import type { PDFBlock } from "@neoread/core";
 import { numberedReference, resolvePDFCitation } from "./pdf-citations";
 const block: PDFBlock = {

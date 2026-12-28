@@ -1,6 +1,6 @@
 import { PDFZoomPreview } from "./pdf-zoom-preview";
 import { reducedMotion } from "../motion";
-import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
+import type { PDFViewer } from "../pdfjs-viewer";
 /** Milliseconds without zoom input before the pages take the previewed scale. */
 const zoomSettle = 120;
 /** Scale ratio of one wheel notch or one key press. */

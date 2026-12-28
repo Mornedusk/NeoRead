@@ -8,7 +8,7 @@
 // Hunks are located by their content, not their line numbers, so a feature
 // still applies after upstream moves code around. A hunk whose lines changed
 // upstream fails on its own, naming the feature, file and hunk to port.
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -33,11 +33,13 @@ const version = args.includes("--version")
   : readFileSync(join(root, "pnpm-workspace.yaml"), "utf8").match(
       /pdfjs-dist@([\w.-]+):/,
     )?.[1];
-if (!version) throw new Error("pdfjs-dist version not found; pass --version");
+if (!version || !/^[\w.-]+$/.test(version))
+  throw new Error("Invalid pdfjs-dist version; pass --version");
 
 const work = mkdtempSync(join(tmpdir(), "pdfjs-patches-"));
 try {
-  execFileSync("npm", ["pack", `pdfjs-dist@${version}`, "--silent"], {
+  // npm is a .cmd shim on Windows and needs the shell.
+  execSync(`npm pack pdfjs-dist@${version} --silent`, {
     cwd: work,
     stdio: ["ignore", "ignore", "inherit"],
   });
@@ -121,7 +123,7 @@ try {
 function parseDiff(text) {
   const result = [];
   let file, hunk;
-  for (const line of text.split("\n")) {
+  for (const line of text.split(/\r?\n/)) {
     if (line.startsWith("+++ b/")) {
       file = { path: line.slice(6), hunks: [] };
       result.push(file);

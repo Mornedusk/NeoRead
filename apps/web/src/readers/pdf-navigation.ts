@@ -1,8 +1,8 @@
 import { reducedMotion } from "../motion";
 import { animatePDFScroll } from "./pdf-scroll";
 import { sentenceTextRanges } from "./pdf-sentence-matching";
-import * as pdfjs from "pdfjs-dist";
-import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
+import type { PDFPageProxy } from "../pdfjs";
+import type { PDFViewer } from "../pdfjs-viewer";
 import { isPDFPageDecoration, sentenceAnchor } from "@neoread/core";
 import type {
   PDFBlock,
@@ -29,7 +29,7 @@ export class PDFReadingNavigation {
   constructor(
     private host: HTMLElement,
     private viewer: PDFViewer,
-    private page: (n: number) => Promise<pdfjs.PDFPageProxy>,
+    private page: (n: number) => Promise<PDFPageProxy>,
     private blocks: () => PDFBlock[],
     private events: ReaderEvents,
     private onFocus: (blockId: string | null) => void = () => {},

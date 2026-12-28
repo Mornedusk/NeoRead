@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WindowedPDFViewer } from "./pdf-render-window";
-import type { PDFPageView } from "pdfjs-dist/web/pdf_viewer.mjs";
+import type { PDFPageView } from "../pdfjs-viewer";
 
 const draw = vi.hoisted(() => vi.fn());
 const pending = new Map<number, () => void>();
-vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
+vi.mock("../pdfjs-viewer", () => ({
   PDFViewer: class {
     scroll = { down: true };
     renderingQueue = {

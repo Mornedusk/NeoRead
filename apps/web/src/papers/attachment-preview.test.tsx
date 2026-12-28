@@ -12,12 +12,11 @@ const mocks = vi.hoisted(() => ({
   setDocument: vi.fn(),
   dispatch: vi.fn(),
 }));
-vi.mock("pdfjs-dist", () => ({
-  GlobalWorkerOptions: {},
+vi.mock("../pdfjs", () => ({
   AnnotationMode: { DISABLE: 0 },
   getDocument: mocks.getDocument,
 }));
-vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => {
+vi.mock("../pdfjs-viewer", () => {
   class EventBus {
     handlers = new Map<string, (event?: unknown) => void>();
     on(name: string, callback: (event?: unknown) => void) {

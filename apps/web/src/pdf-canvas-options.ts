@@ -1,4 +1,4 @@
-import type { DocumentInitParameters } from "pdfjs-dist/types/src/display/api";
+import type { DocumentInitParameters } from "./pdfjs";
 
 export type PDFCanvasDocumentParameters = DocumentInitParameters & {
   /** Supported by pdfjs-dist 6.x runtime (`build/pdf.mjs`), omitted from upstream `.d.ts`. */

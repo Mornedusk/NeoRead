@@ -1,13 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import * as pdfjs from "pdfjs-dist";
-import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import * as pdfjs from "./pdfjs";
 import { defaultTheme, type LinkPreview, type ReaderTheme } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { LinkPreviewPanel } from "./LinkPreviewPanel";
 import { PDFLinkPreview } from "./readers/pdf-link-preview";
 import { pdfCanvasDocument } from "./pdf-canvas-options";
-
-pdfjs.GlobalWorkerOptions.workerSrc = workerURL;
 
 /** Development-only manual acceptance page, using the real PDF preview renderer. */
 export default function LinkPreviewDemo() {

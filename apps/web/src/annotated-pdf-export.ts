@@ -2,7 +2,6 @@ import { readPDFOutline } from "./readers/pdf-outline";
 import { buildNavigation } from "./navigation-model";
 import type { Document } from "@neoread/core";
 import { api, publicationURL } from "@neoread/api";
-import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { annotatedPDF } from "./readers/pdf-export";
 import { figureNotes } from "./readers/figure-notes";
 
@@ -20,8 +19,7 @@ export async function annotatedPDFBlob(doc: Document, signal: AbortSignal) {
   );
 
   // Loaded on demand so the library does not carry the PDF engine.
-  const pdfjs = await import("pdfjs-dist");
-  pdfjs.GlobalWorkerOptions.workerSrc ||= workerURL;
+  const pdfjs = await import("./pdfjs");
   const result = await annotatedPDF(
     pdfjs.getDocument,
     {

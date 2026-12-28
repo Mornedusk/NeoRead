@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
+import type { PDFViewer } from "../pdfjs-viewer";
 import { PDFViewport } from "./pdf-viewport";
 import { PDFResizeObserver } from "./pdf-resize";
 

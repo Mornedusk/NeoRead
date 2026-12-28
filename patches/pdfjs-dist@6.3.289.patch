@@ -515,9 +515,27 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..c4a23c5711f4cad4efe640265cc8742b
        return;
      }
 diff --git a/web/pdf_viewer.mjs b/web/pdf_viewer.mjs
-index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b715061fbf412 100644
+index 29b3492cd9cb0869a906785739c34fc364ec1c17..f742ae6f8de984de586b073411a1a543fad7102f 100644
 --- a/web/pdf_viewer.mjs
 +++ b/web/pdf_viewer.mjs
+@@ -26,7 +26,7 @@
+  */
+ 
+ ;// ./web/pdfjs.js
+-const {
++import {
+   AbortException,
+   AnnotationEditorLayer,
+   AnnotationEditorParamsType,
+@@ -89,7 +89,7 @@ const {
+   VerbosityLevel,
+   version,
+   XfaLayer
+-} = globalThis.pdfjsLib;
++} from "../build/pdf.mjs";
+ 
+ ;// ./web/pdf_find_utils.js
+ 
 @@ -1814,6 +1814,7 @@ class AnnotationLayerBuilder {
    #onAppend = null;
    #eventAC = null;

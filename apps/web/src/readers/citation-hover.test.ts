@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { installCitationHover } from "./citation-hover";
 import { PDFLinkPreview } from "./pdf-link-preview";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentProxy } from "../pdfjs";
 
 afterEach(() => {
   vi.useRealTimers();

@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
-import type { PDFPageProxy } from "pdfjs-dist";
-import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
+import type { PDFPageProxy } from "../pdfjs";
+import type { PDFViewer } from "../pdfjs-viewer";
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
-vi.mock("pdfjs-dist", () => ({
-  Util: { transform: (_a: number[], b: number[]) => b },
-}));
 import { PDFReadingNavigation } from "./pdf-navigation";
 
 it("uses selected glyph positions to distinguish repeated words and includes both paragraphs", async () => {

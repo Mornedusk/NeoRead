@@ -5,7 +5,7 @@ import type {
   PDFDocumentLoadingTask,
   PDFPageProxy,
   PDFDocumentProxy,
-} from "pdfjs-dist/types/src/display/api";
+} from "../pdfjs";
 
 // Writes NeoRead's PDF annotations into a copy of the original as standard PDF
 // annotations through PDF.js's incremental save, followed by an optional

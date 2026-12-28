@@ -1,5 +1,5 @@
 import { reducedMotion } from "../motion";
-import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
+import type { PDFViewer } from "../pdfjs-viewer";
 
 type Anchor = { page: HTMLElement; x: number; y: number };
 type Position = {

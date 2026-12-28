@@ -12,8 +12,7 @@ const state = vi.hoisted(() => ({
   pageNode: undefined as HTMLDivElement | undefined,
   resize: undefined as (() => void) | undefined,
 }));
-vi.mock("pdfjs-dist", () => ({
-  GlobalWorkerOptions: {},
+vi.mock("../pdfjs", () => ({
   AnnotationMode: { ENABLE: 1 },
   getDocument: () => ({
     promise: Promise.resolve({
@@ -26,7 +25,7 @@ vi.mock("pdfjs-dist", () => ({
     destroy: state.destroy,
   }),
 }));
-vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
+vi.mock("../pdfjs-viewer", () => ({
   EventBus: class {
     listeners = new Map<string, () => void>();
     on(name: string, callback: () => void) {

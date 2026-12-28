@@ -1,4 +1,4 @@
-import type * as pdfjs from "pdfjs-dist";
+import type * as pdfjs from "../pdfjs";
 import {
   defaultTheme,
   type LinkPreview,

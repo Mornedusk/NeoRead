@@ -1,14 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
-vi.mock("pdfjs-dist", () => ({
-  GlobalWorkerOptions: {},
+vi.mock("../pdfjs", () => ({
   AnnotationMode: { ENABLE: 1 },
   getDocument: () => ({
     promise: Promise.resolve({ numPages: 1, getPage: async () => ({}) }),
     destroy: async () => {},
   }),
 }));
-vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
+vi.mock("../pdfjs-viewer", () => ({
   EventBus: class {
     listeners = new Map<string, Set<() => void>>();
     on(name: string, callback: () => void) {

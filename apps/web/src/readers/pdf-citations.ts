@@ -1,4 +1,4 @@
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentProxy } from "../pdfjs";
 import type { PDFBlock, PDFLocation } from "@neoread/core";
 import { destinationPoint } from "./pdf-link-preview";
 

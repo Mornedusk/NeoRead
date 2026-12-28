@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useReaderStore } from "../store";
 import { afterEach, expect, it, vi } from "vitest";
-import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
+import type { PDFViewer } from "../pdfjs-viewer";
 import { PDFViewport } from "./pdf-viewport";
 afterEach(() => {
   useReaderStore.getState().setTheme({ reducedMotion: false });

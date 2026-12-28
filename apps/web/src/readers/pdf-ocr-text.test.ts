@@ -3,11 +3,10 @@ import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
 import type { Annotation, PDFBlock, ReaderSelection } from "@neoread/core";
 type Bus = { dispatch(name: string, event?: { pageNumber: number }): void };
 const viewer = vi.hoisted(() => ({ bus: undefined as undefined | Bus }));
-vi.mock("pdfjs-dist", () => ({
-  GlobalWorkerOptions: {},
+vi.mock("../pdfjs", () => ({
   AnnotationMode: { ENABLE: 1 },
 }));
-vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
+vi.mock("../pdfjs-viewer", () => ({
   EventBus: class {
     listeners = new Map<string, Set<(event?: unknown) => void>>();
     on(name: string, callback: (event?: unknown) => void) {

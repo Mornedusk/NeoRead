@@ -7,7 +7,7 @@ import {
   type PDFRef,
   type PDFObject,
 } from "pdf-lib";
-import type { PDFDocumentProxy } from "pdfjs-dist/types/src/display/api";
+import type { PDFDocumentProxy } from "../pdfjs";
 import type { TOCItem } from "@neoread/core";
 
 /** Standard Outline navigation plus a bounded Reader type manifest. */

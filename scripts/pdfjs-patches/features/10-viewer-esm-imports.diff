@@ -1,0 +1,14 @@
+diff --git a/web/pdf_viewer.mjs b/web/pdf_viewer.mjs
+--- a/web/pdf_viewer.mjs
++++ b/web/pdf_viewer.mjs
+@@ -28,4 +28,4 @@
+ ;// ./web/pdfjs.js
+-const {
++import {
+   AbortException,
+   AnnotationEditorLayer,
+@@ -90,3 +90,3 @@ const {
+   version,
+   XfaLayer
+-} = globalThis.pdfjsLib;
++} from "../build/pdf.mjs";

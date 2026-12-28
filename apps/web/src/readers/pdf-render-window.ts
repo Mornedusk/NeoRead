@@ -1,4 +1,4 @@
-import { PDFViewer, type PDFPageView } from "pdfjs-dist/web/pdf_viewer.mjs";
+import { PDFViewer, type PDFPageView } from "../pdfjs-viewer";
 
 interface VisiblePages {
   first?: { id: number };

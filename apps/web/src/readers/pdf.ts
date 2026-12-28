@@ -15,15 +15,13 @@ import { PDFLocationHighlight } from "./pdf-location-highlight";
 import { PDFAnnotationLayer } from "./pdf-annotations";
 import { PDFLinkPreview } from "./pdf-link-preview";
 import { PDFOCRText } from "./pdf-ocr-text";
-import * as pdfjs from "pdfjs-dist";
+import * as pdfjs from "../pdfjs";
 import {
   EventBus,
   PDFLinkService,
   type PDFPageView,
   type PDFViewer,
-} from "pdfjs-dist/web/pdf_viewer.mjs";
-import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import "pdfjs-dist/web/pdf_viewer.css";
+} from "../pdfjs-viewer";
 import type {
   Annotation,
   PDFBlock,
@@ -45,7 +43,6 @@ import { resolvePDFCitation } from "./pdf-citations";
 import { pdfObjectColors } from "./pdf-dark-mode";
 import { defaultTheme, installPDFMathFontText } from "@neoread/core";
 import { pdfCanvasDocument } from "../pdf-canvas-options";
-pdfjs.GlobalWorkerOptions.workerSrc = workerURL;
 
 /**
  * Selection rects clipped to their text-layer span. PDF.js sizes each span to

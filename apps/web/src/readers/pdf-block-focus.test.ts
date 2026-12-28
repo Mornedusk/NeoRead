@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { PDFPageProxy } from "pdfjs-dist";
-import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
+import type { PDFPageProxy } from "../pdfjs";
+import type { PDFViewer } from "../pdfjs-viewer";
 import type { PDFBlock } from "@neoread/core";
 const motion = vi.hoisted(() => ({ reduced: false }));
 vi.mock("../motion", () => ({ reducedMotion: () => motion.reduced }));
-vi.mock("pdfjs-dist", () => ({
-  Util: { transform: (_a: number[], b: number[]) => b },
-}));
 import { PDFReadingNavigation } from "./pdf-navigation";
 import { PDFViewport } from "./pdf-viewport";
 import { PDFResizeObserver } from "./pdf-resize";

@@ -18,8 +18,7 @@ vi.mock("@neoread/api", () => ({
   publicationURL: (id: string, name: string) => `/pub/x/${id}/${name}`,
 }));
 vi.mock("./readers/pdf-export", () => ({ annotatedPDF: mocks.annotatedPDF }));
-vi.mock("pdfjs-dist", () => ({
-  GlobalWorkerOptions: { workerSrc: "" },
+vi.mock("./pdfjs", () => ({
   getDocument: vi.fn(),
 }));
 

@@ -38,8 +38,7 @@ vi.mock("sonner", () => ({
   },
 }));
 vi.mock("./diagnostics", () => ({ reportDiagnostic: vi.fn() }));
-vi.mock("pdfjs-dist", () => ({
-  GlobalWorkerOptions: { workerSrc: "" },
+vi.mock("./pdfjs", () => ({
   AnnotationMode: { DISABLE: 0 },
   getDocument: mocks.getDocument,
 }));

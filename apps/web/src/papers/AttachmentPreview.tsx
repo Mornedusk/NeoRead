@@ -8,15 +8,13 @@ import {
   Plus,
   Search,
 } from "lucide-react";
-import * as pdfjs from "pdfjs-dist";
+import * as pdfjs from "../pdfjs";
 import {
   EventBus,
   PDFFindController,
   PDFLinkService,
   PDFViewer,
-} from "pdfjs-dist/web/pdf_viewer.mjs";
-import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import "pdfjs-dist/web/pdf_viewer.css";
+} from "../pdfjs-viewer";
 import { api, paperAttachmentSource } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import {
@@ -34,7 +32,6 @@ import {
 import { toast } from "sonner";
 import { SearchInput } from "../SearchInput";
 import { pdfCanvasDocument } from "../pdf-canvas-options";
-pdfjs.GlobalWorkerOptions.workerSrc = workerURL;
 
 export default function AttachmentPreview() {
   const preview = useAttachments((s) => s.preview);

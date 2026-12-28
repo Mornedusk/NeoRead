@@ -1,4 +1,4 @@
-import type { PDFDocumentProxy } from "pdfjs-dist/types/src/display/api";
+import type { PDFDocumentProxy } from "../pdfjs";
 import type { PDFLocation, TOCItem } from "@neoread/core";
 
 /** Read the file's navigation, preserving page coordinates for same-page ordering. */

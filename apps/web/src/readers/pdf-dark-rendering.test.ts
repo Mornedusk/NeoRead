@@ -14,8 +14,7 @@ const fixture = vi.hoisted(() => ({
   documentOptions: undefined as Record<string, unknown> | undefined,
 }));
 vi.mock("../diagnostics", () => ({ reportDiagnostic: fixture.diagnostic }));
-vi.mock("pdfjs-dist", () => ({
-  GlobalWorkerOptions: {},
+vi.mock("../pdfjs", () => ({
   AnnotationMode: { ENABLE: 1 },
   getDocument: (options: Record<string, unknown>) => {
     fixture.documentOptions = options;
@@ -25,7 +24,7 @@ vi.mock("pdfjs-dist", () => ({
     };
   },
 }));
-vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
+vi.mock("../pdfjs-viewer", () => ({
   EventBus: class {
     listeners = new Map<string, Set<(event?: unknown) => void>>();
     constructor() {

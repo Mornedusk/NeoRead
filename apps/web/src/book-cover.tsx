@@ -2,7 +2,6 @@ import { useState } from "react";
 import { create } from "zustand";
 import type { Document } from "@neoread/core";
 import { api, coverURL, publicationURL } from "@neoread/api";
-import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { diagnosticError } from "../../../packages/neoread-core/src/diagnostics";
 import { reportDiagnostic } from "./diagnostics";
 import { pdfCanvasDocument } from "./pdf-canvas-options";
@@ -40,8 +39,7 @@ export async function renderPDFCover(
   revision?: number,
 ) {
   // Loaded on demand so the library does not carry the PDF engine.
-  const pdfjs = await import("pdfjs-dist");
-  pdfjs.GlobalWorkerOptions.workerSrc ||= workerURL;
+  const pdfjs = await import("./pdfjs");
   const task = pdfjs.getDocument(
     pdfCanvasDocument({
       url: publicationURL(
