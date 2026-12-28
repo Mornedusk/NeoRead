@@ -95,3 +95,53 @@ func TestConversionSaveFailureReleasesClaim(t *testing.T) {
 		})
 	}
 }
+
+func TestConversionTrashRetriesInterruptedRequeue(t *testing.T) {
+	s, m := poolFixture(t, true, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := s.Store.DB.Exec("UPDATE translations SET ocr_required=1 WHERE document_id='doc'"); err != nil {
+		t.Fatal(err)
+	}
+	doc, b, c, ok := s.processing.claimConversion(ctx)
+	if !ok {
+		t.Fatal("missing claim")
+	}
+	trashed := make(chan int, 1)
+	go func() {
+		_, code, _ := s.library.moveToTrash(ctx, doc)
+		trashed <- code
+	}()
+	<-c.ctx.Done()
+	// SQLite total_changes includes trigger writes even after rollback. Capture
+	// the writer's baseline after trashing and fail exactly the first two
+	// attempts (normal requeue and first independent CAS), without timers.
+	if _, err := s.Store.DB.Exec(`CREATE TEMP TABLE attempts AS SELECT total_changes() AS baseline;
+ CREATE TEMP TRIGGER interrupt_requeue BEFORE UPDATE ON translations
+ WHEN NEW.status='pending' AND total_changes() < (SELECT baseline+2 FROM attempts)
+ BEGIN
+ UPDATE attempts SET baseline=baseline;
+ SELECT RAISE(ABORT,'temporary write failure');
+ END`); err != nil {
+		c.release()
+		t.Fatal(err)
+	}
+	s.processing.convertImage(doc, b, c)
+	if code := <-trashed; code != 0 {
+		t.Fatal(code)
+	}
+	if got := conversionStatus(t, s, m.Blocks[0]); got.Status != "pending" {
+		t.Fatal(got)
+	}
+	if _, err := s.library.restore(doc); err != nil {
+		t.Fatal(err)
+	}
+	_, _, next, ok := s.processing.claimForTest(t)
+	if !ok || next.token == c.token {
+		t.Fatal("restored crop not reclaimed")
+	}
+	var required int
+	if err := s.Store.DB.QueryRow("SELECT ocr_required FROM translations WHERE document_id=?", doc).Scan(&required); err != nil || required != 1 {
+		t.Fatal(required, err)
+	}
+}

@@ -220,7 +220,7 @@ func (s *processingService) claimConversion(ctx context.Context) (string, PDFBlo
 			}
 			b, c, err := s.claimCandidate(work, doc, key)
 			if err == nil {
-				c.ctx, c.release = work, release
+				c.ctx, c.release, c.serviceDone = work, release, ctx.Done()
 				return doc, b, c, true
 			}
 			release()
@@ -240,6 +240,7 @@ type conversionClaim struct {
 	TranslationBlock
 	generation, token string
 	ctx               context.Context
+	serviceDone       <-chan struct{}
 	release           func()
 }
 
@@ -487,7 +488,7 @@ func (s *processingService) settleConversion(doc string, c conversionClaim, row 
 			// A writer outage cannot be fixed by running inference again. Retain the
 			// slot until the row is released or the service itself is stopping.
 			select {
-			case <-c.ctx.Done():
+			case <-c.serviceDone:
 				return err
 			case <-time.After(time.Second):
 			}
