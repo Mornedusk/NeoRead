@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -46,7 +47,7 @@ func (s *processingQueue) wakeProcessing() {
 	}
 	rows.Close()
 	for _, p := range pending {
-		if !p.Enabled && len(p.TranslationBlocks) == 0 {
+		if strings.HasPrefix(p.WaitReason, ocrWaitPrefix) || (!p.Enabled && len(p.TranslationBlocks) == 0) {
 			continue
 		}
 		p.Status = "queued"

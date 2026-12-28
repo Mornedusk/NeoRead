@@ -29,7 +29,7 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 	switch op {
 	case controlProgress:
 		// Queue and assistance commands own the text policy, never the concurrent
-		// conversion counters or the revision published by OCR.
+		// conversion counters or the published layout revision.
 		update.Converting = current.Converting
 		update.ConversionsDone, update.ConversionsTotal = current.ConversionsDone, current.ConversionsTotal
 		update.LayoutRevision = current.LayoutRevision
@@ -130,6 +130,10 @@ func translationProgressDetail(p Processing) string {
 	return fmt.Sprintf("正在翻译正文 · %d / %d 段", p.TranslationsDone, p.TranslationsTotal)
 }
 
+const ocrWaitPrefix = "ocr:"
+
+func ocrWait(blockID string) string { return ocrWaitPrefix + blockID }
+
 // Translation starts after the PDF manifest is published.
 func (s *processingService) processTranslation(ctx context.Context, p *Processing) error {
 	if stage := p.Translating; stage != nil && stage.Status != "queued" && stage.Status != "running" {
@@ -172,15 +176,29 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 		work.Status, work.Detail = "complete", "已完成"
 	}
 	defer s.Store.processingLocks.lock(work.DocumentID)()
-	if runErr == nil && ctx.Err() == nil && work.Status != "waiting" {
+	agentWaiting := work.Status == "waiting" && runErr == nil
+	if runErr == nil && ctx.Err() == nil && !agentWaiting {
 		items, readErr := s.translations(work.DocumentID, m)
-		if readErr == nil {
-			for _, item := range items {
-				// Image conversions run in their own queue and never hold a
-				// translation run open.
+		if readErr != nil {
+			runErr = readErr
+			work.Status, work.Detail = "failed", readErr.Error()
+		} else {
+			// The document lock orders this decision with finishConversion.
+			// Wait for the last outstanding crop in layout order to avoid
+			// restarting full-book translation after every recognized paragraph.
+			for i := len(items) - 1; i >= 0; i-- {
+				item := items[i]
+				if item.Conversion == conversionOCR && item.OCRStatus == "failed" {
+					runErr = errors.New("扫描文字识别失败，无法翻译")
+					work.Status, work.Detail = "failed", runErr.Error()
+					break
+				}
+				if item.OCRStatus == "pending" || item.OCRStatus == "running" {
+					work.Status, work.Detail, work.WaitReason = "waiting", "等待本地文字识别", ocrWait(item.BlockID)
+					break
+				}
 				if item.Conversion == "" && (item.Status == "pending" || item.Status == "running") {
 					work.Status, work.Detail = "queued", "等待继续翻译"
-					break
 				}
 			}
 		}
@@ -217,7 +235,7 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 	var saveErr error
 	// Capability waits are already published under configMu. Do not overwrite a
 	// configuration wake that requeued this lane between return and finalization.
-	if work.Status != "waiting" || runErr != nil {
+	if !agentWaiting {
 		saveErr = s.Store.updateProcessingLocked(work, translationProgress)
 	}
 	latest, readErr := s.Store.processing(p.DocumentID)

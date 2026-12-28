@@ -85,14 +85,7 @@ func (s *translationService) finishSnapshot(id string, sub *translationSubscript
 	items := make([]TranslationBlock, 0, len(m.Blocks))
 	baseline := make(map[string]translationDescription, len(m.Blocks))
 	for _, b := range m.Blocks {
-		d := describeTranslation(b)
-		// OCR and translation must come from the very same WAL snapshot.
-		if d.kind == conversionOCR {
-			if scan, ok := rows.current[translationKey{b.ID, d.conversionHash}]; ok && scan.Status == "complete" {
-				b.Text = scan.OCRText
-				d = describeTranslation(b)
-			}
-		}
+		d := rows.describeTranslation(b)
 		baseline[b.ID] = d
 		if item, ok := composeTranslation(d, rows, readingView, sub.idle, sub.replaced); ok {
 			items = append(items, item)
@@ -178,9 +171,9 @@ func (s *translationService) publishChanges(id string, changes []TranslationBloc
 	for i, item := range changes {
 		ids[i] = item.BlockID
 	}
-	m, err := s.readTranslationBlocks(id, ids)
+	layout, err := s.indexedLayout(id)
 	if err == nil {
-		err = s.publishBlocks(id, m, changes)
+		err = s.publishBlocks(id, layout.selectIDs(ids), changes)
 	}
 	if err != nil {
 		s.diagnosticEvent(slog.LevelError, "translation.stream_refresh_failed", "documentId", id, "phase", "snapshot")
@@ -192,10 +185,6 @@ func (s *translationService) publishBlocks(id string, m layoutManifest, changes 
 	if !s.feed.hasSubscribers(id) {
 		return nil
 	}
-	descriptions := map[string]translationDescription{}
-	for _, b := range m.Blocks {
-		descriptions[b.ID] = describeTranslation(b)
-	}
 	ids := m.blockIDs()
 	if changes != nil {
 		ids = ids[:0]
@@ -206,6 +195,10 @@ func (s *translationService) publishBlocks(id string, m layoutManifest, changes 
 	rows, err := loadTranslationRows(s.Store.DB, id, ids, true)
 	if err != nil {
 		return err
+	}
+	descriptions := map[string]translationDescription{}
+	for _, b := range m.Blocks {
+		descriptions[b.ID] = rows.describeTranslation(b)
 	}
 	s.feed.mu.Lock()
 	defer s.feed.mu.Unlock()
@@ -225,7 +218,7 @@ func (s *translationService) publishBlocks(id string, m layoutManifest, changes 
 			if !known {
 				d, known = sub.baseline[blockID]
 			}
-			// A scan gains a text key only once its crop is recognized.
+			// OCR can replace the text key without changing the layout.
 			next := descriptions[blockID]
 			if !known || (d.kind == conversionOCR && d.conversionHash == next.conversionHash) {
 				d, known = descriptions[blockID]

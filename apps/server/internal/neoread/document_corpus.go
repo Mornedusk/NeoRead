@@ -326,10 +326,10 @@ func (s *processingService) pdfCorpus(ctx context.Context, d Document, c *docume
 		if layoutErr == nil && parsedPage(&layout, number) {
 			for _, b := range layout.Blocks {
 				if b.Page == number && !isPDFPageDecoration(b) && strings.TrimSpace(b.Text) != "" {
-					if b.Image != "" {
+					if isImageAsset(b) && b.Image != "" {
 						complexText = true
 					}
-					addCorpusPassage(c, section, label, b.Text, map[string]any{"type": "pdf", "page": number, "rects": []any{b.Bounds}}, "block")
+					addCorpusPassage(c, section, label, b.prose(), map[string]any{"type": "pdf", "page": number, "rects": []any{b.Bounds}}, "block")
 				}
 			}
 		}

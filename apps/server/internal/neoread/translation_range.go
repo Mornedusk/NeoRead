@@ -232,11 +232,11 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 			input = m.clone()
 		}
 	}
-	if err := s.applyScanText(d.ID, input.Blocks); err != nil {
+	if err := s.applyOCR(d.ID, input.Blocks); err != nil {
 		return plan, err
 	}
 	if req.chapter == nil && req.block != "" {
-		if len(input.textItems()) == 0 {
+		if len(input.Blocks) == 0 || (!needsTranslation(input.Blocks[0]) && !input.Blocks[0].awaitingOCR) {
 			return plan, translationRejection{404, "没有可翻译的段落"}
 		}
 	}
@@ -250,7 +250,7 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 	}
 	if plan.preempt {
 		previous := layout.selectIDs(p.TranslationBlocks)
-		if err := s.applyScanText(d.ID, previous.Blocks); err != nil {
+		if err := s.applyOCR(d.ID, previous.Blocks); err != nil {
 			return plan, err
 		}
 		plan.restore = rows.retract(previous)
@@ -272,6 +272,13 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 	active := p.Translating != nil && (p.Translating.Status == "running" || p.Translating.Status == "queued")
 	plan.newTranslation = !active || plan.preempt
 	var scope []string
+	// Reserve scope by block ID until OCR determines the actual text key.
+	for _, b := range input.Blocks {
+		if b.awaitingOCR {
+			scope = append(scope, b.ID)
+			plan.result.Queued++
+		}
+	}
 	for _, para := range input.translationParagraphs() {
 		key := translationKey{para.BlockID, para.SourceHash}
 		current, saved := rows.current[key]

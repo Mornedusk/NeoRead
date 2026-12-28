@@ -9,10 +9,10 @@ import (
 func isFormula(b PDFBlock) bool { return b.Label == "display_formula" || b.Label == "inline_formula" }
 func isImageAsset(b PDFBlock) bool {
 	switch b.Label {
-	case "algorithm", "table", "chart", "image", "display_formula", "inline_formula":
+	case "header_image", "footer_image", "algorithm", "table", "chart", "image", "display_formula", "inline_formula":
 		return true
 	}
-	return !b.OCR && b.Image != ""
+	return false
 }
 
 // A separately detected label remains in the export unless the same

@@ -103,16 +103,20 @@ type translationDescription struct {
 	id, textHash, conversionHash, kind, source string
 }
 
-func describeTranslation(b PDFBlock) translationDescription {
+func (rows translationRows) describeTranslation(b PDFBlock) translationDescription {
 	d := translationDescription{id: b.ID}
-	if text := translationSource(b); text != "" {
-		d.textHash = translationHash(text)
-	}
+
 	if kind, source, ok := conversionWork(b); ok {
 		d.kind, d.conversionHash = kind, translationHash(source)
+		if kind == conversionOCR {
+			b = b.withOCR(rows.current[translationKey{b.ID, d.conversionHash}])
+		}
 		if kind == conversionTable {
 			d.source = source
 		}
+	}
+	if text := translationSource(b); text != "" {
+		d.textHash = translationHash(text)
 	}
 	return d
 }
@@ -168,7 +172,11 @@ func (s *documentAccess) translationRecords(documentID string, m translationInpu
 	if layout, ok := m.(layoutManifest); ok {
 		replaced := projection != workRows && layout.Run != ""
 		for _, b := range layout.Blocks {
-			if item, ok := composeTranslation(describeTranslation(b), rows, projection, byChapter || replaced, replaced); ok {
+			d := rows.describeTranslation(b)
+			if projection == workRows && d.kind == conversionOCR && !translatableBlock(b) {
+				continue
+			}
+			if item, ok := composeTranslation(d, rows, projection, byChapter || replaced, replaced); ok {
 				out = append(out, item)
 			}
 		}

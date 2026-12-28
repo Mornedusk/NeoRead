@@ -26,8 +26,8 @@ func originalArchiveMarkdown(title string, source layoutManifest, assets *export
 	page := 0
 	hasContent := false
 	writeBlock := func(b PDFBlock) {
-		body := strings.TrimSpace(b.Text)
-		if body == "" && b.Image == "" {
+		body := b.prose()
+		if body == "" && (!isImageAsset(b) || b.Image == "") {
 			return
 		}
 		hasContent = true
@@ -35,7 +35,7 @@ func originalArchiveMarkdown(title string, source layoutManifest, assets *export
 			page = b.Page
 			fmt.Fprintf(&out, "## 第 %d 页\n\n", page)
 		}
-		if b.Image != "" {
+		if isImageAsset(b) && b.Image != "" {
 			label := b.Caption
 			if label == "" {
 				label = "原文图片"

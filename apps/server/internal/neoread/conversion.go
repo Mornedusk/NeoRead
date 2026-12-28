@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -85,17 +86,36 @@ func (s *processingService) queueConversionsLocked(documentID string, blocks []P
 	return nil
 }
 
-// A result, its revision and the aggregate counters have one commit point.
+// A result and the aggregate counters have one commit point.
 func (s *processingService) finishConversion(doc string, claim conversionClaim, row TranslationBlock) error {
-	return s.withConversion(doc, claim, func(m layoutManifest) error {
+	return s.withConversion(doc, claim, func(m layoutManifest, b PDFBlock) error {
 		err := s.reconcileConversionsLocked(doc, m, func(tx *sql.Tx, p *Processing) error {
-			if row.Status == "complete" && row.Conversion == conversionOCR {
-				p.LayoutRevision = id()
-			}
 			if row.Status == "pending" {
 				p.Converting = nil
 			}
-			return writeConversionRow(tx, doc, row)
+			if err := writeConversionRow(tx, doc, row); err != nil {
+				return err
+			}
+			if row.Conversion != conversionOCR || row.Status == "pending" {
+				return nil
+			}
+			// Chapters and reparses have no implicit pending rows. Bind the requested
+			// block to its final source without replacing an existing translation.
+			if p.Retranslating || slices.Contains(p.TranslationBlocks, row.BlockID) {
+				b = b.withOCR(row)
+				if needsTranslation(b) {
+					item := newTranslation(b)
+					if _, err := tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,'pending',?)
+ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body
+ WHERE translations.status IN ('idle','failed')`, doc, item.BlockID, item.SourceHash, jsonText(item)); err != nil {
+						return err
+					}
+				}
+			}
+			if p.WaitReason == ocrWait(row.BlockID) && p.Translating != nil && p.Translating.Status == "waiting" {
+				*p = mergeProcessing(*p, *p, wakeWaiting)
+			}
+			return nil
 		})
 		if err == nil {
 			s.translation.publishChanges(doc, []TranslationBlock{row})
@@ -208,13 +228,14 @@ func (s *processingService) claimCandidate(doc string, row TranslationBlock) (PD
 
 var errStaleConversion = errors.New("superseded conversion")
 
-func (s *processingService) withConversion(doc string, claim conversionClaim, apply func(layoutManifest) error) error {
+func (s *processingService) withConversion(doc string, claim conversionClaim, apply func(layoutManifest, PDFBlock) error) error {
 	defer s.Store.processingLocks.lock(doc)()
 	m, err := s.cachedLayout(doc)
 	if err != nil {
 		return err
 	}
-	if _, ok := conversionSource(m, claim.TranslationBlock); !ok || m.Run != claim.generation {
+	b, ok := conversionSource(m, claim.TranslationBlock)
+	if !ok || m.Run != claim.generation {
 		return errStaleConversion
 	}
 	var current bool
@@ -225,11 +246,11 @@ func (s *processingService) withConversion(doc string, claim conversionClaim, ap
 	if !current {
 		return errStaleConversion
 	}
-	return apply(m)
+	return apply(m, b)
 }
 
 func (s *processingService) conversionReady(doc string, claim conversionClaim) error {
-	return s.withConversion(doc, claim, func(m layoutManifest) error {
+	return s.withConversion(doc, claim, func(_ layoutManifest, _ PDFBlock) error {
 		p, err := s.Store.processing(doc)
 		if err != nil {
 			return err
@@ -361,7 +382,7 @@ func (s *processingService) reconcileConversionsLocked(doc string, m layoutManif
 		return err
 	}
 	s.Store.recordProcessing(p, nil)
-	if !wasComplete && p.Converting != nil && p.Converting.Status == "complete" && hasScanCrops(m) {
+	if !wasComplete && p.Converting != nil && p.Converting.Status == "complete" && hasOCRCrops(m) {
 		if err := s.Store.queueDocumentCorpus(doc); err != nil {
 			s.diagnosticEvent(slog.LevelError, "paddle_vl.progress_failed", "documentId", doc, "phase", "corpus")
 		}
@@ -523,7 +544,7 @@ func (s *processingService) enqueueConversion(doc, blockID string) (int, string)
 	return 404, "没有可转换的段落"
 }
 
-func hasScanCrops(m layoutManifest) bool {
+func hasOCRCrops(m layoutManifest) bool {
 	for _, b := range m.Blocks {
 		if b.OCR {
 			return true
@@ -532,39 +553,60 @@ func hasScanCrops(m layoutManifest) bool {
 	return false
 }
 
-// The conversion row is the single durable copy. Project it onto the matching
-// immutable crop when reading, without rewriting a book manifest per block.
-func (s *documentAccess) applyScanText(doc string, blocks []PDFBlock) error {
-	var scans map[string]*PDFBlock
-	for i := range blocks {
-		b := &blocks[i]
-		if !b.OCR || b.Image == "" {
+// Project only matching crop keys. Native text anchors never change.
+func (b PDFBlock) withOCR(row TranslationBlock) PDFBlock {
+	if b.scanText {
+		b.Text, b.OCRLines = "", nil
+	}
+	b.ocrText = ""
+	b.awaitingOCR = translatableBlock(b) && (row.Status == "pending" || row.Status == "running")
+	if row.Status == "complete" {
+		b.ocrText = row.OCRText
+		if b.Text == "" && row.OCRText != "" {
+			b.scanText = true
+			b.Text = row.OCRText
+			b.OCRLines = []pdfOCRLine{{Text: b.Text, Bounds: b.Bounds}}
+		}
+	}
+	return b
+}
+
+func (b PDFBlock) prose() string {
+	if b.ocrText != "" {
+		return strings.TrimSpace(b.ocrText)
+	}
+	return strings.TrimSpace(b.Text)
+}
+
+func (s *documentAccess) applyOCR(doc string, blocks []PDFBlock) error {
+	var keys [][2]string
+	scans := map[translationKey]*PDFBlock{}
+	for i, b := range blocks {
+		if !b.OCR {
 			continue
 		}
-		if kind, source, ok := conversionWork(*b); ok && kind == conversionOCR {
-			if scans == nil {
-				scans = make(map[string]*PDFBlock)
-			}
-			scans[translationHash(source)] = b
+		if item, ok := conversionItem(b); ok && item.Conversion == conversionOCR {
+			keys = append(keys, [2]string{b.ID, item.SourceHash})
+			scans[item.key()] = &blocks[i]
 		}
 	}
-	if len(scans) == 0 {
+	if len(keys) == 0 {
 		return nil
 	}
-	rows, err := s.Store.DB.Query("SELECT source_hash,json_extract(body,'$.ocrText') FROM translations WHERE document_id=? AND status='complete' AND json_extract(body,'$.conversion')=?", doc, conversionOCR)
+	rows, err := s.Store.DB.Query(`SELECT t.block_id,t.source_hash,t.status,COALESCE(json_extract(t.body,'$.ocrText'),'')
+ FROM json_each(?) k CROSS JOIN translations t
+ WHERE t.document_id=? AND t.block_id=json_extract(k.value,'$[0]') AND t.source_hash=json_extract(k.value,'$[1]')`, jsonText(keys), doc)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var hash, text string
-		if err = rows.Scan(&hash, &text); err != nil {
+		var row TranslationBlock
+		if err = rows.Scan(&row.BlockID, &row.SourceHash, &row.Status, &row.OCRText); err != nil {
 			return err
 		}
-		if b := scans[hash]; b != nil {
-			b.Text = text
-			b.OCRLines = []pdfOCRLine{{Text: text, Bounds: b.Bounds}}
-		}
+		b := scans[row.key()]
+		*b = b.withOCR(row)
 	}
 	return rows.Err()
 }

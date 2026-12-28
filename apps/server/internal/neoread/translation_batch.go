@@ -461,6 +461,10 @@ func (s *translationService) countTranslationScope(p *Processing, items []Transl
 // image conversions have their own counters.
 func translationCounts(items []TranslationBlock) (done, total int) {
 	for _, item := range items {
+		if item.Conversion == conversionOCR && (item.OCRStatus == "pending" || item.OCRStatus == "running") {
+			total++
+			continue
+		}
 		if item.Conversion != "" || item.Status == "idle" {
 			continue
 		}

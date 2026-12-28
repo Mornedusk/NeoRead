@@ -25,6 +25,7 @@ func (rows translationRows) retract(input layoutManifest) []TranslationBlock {
 
 func writeTextRow(tx *sql.Tx, id string, item TranslationBlock) error {
 	item.Table = nil
+	item.OCRText, item.OCRStatus = "", ""
 	_, err := tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?)
  ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body`, id, item.BlockID, item.SourceHash, item.Status, jsonText(item))
 	return err

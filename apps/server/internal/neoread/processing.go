@@ -36,8 +36,7 @@ type Processing struct {
 	// Chapter is a book chapter waiting for its pages to be parsed.
 	Chapter     *PageRange       `json:"chapter,omitempty"`
 	Translating *ProcessingStage `json:"translating,omitempty"`
-	// Converting is the image queue's stage: formulas and tables, independent
-	// of text translation.
+	// OCR can supply text to the translation lane. Formula and table jobs are independent.
 	Converting        *ProcessingStage `json:"converting,omitempty"`
 	ConversionsDone   int              `json:"conversionsDone,omitempty"`
 	ConversionsTotal  int              `json:"conversionsTotal,omitempty"`
@@ -53,7 +52,7 @@ type Processing struct {
 	TranslationsDone  int              `json:"translationsDone"`
 	TranslationsTotal int              `json:"translationsTotal"`
 	Detail            string           `json:"detail"`
-	// WaitReason records the fault kind of a failed call. Empty for an unavailable agent.
+	// WaitReason identifies a blocked agent or a pending OCR block.
 	WaitReason string `json:"waitReason,omitempty"`
 	Warning    string `json:"warning,omitempty"`
 	UpdatedAt  string `json:"updatedAt"`
@@ -71,6 +70,11 @@ type pdfOCRLine struct {
 }
 
 type PDFBlock struct {
+	// Derived from the conversion row, never serialized into the layout.
+	ocrText     string
+	awaitingOCR bool
+	scanText    bool
+
 	ID       string        `json:"id"`
 	Page     int           `json:"page"`
 	Label    string        `json:"label"`
@@ -334,7 +338,7 @@ func (s *processingService) documentBlocks(w http.ResponseWriter, r *http.Reques
 	}
 	blocks := []PDFBlock{}
 	for _, b := range manifest.Blocks {
-		// A scan crop is inference input only. The reader renders its recognized prose.
+		// A text crop is inference input only. The reader renders its recognized prose.
 		if b.OCR && !isImageAsset(b) && b.Text != "" {
 			b.Image = ""
 		}
@@ -351,7 +355,7 @@ func (s *documentAccess) readLayout(id string) (layoutManifest, error) {
 	m, err := s.cachedLayout(id)
 	if err == nil {
 		m = m.clone()
-		err = s.applyScanText(id, m.Blocks)
+		err = s.applyOCR(id, m.Blocks)
 	}
 	return m, err
 }
@@ -564,15 +568,15 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 	if len(p.TranslationBlocks) > 0 {
 		scope = indexLayout(m).selectIDs(p.TranslationBlocks)
 	}
+	if e = s.queueConversionsLocked(d.ID, m.Blocks, false); e != nil {
+		return e
+	}
 	items, e := s.translations(d.ID, scope)
 	if e != nil {
 		return e
 	}
 	p.TranslationsDone, p.TranslationsTotal = translationCounts(items)
 
-	if e = s.queueConversionsLocked(d.ID, m.Blocks, false); e != nil {
-		return e
-	}
 	if e = s.conversionProgress(p, m); e != nil {
 		return e
 	}
