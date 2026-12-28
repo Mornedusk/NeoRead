@@ -7,14 +7,20 @@ import (
 
 func TestTranslationPromptAsksForKaTeXInlineMath(t *testing.T) {
 	prompt := translationPrompt(Document{Title: "t"}, layoutManifest{Pages: 1}, translationBatch{}, "")
-	for _, rule := range []string{"KaTeX", `\\ll`, `\\$`, "不要输出 $$", "行内数学是例外", "source 与 target 中对应的数学须写成相同的 $...$", "恢复可确定的上下标", "相邻公式间保留空格"} {
+	for _, rule := range []string{
+		"KaTeX", `\\ll`, `\\$`, "不要输出 $$", "行内数学是例外", "source 与 target 中对应的数学须写成相同的 $...$",
+		"恢复可确定的上下标", "相邻公式间保留空格", "嵌套上下标", "不要在 $...$ 外裸写带 _{…} 或 ^{…} 的数学变量",
+		"^{13}、^{27,28}、^{8–10}", "^{1,a)}、^{a)}", "source 与 target 中都保留 ^{…} 标记", "不加美元符号",
+	} {
 		if !strings.Contains(prompt, rule) {
 			t.Fatalf("prompt lacks %q", rule)
 		}
 	}
 	// The verbatim rule must not also tell the model to keep formulas as extracted.
-	if strings.Contains(prompt, "公式和符号保持原样") || strings.Contains(prompt, "无法确定的符号照抄原文") {
-		t.Fatal("PDF prompt contradicts the inline math rule")
+	for _, conflict := range []string{"公式和符号保持原样", "无法确定的符号照抄原文", "按普通字符写出", "不保留 ^{}", "$^{25}$"} {
+		if strings.Contains(prompt, conflict) {
+			t.Fatalf("PDF prompt contradicts the math or superscript rule: %q", conflict)
+		}
 	}
 }
 
