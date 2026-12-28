@@ -52,22 +52,7 @@ type translationParagraph struct {
 	// sent, so a miscopied hash can never fail a paragraph.
 	SourceHash string `json:"-"`
 	// Replies are checked and aligned against the extracted paragraph.
-	// MarshalJSON writes Prompt here when set.
 	Source string `json:"source"`
-	// What the model reads instead of Source, when set: the PDF paragraph with
-	// layout sub- and superscripts marked as _{…} and ^{…}.
-	Prompt string `json:"-"`
-}
-
-func (p translationParagraph) MarshalJSON() ([]byte, error) {
-	source := p.Source
-	if p.Prompt != "" {
-		source = p.Prompt
-	}
-	return json.Marshal(struct {
-		BlockID string `json:"blockId"`
-		Source  string `json:"source"`
-	}{p.BlockID, source})
 }
 
 type translationBatch struct {
@@ -108,7 +93,6 @@ func translationBatches(m translationInput, items []TranslationBlock, target int
 }
 func translationPrompt(doc Document, m translationInput, batch translationBatch, instructions string) string {
 	frontMatter := m.translationFrontMatter()
-	sourceRule := `source 默认逐字保留原文，仅修正确定的 PDF 提取错误，如多余空格、断词和错位上下标；不确定时保持原样。输入中的 ^{…} 和 _{…} 标记 PDF 版面上的上下标。行内数学是例外：source 与 target 中对应的数学须写成相同的 $...$ KaTeX，恢复可确定的上下标，包括嵌套上下标，不要在 $...$ 外裸写带 _{…} 或 ^{…} 的数学变量。公式以外的上标（文献引用如 ^{13}、^{27,28}、^{8–10}，作者单位或脚注如 ^{1,a)}、^{a)}）在 source 与 target 中都保留 ^{…} 标记，不加美元符号，不要写成正文里的普通数字或字符。`
 	data, _ := json.Marshal(struct {
 		Title       string           `json:"title"`
 		Author      string           `json:"author"`
@@ -122,7 +106,7 @@ func translationPrompt(doc Document, m translationInput, batch translationBatch,
 1. 原样保留 blockId。每个输入段落恰好输出一行，不合并、不遗漏段落。
 2. 输入段落一般包含多个句子，必须按原文句子拆分：sentences 数组的每个元素对应原文的一句，多句段落返回包含多个元素的数组，不能把整段放进一个元素。sentences 按原文顺序完整覆盖该段。只有一句的段落，或代码等无法分句的内容，才只有一个元素。一句原文的译文可以写成多句中文，放在同一元素的 target 中。
 3. 每段独立判断句数，不沿用已输出行的格式：前面连续几段是标题、单句或代码而只有一个元素，不代表后面的段落也只输出一个元素。
-4. ` + sourceRule + `
+4. source 默认逐字保留原文，仅修正确定的 PDF 提取错误，如多余空格和断词。已有的 $...$ 和 \(...\) 公式在 source 与 target 中原样保留。新增行内公式在两者中使用相同的 $...$ KaTeX。保留文献引用、作者单位与脚注标记，不将它们当作公式。
 5. 不用 Unicode 数学斜体或上下标代替行内公式。相邻公式间保留空格，如 $x$ $y$，禁止 $x$$y$。保留符号含义，不猜测不确定的公式。普通美元符号写成 \$。
 6. 保留术语、数值、代码和引用标记。图题只翻译图题，不补写图表内部内容。独立公式由其他任务处理，不要输出 $$ 公式块。
 7. 按 JSON 语法转义引号、反斜杠和换行，例如 \ll 写作 \\ll，\$ 写作 \\$。每完成一段立即输出换行，字符串内部换行使用 JSON 转义。

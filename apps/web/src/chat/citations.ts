@@ -106,12 +106,7 @@ export function remarkChatCitations({
   const known = citationKeySet(sourceIds);
   return (tree: Root) => {
     visit(tree, (node, index, parent) => {
-      if (
-        node.type === "link" ||
-        node.type === "linkReference" ||
-        node.type === "layoutScript"
-      )
-        return SKIP;
+      if (node.type === "link" || node.type === "linkReference") return SKIP;
       if (node.type !== "text" || !parent || index === undefined) return;
       const parts: PhrasingContent[] = [];
       let start = 0;

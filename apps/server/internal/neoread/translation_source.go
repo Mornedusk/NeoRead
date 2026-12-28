@@ -60,10 +60,6 @@ func (m layoutManifest) translationParagraphs() []translationParagraph {
 	for _, b := range m.Blocks {
 		if source := translationSource(b); source != "" {
 			p := translationParagraph{BlockID: b.ID, SourceHash: translationHash(source), Source: source}
-			// Captions are translated from Caption; mathText belongs to Text.
-			if source == strings.TrimSpace(b.Text) {
-				p.Prompt = strings.TrimSpace(b.MathText)
-			}
 			out = append(out, p)
 		}
 	}

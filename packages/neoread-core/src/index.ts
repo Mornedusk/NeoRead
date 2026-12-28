@@ -7,7 +7,6 @@ export * from "./settings";
 export * from "./reader";
 export { zoomCommand } from "./zoom-shortcut";
 export { documentTabCommand } from "./document-tab-shortcut";
-export { installPDFMathFontText } from "./pdf-math-fonts";
 export {
   NEOREAD_SCHEME,
   LINK_SCHEMES,

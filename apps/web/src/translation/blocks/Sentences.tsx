@@ -103,22 +103,22 @@ export function ReflowSource({
   const render = (part: string) => sourceText(part, block.id, onCitation);
   return (
     <div className="reflow-source" data-reflow-source={block.id}>
-      {reflowSourceParts(
-        text,
-        translation,
-        text === block.text ? block.mathText : undefined,
-      ).map(({ text: part, display }, i) => (
-        <span
-          key={i}
-          className="reflow-sentence"
-          data-source-sentence={i}
-          data-anchor={display || markdownSource.test(part) ? part : undefined}
-        >
-          {caption && !i
-            ? captionText(display ?? part, render)
-            : render(display ?? part)}
-        </span>
-      ))}
+      {reflowSourceParts(text, translation).map(
+        ({ text: part, display }, i) => (
+          <span
+            key={i}
+            className="reflow-sentence"
+            data-source-sentence={i}
+            data-anchor={
+              display || markdownSource.test(part) ? part : undefined
+            }
+          >
+            {caption && !i
+              ? captionText(display ?? part, render)
+              : render(display ?? part)}
+          </span>
+        ),
+      )}
     </div>
   );
 }

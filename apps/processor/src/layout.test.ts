@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignText, decodeRegions, isAsset, type TextSpan } from "./layout";
+import { assignText, decodeRegions, isAsset } from "./layout";
 import { fixedText } from "./layout-text";
 import { labels } from "./layout-regions";
 
@@ -151,7 +151,7 @@ describe("layout boundary", () => {
       .filter((l) => l !== "display_formula" && l !== "inline_formula")
       .map((label) => ({ ...prose, label }));
     const { fields, unmatched } = fixedText(regions, [piece]);
-    expect(fields.every((f) => !f.text && !f.mathText)).toBe(true);
+    expect(fields.every((f) => !f.text)).toBe(true);
     expect(unmatched).toBe(piece.text);
   });
 
@@ -162,7 +162,7 @@ describe("layout boundary", () => {
     expect(unmatched).toBe(piece.text);
   });
 
-  it("removes C0 and C1 residue before measuring plain and scripted text", () => {
+  it("removes C0 and C1 residue before measuring plain text", () => {
     const controls = Array.from({ length: 160 }, (_, i) => i)
       .filter(
         (i) => i < 9 || i === 11 || i === 12 || (i > 13 && i < 32) || i >= 127,
@@ -173,7 +173,6 @@ describe("layout boundary", () => {
       { text: controls, bounds: piece.bounds },
       {
         text: "He" + controls + "re\tis\nx",
-        mathText: "He" + controls + "re\ris\tx",
         bounds: piece.bounds,
       },
       { text: "i", bounds: { x: 0.35, y: 0.466, width: 0.01, height: 0.008 } },
@@ -184,7 +183,6 @@ describe("layout boundary", () => {
     ])
       expect(fields[0]).toMatchObject({
         text: "Here is x i",
-        mathText: "Here is x_{i}",
       });
   });
 
@@ -197,9 +195,7 @@ describe("layout boundary", () => {
       { text: "i=1", bounds: { ...base, x: 0.22, y: 0.513, height: 0.012 } },
       { text: "q", bounds: { ...base, x: 0.3 } },
     ];
-    expect(fixedText([prose], spans).fields[0].mathText).toBe(
-      "q · k = ∑^{d}_{i=1} q",
-    );
+    expect(fixedText([prose], spans).fields[0].text).toBe("q · k = ∑ d i=1 q");
   });
 
   it("rejects invalid boxes, clips coordinates and retains logical reading order", () => {
@@ -930,133 +926,7 @@ describe("equation numbers", () => {
     expect(blocks[1].bounds.x + blocks[1].bounds.width).toBeCloseTo(0.9288);
   });
 });
-describe("overlaid math accents", () => {
-  const span = (
-    text: string,
-    x: number,
-    y = 0.5,
-    width = 0.01,
-    height = 0.02,
-  ) => ({ text, bounds: { x, y, width, height } });
-  const block = (...spans: TextSpan[]) =>
-    readingRegions(rectangles([22, 0.9, 0, 0, 100, 100, 0], 100, 100), spans)
-      .blocks[0];
-
-  it.each([0.198, 0.202])(
-    "attaches the script to the base under a tilde at x=%s",
-    (x) => {
-      const accent = span("˜", x, 0.495);
-      const base = span("b", 0.2);
-      const sub = span("⊥", 0.21, 0.507, 0.01, 0.014);
-      for (const pair of [
-        [accent, base],
-        [base, accent],
-      ]) {
-        expect(block(...pair, sub)).toMatchObject({
-          text: pair.map((s) => s.text).join(" ") + " ⊥",
-          mathText: "b\u0303_{⊥}",
-        });
-      }
-    },
-  );
-
-  it.each([
-    ["˜", "b", "\u0303"],
-    ["∼", "b", "\u0303"],
-    ["ˉ", "v", "\u0304"],
-    ["‾", "v", "\u0304"],
-    ["ˊ", "x", "\u0301"],
-    ["ˋ", "x", "\u0300"],
-    ["˘", "x", "\u0306"],
-    ["˚", "x", "\u030a"],
-    ["°", "x", "\u030a"],
-    ["←", "v", "\u20d6"],
-    ["↔", "v", "\u20e1"],
-    ["⇀", "v", "\u20d1"],
-    ["↼", "v", "\u20d0"],
-    ["ˆ", "x", "\u0302"],
-    ["¯", "v", "\u0304"],
-    ["˙", "x", "\u0307"],
-    ["¨", "x", "\u0308"],
-    ["´", "a", "\u0301"],
-    ["`", "u", "\u0300"],
-    ["ˇ", "a", "\u030c"],
-    ["→", "v", "\u20d7"],
-    ["~", "b", "\u0303"],
-    ["^", "x", "\u0302"],
-  ])("keeps small %s out of the preceding row", (glyph, letter, mark) => {
-    const result = block(
-      span("previous", 0.16, 0.477, 0.08),
-      span(glyph, 0.2, 0.493, 0.01, 0.008),
-      span(letter, 0.2),
-    );
-    expect(result.mathText).toBe("previous " + letter + mark);
-  });
-
-  it("keeps detached combining glyphs even with zero advance", () => {
-    for (const [first, last] of [
-      [0x0300, 0x036f],
-      [0x20d0, 0x20ff],
-    ]) {
-      for (let code = first; code <= last; code++) {
-        const mark = String.fromCharCode(code);
-        const base = span("b", 0.2);
-        const accent = span(mark, 0.205, 0.495, 0);
-        expect(block(accent, base)).toMatchObject({
-          text: mark + " b",
-          mathText: "b" + mark,
-        });
-        expect(block(base, accent)).toMatchObject({
-          text: "b " + mark,
-          mathText: "b" + mark,
-        });
-      }
-    }
-  });
-
-  it("indexes proportional character cells by code point inside a span", () => {
-    expect(
-      block(
-        span("of 𝑏v", 0.2, 0.5, 0.05),
-        span("˜", 0.23, 0.495),
-        span("¯", 0.24, 0.495),
-      ).mathText,
-    ).toBe("of 𝑏\u0303v\u0304");
-  });
-
-  it("preserves baseline operators, superscripts and citations", () => {
-    const result = block(
-      span("∼", 0.1),
-      span("10 mm", 0.12),
-      span("a", 0.2),
-      span("~", 0.22),
-      span("b", 0.24),
-      span("a", 0.3),
-      span("→", 0.32),
-      span("b", 0.34),
-      span("x", 0.4),
-      span("2", 0.41, 0.495, 0.008, 0.014),
-      span("analysis.", 0.5),
-      span("13", 0.51, 0.495, 0.008, 0.014),
-    );
-    expect(result.mathText).toBe("∼ 10 mm a ~ b a → b x^{2} analysis.^{13}");
-  });
-
-  it("requires horizontal support and a raised baseline even with different ascents", () => {
-    expect(block(span("90", 0.2), span("°", 0.21, 0.495)).text).toBe("90 °");
-    expect(
-      block(span("90", 0.2), span("°", 0.205, 0.495)).mathText,
-    ).toBeUndefined();
-    const letter = { ...span("a", 0.2), baseline: 0.515 };
-    expect(
-      block(letter, { ...span("~", 0.201, 0.495), baseline: 0.515 }).mathText,
-    ).toBeUndefined();
-    expect(block(letter, span("→", 0.211, 0.495)).mathText).toBeUndefined();
-    expect(block(letter, span("~", 0.201, 0.476)).mathText).toBeUndefined();
-  });
-});
-
-it("marks inline scripts for the model while block text keeps the layer order", () => {
+it("keeps merged spans intact in layer order", () => {
   const line = (
     text: string,
     x: number,
@@ -1078,8 +948,7 @@ it("marks inline scripts for the model while block text keeps the layer order", 
       line("L", 0.16, 0.01),
       line("(1)", 0.171, 0.012, 0.495, 0.014),
       line("i", 0.171, 0.004, 0.512, 0.014),
-      // One math-font item holds both brackets around the next item.
-      { ...line("( )", 0.185, 0.03), math: true },
+      line("( )", 0.185, 0.03),
       line("ξ", 0.19, 0.01),
       line("e", 0.22, 0.01),
       // PDF.js merged subscripts with the following prose.
@@ -1091,12 +960,9 @@ it("marks inline scripts for the model while block text keeps the layer order", 
       line(",x", 0.321, 0.008, 0.512, 0.014),
     ],
   );
-  expect(blocks[0].text).toBe("where L (1) i ( ξ ) e 4 both e 5; w ,x");
-  expect(blocks[0].mathText).toBe(
-    "where L^{(1)}_{i} ( ξ ) e_{4} both e_{5} ; w_{,x}",
-  );
+  expect(blocks[0].text).toBe("where L (1) i ( ) ξ e 4 both e 5; w ,x");
 });
-it("marks scripts in content blocks, which are split per line", () => {
+it("keeps small spans in content blocks, which are split per line", () => {
   const line = (
     text: string,
     x: number,
@@ -1130,10 +996,6 @@ it("marks scripts in content blocks, which are split per line", () => {
     "the time interval is t) Δ Δ and k 2 is the order",
     "next line",
   ]);
-  expect(blocks[0].mathText).toBe(
-    "the time interval is t) Δ Δ and k^{2} is the order",
-  );
-  expect(blocks[1].mathText).toBeUndefined();
 });
 describe("reference lists", () => {
   const line = (text: string, x: number, y: number) => ({

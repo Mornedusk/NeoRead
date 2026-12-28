@@ -563,16 +563,16 @@ func TestTranslationFailureNamesTheCauseAndKeepsTheOutput(t *testing.T) {
 	}
 }
 
-func TestTranslationPromptSendsMathTextButAlignsExtractedText(t *testing.T) {
+func TestTranslationPromptAndAlignmentUseExtractedText(t *testing.T) {
 	text := "where L (1) i ( ξ ) are polynomials. They interpolate."
-	m := layoutManifest{Blocks: []PDFBlock{{ID: "p1-b1", Page: 1, Label: "text", Text: text, MathText: "where L^{(1)}_{i} ( ξ ) are polynomials. They interpolate."}}}
+	m := layoutManifest{Blocks: []PDFBlock{{ID: "p1-b1", Page: 1, Label: "text", Text: text}}}
 	paragraphs := m.translationParagraphs()
 	if paragraphs[0].Source != text || paragraphs[0].SourceHash != translationHash(text) {
 		t.Fatalf("paragraph = %+v", paragraphs[0])
 	}
 	prompt := translationPrompt(Document{Title: "Test"}, m, translationBatch{Paragraphs: paragraphs}, "")
-	if !strings.Contains(prompt, `"source":"where L^{(1)}_{i} ( ξ ) are polynomials. They interpolate."`) || strings.Contains(prompt, `"source":"where L (1)`) {
-		t.Fatalf("prompt does not carry mathText:\n%s", prompt)
+	if !strings.Contains(prompt, "\"source\":\""+text+"\"") {
+		t.Fatalf("missing extracted source:\n%s", prompt)
 	}
 	d := newTranslationJSONL(translationBatch{Paragraphs: paragraphs})
 	line := `{"blockId":"p1-b1","sentences":[{"source":"where $L^{(1)}_i(\\xi)$ are polynomials.","target":"其中 $L^{(1)}_i(\\xi)$ 是多项式。"},{"source":"They interpolate.","target":"它们用于插值。"}]}` + "\n"

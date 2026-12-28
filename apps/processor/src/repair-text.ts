@@ -41,8 +41,6 @@ const task = getDocument({
   standardFontDataUrl: join(assets, "standard_fonts") + "/",
   wasmUrl: join(assets, "wasm") + "/",
   useSystemFonts: true,
-  // Glyph names identify renumbered math-font codes.
-  fontExtraProperties: true,
 });
 try {
   const pdf = await task.promise;
@@ -53,7 +51,7 @@ try {
   const changed = repaired.blocks
     .filter((b) => {
       const old = originals.get(b.id);
-      return b.text !== old?.text || b.mathText !== old?.mathText;
+      return b.text !== old?.text;
     })
     .map((b) => b.id);
   const sections: string[] = [];

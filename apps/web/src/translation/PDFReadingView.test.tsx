@@ -2897,37 +2897,29 @@ it("keeps first-language reflow tools in sync with text and local recognition pr
   expect(host.querySelector("[aria-label='复制 LaTeX']")).toBeTruthy();
 });
 
-it("uses layout numbering and typesets a reference body without linking it", async () => {
+it("renders a numbered reference without linking it", async () => {
   await renderReflowView(defaultTheme, [
     {
       id: "p9-ref",
       page: 9,
       bounds: { x: 0.1, y: 0.2, width: 0.8, height: 0.6 },
       label: "reference",
-      text: "15 R. D. Milroy, H 2 O, 1999.",
-      mathText: "^{15} R. D. Mil- roy, H_{2}O, 1999.",
+      text: "15 R. D. Mil- roy, H2O, 1999.",
     },
   ]);
   const entry = host.querySelector('[data-reference-number="15"]')!;
   expect(entry.querySelector(".reference-marker")?.textContent).toBe("15");
-  expect(entry.querySelector("sub")?.textContent).toBe("2");
   expect(entry.textContent).toContain("Milroy, H2O");
   expect(entry.querySelector("a")).toBeNull();
 });
 
 it.each([
-  ["Prior work [2].", undefined, "[1] First. [2] Second.", "2"],
-  [
-    "Prior work. 15",
-    "Prior work.^{15}",
-    "^{14} First. ^{15} R. D. Milroy.",
-    "15",
-  ],
-  ["Prior work.^{15}", undefined, "14 First. 15 R. D. Milroy.", "15"],
-  ["Prior work.^{15}", undefined, "[14] First. [15] R. D. Milroy.", "15"],
+  ["Prior work [2].", "[1] First. [2] Second.", "2"],
+  ["Prior work [15].", "14 First. 15 R. D. Milroy.", "15"],
+  ["Prior work [15].", "[14] First. [15] R. D. Milroy.", "15"],
 ])(
   "jumps from %s to the second entry in %s / %s",
-  async (text, mathText, refs, label) => {
+  async (text, refs, label) => {
     const reference = {
       id: "p9-ref",
       page: 9,
@@ -2940,7 +2932,6 @@ it.each([
       page: 2,
       label: "text",
       text,
-      mathText,
       bounds: reference.bounds,
     };
     await renderReflowView(
@@ -2965,7 +2956,6 @@ it.each([
     const second = row.querySelector<HTMLElement>(
       `[data-reference-number="${label}"]`,
     )!;
-    expect(second.textContent).not.toContain("^{");
     second.getBoundingClientRect = () =>
       new DOMRect(0, 1200 - pane.scrollTop, 600, 200);
     const flash = vi.fn();
@@ -2989,13 +2979,12 @@ it.each([
 it.each(["对照", "译文"])(
   "aligns a merged citation to the outer row in %s",
   async (mode) => {
-    fixture.translations[0].sentences[0].target = "离子速度。^{27,28}";
+    fixture.translations[0].sentences[0].target = "离子速度。[27,28]";
     const reference = {
       id: "refs",
       page: 9,
       label: "reference_content",
       text: "27 First. 28 Second.",
-      mathText: "^{27} First. ^{28} Second.",
       bounds: { x: 0.1, y: 0.2, width: 0.8, height: 0.6 },
     };
     await renderView(defaultTheme, [
@@ -3005,20 +2994,18 @@ it.each(["对照", "译文"])(
         id: "empty",
         label: "reference",
         text: "  ",
-        mathText: undefined,
       },
       {
         ...reference,
         id: "crop",
         text: "",
-        mathText: undefined,
         image: "references.png",
       },
     ]);
     await click(mode);
     const { pane, block } = translationGeometry();
     const link = block.querySelector<HTMLAnchorElement>(
-      "[data-translation-block] sup a:last-child",
+      "[data-translation-block] a:last-of-type",
     )!;
     expect(
       block.matches("section[data-reader-row]:not([data-translation-block])"),

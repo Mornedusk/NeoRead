@@ -1,6 +1,6 @@
 import type { Annotation, PDFBlock, ReaderAdapter } from "@neoread/core";
 import { overlap } from "../readers/pdf-reading";
-import { scriptRange, textRange } from "./annotations";
+import { textRange } from "./annotations";
 import {
   compact,
   hasReflowSource,
@@ -67,11 +67,8 @@ export function pdfSourceMarkRanges(
     const { text, start, end } = anchor;
     if (node && text && start !== undefined && end !== undefined) {
       const exact =
-        text === node.textContent
-          ? textRange(node, start, end)
-          : scriptRange(node, text, start, end);
+        text === node.textContent ? textRange(node, start, end) : undefined;
       if (exact) return [exact];
-      // A previously plain PDF paragraph now displays its layout scripts.
       // Preserve the selected occurrence even for repeated words.
       const sentences = sentenceNodes(node);
       const extracted = sentences.map(sentenceText);

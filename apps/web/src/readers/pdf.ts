@@ -46,7 +46,7 @@ import { selectSentence } from "./sentence-selection";
 import { installPDFExternalLinks } from "./pdf-external-links";
 import { resolvePDFCitation } from "./pdf-citations";
 import { pdfObjectColors } from "./pdf-dark-mode";
-import { defaultTheme, installPDFMathFontText } from "@neoread/core";
+import { defaultTheme } from "@neoread/core";
 import { pdfCanvasDocument } from "../pdf-canvas-options";
 
 /**
@@ -361,15 +361,9 @@ export class PDFReaderAdapter implements NavigationEngine {
     this.task = pdfjs.getDocument(
       pdfCanvasDocument({
         url: publicationURL(doc.id, "original.pdf"),
-        // Glyph names identify renumbered math-font codes; processor text
-        // uses the same option, so both restore identical text.
-        fontExtraProperties: true,
       }),
     );
     this.pdf = await this.task.promise;
-    if (this.disposed) return;
-    // Restores math-font text in the text layer before any page renders.
-    installPDFMathFontText(await this.pdf.getPage(1));
     if (this.disposed) return;
     const initialized = new Promise<void>((resolve) => {
       const ready = () => {

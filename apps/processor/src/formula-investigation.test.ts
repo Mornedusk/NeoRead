@@ -4,7 +4,7 @@ import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { extractTextSpans } from "./text";
 import { assignText } from "./layout";
 
-it("keeps inline formulas on their own lines in the Transformer paper", async () => {
+it("retains small glyphs and surrounding prose in the Transformer paper", async () => {
   const task = getDocument({
     data: new Uint8Array(
       await readFile(
@@ -42,11 +42,10 @@ it("keeps inline formulas on their own lines in the Transformer paper", async ()
       height: 0.056549072265625,
     });
     expect(attention).toContain(
-      "keys of dimension d k , and values of dimension d v . We compute",
+      "keys of dimension d k , and values of dimension",
     );
-    expect(attention).toContain(
-      "query with all keys, divide each by √ d k , and apply a softmax",
-    );
+    expect(attention).toContain("and apply a softmax function");
+    expect(attention.match(/√/g)).toHaveLength(1);
   } finally {
     await task.destroy();
   }

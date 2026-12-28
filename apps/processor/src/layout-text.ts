@@ -1,8 +1,4 @@
-import {
-  isPDFDelimiterAssembly,
-  pdfOverAccents,
-  union,
-} from "@neoread/core/pdf";
+import { isPDFDelimiterAssembly, union } from "@neoread/core/pdf";
 import {
   partitionText,
   type ReadingRegion,
@@ -17,7 +13,6 @@ const referenceMarker =
 const median = (values: number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 
-// Run after math-font decoding: Distiller uses control codes as glyph slots.
 // Strip residual controls before measuring text, preserving tabs and newlines.
 export function cleanTextSpans(spans: TextSpan[]) {
   const controls = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g;
@@ -25,12 +20,7 @@ export function cleanTextSpans(spans: TextSpan[]) {
   for (const span of spans) {
     const text = span.text.replace(controls, "");
     if (!text.trim()) continue;
-    const mathText = span.mathText?.replace(controls, "");
-    clean.push(
-      text === span.text && mathText === span.mathText
-        ? span
-        : { ...span, text, mathText },
-    );
+    clean.push(text === span.text ? span : { ...span, text });
   }
   return clean;
 }
@@ -119,72 +109,6 @@ const fontSize = (s: TextSpan) => s.em ?? s.bounds.height;
 const sameLine = (a: TextSpan, b: TextSpan) =>
   Math.abs(a.bounds.y - b.bounds.y) < Math.min(fontSize(a), fontSize(b)) * 0.45;
 
-// PDF.js boxes cover the font em, not the ink. A full-size AIP tilde
-// overlaps most of its base's box (rise 0.24 em). Require both a raised
-// centre and a raised origin, so different font ascents cannot turn an
-// infix operator into a mark. Keep full-size glyphs on the row above out.
-function accentBase(mark: TextSpan, spans: TextSpan[]) {
-  const m = mark.bounds;
-  const centre = m.x + m.width / 2;
-  let best: { base: TextSpan; index: number; rise: number } | undefined;
-  for (const base of spans) {
-    const b = base.bounds;
-    if (centre < b.x || centre >= b.x + b.width || !b.height) continue;
-    const rise = (b.y + b.height / 2 - m.y - m.height / 2) / b.height;
-    if (
-      rise < 0.15 ||
-      rise > 0.85 ||
-      m.y + m.height < b.y - b.height * 0.2 ||
-      (mark.baseline !== undefined &&
-        base.baseline !== undefined &&
-        base.baseline - mark.baseline < b.height * 0.1) ||
-      (best && best.rise <= rise)
-    )
-      continue;
-    const letters = Array.from(base.text);
-    const index = Math.floor(((centre - b.x) / b.width) * letters.length);
-    if (/^\p{L}$/u.test(letters[index]) && !pdfOverAccents.has(letters[index]))
-      best = { base, index, rise };
-  }
-  return best;
-}
-
-// Resolve overlays before measuring the body or grouping rows. Each pair
-// travels with the base's box, even when the mark was painted first.
-function accentedSpans(spans: TextSpan[]) {
-  const overlays = new Map<TextSpan, { letters: string[]; raw: TextSpan[] }>();
-  const used = new Set<TextSpan>();
-  for (const mark of spans) {
-    const accent = pdfOverAccents.get(mark.text.trim());
-    if (!accent) continue;
-    const match = accentBase(mark, spans);
-    if (!match) continue;
-    const { base, index } = match;
-    const overlay = overlays.get(base) ?? {
-      letters: Array.from(base.text),
-      raw: [base],
-    };
-    overlay.letters[index] += accent;
-    overlay.raw.push(mark);
-    overlays.set(base, overlay);
-    used.add(mark);
-  }
-  if (!used.size) return spans;
-  const order = new Map(spans.map((s, i) => [s, i]));
-  return spans
-    .filter((s) => !used.has(s))
-    .map((base) => {
-      const overlay = overlays.get(base);
-      if (!overlay) return base;
-      overlay.raw.sort((a, b) => order.get(a)! - order.get(b)!);
-      return {
-        ...base,
-        text: spanText(overlay.raw),
-        mathText: overlay.letters.join(""),
-      };
-    });
-}
-
 /**
  * Spans grouped into lines in reading order. Body-sized spans form the lines;
  * a smaller span (a subscript or superscript) joins the line its centre falls
@@ -195,49 +119,22 @@ export function readingLines(input: TextSpan[]): TextSpan[][] {
   // Construction pieces can straddle several rows. They must never set a
   // line's origin or attract the scripts of nearby letters.
   const pieces: TextSpan[] = [],
-    content: TextSpan[] = [];
+    spans: TextSpan[] = [];
   for (const span of input)
-    (isPDFDelimiterAssembly(span.text) ? pieces : content).push(span);
-  const spans = accentedSpans(content);
+    (isPDFDelimiterAssembly(span.text) ? pieces : spans).push(span);
   const body = median(spans.map(fontSize));
   const small = (s: TextSpan) => fontSize(s) < body * 0.85;
   // PDF content streams can list columns out of order. Sort only inside one
   // detected region.
   const lines: TextSpan[][] = [];
-  // A radical's glyph can sit above the baseline of its operand, overlapping
-  // the preceding line. Place it after the ordinary lines have been formed.
-  const radical = (s: TextSpan) => s.text.trim() === "√";
   for (const span of [...spans]
-    .filter((s) => !small(s) && !radical(s))
+    .filter((s) => !small(s))
     .sort((a, b) => a.bounds.y - b.bounds.y)) {
     const line = lines.find((l) => sameLine(l[0], span));
     if (line) line.push(span);
     else lines.push([span]);
   }
-  for (const span of spans.filter(radical)) {
-    const right = span.bounds.x + span.bounds.width;
-    const candidates = lines
-      .flatMap((line) =>
-        line.flatMap((other) => {
-          const gap = other.bounds.x - right;
-          const overlap =
-            Math.min(
-              span.bounds.y + span.bounds.height,
-              other.bounds.y + other.bounds.height,
-            ) - Math.max(span.bounds.y, other.bounds.y);
-          return gap >= -span.bounds.width * 0.25 &&
-            gap <= span.bounds.width &&
-            overlap >= Math.min(span.bounds.height, other.bounds.height) * 0.1
-            ? [{ line, gap: Math.abs(gap) }]
-            : [];
-        }),
-      )
-      .sort((a, b) => a.gap - b.gap);
-    const line = candidates[0]?.line ?? lines.find((l) => sameLine(l[0], span));
-    if (line) line.push(span);
-    else lines.push([span]);
-  }
-  for (const span of spans.filter((s) => small(s) && !radical(s))) {
+  for (const span of spans.filter(small)) {
     const centre = span.bounds.y + fontSize(span) / 2;
     const line = lines.find(
       (l) =>
@@ -253,86 +150,7 @@ export function readingLines(input: TextSpan[]): TextSpan[][] {
   }
   return lines
     .sort((a, b) => a[0].bounds.y - b[0].bounds.y)
-    .map((line) =>
-      splitEnclosing(line).sort((a, b) => a.bounds.x - b.bounds.x),
-    );
-}
-// A math-font item can hold both brackets of a group, "( )", while other
-// items draw the content between them. The opening token keeps its place and
-// the remaining tokens follow the enclosed content.
-function splitEnclosing(line: TextSpan[]) {
-  return line.flatMap((span): TextSpan[] => {
-    const tokens =
-      span.math && !span.mathText ? span.text.trim().split(/\s+/) : [];
-    if (tokens.length < 2) return [span];
-    const { x, width } = span.bounds;
-    const inside = line.filter(
-      (other) =>
-        other !== span && other.bounds.x > x && other.bounds.x < x + width,
-    );
-    if (!inside.length) return [span];
-    const end = Math.max(...inside.map((o) => o.bounds.x + o.bounds.width));
-    const unit = width / span.text.length;
-    return tokens.map((text, i) => ({
-      text,
-      em: span.em,
-      math: true,
-      bounds: {
-        ...span.bounds,
-        // Later tokens keep their order at the content's end.
-        x: i ? end + i * 1e-6 : x,
-        width: unit * text.length,
-      },
-    }));
-  });
-}
-/**
- * Text for the translation model. Smaller spans above or below their line's
- * centre are written as ^{…} and _{…} after the text they follow, so inline
- * formulas reach the model with their scripts. Block text keeps the plain
- * form that the PDF text layer matches.
- */
-function scriptText(lines: TextSpan[][]) {
-  const body = median(lines.flat().map(fontSize));
-  const small = (s: TextSpan) => fontSize(s) < body * 0.85;
-  const centre = (s: TextSpan) => s.bounds.y + fontSize(s) / 2;
-  return lines
-    .map((line) => {
-      const base = line
-        .filter((s) => !small(s))
-        .map(centre)
-        .sort((a, b) => a - b);
-      if (!base.length) return line.map((s) => s.mathText ?? s.text).join(" ");
-      const middle = base[Math.floor(base.length / 2)];
-      let out = "";
-      let sup = "",
-        sub = "";
-      for (const span of line) {
-        let text = (span.mathText ?? span.text).replace(/\s+/g, " ").trim();
-        if (!text) continue;
-        const offset = centre(span) - middle;
-        if (small(span) && Math.abs(offset) > body * 0.1) {
-          // PDF.js can merge a script with the prose after it: "4 both", "5;".
-          const [, script, after] = /^(.+?)([.,;:]?(?: \p{L}.*)?)$/u.exec(
-            text,
-          )!;
-          if (offset < 0) sup += script;
-          else sub += script;
-          if (!after) continue;
-          text = after;
-        }
-        if (sup) out += `^{${sup}}`;
-        if (sub) out += `_{${sub}}`;
-        sup = sub = "";
-        out += " " + text;
-      }
-      if (sup) out += `^{${sup}}`;
-      if (sub) out += `_{${sub}}`;
-      return out;
-    })
-    .join(" ")
-    .replace(/\s+/g, " ")
-    .trim();
+    .map((line) => line.sort((a, b) => a.bounds.x - b.bounds.x));
 }
 export function joinSpans(spans: TextSpan[]) {
   return spanText(readingLines(spans).flat());
@@ -372,19 +190,11 @@ function joinLines(spans: TextSpan[], lines: TextSpan[][]) {
     .join("\n");
 }
 
-function blockText(
-  lines: TextSpan[][],
-): Pick<ReadingRegion, "text" | "mathText"> {
-  const text = spanText(lines.flat());
-  const mathText = scriptText(lines);
-  return mathText === text ? { text } : { text, mathText };
-}
-
 function regionText(label: string, spans: TextSpan[]) {
   const lines = readingLines(spans);
   return label === "algorithm"
     ? { text: joinLines(spans, lines) }
-    : blockText(lines);
+    : { text: spanText(lines.flat()) };
 }
 
 // Repair uses the cached geometry as-is, even for multi-line contents and references.
@@ -416,7 +226,7 @@ function splitRegion(region: Region, group: TextSpan[]): ReadingRegion[] {
       pieces.length > 1 || region.label === "reference"
         ? union(piece.flat().map((span) => span.bounds))
         : region.bounds,
-    ...blockText(piece),
+    text: spanText(piece.flat()),
   }));
 }
 

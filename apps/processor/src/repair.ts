@@ -9,7 +9,6 @@ export interface CachedBlock {
   label: string;
   bounds: Box;
   text: string;
-  mathText?: string;
   image?: string;
   caption?: string;
 }
@@ -37,7 +36,7 @@ export async function repairTextBlocks(
     const assigned = fixedText(original, spans);
     repaired.push(
       ...orderPageBlocks(
-        original.map(({ text: _text, mathText: _mathText, ...fixed }, i) => ({
+        original.map((fixed, i) => ({
           ...fixed,
           ...assigned.fields[i],
         })),

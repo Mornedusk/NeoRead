@@ -7,17 +7,6 @@
 .message-markdown p {
   margin: 0.65em 0;
 }
-.message-markdown [data-script] {
-  font-size: 0.75em;
-  line-height: 0;
-  position: static;
-}
-.message-markdown sup[data-script] {
-  vertical-align: super;
-}
-.message-markdown sub[data-script] {
-  vertical-align: sub;
-}
 .message-markdown > :last-child,
 .message-markdown > .streamdown-animated > :last-child {
   margin-bottom: 0;

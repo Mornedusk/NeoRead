@@ -42,14 +42,8 @@ export interface Region {
 export interface TextSpan {
   text: string;
   bounds: Box;
-  /** PDF text origin in the same downward, page-relative coordinates as bounds. */
-  baseline?: number;
   /** Font size in page-height units when the glyph covers less than a full em. */
   em?: number;
-  /** Base with overlaid marks, while text keeps the PDF content order. */
-  mathText?: string;
-  /** From a math font whose codes were restored to Unicode. */
-  math?: true;
 }
 export const isAsset = (label: string) =>
   [
@@ -64,8 +58,6 @@ export interface ReadingRegion extends Region {
   text: string;
   members?: number[];
   caption?: string;
-  /** Text with overlays and scripts restored for reflow and translation. */
-  mathText?: string;
 }
 export const minimumConfidence = 0.5;
 // Dense plots, embeddings and structures often score below the general
@@ -208,10 +200,7 @@ function spanCoverage(region: Box, span: Box) {
 
 // Delimiter pieces belong only to formulas. A tight crop can cut through
 // the last piece or miss it by a fraction of its height.
-function delimiterScore(
-  region: Pick<Region, "label" | "bounds">,
-  span: Box,
-) {
+function delimiterScore(region: Pick<Region, "label" | "bounds">, span: Box) {
   if (region.label !== "display_formula" && region.label !== "inline_formula")
     return -Infinity;
   const { dx, dy } = relation(region.bounds, span);
