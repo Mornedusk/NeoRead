@@ -103,3 +103,52 @@ it("preserves both rows of matrices and systems with a central gutter", () => {
       expect(blocks[0].text).toContain(cell);
   }
 });
+
+it("does not read decimal coefficients as exercise numbers", () => {
+  const { blocks } = readingRegions(
+    [formula],
+    [span("1.5x=y", 0.07), span("2.5x>0", 0.65)],
+  );
+  expect(blocks).toHaveLength(1);
+});
+const column = (x: number, y: number, order: number) => ({
+  ...formula,
+  order,
+  bounds: { x, y, width: 0.29, height: 0.03 },
+});
+const loose = (text: string, x: number, y: number) => ({
+  text,
+  bounds: { x, y, width: 0.05, height: 0.014 },
+});
+it("separates loose equation numbers on the same visual line", () => {
+  const { blocks, unmatched } = readingRegions(
+    [column(0.05, 0.2, 0), column(0.53, 0.2, 1)],
+    [loose("(1)", 0.4, 0.21), loose("(2)", 0.85, 0.21)],
+  );
+  expect(blocks.map((b) => b.text)).toEqual(["(1)", "(2)"]);
+  expect(unmatched).toBe("");
+  expect(blocks[0].bounds.width).toBeCloseTo(0.4);
+});
+it("prefers the upper right owner over a distant same-row left formula", () => {
+  const left = column(0.05, 0.25, 0),
+    right = column(0.55, 0.2, 1);
+  for (const regions of [
+    [left, right],
+    [right, left],
+  ]) {
+    const { blocks } = readingRegions(regions, [loose("(2.1)", 0.85, 0.25)]);
+    expect(blocks.find((b) => b.bounds.x === 0.05)?.bounds).toEqual(
+      left.bounds,
+    );
+    expect(blocks.find((b) => b.bounds.x === 0.55)?.text).toBe("(2.1)");
+  }
+});
+
+it("rejects a two-row group even when its tallest spans line up", () => {
+  const group = [
+    { text: "1. x", bounds: { x: 0.07, y: 0.2, width: 0.1, height: 0.03 } },
+    { text: "=1", bounds: { x: 0.17, y: 0.21, width: 0.14, height: 0.031 } },
+    { text: "2. y=2", bounds: { x: 0.65, y: 0.22, width: 0.24, height: 0.03 } },
+  ];
+  expect(readingRegions([formula], group).blocks).toHaveLength(1);
+});

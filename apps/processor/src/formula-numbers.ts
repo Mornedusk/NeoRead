@@ -51,11 +51,30 @@ function numberCandidates(regions: Region[], assigned: TextPartition) {
     (s) => !isPDFDelimiterAssembly(s.text),
   );
   for (const line of readingLines(loose)) {
-    items.push({
-      label: "text",
-      bounds: union(line.map((s) => s.bounds)),
-      text: spanText(line),
-    });
+    // A visual line can span several columns. Preserve each contiguous
+    // run so a pair of loose labels cannot become one page-wide box.
+    let run: TextSpan[] = [];
+    let end = -Infinity;
+    const emit = () =>
+      items.push({
+        label: "text",
+        bounds: union(run.map((s) => s.bounds)),
+        text: spanText(run),
+      });
+    for (const span of line) {
+      const b = span.bounds;
+      if (
+        run.length &&
+        b.x - end > 2 * Math.max(b.height, run[run.length - 1].bounds.height)
+      ) {
+        emit();
+        run = [];
+        end = -Infinity;
+      }
+      run.push(span);
+      end = Math.max(end, b.x + b.width);
+    }
+    if (run.length) emit();
   }
   return items;
 }
@@ -76,7 +95,7 @@ function formulaGroups(items: NumberCandidate[], spans: TextSpan[]) {
       !paragraphEdges.some((x) => Math.abs(x - c.bounds.x) < 0.005)
     );
   };
-  const claimed = new Set<NumberCandidate>();
+
   const groups = new Map<NumberCandidate, NumberCandidate[]>();
   function crossesColumn(f: NumberCandidate, bounds: Box) {
     return formulas.some(
@@ -86,101 +105,65 @@ function formulaGroups(items: NumberCandidate[], spans: TextSpan[]) {
           intersection(f.bounds, other.bounds) + 1e-10,
     );
   }
-  function claim(number: NumberCandidate, formula: NumberCandidate) {
-    const crop = union([
-      formula.bounds,
-      ...(groups.get(formula) ?? []).map((n) => n.bounds),
-      number.bounds,
-    ]);
-    if (crossesColumn(formula, crop)) return;
-    claimed.add(number);
-    groups.set(formula, [...(groups.get(formula) ?? []), number]);
-  }
-  // Same row first, so a number beside one line of a split formula is not
-  // taken by the line above it: the nearest block to its left must be a formula.
-  for (const c of items.filter(numberLike)) {
-    const b = c.bounds;
-    const inside = formulas
-      .map((f) => ({ f, area: intersection(f.bounds, b) }))
-      .filter((candidate) => candidate.area >= b.width * b.height * 0.5)
-      .sort((a, z) => z.area - a.area);
-    if (inside.length) {
-      if (inside[0].area !== inside[1]?.area) claim(c, inside[0].f);
-      continue;
-    }
-    const left = items
-      .filter(
-        (r) =>
-          r !== c &&
-          r.bounds.x + r.bounds.width <= b.x + 0.005 &&
-          rowOverlap(r.bounds, b),
-      )
-      .sort(
-        (a, z) => z.bounds.x + z.bounds.width - (a.bounds.x + a.bounds.width),
-      )[0];
-    if (left?.label !== "display_formula") continue;
-    // A formula just above the number and wholly right of the left formula
-    // puts that formula in the other column: the number wrapped instead.
-    const leftEdge = left.bounds.x + left.bounds.width;
-    if (
-      formulas.some(
-        (f) =>
-          f.bounds.x >= leftEdge - 0.005 &&
-          f.bounds.x < b.x + b.width &&
-          f.bounds.y < b.y &&
-          relation(f.bounds, b).below < b.height,
-      )
-    )
-      continue;
-    claim(c, left);
-  }
   const heights = spans.map((s) => s.bounds.height).sort((a, b) => a - b);
   const line = heights[Math.floor(heights.length / 2)] ?? 0;
-  // Rank possible owners for each wrapped number, independent of region
-  // traversal order. A crop must stay within its own column.
-  const wrapped = items.filter((c) => numberLike(c) && !claimed.has(c));
-  const occupied = new Set<NumberCandidate>();
-  for (const number of wrapped.sort((a, b) => a.bounds.y - b.bounds.y)) {
+  // Compare all eligible owners for each number. A lower formula in
+  // the same column blocks wrapping from above, while a formula in the
+  // neighbouring column cannot block or take a closer wrapped label.
+  for (const number of items.filter(numberLike)) {
     const b = number.bounds,
       x = b.x + b.width / 2;
     const candidates = formulas
       .flatMap((f) => {
         const fb = f.bounds,
-          gap = relation(fb, b).below;
-        if (
-          occupied.has(f) ||
-          gap < -line * 0.3 ||
-          gap > line * 1.5 ||
-          x <= fb.x + fb.width / 2 ||
-          crossesColumn(f, union([fb, b]))
-        )
-          return [];
+          right = fb.x + fb.width;
+        const gap = relation(fb, b).below;
+        const covered = intersection(fb, b) / (b.width * b.height);
+        const same = rowOverlap(fb, b) && right <= b.x + 0.005;
+        const wrapped =
+          gap >= -line * 0.3 && gap <= line * 1.5 && x > fb.x + fb.width / 2;
+        if (covered < 0.5 && !same && !wrapped) return [];
+        const crop = union([
+          fb,
+          ...(groups.get(f) ?? []).map((n) => n.bounds),
+          b,
+        ]);
+        if (crossesColumn(f, crop)) return [];
+        if (covered >= 0.5) return [{ f, distance: -covered }];
         if (
           items.some((r) => {
             if (r === number || r === f) return false;
-            const dy = relation(fb, r.bounds).below;
+            const end = r.bounds.x + r.bounds.width;
             if (
-              !numberLike(r) &&
+              rowOverlap(r.bounds, b) &&
+              end <= b.x + 0.005 &&
+              end > (same ? right : fb.x)
+            )
+              return true;
+            if (same || numberLike(r)) return false;
+            const dy = relation(fb, r.bounds).below;
+            return (
               dy >= -line * 0.3 &&
               dy <= line * 1.5 &&
               horizontalOverlap(r.bounds, fb) > 0
-            )
-              return true;
-            const end = r.bounds.x + r.bounds.width;
-            return end > fb.x && end <= b.x + 0.005 && rowOverlap(r.bounds, b);
+            );
           })
         )
           return [];
         return [
-          { f, distance: Math.hypot(Math.max(0, x - fb.x - fb.width), gap) },
+          {
+            f,
+            distance: Math.hypot(
+              Math.max(0, b.x - right),
+              same ? 0 : Math.max(0, gap),
+            ),
+          },
         ];
       })
       .sort((a, b) => a.distance - b.distance);
     const best = candidates[0];
-    if (best && best.distance !== candidates[1]?.distance) {
-      claim(number, best.f);
-      if (claimed.has(number)) occupied.add(best.f);
-    }
+    if (best && best.distance !== candidates[1]?.distance)
+      groups.set(best.f, [...(groups.get(best.f) ?? []), number]);
   }
   const separators = items.filter(
     (r) => isProse(r.label) || r.label === "figure_title",
