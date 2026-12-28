@@ -354,11 +354,10 @@ export function topmostNavigation(
 }
 export function editNavigation(
   state: DocumentNavigation,
-  id: string,
+  ids: readonly string[],
   patch: NavigationEdit,
 ): DocumentNavigation {
-  return {
-    ...state,
-    entries: { ...state.entries, [id]: { ...state.entries[id], ...patch } },
-  };
+  const entries = { ...state.entries };
+  for (const id of ids) entries[id] = { ...entries[id], ...patch };
+  return { ...state, entries };
 }

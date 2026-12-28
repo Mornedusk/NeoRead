@@ -8,7 +8,14 @@ import type {
   DocumentNavigation,
   TOCItem,
 } from "@neoread/core";
-const mocks = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  error: vi.fn(),
+  load: vi.fn(),
+  save: vi.fn(),
+}));
+vi.mock("./diagnostics", () => ({ reportDiagnostic: vi.fn() }));
+import { reportDiagnostic } from "./diagnostics";
+vi.mock("sonner", () => ({ toast: { error: mocks.error } }));
 vi.mock("@neoread/api", () => ({
   api: {
     navigation: mocks.load,
@@ -66,11 +73,11 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-const render = (items = outline) =>
+const render = (items = outline, documentId = "d") =>
   act(async () => {
     root.render(
       <NavigationTree
-        documentId="d"
+        documentId={documentId}
         outline={items}
         blocks={[]}
         deleting={deleting}
@@ -148,6 +155,26 @@ it("renames with F2 and Enter without changing the document destination", async 
     'input[aria-label="目录名称"]',
   )!;
   expect(input).not.toBeNull();
+  await act(async () => {
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        isComposing: true,
+        bubbles: true,
+      }),
+    );
+    input.dispatchEvent(
+      new CompositionEvent("compositionstart", { bubbles: true }),
+    );
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    input.dispatchEvent(
+      new CompositionEvent("compositionend", { bubbles: true }),
+    );
+  });
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(input.isConnected).toBe(true);
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,
@@ -648,12 +675,16 @@ it("reveals a collapsed ancestor without expanding it or writing navigation edit
 it("waits for the pending outline edit before following a new chapter", async () => {
   const scroll = followGeometry();
   let finish!: (saved: DocumentNavigation) => void;
-  mocks.save.mockReturnValue(new Promise<DocumentNavigation>((resolve) => {
-    finish = resolve;
-  }));
+  mocks.save.mockReturnValue(
+    new Promise<DocumentNavigation>((resolve) => {
+      finish = resolve;
+    }),
+  );
   await follow({ type: "pdf", page: 1 });
   await act(async () =>
-    host.querySelector<HTMLButtonElement>('[aria-label="折叠 Methods"]')!.click(),
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="折叠 Methods"]')!
+      .click(),
   );
   await follow({ type: "pdf", page: 25 });
   expect(scroll().scrollTop).toBe(0);
@@ -675,4 +706,151 @@ it("does not move the viewport while the user selects navigation entries", async
   );
   expect(scroll().scrollTop).toBe(230);
   expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it.each(["ctrlKey", "metaKey"])(
+  "adds a Shift range to a %s selection",
+  async (modifier) => {
+    await render(chapters);
+    const click = (page: number, shiftKey = false) =>
+      act(async () => {
+        rowOf("Chapter " + page)
+          .querySelector("button")!
+          .dispatchEvent(
+            new MouseEvent("click", {
+              bubbles: true,
+              [modifier]: true,
+              shiftKey,
+            }),
+          );
+      });
+    await click(1);
+    await click(4);
+    await click(3, true);
+    expect(
+      [...host.querySelectorAll(".multi-selected")].map((row) =>
+        row.getAttribute("data-navigation-id"),
+      ),
+    ).toEqual(["c1", "c3", "c4"]);
+    expect(go).not.toHaveBeenCalled();
+  },
+);
+
+it("derives the bulk action after reload and individual expansion", async () => {
+  mocks.load.mockResolvedValue({
+    revision: 5,
+    entries: { a: { collapsed: true } },
+  });
+  await render();
+  expect(host.querySelector('[aria-label="全部展开"]')).toBeTruthy();
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="展开 Parent"]')!
+      .click(),
+  );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="全部折叠"]')!.click(),
+  );
+  expect(mocks.save.mock.calls[1][1]).toEqual({
+    revision: 6,
+    entries: { a: { collapsed: true } },
+  });
+});
+
+async function queueRename() {
+  let fail!: () => void;
+  mocks.save.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = () => reject(new Error("版本冲突"));
+      }),
+  );
+  await render(chapters);
+  for (const page of [1, 2]) {
+    await act(async () =>
+      rowOf("Chapter " + page).dispatchEvent(
+        new KeyboardEvent("keydown", { key: "F2", bubbles: true }),
+      ),
+    );
+    const input = host.querySelector("input")!;
+    input.value = "Updated " + page;
+    await act(async () =>
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      ),
+    );
+  }
+  expect(mocks.save).toHaveBeenCalledTimes(1);
+  return fail;
+}
+it.each([false, true])(
+  "rebases a queued rename after failure, including GET retry %s",
+  async (retry) => {
+    const fail = await queueRename();
+    if (retry) mocks.load.mockRejectedValueOnce(new Error("断开"));
+    mocks.load.mockResolvedValue({
+      revision: 7,
+      entries: { c1: { label: "Remote" }, c2: { collapsed: true } },
+    });
+    await act(async () => fail());
+    if (retry) {
+      expect(mocks.save).toHaveBeenCalledTimes(1);
+      await act(async () =>
+        host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+      );
+    }
+    expect(mocks.save.mock.calls[1][1]).toEqual({
+      revision: 7,
+      entries: {
+        c1: { label: "Remote" },
+        c2: { collapsed: true, label: "Updated 2" },
+      },
+    });
+    expect(rowOf("Updated 2")).toBeTruthy();
+  },
+);
+it("asks for retry before overwriting a concurrent rename", async () => {
+  const fail = await queueRename();
+  mocks.load.mockResolvedValue({
+    revision: 9,
+    entries: { c2: { label: "Remote" } },
+  });
+  await act(async () => fail());
+  expect(mocks.save).toHaveBeenCalledTimes(1);
+  expect(rowOf("Remote")).toBeTruthy();
+  const [reason, options] = mocks.error.mock.calls.at(-1)!;
+  expect(reason).toContain("已被其他编辑修改");
+  expect(reportDiagnostic).toHaveBeenCalledExactlyOnceWith({
+    event: "navigation.edit_rejected",
+    level: "warn",
+    detail: "field_conflict",
+  });
+  await act(async () => options.action.onClick());
+  expect(mocks.save.mock.calls[1][1]).toEqual({
+    revision: 9,
+    entries: { c2: { label: "Updated 2" } },
+  });
+});
+
+it("does not apply a late load or revision to another document", async () => {
+  let resolve!: (data: DocumentNavigation) => void;
+  mocks.load.mockReturnValueOnce(
+    new Promise<DocumentNavigation>((done) => {
+      resolve = done;
+    }),
+  );
+  await render();
+  mocks.load.mockResolvedValue({ revision: 8, entries: {} });
+  await render(outline, "next");
+  await act(async () =>
+    resolve({ revision: 2, entries: { a: { label: "old" } } }),
+  );
+  expect(rowOf("Parent")).toBeTruthy();
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>(".navigation-toggle")!.click(),
+  );
+  expect(mocks.save).toHaveBeenCalledExactlyOnceWith("next", {
+    revision: 8,
+    entries: { a: { collapsed: true } },
+  });
 });
