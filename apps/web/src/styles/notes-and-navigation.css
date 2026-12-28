@@ -94,9 +94,6 @@
   opacity: 1;
   pointer-events: auto;
 }
-:root[data-reduced-motion="true"] .note-card-actions {
-  transition: none;
-}
 .note-card > .note-editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -150,12 +147,6 @@
   font-size: 11px;
 }
 @media (max-width: 1000px) {
-  .library-content {
-    padding: 35px 28px;
-  }
-  .library-tab-panel {
-    --sidebar-width: var(--library-sidebar-width, 210px);
-  }
   .neoread-title {
     max-width: 210px;
   }
@@ -164,21 +155,6 @@
   }
 }
 @media (max-width: 720px) {
-  .library-sidebar {
-    display: none;
-  }
-  .library-sidebar-resizer {
-    display: none;
-  }
-  .library-content {
-    padding: 30px 20px;
-  }
-  .library-topbar {
-    padding: 0 18px;
-  }
-  .search-field {
-    width: 180px;
-  }
   .neoread-title {
     max-width: 130px;
   }
@@ -201,11 +177,5 @@
   }
   .selection-bar [data-slot="badge"] {
     display: none;
-  }
-}
-:root[data-reduced-motion="true"] {
-  * {
-    animation: none !important;
-    transition: none !important;
   }
 }

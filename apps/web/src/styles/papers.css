@@ -18,17 +18,8 @@
 .book-cover > .book-cover-image[data-loaded="true"] + .cover-title {
   visibility: hidden;
 }
-:root[data-reduced-motion="true"] {
-  .book-cover > .book-cover-image {
-    transition: none;
-  }
-}
 [data-slot="context-menu-content"] {
   scrollbar-width: none;
-}
-
-.library-topbar > .search-field {
-  width: min(280px, 45%);
 }
 
 .trash-toolbar {
@@ -159,13 +150,6 @@
 .paper-nav-twisty svg[data-open] {
   transform: rotate(90deg);
 }
-:root[data-reduced-motion="true"] {
-  .paper-nav-twisty.paper-nav-twisty,
-  .paper-nav-twisty svg,
-  .paper-nav-node .nav-count {
-    transition: none;
-  }
-}
 .color-dot {
   display: inline-block;
   flex-shrink: 0;
@@ -224,11 +208,6 @@
   flex-direction: column;
   overflow: hidden;
 }
-.paper-library .library-topbar {
-  flex-shrink: 0;
-  gap: 16px;
-  border-bottom: none;
-}
 .paper-library .library-content {
   /* Flex column parent: auto block margins would center short lists vertically. */
   flex: 1;
@@ -237,10 +216,8 @@
   margin: 0 auto;
   overflow: auto;
 }
-.paper-search {
-  width: min(280px, 32vw);
-}
 .paper-library-body {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -323,25 +300,6 @@
   font-weight: 500;
   color: var(--muted-foreground);
 }
-.paper-table th[data-column="authors"] {
-  width: 160px;
-}
-.paper-table th[data-column="year"] {
-  width: 64px;
-}
-.paper-table th[data-column="venue"] {
-  width: 150px;
-}
-.paper-table th[data-column="added"],
-.paper-table th[data-column="opened"] {
-  width: 96px;
-}
-.paper-table th[data-column="notes"] {
-  width: 96px;
-}
-.paper-table th[data-column="status"] {
-  width: 72px;
-}
 /* Straddles the right edge of a header cell; the line shows on hover and focus. */
 .paper-column-resizer {
   position: absolute;
@@ -375,12 +333,10 @@ body[data-resizing]
   background: var(--ring);
 }
 .paper-detail-resizer {
-  position: relative;
+  position: absolute;
+  inset: 0 auto 0 0;
   z-index: 1;
-  flex-shrink: 0;
   width: 7px;
-  /* Zero net width: the handle overlays the panel border. */
-  margin: 0 -4px 0 -3px;
   outline: none;
   cursor: col-resize;
 }
@@ -633,18 +589,10 @@ body[data-resizing] * {
 .paper-detail {
   display: flex;
   flex-direction: column;
-  width: var(--paper-detail-width, 360px);
-  /* Keep room for the paper list however wide the saved panel is. */
-  max-width: calc(100% - 320px);
-  flex-shrink: 0;
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
-  border-left: 1px solid var(--border);
   scrollbar-width: thin;
-}
-/* Details float over the library in a sheet instead of taking list width. */
-.paper-library-body {
-  position: relative;
 }
 /* Batch selection floats over the bottom-right of the list, below detail
    sheets; the list keeps room so its last row is never covered. */
@@ -674,7 +622,7 @@ body[data-resizing] * {
   position: absolute;
   inset: 8px 8px 8px auto;
   z-index: 20;
-  width: var(--paper-detail-width, 360px);
+  width: var(--paper-detail-width);
   max-width: calc(100% - 16px);
   height: auto;
   gap: 0;
@@ -684,19 +632,6 @@ body[data-resizing] * {
   box-shadow:
     0 16px 40px -16px rgb(0 0 0 / 0.28),
     0 2px 6px rgb(0 0 0 / 0.06);
-}
-.detail-sheet > .paper-detail {
-  flex: 1;
-  width: auto;
-  max-width: none;
-  border-left: 0;
-}
-.detail-sheet > .paper-detail-resizer {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  margin: 0;
 }
 /* Leave the top-right corner to the sheet's close button. */
 .detail-sheet .paper-detail-body > :first-child {
@@ -1036,14 +971,6 @@ textarea.paper-title-input {
 }
 .attachment-preview-dialog .pdfViewer {
   padding-top: 8px;
-}
-@media (max-width: 1100px) {
-  .paper-detail {
-    width: var(--paper-detail-width, 300px);
-  }
-  .paper-row .paper-row-meta > span:not(.paper-row-status) {
-    display: none;
-  }
 }
 .paper-fields-heading {
   display: flex;

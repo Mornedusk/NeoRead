@@ -106,8 +106,8 @@ export function PaperToolbar({
         )}
       </div>
       {view !== "trash" && (
-        <div className="flex items-center gap-2">
-          <div className="search-field paper-search">
+        <div className="library-controls flex items-center gap-2">
+          <div className="search-field">
             <Search className="size-4" />
             <SearchInput
               aria-label="搜索论文"

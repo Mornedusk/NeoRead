@@ -79,7 +79,7 @@ export function DetailSheet({
   // The closing animation keeps showing the item that was open.
   const shown = useRef<ReactNode>(null);
   if (open) shown.current = children;
-  const current = draft ?? width;
+  const current = draft ?? clampDetailWidth(width ?? 360);
   const resize = (e: ReactPointerEvent<HTMLElement>) => {
     const start =
       e.currentTarget.parentElement?.getBoundingClientRect().width ?? 0;
@@ -121,11 +121,7 @@ export function DetailSheet({
         aria-label={label}
         data-neoread-library-detail=""
         className="detail-sheet"
-        style={
-          current
-            ? ({ "--paper-detail-width": `${current}px` } as CSSProperties)
-            : undefined
-        }
+        style={{ "--paper-detail-width": `${current}px` } as CSSProperties}
       >
         <div
           role="separator"

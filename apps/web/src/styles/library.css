@@ -73,7 +73,7 @@
   & .document-tabbar,
   &:not([data-has-tabs])
     .library-sidebar.collapsed
-    + .library-main
+    ~ .library-main
     .library-topbar {
     padding-left: 96px;
   }
@@ -83,7 +83,16 @@
   }
   &:not([data-has-tabs]) :is(.library-sidebar-header, .library-topbar) {
     -webkit-app-region: drag;
-    & :is(button, input, a, [role="button"], .search-field) {
+    &
+      :is(
+        button,
+        input,
+        a,
+        [role="button"],
+        [role="tab"],
+        .search-field,
+        .paper-tag-summary
+      ) {
       -webkit-app-region: no-drag;
     }
   }
@@ -135,7 +144,8 @@
 .library-topbar {
   transition: padding-left 220ms cubic-bezier(0.32, 0.72, 0, 1);
   height: 66px;
-  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  gap: 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -149,7 +159,8 @@
 }
 .search-field {
   position: relative;
-  width: 245px;
+  width: min(280px, 32vw);
+  min-width: 0;
 }
 /* Leading icons sit above the positioned SearchInput wrapper that follows. */
 .search-field > svg {
@@ -308,4 +319,54 @@
   color: var(--muted-foreground);
   line-height: 1.9;
   margin-bottom: 7px;
+}
+
+@media (max-width: 1100px) {
+  .paper-row .paper-row-meta > span:not(.paper-row-status) {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
+  .library-content {
+    padding: 35px 28px;
+  }
+  .library-tab-panel {
+    --sidebar-width: var(--library-sidebar-width, 210px);
+  }
+}
+@media (max-width: 720px) {
+  .library-sidebar,
+  .library-sidebar-resizer {
+    display: none;
+  }
+  .library-content {
+    padding: 30px 20px;
+  }
+  .library-main {
+    margin-left: var(--tray-gap);
+  }
+  .library-topbar {
+    padding: 0 18px;
+    gap: 8px;
+  }
+  .library-topbar .search-field {
+    width: min(180px, 32vw);
+  }
+  .app[data-platform="darwin"]:not([data-has-tabs]) .library-topbar {
+    padding-left: 96px;
+  }
+}
+@media (max-width: 560px) {
+  .library-topbar {
+    height: auto;
+    flex-wrap: wrap;
+    padding-block: 10px;
+  }
+  .library-topbar .library-controls {
+    min-width: 0;
+    width: 100%;
+  }
+  .library-controls .search-field {
+    flex: 1;
+  }
 }

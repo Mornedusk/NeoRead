@@ -56,3 +56,12 @@ kbd {
   border: 1px solid var(--border);
   color: var(--muted-foreground);
 }
+
+/* Application-wide preference. Keep this outside cascade layers so it also
+   overrides component transitions declared outside Tailwind utilities. */
+:root[data-reduced-motion="true"] {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
