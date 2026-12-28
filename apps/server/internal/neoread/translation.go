@@ -54,7 +54,7 @@ func translationSource(b PDFBlock) string {
 	if isImageAsset(b) {
 		return strings.TrimSpace(b.Caption)
 	}
-	if b.awaitingOCR {
+	if b.ocrDependency != "" {
 		return ""
 	}
 	return b.prose()

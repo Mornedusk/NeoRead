@@ -286,7 +286,24 @@ func installCrop(root *os.Root, work, src, name string) error {
 // leave unreferenced crops, but cannot overwrite any previously published crop.
 func (s *processingService) publishLayout(ctx context.Context, documentID, work string, target layoutTarget) (err error) {
 	defer s.Store.processingLocks.lock(documentID)()
-	return s.publishLayoutLocked(ctx, documentID, work, target)
+	if err = s.publishLayoutLocked(ctx, documentID, work, target); err != nil {
+		return err
+	}
+	// Translation admission takes this same document lock. A new manifest
+	// must not become translatable before its crop keys have been queued.
+	m, err := s.cachedLayout(documentID)
+	if err != nil {
+		return err
+	}
+	added := m
+	if target.span.From != 0 {
+		added = m.inRange(target.span)
+	}
+	if err = s.queueConversionsLocked(documentID, added.Blocks, false); err != nil {
+		s.diagnosticEvent(slog.LevelError, "pdf.publish.failed", "documentId", documentID, "phase", "conversion_queue")
+		return err
+	}
+	return s.reconcileConversionsLocked(documentID, m, nil)
 }
 func (s *processingService) publishLayoutLocked(ctx context.Context, documentID, work string, target layoutTarget) (err error) {
 	phase := "validation"

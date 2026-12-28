@@ -272,9 +272,6 @@ func (s *processingService) parseBookBatch(ctx context.Context, documentID strin
 			return progress, bookLayoutFailed("manifest", "manifest_unreadable", "save", err)
 		}
 		known = &m
-		if err = s.admitBookConversions(d.ID); err != nil {
-			return progress, bookLayoutFailed("publish", "conversion_queue_failed", "store", err)
-		}
 		if err = s.translation.publishParsedTranslations(d.ID, m, from, to); err != nil {
 			return progress, bookLayoutFailed("publish", "publish_failed", "store", err)
 		}
@@ -289,18 +286,6 @@ func (s *processingService) parseBookBatch(ctx context.Context, documentID strin
 		}
 	}
 	return progress, nil
-}
-
-func (s *processingService) admitBookConversions(doc string) error {
-	defer s.Store.processingLocks.lock(doc)()
-	m, err := s.cachedLayout(doc)
-	if err != nil {
-		return err
-	}
-	if err = s.queueConversionsLocked(doc, m.Blocks, false); err != nil {
-		return err
-	}
-	return s.reconcileConversionsLocked(doc, m, nil)
 }
 
 // publishParsedTranslations tells open readers about the blocks of newly

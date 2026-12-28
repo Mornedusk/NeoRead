@@ -388,10 +388,6 @@ func (s *processingService) learnBookChapter(ctx context.Context, d Document, p 
 			end = min(end, m.Pages)
 		}
 	}
-	// Admit new crops before choosing translation keys for this chapter.
-	if err := s.admitBookConversions(d.ID); err != nil {
-		return err
-	}
 	_, err := s.translation.enqueueTranslationLocked(translationRequest{document: d.ID, chapter: p.Chapter}, true)
 	if err == nil {
 		*p, err = s.Store.processing(d.ID)

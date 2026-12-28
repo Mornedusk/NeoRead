@@ -72,9 +72,9 @@ type pdfOCRLine struct {
 
 type PDFBlock struct {
 	// Derived from the conversion row, never serialized into the layout.
-	ocrText     string
-	awaitingOCR bool
-	scanText    bool
+	ocrText       string
+	ocrDependency string
+	scanText      bool
 
 	ID       string        `json:"id"`
 	Page     int           `json:"page"`
@@ -563,6 +563,7 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 		return e
 	}
 	p.LayoutRevision, p.Converting = latest.LayoutRevision, latest.Converting
+	p.deferredOCR = latest.deferredOCR
 	p.PagesDone = m.Pages
 	p.PagesTotal = m.Pages
 	p.Warning = strings.Join(m.Warnings, " ")

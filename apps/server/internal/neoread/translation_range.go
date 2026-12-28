@@ -236,7 +236,7 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 		return plan, err
 	}
 	if req.chapter == nil && req.block != "" {
-		if len(input.Blocks) == 0 || (!needsTranslation(input.Blocks[0]) && !input.Blocks[0].awaitingOCR) {
+		if len(input.Blocks) == 0 || (!needsTranslation(input.Blocks[0]) && input.Blocks[0].ocrDependency == "") {
 			return plan, translationRejection{404, "没有可翻译的段落"}
 		}
 	}
@@ -292,14 +292,20 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 	var scope []string
 	// Reserve scope by block ID until OCR determines the actual text key.
 	for _, b := range input.Blocks {
-		if b.awaitingOCR {
+		if b.ocrDependency == "" {
+			continue
+		}
+		if b.ocrDependency == "idle" {
+			return translationPlan{}, translationRejection{409, "文字识别任务尚未就绪"}
+		}
+		if b.ocrDependency != "failed" {
 			if p.deferredOCR == nil {
 				p.deferredOCR = make(map[string]bool)
 			}
 			p.deferredOCR[b.ID] = p.deferredOCR[b.ID] || req.replace
-			scope = append(scope, b.ID)
-			plan.result.Queued++
 		}
+		scope = append(scope, b.ID)
+		plan.result.Queued++
 	}
 	for _, para := range input.translationParagraphs() {
 		key := translationKey{para.BlockID, para.SourceHash}

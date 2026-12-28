@@ -311,7 +311,7 @@ func TestChapterWaitsForScanBeforeCreatingTextRow(t *testing.T) {
 	if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1 WHERE id='doc'"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.processing.admitBookConversions("doc"); err != nil {
+	if err := s.processing.queueConversions("doc", m.Blocks, false); err != nil {
 		t.Fatal(err)
 	}
 	result, err := s.translation.submitTranslation(translationRequest{document: "doc", chapter: &PageRange{From: 1, To: 1}})
@@ -420,5 +420,113 @@ func TestDeferredOCRReplacePreservesHistory(t *testing.T) {
 		if err != nil || got.Status != "complete" || len(got.Sentences) != 1 || got.Sentences[0].Target != "译文。" || len(rows.previous) != 0 {
 			t.Fatal(rows, err)
 		}
+	}
+}
+
+func TestPublishedCropAdmissionSerializesTranslation(t *testing.T) {
+	s, p := processingFixture(t)
+	p.Phase = "translating"
+	if err := s.Store.saveProcessing(p); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	b := PDFBlock{ID: "p1-b2", Page: 1, Label: "text", Text: "Native.", OCR: true, Image: "assets/p1-b2.png", Bounds: pdfPageBounds{Width: 1, Height: 1}}
+	m := layoutManifest{Pages: 1, Blocks: []PDFBlock{b}}
+	for name, body := range map[string]string{"manifest.json": jsonText(m), b.Image: "crop"} {
+		if err := atomicFile(filepath.Join(work, name), []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Hold the single SQLite writer across the rename. A concurrent request
+	// must wait on the document lock, never plan against the old SQL rows.
+	tx, err := s.Store.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	published := make(chan error, 1)
+	go func() { published <- s.processing.publishLayout(t.Context(), "doc", work, layoutTarget{pages: 1}) }()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		current, err := s.cachedLayout("doc")
+		if err == nil && len(current.Blocks) == 1 && current.Blocks[0].ID == b.ID {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("manifest was not published", err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	submitted := make(chan error, 1)
+	go func() {
+		_, err := s.translation.submitTranslation(translationRequest{document: "doc", block: b.ID})
+		submitted <- err
+	}()
+	locks := &s.Store.processingLocks
+	for {
+		locks.mu.Lock()
+		entry := locks.entries["doc"]
+		blocked := entry != nil && entry.users >= 2
+		locks.mu.Unlock()
+		if blocked {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("translation did not join the publication lock")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-published; err != nil {
+		t.Fatal(err)
+	}
+	if err = <-submitted; err != nil {
+		t.Fatal(err)
+	}
+	p, err = s.Store.processing("doc")
+	if _, ok := p.deferredOCR[b.ID]; err != nil || !ok {
+		t.Fatal(p, err)
+	}
+	rows, err := loadTranslationRows(s.Store.DB, "doc", nil, false)
+	if err != nil || len(rows.current) != 1 {
+		t.Fatal(rows, err)
+	}
+	for _, item := range rows.current {
+		if item.Conversion != conversionOCR || item.Status != "pending" {
+			t.Fatal(item)
+		}
+	}
+}
+
+func TestMixedChapterIncludesAlreadyFailedScan(t *testing.T) {
+	s, _, m := formulaFixture(t)
+	scan, plain := m.Blocks[0], m.Blocks[1]
+	scan.Label, scan.Text, scan.OCR = "text", "", true
+	plain.Label, plain.Text, plain.Image = "text", "Ready.", ""
+	m.Blocks = []PDFBlock{scan, plain}
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1 WHERE id='doc'"); err != nil {
+		t.Fatal(err)
+	}
+	failed, _ := conversionItem(scan)
+	failed.Status = "failed"
+	if err := s.processing.saveConversionRow("doc", failed); err != nil {
+		t.Fatal(err)
+	}
+	serveOCRTranslation(t, s, plain.Text)
+	result, err := s.translation.submitTranslation(translationRequest{document: "doc", chapter: &PageRange{From: 1, To: 1}})
+	if err != nil || result.Queued != 2 {
+		t.Fatal(result, err)
+	}
+	p, err := s.Store.processing("doc")
+	if err != nil || len(p.TranslationBlocks) != 2 {
+		t.Fatal(p, err)
+	}
+	if err = s.processing.processTranslation(t.Context(), &p); err == nil || p.Status != "failed" || p.TranslationsDone != 1 || p.TranslationsTotal != 2 {
+		t.Fatal(p, err)
 	}
 }

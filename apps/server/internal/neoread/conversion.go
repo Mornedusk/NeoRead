@@ -560,7 +560,13 @@ func (b PDFBlock) withOCR(row TranslationBlock) PDFBlock {
 		b.Text, b.OCRLines = "", nil
 	}
 	b.ocrText = ""
-	b.awaitingOCR = translatableBlock(b) && (row.Status == "pending" || row.Status == "running")
+	b.ocrDependency = ""
+	if translatableBlock(b) && row.Status != "complete" && !(row.Status == "failed" && strings.TrimSpace(b.Text) != "") {
+		b.ocrDependency = row.Status
+		if b.ocrDependency == "" {
+			b.ocrDependency = "idle"
+		}
+	}
 	if row.Status == "complete" {
 		b.ocrText = row.OCRText
 		if b.Text == "" && row.OCRText != "" {
@@ -588,6 +594,7 @@ func (s *documentAccess) applyOCR(doc string, blocks []PDFBlock) error {
 		}
 		if item, ok := conversionItem(b); ok && item.Conversion == conversionOCR {
 			keys = append(keys, [2]string{b.ID, item.SourceHash})
+			blocks[i] = b.withOCR(item)
 			scans[item.key()] = &blocks[i]
 		}
 	}
