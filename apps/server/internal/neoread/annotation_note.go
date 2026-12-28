@@ -53,7 +53,7 @@ func (s *annotationService) updateAnnotationNote(w http.ResponseWriter, r *http.
 	// Update only the given fields in one statement. Concurrent underline merges
 	// cannot be overwritten by a stale copy of the original location or quote.
 	var body string
-	err := s.Store.DB.QueryRow(`UPDATE annotations SET body=json_set(body,
+	err := s.Store.DB.writer().QueryRow(`UPDATE annotations SET body=json_set(body,
   '$.note',COALESCE(?,json_extract(body,'$.note')),
   '$.color',COALESCE(?,json_extract(body,'$.color')),
   '$.answerId',COALESCE(?,json_extract(body,'$.answerId'),''),
