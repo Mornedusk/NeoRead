@@ -30,8 +30,10 @@ func (m indexedLayout) selectIDs(ids []string) layoutManifest {
 }
 func (m indexedLayout) selectPages(span PageRange) layoutManifest {
 	var positions []int
-	for p := span.From; p <= min(span.To, m.Pages); p++ {
-		positions = append(positions, m.index().byPage[p]...)
+	for page, indices := range m.index().byPage {
+		if page >= span.From && page <= span.To {
+			positions = append(positions, indices...)
+		}
 	}
 	return m.subset(positions)
 }

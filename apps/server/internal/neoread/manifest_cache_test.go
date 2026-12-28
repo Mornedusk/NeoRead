@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,4 +112,23 @@ func BenchmarkManifest(b *testing.B) {
 			_ = snapshot.clone()
 		}
 	})
+}
+
+func TestSparseExtremePageRange(t *testing.T) {
+	m := layoutManifest{Pages: math.MaxInt, ParsedPages: []int{math.MaxInt, 1}, Blocks: []PDFBlock{{Page: 1, ID: "first"}, {Page: math.MaxInt, ID: "last"}}}
+	layout := indexLayout(m)
+	span := PageRange{1, math.MaxInt}
+	if got := layout.selectPages(span); len(got.Blocks) != 2 || got.Blocks[1].ID != "last" {
+		t.Fatal(got)
+	}
+	if from, _, ok := chapterWindow(&m, nil, 1, math.MaxInt); !ok || from != 2 {
+		t.Fatal(from, ok)
+	}
+	m.ParsedPages = nil
+	if _, _, ok := chapterWindow(&m, nil, 1, math.MaxInt); ok {
+		t.Fatal("fully parsed")
+	}
+	if _, ok := span.nextMissing(&m); ok {
+		t.Fatal("unexpected gap")
+	}
 }

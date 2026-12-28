@@ -496,3 +496,26 @@ func TestChapterRetractsCanceledParagraphRowsAndPublishesVisibleState(t *testing
 		}
 	}
 }
+
+func TestMissingLayoutPreemptsPersistedParagraph(t *testing.T) {
+	s, source, chapter, _ := chapterPreemptionFixture(t)
+	p, err := s.Store.processing("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Enabled, p.Phase, p.Status = true, "translating", "waiting"
+	p.TranslationScopeKind, p.TranslationBlocks = "paragraph", []string{source.Blocks[0].ID}
+	if err := s.Store.saveProcessing(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(s.analysisDir("doc"), "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	if code := chapter(); code != 202 {
+		t.Fatal(code)
+	}
+	p, err = s.Store.processing("doc")
+	if err != nil || p.Chapter == nil || p.Phase != "learning" || len(p.TranslationBlocks) != 0 || p.TranslationScopeKind != "chapter" {
+		t.Fatal(p, err)
+	}
+}

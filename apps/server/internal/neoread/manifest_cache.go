@@ -43,7 +43,7 @@ func (c *manifestCache) read(id, path string) (indexedLayout, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		c.invalidate(id)
-		return indexedLayout{}, err
+		return indexLayout(layoutManifest{}), err
 	}
 	c.mu.Lock()
 	if c.entries == nil {
