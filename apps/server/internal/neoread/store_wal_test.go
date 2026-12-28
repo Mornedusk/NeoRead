@@ -2,6 +2,8 @@ package neoread
 
 import (
 	"context"
+	"database/sql"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -40,6 +42,12 @@ func TestStoreWALReaders(t *testing.T) {
 	if err = s.DB.QueryRowContext(ctx, "SELECT count(*) FROM settings").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE key='pending'").Scan(&n); err != nil || n != 1 {
+		t.Fatal("committed write invisible", n, err)
+	}
 	mem, err := OpenStore(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -47,5 +55,22 @@ func TestStoreWALReaders(t *testing.T) {
 	defer mem.Close()
 	if mem.DB.readers != mem.DB.DB {
 		t.Fatal("split memory database")
+	}
+}
+
+func TestReaderProbeFailureClosesBothPools(t *testing.T) {
+	writer, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := &storeDB{writer, writer}
+	if err = writer.Ping(); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.openReaders(filepath.Join(t.TempDir(), "missing", "db.sqlite")); err == nil {
+		t.Fatal("opened inaccessible reader")
+	}
+	if db.readers == writer || writer.Ping() == nil || db.readers.Ping() == nil || writer.Stats().OpenConnections != 0 || db.readers.Stats().OpenConnections != 0 {
+		t.Fatal("leaked pools after failed startup")
 	}
 }

@@ -194,16 +194,28 @@ func OpenStore(root string) (*Store, error) {
 		return nil, err
 	}
 	if path != ":memory:" {
-		readers, err := sql.Open("sqlite", path+options+"&_pragma=query_only(ON)")
-		if err != nil {
-			db.Close()
+		if err := store.DB.openReaders(path + options + "&_pragma=query_only(ON)"); err != nil {
 			return nil, err
 		}
-		readers.SetMaxOpenConns(8)
-		readers.SetMaxIdleConns(4)
-		store.DB.readers = readers
 	}
 	return store, nil
+}
+
+// sql.Open is lazy. Verify the read path before exposing a writable store.
+func (db *storeDB) openReaders(dsn string) error {
+	readers, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return errors.Join(err, db.Close())
+	}
+	db.readers = readers
+	readers.SetMaxOpenConns(8)
+	readers.SetMaxIdleConns(4)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err = readers.PingContext(ctx); err != nil {
+		return errors.Join(err, db.Close())
+	}
+	return nil
 }
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 
