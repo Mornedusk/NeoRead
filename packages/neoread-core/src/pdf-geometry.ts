@@ -56,6 +56,7 @@ export function relation(a: Box, b: Box) {
     bottom = Math.min(a.y + a.height, b.y + b.height);
   const dx = x - right,
     dy = y - bottom;
+  const rowAdjacent = dy < 0 && dx <= 0.04;
   const gap = {
     x: Math.min(x, right),
     y: Math.min(y, bottom),
@@ -67,7 +68,21 @@ export function relation(a: Box, b: Box) {
     dy,
     below: b.y - (a.y + a.height),
     distance: Math.hypot(Math.max(0, dx), Math.max(0, dy)),
-    adjacent: (dx < 0 && dy <= 0.04) || (dy < 0 && dx <= 0.04),
+    rowAdjacent,
+    adjacent: (dx < 0 && dy <= 0.04) || rowAdjacent,
     blockedBy: (box: Box) => (dx > 0 || dy > 0) && intersection(gap, box) > 0,
   };
+}
+
+// Side captions share a row, allowing a small overlap at the detected edges.
+// A diagonal gap is never a side link, however short its Euclidean distance.
+export function figureRelation(panel: Box, caption: Box) {
+  const link = relation(panel, caption);
+  const side: "left" | "right" | undefined =
+    link.dy < 0 && link.dx >= -0.01
+      ? panel.x < caption.x
+        ? "left"
+        : "right"
+      : undefined;
+  return { ...link, side };
 }

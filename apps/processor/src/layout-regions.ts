@@ -1,6 +1,10 @@
-import { isPDFDelimiterAssembly } from "@neoread/core/pdf";
+import {
+  intersection,
+  isPDFDelimiterAssembly,
+  relation,
+  type Box,
+} from "@neoread/core/pdf";
 import { readingRanks } from "./d2ro";
-import { intersection, relation, type Box } from "./layout-geometry";
 
 export const labels = [
   "abstract",
@@ -70,14 +74,6 @@ export const minimumConfidence = 0.5;
 export const defaultPanelConfidence = 0.25;
 export const isPanel = (label: string) =>
   label === "chart" || label === "image";
-export const isProse = (label: string) =>
-  [
-    "text",
-    "vertical_text",
-    "abstract",
-    "paragraph_title",
-    "doc_title",
-  ].includes(label);
 // The official V4 graph applies sigmoid and TopK and emits rows of
 // [class, probability, x1, y1, ..., x4, y4] in the resized image.
 export function decodeRegions(

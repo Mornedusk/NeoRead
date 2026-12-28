@@ -1,19 +1,23 @@
 import {
+  figureRelation,
   horizontalOverlap,
   intersection,
+  isProse,
+  mainCaption,
   mergeBounds,
   relation,
+  tableCaption,
   union,
   type Box,
-} from "./layout-geometry";
+} from "@neoread/core/pdf";
 import {
   isPanel,
-  isProse,
   minimumConfidence,
   type Region,
   type TextSpan,
 } from "./layout-regions";
 import { joinSpans } from "./layout-text";
+import { orderPageBlocks } from "./reading-order";
 
 interface Entry extends Region {
   source: number;
@@ -21,9 +25,6 @@ interface Entry extends Region {
   members?: number[];
 }
 
-const mainCaption =
-  /^(?:[Ff]ig(?:ure|\.)?|[Tt]able|FIG(?:URE|\.)?|TABLE|[图表])\s*(?:\d+(?:\.\d+)*|[IVXLCDM]+)(?=[\s:.：]|$)/;
-const tableCaption = /^(?:table|表)/i;
 const separates = (r: Entry) => isProse(r.label) || mainCaption.test(r.text);
 
 // A centered label such as "Table I" may be detected separately from its
@@ -121,22 +122,38 @@ function captionGroups(entries: Entry[], separators: Entry[]) {
     extent.set(c, union([c.bounds, ...columns.map((r) => r.bounds)]));
   }
 
-  // Tables accept captions on either side. Panels extend upwards only,
-  // directly or through an adjacent panel with the same caption.
+  // The nearest direct link fixes a caption's direction. A stacked group
+  // stays in its column(s); a side group grows along the same row only.
+  const sides = new Map<Entry, ReturnType<typeof figureRelation>["side"]>();
   function candidate(asset: Entry, caption: Entry, via?: Entry) {
     const table = asset.label === "table";
     if (table !== tableCaption.test(caption.text)) return;
     const b = asset.bounds,
       cb = caption.bounds;
-    const lane = table ? cb : extent.get(caption)!;
-    const tolerance = Math.min(0.12, cb.width / 4);
-    const center = b.x + b.width / 2;
-    if (center < lane.x - tolerance || center > lane.x + lane.width + tolerance)
-      return;
-    const toCaption = relation(b, { ...cb, x: lane.x, width: lane.width });
-    if (!table && toCaption.below < -0.01) return;
+    const direct = figureRelation(b, cb);
+    const { side } = direct;
+    if (via && sides.get(caption) !== side) return;
+    let toCaption: ReturnType<typeof relation> = direct;
+    if (side) {
+      if (table || (!via && -direct.dy < Math.min(b.height, cb.height) / 2))
+        return;
+    } else {
+      const lane = table ? cb : extent.get(caption)!;
+      const tolerance = Math.min(0.12, cb.width / 4);
+      const center = b.x + b.width / 2;
+      if (
+        center < lane.x - tolerance ||
+        center > lane.x + lane.width + tolerance
+      )
+        return;
+      if (!table && direct.below < -0.01) return;
+      if (lane !== cb)
+        toCaption = relation(b, { ...cb, x: lane.x, width: lane.width });
+    }
     const link = via ? relation(b, via.bounds) : toCaption;
-    if (via ? !link.adjacent : link.distance > 0.12) return;
+    if (via) {
+      if (!(side ? link.rowAdjacent : link.adjacent)) return;
+    } else if (link.distance > 0.12) return;
     if (
       separators.some(
         (r) =>
@@ -147,17 +164,20 @@ function captionGroups(entries: Entry[], separators: Entry[]) {
       )
     )
       return;
-    return { caption, distance: toCaption.distance };
+    return { asset, caption, side, distance: toCaption.distance };
   }
 
   const owner = new Map<Entry, Entry>();
   const panels = entries.filter((r) => isPanel(r.label));
-  for (const asset of entries) {
-    if (!isPanel(asset.label) && asset.label !== "table") continue;
-    const nearest = captions
-      .flatMap((c) => candidate(asset, c) ?? [])
-      .sort((a, b) => a.distance - b.distance)[0];
-    if (nearest) owner.set(asset, nearest.caption);
+  const links = entries
+    .filter((r) => isPanel(r.label) || r.label === "table")
+    .flatMap((asset) => captions.flatMap((c) => candidate(asset, c) ?? []))
+    .sort((a, b) => a.distance - b.distance);
+  for (const { asset, caption, side } of links) {
+    if (owner.has(asset) || (sides.has(caption) && sides.get(caption) !== side))
+      continue;
+    sides.set(caption, side);
+    owner.set(asset, caption);
   }
   for (let changed = true; changed;) {
     changed = false;
@@ -180,6 +200,7 @@ function captionGroups(entries: Entry[], separators: Entry[]) {
     groups.set(caption, [...(groups.get(caption) ?? []), asset]);
   return {
     groups,
+    sides,
     panels,
     panelLabels: titles.filter((r) => !continuations.has(r)),
   };
@@ -188,9 +209,12 @@ function captionGroups(entries: Entry[], separators: Entry[]) {
 export function groupFigures(regions: Region[], initial: TextSpan[][]) {
   const { entries, discarded } = mergeBareCaptions(regions, initial);
   const separators = entries.filter(separates);
-  const { groups, panels, panelLabels } = captionGroups(entries, separators);
+  const { groups, sides, panels, panelLabels } = captionGroups(
+    entries,
+    separators,
+  );
   const consumed = new Set<Entry>();
-  const merged: Entry[] = [];
+  const merged: Entry[][] = [];
   function mergeAssets(assets: Entry[], caption?: Entry) {
     const figure = union(assets.map((a) => a.bounds));
     const withCaption = caption && union([caption.bounds, figure]);
@@ -207,28 +231,38 @@ export function groupFigures(regions: Region[], initial: TextSpan[][]) {
     const bounds = mergeBounds(members, separators);
     if (!bounds) return;
     members.forEach((r) => consumed.add(r));
-    merged.push({
+    const crop = {
       ...assets[0],
       bounds,
       order: Math.min(...members.map((r) => r.order)),
       confidence: Math.min(...members.map((r) => r.confidence)),
       members: members.map((r) => r.order),
-    });
+    };
+    if (caption && sides.get(caption)) {
+      consumed.add(caption);
+      merged.push([crop, caption]);
+    } else merged.push([crop]);
   }
   for (const [caption, assets] of groups) mergeAssets(assets, caption);
   for (const panel of panels) {
     if (!consumed.has(panel) && panel.confidence >= minimumConfidence)
       mergeAssets([panel]);
   }
-  return {
-    discarded,
-    entries: [
-      ...entries.filter(
-        (r) =>
-          !consumed.has(r) &&
-          !(isPanel(r.label) && r.confidence < minimumConfidence),
-      ),
-      ...merged,
-    ].sort((a, b) => a.order - b.order),
-  };
+  for (const r of entries) {
+    if (
+      !consumed.has(r) &&
+      !(isPanel(r.label) && r.confidence < minimumConfidence)
+    )
+      merged.push([r]);
+  }
+  // Both columns constrain a side figure's reading order. Keep its caption
+  // separate for text assignment and never include it in the image crop.
+  const units = merged
+    .map((parts) => ({
+      parts,
+      order: Math.min(...parts.map((p) => p.order)),
+      bounds: union(parts.map((p) => p.bounds)),
+    }))
+    .sort((a, b) => a.order - b.order);
+  return { discarded, entries: orderPageBlocks(units).flatMap((u) => u.parts) };
 }

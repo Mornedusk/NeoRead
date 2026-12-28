@@ -336,6 +336,113 @@ it("does not absorb an adjacent uncaptioned chart into a narrow caption", () => 
   expect(blocks.find((b) => b.members)?.bounds.width).toBeLessThan(0.22);
 });
 
+describe("side captions", () => {
+  it.each(["left", "right"])(
+    "chains panels away from a %s caption and orders the pair as one row",
+    (side) => {
+      const regions = rectangles(
+        [
+          7, 0.95, 72, 18, 94, 22, 0, 14, 0.93, 6, 10, 25, 30, 1, 22, 0.95, 6,
+          33, 42, 42, 2, 14, 0.84, 26, 10, 46, 30, 3, 14, 0.91, 45, 10, 68, 30,
+          4,
+        ],
+        100,
+        100,
+      );
+      if (side === "left")
+        for (const { bounds: b } of regions) b.x = 1 - b.x - b.width;
+      const { blocks } = readingRegions(regions, [
+        { bounds: regions[0].bounds, text: "FIG. 4. Apparatus" },
+        { bounds: regions[2].bounds, text: "Following paragraph" },
+      ]);
+      expect(blocks.map((b) => b.label)).toEqual([
+        "image",
+        "figure_title",
+        "text",
+      ]);
+      expect(blocks[0].members).toEqual([1, 3, 4]);
+      expect(blocks[0].bounds.width).toBeCloseTo(0.62);
+      expect(blocks[1].bounds).toEqual(regions[0].bounds);
+    },
+  );
+
+  it("collapses overlapping panel detections and their parent into a single crop", () => {
+    const regions = rectangles(
+      [
+        14, 0.91, 7, 78, 31, 87, 0, 14, 0.88, 7, 78, 58, 96, 1, 14, 0.8, 34, 78,
+        58, 87, 2, 14, 0.83, 34, 88, 56, 96, 3, 7, 0.9, 62, 85, 93, 89, 4,
+      ],
+      100,
+      100,
+    );
+    const { blocks } = readingRegions(regions, [
+      { bounds: regions[4].bounds, text: "Fig. 3. Probes" },
+    ]);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].members).toEqual([0, 1, 2, 3]);
+    expect(blocks[0].bounds).toEqual(regions[1].bounds);
+  });
+
+  it("retains weak heat maps only with a whole-figure caption", () => {
+    const regions = rectangles(
+      [
+        14, 0.48, 7, 8, 38, 46, 0, 14, 0.42, 39, 8, 67, 46, 1, 7, 0.9, 71, 23,
+        93, 30, 2,
+      ],
+      100,
+      100,
+    );
+    const read = (text: string) =>
+      readingRegions(regions, [{ text, bounds: regions[2].bounds }]).blocks;
+    expect(read("FIG. 10. Profiles")[0].members).toEqual([0, 1]);
+    expect(read("Fig. 10(b). Then, the profiles change.")).toHaveLength(1);
+    expect(read("Figure 10a shows the profiles.")).toHaveLength(1);
+  });
+
+  it.each(["text", "figure_title"] as const)(
+    "does not chain across intervening %s",
+    (label) => {
+      const regions = rectangles(
+        [
+          [3, 0.9, 5, 10, 34, 30, 0],
+          [labels.indexOf(label), 0.9, 35, 16, 37, 24, 1],
+          [3, 0.95, 38, 10, 66, 30, 2],
+          [7, 0.9, 70, 16, 94, 24, 3],
+        ].flat(),
+        100,
+        100,
+      );
+      const { blocks } = readingRegions(regions, [
+        {
+          bounds: regions[1].bounds,
+          text: label === "text" ? "Body" : "Table 2: Other",
+        },
+        { bounds: regions[3].bounds, text: "Fig. 1: Plot" },
+      ]);
+      expect(blocks.filter((b) => b.label === "chart")).toHaveLength(2);
+      expect(blocks.filter((b) => b.members).map((b) => b.members)).toEqual([
+        [2],
+      ]);
+    },
+  );
+
+  it("does not chain across rows or through the caption to the opposite side", () => {
+    const regions = rectangles(
+      [
+        3, 0.41, 6, 4, 40, 14, 0, 3, 0.9, 6, 15, 40, 35, 1, 7, 0.95, 42, 22, 61,
+        28, 2, 3, 0.4, 67, 15, 90, 35, 3,
+      ],
+      100,
+      100,
+    );
+    const { blocks } = readingRegions(regions, [
+      { bounds: regions[2].bounds, text: "Fig. 1: Left" },
+    ]);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].members).toEqual([1]);
+  });
+});
+
 it("expands a grouped crop to include full subfigure captions", () => {
   const r = rectangles(
     [

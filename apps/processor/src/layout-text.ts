@@ -1,5 +1,8 @@
-import { isPDFDelimiterAssembly, pdfOverAccents } from "@neoread/core/pdf";
-import { union } from "./layout-geometry";
+import {
+  isPDFDelimiterAssembly,
+  pdfOverAccents,
+  union,
+} from "@neoread/core/pdf";
 import {
   partitionText,
   type ReadingRegion,

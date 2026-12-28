@@ -1,18 +1,14 @@
-import { isPDFDelimiterAssembly } from "@neoread/core/pdf";
 import {
   horizontalOverlap,
   intersection,
+  isPDFDelimiterAssembly,
+  isProse,
   mergeBounds,
   relation,
   union,
   type Box,
-} from "./layout-geometry";
-import {
-  isProse,
-  type Region,
-  type TextSpan,
-  type TextPartition,
-} from "./layout-regions";
+} from "@neoread/core/pdf";
+import type { Region, TextPartition, TextSpan } from "./layout-regions";
 import { joinSpans, readingLines, spanText } from "./layout-text";
 
 // Equation numbers are often missed by the layout model or extracted as garbled

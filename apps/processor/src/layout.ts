@@ -7,9 +7,8 @@ import {
   type TextSpan,
 } from "./layout-regions";
 import { cleanTextSpans, fixedText, readingBlocks } from "./layout-text";
-import { orderPageBlocks } from "./reading-order";
 
-export { intersection, type Box } from "./layout-geometry";
+export { intersection, type Box } from "@neoread/core/pdf";
 export {
   decodeRegions,
   defaultPanelConfidence,
@@ -31,11 +30,10 @@ export function readingRegions(raw: Region[], input: TextSpan[]) {
   const regions = raw.filter((r) => r.label !== "inline_formula");
   const rawSpans = cleanTextSpans(input);
   const initial = partitionText(regions, rawSpans);
-  const { entries, discarded } = groupFigures(regions, initial.groups);
+  const { entries: ordered, discarded } = groupFigures(regions, initial.groups);
   const spans = discarded.size
     ? rawSpans.filter((s) => !discarded.has(s))
     : rawSpans;
-  const ordered = orderPageBlocks(entries);
   const grouped = ordered.map(
     ({ source: _source, text: _text, ...region }) => region,
   );
