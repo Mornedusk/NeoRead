@@ -100,7 +100,6 @@ async function runJob(args: string[], resident = false) {
   interface Block extends ReadingRegion {
     id: string;
     page: number;
-    ocr?: true;
     image?: string;
   }
   const blocks: Block[] = [];
@@ -210,19 +209,21 @@ async function runJob(args: string[], resident = false) {
             (x1 - x0) * (y1 - y0),
           );
         const { blocks: composed, unmatched } = readingRegions(regions, spans);
-        const pageBlocks: Block[] = composed.map((region, i) => ({
-          ...region,
-          id: `p${number}-b${i + 1}`,
-          page: number,
-        }));
+        const pageBlocks: Block[] = composed.map(
+          ({ cropBounds: _crop, ...region }, i) => ({
+            ...region,
+            id: `p${number}-b${i + 1}`,
+            page: number,
+          }),
+        );
         stage("page_output", number);
-        for (const block of pageBlocks) {
+        for (const [i, block] of pageBlocks.entries()) {
           if (scanned && needsScanCrop(block)) block.ocr = true;
           if (!block.ocr && !isAsset(block.label)) continue;
           block.image = `assets/${block.id}.png`;
           await writeFile(
             join(output, block.image),
-            cropPNG(canvas, block.bounds),
+            cropPNG(canvas, composed[i].cropBounds ?? block.bounds),
             { mode: 0o600 },
           );
         }

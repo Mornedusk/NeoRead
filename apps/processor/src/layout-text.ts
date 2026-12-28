@@ -14,8 +14,9 @@ const median = (values: number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 
 // Strip residual controls before measuring text, preserving tabs and newlines.
+export const illegalControl = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/;
 export function cleanTextSpans(spans: TextSpan[]) {
-  const controls = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g;
+  const controls = new RegExp(illegalControl, "g");
   const clean: TextSpan[] = [];
   for (const span of spans) {
     const text = span.text.replace(controls, "");

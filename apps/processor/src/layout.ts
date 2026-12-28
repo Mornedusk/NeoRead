@@ -1,4 +1,5 @@
 import { isPDFDelimiterAssembly } from "@neoread/core/pdf";
+import { visualMathCrop } from "./visual-math-gate";
 import { attachFormulaNumbers } from "./formula-numbers";
 import { groupFigures } from "./layout-figures";
 import {
@@ -8,6 +9,7 @@ import {
   type TextSpan,
 } from "./layout-regions";
 import {
+  illegalControl,
   cleanTextSpans,
   fixedText,
   readingBlocks,
@@ -106,6 +108,7 @@ function splitFormula(region: Region, group: TextSpan[]): Region[] {
 export function readingRegions(raw: Region[], input: TextSpan[]) {
   // Inline symbols belong to their paragraph. The first assignment identifies
   // captions and keeps deliberately discarded labels separate from loose text.
+  const inline = raw.filter((r) => r.label === "inline_formula");
   const regions = raw.filter((r) => r.label !== "inline_formula");
   const rawSpans = cleanTextSpans(input);
   const initial = partitionText(regions, rawSpans);
@@ -133,8 +136,22 @@ export function readingRegions(raw: Region[], input: TextSpan[]) {
   const boxes = split.length === grouped.length ? grouped : split;
   const ownership = boxes === grouped ? assigned : partitionText(boxes, spans);
   const composed = attachFormulaNumbers(boxes, ownership, spans);
-  return readingBlocks(
-    composed,
-    composed === boxes ? ownership : partitionText(composed, spans),
-  );
+  const final = composed === boxes ? ownership : partitionText(composed, spans);
+  // Construction pieces without a display owner and stripped control codes
+  // still have visible geometry. Neither should change the reading text.
+  const extra = [
+    ...final.unmatched.filter((s) => isPDFDelimiterAssembly(s.text)),
+    ...input.filter((s) => illegalControl.test(s.text)),
+  ];
+  const routed = composed.map((region, i) => {
+    if (region.label !== "text") return region;
+    const cropBounds = visualMathCrop(
+      region.bounds,
+      final.groups[i],
+      inline,
+      extra,
+    );
+    return cropBounds ? { ...region, ocr: true as const, cropBounds } : region;
+  });
+  return readingBlocks(routed, final);
 }

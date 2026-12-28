@@ -44,6 +44,9 @@ export interface TextSpan {
   bounds: Box;
   /** Font size in page-height units when the glyph covers less than a full em. */
   em?: number;
+  /** PDF text origin and horizontal em, normalized on their respective axes. */
+  baseline?: number;
+  emWidth?: number;
 }
 export const isAsset = (label: string) =>
   [
@@ -55,6 +58,8 @@ export const isAsset = (label: string) =>
     "inline_formula",
   ].includes(label);
 export interface ReadingRegion extends Region {
+  ocr?: true;
+  cropBounds?: Box;
   text: string;
   members?: number[];
   caption?: string;
