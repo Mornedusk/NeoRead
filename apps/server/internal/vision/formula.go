@@ -289,7 +289,7 @@ func normalizeFormula(raw, source string) (string, error) {
 	for _, a := range atoms {
 		if a.depth == 0 && (a.raw == "~" || a.raw == "`") {
 			line, _, _ := strings.Cut(text[strings.LastIndexByte(text[:offset], '\n')+1:], "\n")
-			if fenceLine.MatchString(line) {
+			if parseFence(line) != nil {
 				return "", unbalanced
 			}
 		}

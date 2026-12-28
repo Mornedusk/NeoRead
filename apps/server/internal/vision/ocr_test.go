@@ -31,3 +31,22 @@ func TestOCRMath(t *testing.T) {
 		}
 	}
 }
+
+func TestOCRMarkdownBoundaries(t *testing.T) {
+	for _, s := range []string{`$1 + 2$, then $3.50$!`, `Pay $10 or $20 for $x$.`, `$$1 + 2$$ and \(a\)`, "~~~ go title\n$broken\n~~~~\ntext"} {
+		if !balancedOCR(s) {
+			t.Errorf("rejected %q", s)
+		}
+	}
+	for _, s := range []string{`$x + 2`, "~~~ go title\nx", "```go title\nx\n``` extra"} {
+		if balancedOCR(s) {
+			t.Errorf("accepted %q", s)
+		}
+	}
+	if got := unfenceOCR("~~~ go title\nx\n~~~~"); got != "x" {
+		t.Fatal(got)
+	}
+	if _, err := normalizeFormula("x\n~~~ go title", ""); err == nil {
+		t.Fatal("accepted residual info string")
+	}
+}
