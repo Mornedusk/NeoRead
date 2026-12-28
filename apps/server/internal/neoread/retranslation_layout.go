@@ -190,6 +190,8 @@ ON CONFLICT(document_id) DO UPDATE SET status='queued'`, p.DocumentID); err != n
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	// Readers that opened after the file rename must also see the committed replacement rows.
+	s.feed.reset(d.ID)
 	units = len(items)
 	*p = prepared
 	return nil

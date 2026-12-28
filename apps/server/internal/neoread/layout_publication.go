@@ -350,10 +350,21 @@ func (s *processingService) publishLayout(ctx context.Context, documentID, work 
 			}
 		}()
 	}
-	if err = atomicFile(filepath.Join(dir, "manifest.json"), draft.data); err != nil {
+	// Stage and sync outside the feed lock. Only the rename changes generation.
+	if err = commitFile(filepath.Join(dir, "manifest.json"), draft.data, func(tmp, path string) error {
+		s.feed.mu.Lock()
+		defer s.feed.mu.Unlock()
+		if err := os.Rename(tmp, path); err != nil {
+			return err
+		}
+		s.manifests.invalidate(documentID)
+		if target.span.From == 0 {
+			s.feed.reset(documentID)
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
-	s.manifests.invalidate(documentID)
 	if os.RemoveAll(work) != nil {
 		s.diagnosticEvent(slog.LevelWarn, "pdf.publish.cleanup_failed", "documentId", documentID)
 	}

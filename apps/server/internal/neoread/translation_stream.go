@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,49 +15,113 @@ import (
 // Register before reading the snapshot so concurrent commits queue behind it.
 type translationFeed struct {
 	mu          sync.Mutex
+	sequence    uint64
 	subscribers map[string]map[*translationSubscription]struct{}
 }
 type translationSubscription struct {
 	*translationQueue
+	generation     string
+	watermark      uint64
+	pinned         bool
 	baseline       map[string]translationDescription
 	blocks         map[string]translationDescription
 	idle, replaced bool
 }
 
 func (s *translationService) subscribeTranslations(id string) ([]TranslationBlock, <-chan TranslationBlock, func(), error) {
-	d, err := s.Store.ActiveDocument(id)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	initial, err := s.cachedLayout(id)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, nil, nil, err
-	}
-	sub := &translationSubscription{translationQueue: newTranslationQueue(), blocks: map[string]translationDescription{}, idle: d.ByChapter || initial.Run != "", replaced: initial.Run != ""}
-	sub.buffering = true
-	unsubscribe := s.feed.register(id, sub)
-	// Read again after registration to include pages published during setup.
-	m, err := s.readLayout(id)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	for {
+		sub, unsubscribe := s.feed.register(id)
+		items, valid, err := s.translationSnapshot(id, sub)
+		if err == nil && valid {
+			return items, sub.ch, unsubscribe, nil
+		}
 		unsubscribe()
-		return nil, nil, nil, err
+		if err != nil {
+			return nil, nil, nil, err
+		}
 	}
+}
+
+// A snapshot attempt owns one registration. Replacement atomically retires all
+// registrations, including attempts still decoding an older disk snapshot.
+func (s *translationService) translationSnapshot(id string, sub *translationSubscription) ([]TranslationBlock, bool, error) {
+	m, err := s.cachedLayout(id)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, false, err
+	}
+	tx, err := s.Store.DB.readers.Begin()
+	if err != nil {
+		return nil, false, err
+	}
+	defer tx.Rollback()
+	if valid, err := s.pinSnapshot(id, sub, m, tx); !valid {
+		return nil, false, err
+	}
+	return s.finishSnapshot(id, sub, m, tx)
+}
+
+func (s *translationService) finishSnapshot(id string, sub *translationSubscription, m layoutManifest, tx *sql.Tx) ([]TranslationBlock, bool, error) {
+	rows, err := loadTranslationRows(tx, id, nil, true)
+	if err != nil {
+		return nil, false, err
+	}
+	if err = tx.Rollback(); err != nil {
+		return nil, false, err
+	}
+	items := make([]TranslationBlock, 0, len(m.Blocks))
 	baseline := make(map[string]translationDescription, len(m.Blocks))
 	for _, b := range m.Blocks {
-		baseline[b.ID] = describeTranslation(b)
-	}
-	items, err := s.visibleTranslations(id, m)
-	if err != nil {
-		unsubscribe()
-		return nil, nil, nil, err
+		d := describeTranslation(b)
+		// OCR and translation must come from the very same WAL snapshot.
+		if d.kind == conversionOCR {
+			if scan, ok := rows.current[translationKey{b.ID, d.conversionHash}]; ok && scan.Status == "complete" {
+				b.Text = scan.OCRText
+				d = describeTranslation(b)
+			}
+		}
+		baseline[b.ID] = d
+		if item, ok := composeTranslation(d, rows, readingView, sub.idle, sub.replaced); ok {
+			items = append(items, item)
+		}
 	}
 	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
+	if _, ok := s.feed.subscribers[id][sub]; !ok || sub.generation != m.Run {
+		return nil, false, nil
+	}
 	sub.baseline = baseline
 	sub.resume()
-	s.feed.mu.Unlock()
-	return items, sub.ch, unsubscribe, nil
+	return items, true, nil
 }
-func (s *translationFeed) register(id string, sub *translationSubscription) func() {
+
+// The first SELECT pins SQLite's read view. If a commit crossed registration
+// and that SELECT, retry instead of replaying anything below the watermark.
+func (s *translationService) pinSnapshot(id string, sub *translationSubscription, m layoutManifest, tx *sql.Tx) (bool, error) {
+	var chapter bool
+	if err := tx.QueryRow("SELECT by_chapter FROM documents WHERE id=? AND type='pdf' AND deleted_at=''", id).Scan(&chapter); err != nil {
+		return false, err
+	}
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
+	if _, ok := s.feed.subscribers[id][sub]; !ok || sub.watermark != 0 {
+		return false, nil
+	}
+	sub.watermark = s.feed.sequence
+	sub.generation = m.Run
+	sub.replaced = m.Run != ""
+	sub.idle = chapter || sub.replaced
+	sub.pinned = true
+	return true, nil
+}
+func (s *translationFeed) reset(id string) {
+	for sub := range s.subscribers[id] {
+		sub.stop()
+	}
+	delete(s.subscribers, id)
+}
+func (s *translationFeed) register(id string) (*translationSubscription, func()) {
+	sub := &translationSubscription{translationQueue: newTranslationQueue(), blocks: map[string]translationDescription{}}
+	sub.buffering = true
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.subscribers == nil {
@@ -66,7 +131,7 @@ func (s *translationFeed) register(id string, sub *translationSubscription) func
 		s.subscribers[id] = map[*translationSubscription]struct{}{}
 	}
 	s.subscribers[id][sub] = struct{}{}
-	return func() {
+	return sub, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		sub.stop()
@@ -93,10 +158,7 @@ func (s *translationService) publishChanges(id string, changes []TranslationBloc
 	}
 	if err != nil {
 		s.diagnosticEvent(slog.LevelError, "translation.stream_refresh_failed", "documentId", id, "phase", "snapshot")
-		for sub := range s.feed.subscribers[id] {
-			sub.stop()
-		}
-		delete(s.feed.subscribers, id)
+		s.feed.reset(id)
 	}
 }
 
@@ -119,7 +181,16 @@ func (s *translationService) publishBlocks(id string, m layoutManifest, changes 
 	if err != nil {
 		return err
 	}
+	s.feed.sequence++
 	for sub := range s.feed.subscribers[id] {
+		if !sub.pinned {
+			sub.watermark = s.feed.sequence
+			continue
+		}
+		if sub.generation != m.Run || s.feed.sequence <= sub.watermark {
+			continue
+		}
+		sub.watermark = s.feed.sequence
 		for i, blockID := range ids {
 			d, known := sub.blocks[blockID]
 			if !known {

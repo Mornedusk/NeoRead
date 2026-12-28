@@ -66,7 +66,8 @@ func validConfig(w http.ResponseWriter, state catalogState, c AIConfig) bool {
 	}
 	return true
 }
-func atomicFile(path string, b []byte) error {
+func atomicFile(path string, b []byte) error { return commitFile(path, b, os.Rename) }
+func commitFile(path string, b []byte, commit func(string, string) error) error {
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 		return e
 	}
@@ -87,7 +88,7 @@ func atomicFile(path string, b []byte) error {
 	if e = f.Close(); e != nil {
 		return e
 	}
-	return os.Rename(name, path)
+	return commit(name, path)
 }
 
 type AIInput struct {
