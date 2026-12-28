@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { FolderOpen, LoaderCircle } from "lucide-react";
+import { FolderOpen } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import { Button } from "@neoread/ui/components/button";
 import {
   Dialog,
@@ -104,10 +105,7 @@ export function LibraryLocationSettings({
             请完成目录选择和确认。处理过程中请保持 NeoRead
             打开，完成后会自动重启。
           </DialogDescription>
-          <LoaderCircle
-            aria-label="处理中"
-            className="size-5 animate-spin motion-reduce:animate-none"
-          />
+          <Spinner aria-label="处理中" className="size-5" />
         </DialogContent>
       </Dialog>
     </section>

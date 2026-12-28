@@ -18,7 +18,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@neoread/ui/components/dialog";
-import { Check, Download, LoaderCircle } from "lucide-react";
+import { Check, Download } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import { toast } from "sonner";
 import { saveExportBlob, exportCancelled, fileTitle } from "./download";
 import { copyText } from "./chat/clipboard";
@@ -581,11 +582,7 @@ export function ExportDocumentDialog({
           }
           onClick={() => void save("download")}
         >
-          {busy ? (
-            <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-          ) : (
-            <Download className="size-4" />
-          )}
+          {busy ? <Spinner /> : <Download className="size-4" />}
           导出
         </Button>
       </DialogContent>

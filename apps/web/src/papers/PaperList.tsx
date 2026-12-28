@@ -5,7 +5,8 @@ import type { TableColumn } from "./columns";
 import { PaperTagFilterButton } from "./PaperTagFilter";
 
 import { Fragment, Suspense, lazy, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Loader2, Merge } from "lucide-react";
+import { ArrowDown, ArrowUp, Merge } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 
 import type {
   Document,
@@ -246,7 +247,7 @@ export function PaperList({
     >
       {loading ? (
         <div className="empty-state">
-          <Loader2 className="animate-spin text-muted-foreground" />
+          <Spinner className="text-muted-foreground" />
         </div>
       ) : graph ? (
         <Suspense fallback={<div className="empty-state">正在加载图谱…</div>}>

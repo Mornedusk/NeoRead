@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { LoaderCircle, SquareTerminal } from "lucide-react";
+import { SquareTerminal } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import type { CommandLineStatus } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 
@@ -54,11 +55,7 @@ export function CommandLineSettings({ open }: { open: boolean }) {
             disabled={!status || busy || status.conflict}
             onClick={() => void change(!status?.installed)}
           >
-            {busy ? (
-              <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-            ) : (
-              <SquareTerminal />
-            )}
+            {busy ? <Spinner /> : <SquareTerminal />}
             {status?.installed ? "卸载 neoread 命令" : "安装 neoread 命令"}
           </Button>
           {status && (

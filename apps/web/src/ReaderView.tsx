@@ -8,7 +8,7 @@ import type {
   ReaderTheme,
   TOCItem,
 } from "@neoread/core";
-import { Loader2 } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import { toast } from "sonner";
 export function ReaderView({
   document: doc,
@@ -151,7 +151,7 @@ export function ReaderView({
       <div className="neoread-host" ref={host} />
       {loading && (
         <div className="neoread-loading">
-          <Loader2 className="animate-spin" />
+          <Spinner />
           <p>正在打开…</p>
         </div>
       )}

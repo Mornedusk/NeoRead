@@ -5,12 +5,12 @@ import {
   Check,
   CircleHelp,
   Download,
-  Loader2,
   Pencil,
   Sparkles,
   StickyNote,
   Trash2,
 } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import {
   locationLabel,
   type Annotation,
@@ -273,12 +273,7 @@ function NoteCard({
                 disabled={answering}
                 onClick={onAnswer}
               >
-                {answering ? (
-                  <Loader2 className="animate-spin" />
-                ) : (
-                  <Sparkles />
-                )}
-                让 AI 回答
+                {answering ? <Spinner /> : <Sparkles />}让 AI 回答
               </Button>
               <Button size="xs" variant="ghost" onClick={() => onResolve(true)}>
                 标为已解决

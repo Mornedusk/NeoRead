@@ -17,13 +17,14 @@ import {
   Inbox,
   Tags,
   Library,
-  Loader2,
+  type LucideProps,
   Pencil,
   Pin,
   Plus,
   Star,
   Trash2,
 } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import type {
   Document,
   Processing,
@@ -114,13 +115,13 @@ function categoryPlacement(
   return fraction < 0.25 ? "before" : fraction > 0.75 ? "after" : "inside";
 }
 
-const viewIcons: Record<BuiltinView, typeof Library> = {
+const viewIcons: Record<BuiltinView, React.ComponentType<LucideProps>> = {
   all: Library,
   reading: BookOpen,
   unread: Circle,
   done: CheckCircle2,
   starred: Star,
-  processing: Loader2,
+  processing: Spinner,
   questions: CircleHelp,
   unfiled: Inbox,
   duplicates: Copy,
@@ -166,7 +167,7 @@ function SidebarRow({
   highlighted,
   color,
 }: {
-  icon: typeof Library;
+  icon: React.ComponentType<LucideProps>;
   label: string;
   count?: number;
   active?: boolean;

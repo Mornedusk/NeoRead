@@ -1,5 +1,5 @@
 import { HarnessIcon } from "./HarnessIcon";
-import { LoaderCircle } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import { useState } from "react";
 import { api } from "@neoread/api";
 import type { Provider } from "@neoread/core";
@@ -65,14 +65,7 @@ function HarnessRow({ provider: p }: { provider: Provider }) {
         disabled={!p.available || testing}
         onClick={test}
       >
-        {testing ? (
-          <LoaderCircle
-            aria-label="测试中"
-            className="motion-safe:animate-spin"
-          />
-        ) : (
-          "测试"
-        )}
+        {testing ? <Spinner aria-label="测试中" /> : "测试"}
       </Button>
     </li>
   );

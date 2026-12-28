@@ -16,11 +16,11 @@ import {
   BookOpen,
   Search,
   Settings2,
-  Loader2,
   Command,
   CirclePlus,
   Info,
 } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import { version } from "../../desktop/package.json";
 import { api } from "@neoread/api";
 import type { Document } from "@neoread/core";
@@ -346,7 +346,7 @@ export function App() {
                   disabled={busy}
                 >
                   {busy ? (
-                    <Loader2 className="size-4 animate-spin" />
+                    <Spinner className="size-4" />
                   ) : (
                     <CirclePlus className="size-4" />
                   )}

@@ -1,6 +1,7 @@
 import { AgentDeck } from "./AgentDeck";
 import { ModelSelector, saveConfig } from "./ModelSelector";
 import { Switch } from "@neoread/ui/components/switch";
+import { Spinner } from "@neoread/ui/components/spinner";
 import { Slider } from "@neoread/ui/components/slider";
 import { PaperServiceSettings } from "./papers/PaperServiceSettings";
 import { AutoTranslationSettings } from "./papers/AutoTranslationSettings";
@@ -709,9 +710,7 @@ export function Settings({
                     disabled={loading}
                     onClick={() => setRevision((r) => r + 1)}
                   >
-                    <RefreshCw
-                      className={loading ? "motion-safe:animate-spin" : ""}
-                    />
+                    {loading ? <Spinner /> : <RefreshCw />}
                   </Button>
                 </div>
                 <AgentDeck providers={providers} />

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type PaperRefreshProgress } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
-import { LoaderCircle } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import { refreshLibrary } from "./store";
 
 export function PaperRefreshSettings({ open }: { open: boolean }) {
@@ -79,9 +79,7 @@ export function PaperRefreshSettings({ open }: { open: boolean }) {
           disabled={busy || !progress}
           onClick={() => void start()}
         >
-          {busy && (
-            <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-          )}
+          {busy && <Spinner />}
           {busy ? "进行中…" : "开始"}
         </Button>
       </div>

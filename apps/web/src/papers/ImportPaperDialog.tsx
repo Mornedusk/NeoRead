@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { FileUp, Loader2 } from "lucide-react";
+import { FileUp } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import { Button } from "@neoread/ui/components/button";
 import { Input } from "@neoread/ui/components/input";
 import {
@@ -107,7 +108,7 @@ export function ImportPaperDialog({
               onChange={(e) => setRef(e.target.value)}
             />
             <Button type="submit" disabled={!ref.trim() || busy}>
-              {busy && <Loader2 className="animate-spin" />}
+              {busy && <Spinner />}
               {busy ? "下载中" : "导入"}
             </Button>
           </form>

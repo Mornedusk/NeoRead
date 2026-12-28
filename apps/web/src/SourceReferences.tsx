@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChatCitationNavigation } from "./chat/citations";
-import { ArrowUpRight, Loader2 } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import type {
   DocumentLocation,
   Message,
@@ -213,7 +214,7 @@ export function SourceReferences({
                   <span className="reference-card-heading">
                     <span title={card.label}>引用原文 · {card.label}</span>
                     {pending === card.id ? (
-                      <Loader2 className="size-3 animate-spin" />
+                      <Spinner className="size-3" />
                     ) : (
                       <ArrowUpRight className="size-3" />
                     )}

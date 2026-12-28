@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Download, LoaderCircle } from "lucide-react";
+import { Download } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import { Button } from "@neoread/ui/components/button";
 import { exportDiagnostics } from "./diagnostics";
 
@@ -25,11 +26,7 @@ export function DiagnosticExport() {
           }
         }}
       >
-        {busy ? (
-          <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-        ) : (
-          <Download />
-        )}
+        {busy ? <Spinner /> : <Download />}
         导出全部日志
       </Button>
       {notice && (

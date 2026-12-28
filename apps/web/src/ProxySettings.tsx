@@ -4,7 +4,8 @@ import type {
   ProxySettingsState,
   ProxyCheckResult,
 } from "@neoread/core";
-import { LoaderCircle, CircleCheck, TriangleAlert } from "lucide-react";
+import { CircleCheck, TriangleAlert } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import { Button } from "@neoread/ui/components/button";
 import { Input } from "@neoread/ui/components/input";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
@@ -135,7 +136,7 @@ export function ProxySettings({ open }: { open: boolean }) {
             disabled={pending || !changed}
             onClick={() => void perform("save")}
           >
-            {operation === "save" && <LoaderCircle className="animate-spin" />}
+            {operation === "save" && <Spinner />}
             保存
           </Button>
         </div>
@@ -211,7 +212,7 @@ export function ProxySettings({ open }: { open: boolean }) {
             disabled={pending || !state}
             onClick={() => void perform("check")}
           >
-            {operation === "check" && <LoaderCircle className="animate-spin" />}
+            {operation === "check" && <Spinner />}
             检测
           </Button>
         </div>

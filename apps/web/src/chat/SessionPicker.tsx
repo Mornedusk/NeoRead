@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Check, LoaderCircle, Plus, Pencil, Trash2 } from "lucide-react";
+import { Check, Plus, Pencil, Trash2 } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import { api } from "@neoread/api";
 import type { DocumentChatSession } from "@neoread/core";
 import { SessionDirectoryPicker } from "./SessionDirectoryPicker";
@@ -132,10 +133,7 @@ export function SessionPicker({
                 <span className="max-w-44 truncate">{s.title}</span>
                 <span className="ml-2 flex items-center gap-1 text-xs text-muted-foreground">
                   {s.latestRun?.status === "running" ? (
-                    <LoaderCircle
-                      className="size-4 animate-spin motion-reduce:animate-none"
-                      aria-label="运行中"
-                    />
+                    <Spinner className="size-4" aria-label="运行中" />
                   ) : s.latestRun ? (
                     statusLabels[s.latestRun.status]
                   ) : null}

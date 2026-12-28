@@ -1,11 +1,6 @@
 import { useState, type ReactNode } from "react";
-import {
-  ChevronRight,
-  CircleCheck,
-  CircleSlash,
-  CircleX,
-  LoaderCircle,
-} from "lucide-react";
+import { ChevronRight, CircleCheck, CircleSlash, CircleX } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import type { ToolActivity, WorkToolTrace } from "@neoread/core";
 import {
   Collapsible,
@@ -145,7 +140,7 @@ export function WorkToolCard({
   const running = tool.status === "running";
   const failed = tool.status === "failed";
   const statusIcon = running ? (
-    <LoaderCircle className="motion-safe:animate-spin" />
+    <Spinner />
   ) : failed ? (
     <CircleX />
   ) : tool.status === "completed" ? (

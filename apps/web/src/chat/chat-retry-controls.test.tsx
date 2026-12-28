@@ -82,6 +82,13 @@ it("renders PDF activity as a running trace without duplicating it beside partia
   await act(async () => {
     completion = session.send(question);
   });
+  const waiting = host.querySelector(
+    '[data-slot="trace-line"][data-status="running"]',
+  );
+  expect(waiting?.textContent).toContain("正在阅读上下文");
+  const icon = waiting?.querySelector("[data-slot=trace-icon] svg");
+  expect(icon?.classList.contains("motion-safe:animate-spin")).toBe(true);
+  expect(icon?.classList.contains("animate-spin")).toBe(false);
   await act(async () => {
     emit({ event: "delta", data: { text: "已经收到的回答" } });
     emit({

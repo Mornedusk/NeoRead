@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { api } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
-import { LoaderCircle } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 
 export function LegacyAnnotationMigration() {
   const lock = useRef(false);
@@ -38,9 +38,7 @@ export function LegacyAnnotationMigration() {
             }
           }}
         >
-          {busy && (
-            <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-          )}
+          {busy && <Spinner />}
           {busy ? "迁移中…" : "开始"}
         </Button>
       </div>

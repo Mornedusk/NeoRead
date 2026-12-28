@@ -4,7 +4,8 @@ import {
 } from "./LibraryResourceLinks";
 import { ToolActivities } from "./ToolActivities";
 import { useSyncExternalStore, type ReactNode } from "react";
-import { ArrowDown, BookOpen, LoaderCircle } from "lucide-react";
+import { ArrowDown, BookOpen } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import type { Message, ToolActivity } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
@@ -172,7 +173,7 @@ export function AssistantPanel({
                         {answer.activity ? (
                           <BookOpen size={16} strokeWidth={1.5} />
                         ) : (
-                          <LoaderCircle size={16} />
+                          <Spinner size={16} />
                         )}
                       </TraceIcon>
                       <TraceTitle title={answer.notice}>

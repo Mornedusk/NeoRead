@@ -3,11 +3,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  Loader2,
   Minus,
   Plus,
   Search,
 } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import * as pdfjs from "../pdfjs";
 import {
   EventBus,
@@ -338,7 +338,7 @@ function PreviewContent() {
             className="absolute inset-0 z-10 flex items-center justify-center gap-2 text-sm text-muted-foreground"
             role="status"
           >
-            <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
+            <Spinner className="size-4" />
             正在读取附件…
           </p>
         )}

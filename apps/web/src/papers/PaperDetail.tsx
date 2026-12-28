@@ -3,7 +3,6 @@ import {
   BookOpen,
   ExternalLink,
   FolderPlus,
-  Loader2,
   MoreHorizontal,
   Pin,
   Plus,
@@ -12,6 +11,7 @@ import {
   Star,
   X,
 } from "lucide-react";
+import { Spinner } from "@neoread/ui/components/spinner";
 import type {
   Creator,
   Document,
@@ -334,7 +334,7 @@ export function PaperDetail({
               void lookupPaper(doc).finally(() => setLookingUp(false));
             }}
           >
-            {lookingUp ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+            {lookingUp ? <Spinner /> : <RefreshCw />}
             查找论文信息
           </Button>
         </div>
