@@ -200,3 +200,10 @@ func TestArgumentAndPhraseBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestConsecutiveExercisePrefixes(t *testing.T) {
+	got, err := normalizeFormula("(1) $x=1$ (2) $y=2$", "")
+	if err != nil || got != "$$\n(1) x=1\n$$\n\n$$\n(2) y=2\n$$\n" {
+		t.Fatal(got, err)
+	}
+}

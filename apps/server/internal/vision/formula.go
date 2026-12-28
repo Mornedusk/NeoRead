@@ -286,17 +286,22 @@ func normalizeFormula(raw, source string) (string, error) {
 	start := 0
 	inside := false
 	prefix := ""
-	gap := func(tokens []texAtom) error {
+	previousPrefixed := false
+	gap := func(tokens []texAtom, beforeFormula bool) error {
+		// A series of leading exercise labels continues only before another
+		// expression. Explicit tags and trailing labels stay with the previous one.
+		if beforeFormula && (len(parts) == 0 || previousPrefixed) {
+			if label := atomText(tokens); exercisePrefix.MatchString(label) {
+				prefix = label
+				return nil
+			}
+		}
 		extra, err := parseEquation(tokens, true)
 		if err != nil {
 			return err
 		}
 		if extra.number != "" {
 			if len(parts) == 0 {
-				if exercisePrefix.MatchString(extra.number) {
-					prefix = extra.number
-					return nil
-				}
 				return prose
 			}
 			last := &parts[len(parts)-1]
@@ -317,7 +322,7 @@ func normalizeFormula(raw, source string) (string, error) {
 			continue
 		}
 		if !inside {
-			if err := gap(atoms[start:i]); err != nil {
+			if err := gap(atoms[start:i], true); err != nil {
 				return "", err
 			}
 		} else {
@@ -329,7 +334,8 @@ func normalizeFormula(raw, source string) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			if prefix != "" {
+			previousPrefixed = prefix != ""
+			if previousPrefixed {
 				e.body = prefix + " " + e.body
 				prefix = ""
 			}
@@ -344,7 +350,7 @@ func normalizeFormula(raw, source string) (string, error) {
 			return "", err
 		}
 		parts = append(parts, e)
-	} else if err := gap(atoms[start:]); err != nil || prefix != "" {
+	} else if err := gap(atoms[start:], false); err != nil || prefix != "" {
 		return "", prose
 	}
 	if len(parts) == 1 && parts[0].number == "" {
