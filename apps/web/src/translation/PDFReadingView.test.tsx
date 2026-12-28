@@ -3492,3 +3492,41 @@ it("copies and annotates a virtual bilingual span including a detached caption",
     parts[1].location.translation?.ranges?.some((a) => a.blockId === "row100"),
   ).toBe(true);
 });
+
+it.each(["cold", "switch", "focus"])(
+  "resolves missing text destinations before publishing progress (%s)",
+  async (path) => {
+    const bounds = { x: 0, y: 0, width: 1, height: 0.1 };
+    const blocks = [
+      { id: "empty", page: 41, label: "reference_content", text: "  ", bounds },
+      { id: "next", page: 42, label: "text", text: "Next", bounds },
+    ];
+    const location = { type: "pdf" as const, page: 41, y: 0.8 };
+    if (path === "cold") {
+      await act(async () => root.unmount());
+      root = createRoot(host);
+      await renderReflowView(defaultTheme, blocks, [], undefined, location);
+    } else {
+      await renderView(defaultTheme, blocks);
+      if (path === "switch") {
+        await act(async () => fixture.events!.location(location, 0.5));
+        expect(events.location).toHaveBeenLastCalledWith(location, 0.5);
+      }
+      await click("重排");
+    }
+    await act(async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    });
+    if (path === "focus")
+      await act(async () => fixture.ready!.focusBlock!("empty", "source"));
+    expect(fixture.ready!.getLocation()).toMatchObject({
+      page: 42,
+      reflowBlockId: "next",
+    });
+    expect(events.location).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 42, reflowBlockId: "next" }),
+      expect.any(Number),
+    );
+  },
+);

@@ -26,12 +26,11 @@ export function useSourceEvents(
     reading,
     settled,
     pendingRestore,
-    progressSeeded,
     state,
     selecting,
   } = session;
   const { events, mode, reflow } = state.current;
-  const { setChapterPage, recordReading, publishReading } = position;
+  const { recordReading, publishReading } = position;
   const { focusBlock, followTranslation } = sync;
   const overrides = useStableHandlers({
     selection: sourceSelection,
@@ -47,13 +46,8 @@ export function useSourceEvents(
         (pendingRestore.current && !!reading.current)
       )
         return;
-      if (
-        location.type === "pdf" &&
-        !sync.pages.get(location.page)?.some((b) => b.image || b.text.trim())
-      ) {
-        reading.current = undefined;
-        progressSeeded.current = true;
-        setChapterPage(location.page);
+      if (location.type === "pdf" && !sync.pages.has(location.page)) {
+        sync.recordNative(location);
         events.location(location, percentage);
       }
     },

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type {
   Document as ReaderDocument,
@@ -37,9 +37,12 @@ export function useReadingPosition({
     doc.progress?.type === "pdf" ? doc.progress.page : 1,
   );
 
+  // The PDF can stop on a page with no text counterpart.
+  const nativeLocation = useRef<DocumentLocation | undefined>(undefined);
   const recordReading = (anchor: PDFReadingAnchor) => {
     const block = state.current.blockById.get(anchor.blockId);
     if (block) setChapterPage(block.page);
+    nativeLocation.current = undefined;
     reading.current = anchor;
     progressSeeded.current = true;
   };
@@ -92,6 +95,8 @@ export function useReadingPosition({
     };
   }, [mode, doc.id, active, reflow]);
   return {
+    parsedPages,
+    nativeLocation,
     chapterPage,
     setChapterPage,
     recordReading,

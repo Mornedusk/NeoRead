@@ -103,10 +103,16 @@ export function useReadingSync({
       token?: NavigationToken;
     } = {},
   ) => {
+    const requested = state.current.blockById.get(anchor.blockId);
+    const block = requested && readableBlock(requested);
+    if (!block) return;
+    if (block.id !== anchor.blockId) {
+      anchor = { blockId: block.id, fraction: 0 };
+      sentenceIndex = undefined;
+    }
     const node = targetNode(anchor.blockId),
       host = pane.current;
-    if (!host || options.token?.cancelled || !geometry.has(anchor.blockId))
-      return;
+    if (!host || options.token?.cancelled) return;
     control.current.following("translation");
     if (
       translationMotion.current?.blockId === anchor.blockId &&
@@ -177,10 +183,12 @@ export function useReadingSync({
   };
   const centerBlock = async (
     { token, source }: Jump,
-    block: PDFBlock,
+    requested: PDFBlock,
     origin: Pane,
   ) => {
     if (token.cancelled) return;
+    const block = paneMode === "source" ? requested : readableBlock(requested);
+    if (!block) return;
     setFocusedBlock(block.id);
     const anchor = { blockId: block.id, fraction: 0.5 };
     // Center both panels independently, even if the paragraphs differ in height.
@@ -209,6 +217,7 @@ export function useReadingSync({
   const pages = useMemo(() => {
     const map = new Map<number, PDFBlock[]>();
     for (const block of readable) {
+      if (!block.image && !block.text.trim()) continue;
       let page = map.get(block.page);
       if (!page) map.set(block.page, (page = []));
       page.push(block);
@@ -257,9 +266,7 @@ export function useReadingSync({
     const x = location.x ?? (rect ? rect.x + rect.width / 2 : 0),
       y = location.y ?? (rect ? rect.y + rect.height / 2 : 0);
     return (
-      (linked && geometry.has(linked)
-        ? state.current.blockById.get(linked)
-        : undefined) ??
+      (linked ? page.find((b) => b.id === linked) : undefined) ??
       covering ??
       page.slice().sort((a, b) => {
         const distance = (block: PDFBlock) =>
@@ -278,6 +285,26 @@ export function useReadingSync({
       })[0]
     );
   };
+  function readableLocation(location: DocumentLocation) {
+    const page = readablePage(location.page);
+    if (page === undefined) return;
+    return page === location.page
+      ? locationBlock(location)
+      : pages.get(page)?.[0];
+  }
+  function readableBlock(block: PDFBlock) {
+    return (
+      pages.get(block.page)?.find((b) => b.id === block.id) ??
+      readableLocation(readingPosition.blockLocation(block))
+    );
+  }
+  function recordNative(location: DocumentLocation) {
+    readingPosition.nativeLocation.current = location;
+    const block = readableLocation(location);
+    reading.current = block && { blockId: block.id, fraction: 0 };
+    progressSeeded.current = true;
+    setChapterPage(location.page);
+  }
   const move = async (
     { token, source }: Jump,
     location: DocumentLocation,
@@ -293,17 +320,13 @@ export function useReadingSync({
         : source?.goTo(sourceLocation));
       if (token.cancelled) return;
     }
-    const textPane = reflow || mode === "translation";
-    const actual = textPane ? readablePage(location.page) : location.page;
-    if (actual === undefined) return;
     const block =
-      actual === location.page
-        ? locationBlock(location)
-        : pages.get(actual)?.[0];
+      paneMode === "translation"
+        ? readableLocation(location)
+        : locationBlock(location);
     if (!block) {
-      setChapterPage(location.page);
-      reading.current = undefined;
-      progressSeeded.current = true;
+      if (paneMode === "translation") return;
+      recordNative(location);
       publishLocation(location);
       return;
     }
@@ -318,7 +341,10 @@ export function useReadingSync({
         0,
         Math.min(
           1,
-          ((location.y ?? block.bounds.y) - block.bounds.y) /
+          ((block.page === location.page
+            ? (location.y ?? block.bounds.y)
+            : block.bounds.y) -
+            block.bounds.y) /
             (block.bounds.height || 1),
         ),
       ),
@@ -459,6 +485,9 @@ export function useReadingSync({
   };
   return {
     geometry,
+    readableLocation,
+    readableBlock,
+    recordNative,
     readablePage,
     pages,
     followTranslation,

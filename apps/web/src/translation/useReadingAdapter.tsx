@@ -212,6 +212,9 @@ export function useReadingAdapter({
           return;
         }
         const page =
+          (!textPane()
+            ? readingPosition.nativeLocation.current?.page
+            : undefined) ??
           currentBlock()?.page ??
           (state.current.reflow ? 1 : target.getLocation().page);
         const next = textPane()
