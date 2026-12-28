@@ -12,7 +12,7 @@ import { HarnessIcon } from "./HarnessIcon";
 import { Spinner } from "@neoread/ui/components/spinner";
 import { toast } from "sonner";
 import { HarnessDialog, tasksUsing, type HarnessAction } from "./HarnessDialog";
-import { changeCatalog, useReaderStore } from "./store";
+import { scanCatalog, useReaderStore } from "./store";
 import { useState, useEffect } from "react";
 import { api } from "@neoread/api";
 import type { AIConfig, Provider } from "@neoread/core";
@@ -158,10 +158,7 @@ function HarnessRow({
 
 async function scan(manual: boolean) {
   try {
-    const result = await changeCatalog(
-      async () => api.scanProviders((await api.providerSnapshot()).revision),
-      true,
-    );
+    const result = await scanCatalog(manual ? "manual" : "open");
     if (manual)
       toast.success(
         result.addedIds?.length
@@ -173,7 +170,7 @@ async function scan(manual: boolean) {
   }
 }
 export function AgentDeck({ open }: { open: boolean }) {
-  const { providers, aiModelSaving, aiConfig } = useReaderStore();
+  const { providers, aiModelSaving, aiConfig, catalogScan } = useReaderStore();
   const [action, setAction] = useState<HarnessAction>();
   useEffect(() => {
     if (!open) {
@@ -196,7 +193,7 @@ export function AgentDeck({ open }: { open: boolean }) {
         <Button
           variant="ghost"
           size="sm"
-          disabled={aiModelSaving}
+          disabled={aiModelSaving || !!catalogScan}
           onClick={() => void scan(true)}
         >
           <RefreshCw />
@@ -222,7 +219,7 @@ export function AgentDeck({ open }: { open: boolean }) {
             />
           ))}
       </ul>
-      {aiConfig && !providers.length && !aiModelSaving && (
+      {aiConfig && !providers.length && !catalogScan && !aiModelSaving && (
         <p className="mt-3 text-sm text-muted-foreground">
           未找到本机助手，可手动添加。
         </p>

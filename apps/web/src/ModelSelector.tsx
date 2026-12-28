@@ -1,7 +1,6 @@
 import { HarnessIcon } from "./HarnessIcon";
-import { useState, useEffect } from "react";
 import { api } from "@neoread/api";
-import type { AIConfig, AgentModel, ModelTask, Provider } from "@neoread/core";
+import type { AIConfig, ModelTask, Provider } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import {
   Select,
@@ -17,8 +16,9 @@ export async function saveConfig(change: (latest: AIConfig) => AIConfig) {
   const store = useReaderStore.getState();
   if (!store.aiConfig || store.aiModelSaving) return false;
   try {
-    const config = change(store.aiConfig);
-    await changeCatalog((revision) => api.saveAIConfig(config, revision));
+    await changeCatalog((revision) =>
+      api.saveAIConfig(change(useReaderStore.getState().aiConfig!), revision),
+    );
     return true;
   } catch (error) {
     toast.error((error as Error).message);
@@ -106,51 +106,6 @@ export function Picker({
     </Select>
   );
 }
-// One lookup per live binding. The last picker to detach cancels the request.
-const lookups = new Map<
-  string,
-  {
-    controller: AbortController;
-    readers: number;
-    models: Promise<AgentModel[]>;
-  }
->();
-function subscribeModels(
-  provider: string,
-  version: string,
-  refresh: number,
-  show: (models: AgentModel[]) => void,
-  fail: (error: string) => void,
-) {
-  const key = JSON.stringify([provider, version, refresh]);
-  let lookup = lookups.get(key);
-  if (!lookup) {
-    const controller = new AbortController();
-    lookup = {
-      controller,
-      readers: 0,
-      models: api.agentModels(provider, controller.signal, version),
-    };
-    lookups.set(key, lookup);
-  }
-  lookup.readers++;
-  let active = true;
-  void lookup.models.then(
-    (models) => {
-      if (active) show(models);
-    },
-    (error) => {
-      if (active) fail(error.message);
-    },
-  );
-  return () => {
-    active = false;
-    if (--lookup.readers === 0) {
-      lookup.controller.abort();
-      lookups.delete(key);
-    }
-  };
-}
 export function ModelSelector({
   task = "chat",
   providers,
@@ -169,26 +124,14 @@ export function ModelSelector({
     translation ? translationAssistant(c) : c.primary;
   const provider = config ? selected(config) : "";
   const list = useReaderStore((s) => s.providers);
-  const revision = useReaderStore((s) => s.modelRefresh);
+  const catalog = useReaderStore((s) => s.modelCatalogs.get(provider));
   const current = list.find((p) => p.id === provider);
   const primary = list.find((p) => p.id === config?.primary);
   const modelsKey = translation ? "translationModels" : "models";
   const effortsKey = translation ? "translationEfforts" : "efforts";
   const label = translation ? "翻译" : "问答";
-  const [models, setModels] = useState<AgentModel[]>([]);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    setModels([]);
-    setError("");
-    if (provider && current?.available)
-      return subscribeModels(
-        provider,
-        current.bindingVersion,
-        revision,
-        setModels,
-        setError,
-      );
-  }, [provider, current?.bindingVersion, current?.available, revision]);
+  const models = catalog?.models ?? [];
+  const loading = !!catalog?.request && !catalog.models;
   if (!config || (!providers && !current?.available))
     return (
       <Button variant="ghost" size="sm" onClick={onSettings}>
@@ -272,17 +215,19 @@ export function ModelSelector({
           value={model}
           disabled={locked || !models.length}
           options={
-            providers
-              ? choices
-              : choices.map((m) => ({ ...m, harness: current?.kind }))
+            loading
+              ? [{ id: model, name: "加载模型…" }]
+              : providers
+                ? choices
+                : choices.map((m) => ({ ...m, harness: current?.kind }))
           }
           onChange={(v) => update("model", v)}
         />
       )}
-      {efforts.length > 0 && (
+      {(efforts.length > 0 || (loading && effort)) && (
         <Picker
           label={label + "思考强度"}
-          disabled={locked}
+          disabled={locked || loading}
           value={effort}
           options={[
             { id: "", name: "默认强度" },
@@ -291,9 +236,9 @@ export function ModelSelector({
           onChange={(v) => update("effort", v)}
         />
       )}
-      {error && (
+      {catalog?.error && (
         <span role="alert" className="col-span-full text-xs text-destructive">
-          {error}
+          {catalog.error}
         </span>
       )}
     </div>

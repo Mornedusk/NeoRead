@@ -2,8 +2,15 @@
 import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-import { useReaderStore } from "./store";
-import type { AIConfig, Provider, HarnessKind } from "@neoread/core";
+import { refreshAIConfig, useReaderStore } from "./store";
+import { saveConfig } from "./ModelSelector";
+import type {
+  AIConfig,
+  AgentModel,
+  Provider,
+  ProviderSnapshot,
+  HarnessKind,
+} from "@neoread/core";
 import { api } from "@neoread/api";
 import { Settings } from "./Settings";
 vi.mock("./LocalModelSettings", () => ({ LocalModelSettings: () => null }));
@@ -76,6 +83,8 @@ beforeEach(() => {
   };
   useReaderStore.setState({
     catalogRevision: 0,
+    modelCatalogs: new Map(),
+    catalogScan: undefined,
     providers: [],
     aiConfig: undefined,
   });
@@ -223,6 +232,152 @@ it("loads each task's model and effort from its own harness", async () => {
   }
   expect(host.textContent).toContain("another-cli default");
   expect(host.textContent).toContain("translate-cli default");
+});
+
+function pending<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+const picker = (label: string) =>
+  host.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
+const pickerText = (label: string) =>
+  picker(label).querySelector("[data-slot=select-value]")!.textContent;
+const neon = {
+  id: "gemini-4-neon-high",
+  provider: "another-cli",
+  name: "Gemini Neon (High)",
+  supportedEfforts: ["high"],
+};
+function configureNeon() {
+  config.models = { [config.primary]: neon.id };
+  config.efforts = { [config.primary]: { [neon.id]: "high" } };
+  config.translationProvider = "";
+}
+function expectReady(name: string) {
+  expect(pickerText("问答模型")).toBe(name);
+  expect(pickerText("问答思考强度")).toBe("high");
+  for (const label of ["问答模型", "问答思考强度"]) {
+    expect(
+      picker(label).matches(":disabled,[data-disabled],[aria-disabled=true]"),
+    ).toBe(false);
+  }
+}
+
+it("keeps the saved effort on first load and both pickers live through reopen, scan and refresh", async () => {
+  configureNeon();
+  const first = pending<AgentModel[]>();
+  vi.mocked(api.agentModels).mockReturnValueOnce(first.promise);
+  await refreshAIConfig();
+  await render();
+  expect(api.agentModels).toHaveBeenCalledTimes(1);
+  expect(pickerText("问答模型")).toBe("加载模型…");
+  expect(pickerText("问答思考强度")).toBe("high");
+  await act(async () => first.resolve([neon]));
+  expectReady(neon.name);
+  await render(false);
+  const scan = pending<ProviderSnapshot>();
+  const refreshed = pending<AgentModel[]>();
+  vi.mocked(api.scanProviders).mockReturnValueOnce(scan.promise);
+  vi.mocked(api.agentModels).mockReturnValueOnce(refreshed.promise);
+  await render();
+  expectReady(neon.name);
+  await act(async () => scan.resolve({ revision: 1, providers, config }));
+  expect(api.agentModels).toHaveBeenCalledTimes(2);
+  expectReady(neon.name);
+  await act(async () => refreshed.resolve([{ ...neon, name: "Neon" }]));
+  expectReady("Neon");
+  vi.mocked(api.agentModels).mockRejectedValueOnce(new Error("offline"));
+  await act(async () =>
+    [...host.querySelectorAll("button")]
+      .find((b) => b.textContent === "扫描本机")!
+      .click(),
+  );
+  expectReady("Neon");
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("offline");
+});
+
+it("preloads both assistants once and saves against the revision returned by a pending scan", async () => {
+  await refreshAIConfig();
+  await refreshAIConfig();
+  expect(vi.mocked(api.agentModels).mock.calls.map(([id]) => id)).toEqual([
+    "another-cli",
+    "translate-cli",
+  ]);
+  const scan = pending<ProviderSnapshot>();
+  vi.mocked(api.scanProviders).mockReturnValueOnce(scan.promise);
+  await render();
+  expect(pickerText("问答模型")).toBe("another-cli default");
+  expect(pickerText("翻译模型")).toBe("translate-cli default");
+  vi.mocked(api.saveAIConfig).mockImplementationOnce(async (config) => ({
+    revision: 3,
+    providers,
+    config,
+  }));
+  await act(async () => {
+    const save = saveConfig((c) => ({ ...c, translationPaused: true }));
+    expect(api.saveAIConfig).not.toHaveBeenCalled();
+    scan.resolve({
+      revision: 2,
+      providers,
+      config: { ...config, translationPrompt: "new" },
+    });
+    expect(await save).toBe(true);
+  });
+  expect(api.saveAIConfig).toHaveBeenCalledWith(
+    expect.objectContaining({
+      translationPaused: true,
+      translationPrompt: "new",
+    }),
+    2,
+  );
+});
+
+it("isolates provider switches and ignores late results from replaced bindings and earlier scans", async () => {
+  configureNeon();
+  const original = pending<AgentModel[]>();
+  vi.mocked(api.agentModels).mockReturnValueOnce(original.promise);
+  await render();
+  const select = async (primary: string, revision: number) => {
+    config = { ...config, primary };
+    vi.mocked(api.providerSnapshot).mockResolvedValueOnce({
+      config,
+      providers,
+      revision,
+    });
+    await act(async () => refreshAIConfig());
+  };
+  await select("translate-cli", 2);
+  expect(pickerText("问答模型")).toBe("translate-cli default");
+  providers[0] = { ...providers[0], bindingVersion: "replacement" };
+  const older = pending<AgentModel[]>();
+  vi.mocked(api.agentModels).mockReturnValueOnce(older.promise);
+  await select("another-cli", 3);
+  expect(pickerText("问答模型")).toBe("加载模型…");
+  expect(api.agentModels).toHaveBeenLastCalledWith(
+    "another-cli",
+    expect.any(AbortSignal),
+    "replacement",
+  );
+  vi.mocked(api.agentModels).mockResolvedValueOnce([neon]);
+  vi.mocked(api.providerSnapshot).mockResolvedValueOnce({
+    config,
+    providers,
+    revision: 3,
+  });
+  await act(async () =>
+    [...host.querySelectorAll("button")]
+      .find((b) => b.textContent === "扫描本机")!
+      .click(),
+  );
+  expectReady(neon.name);
+  await act(async () => {
+    older.resolve([{ ...neon, name: "stale scan" }]);
+    original.resolve([{ ...neon, name: "stale binding" }]);
+  });
+  expectReady(neon.name);
 });
 
 it("only rescans on open or explicit refresh and applies removal atomically", async () => {

@@ -4,6 +4,7 @@ import {
   type Document,
   type ReaderTheme,
   type AIConfig,
+  type AgentModel,
   type Provider,
   type ProviderSnapshot,
   type LibraryPreferences,
@@ -21,6 +22,12 @@ import {
 type ClosedTabGroup = {
   tabs: { id: string; index: number }[];
   activeId: string;
+};
+type ModelCatalog = {
+  bindingVersion: string;
+  models?: AgentModel[];
+  error?: string;
+  request?: AbortController;
 };
 
 function sessionPatch(
@@ -65,7 +72,8 @@ export const useReaderStore = create<{
   aiConfig?: AIConfig;
   providers: Provider[];
   catalogRevision: number;
-  modelRefresh: number;
+  modelCatalogs: ReadonlyMap<string, ModelCatalog>;
+  catalogScan?: Promise<ProviderSnapshot>;
   aiModelSaving: boolean;
   libraryPreferences: LibraryPreferences;
   trash: Document[];
@@ -74,7 +82,6 @@ export const useReaderStore = create<{
   linkTarget: ReaderLinkTarget | null;
   setLinkTarget: (target: ReaderLinkTarget | null) => void;
   setLibraryPreferences: (preferences: LibraryPreferences) => void;
-  setAIModelSaving: (saving: boolean) => void;
   setDocuments: (documents: Document[]) => void;
   open: (active: Document | null) => void;
   setTheme: (patch: Partial<ReaderTheme>) => void;
@@ -213,14 +220,13 @@ export const useReaderStore = create<{
   aiModelSaving: false,
   providers: [],
   catalogRevision: 0,
-  modelRefresh: 0,
+  modelCatalogs: new Map(),
   libraryPreferences: {},
   trash: [],
   setTrash: (trash) => set({ trash }),
   linkTarget: null,
   setLinkTarget: (linkTarget) => set({ linkTarget }),
   setLibraryPreferences: (libraryPreferences) => set({ libraryPreferences }),
-  setAIModelSaving: (aiModelSaving) => set({ aiModelSaving }),
   setDocuments: (documents) =>
     set((state) => {
       if (!state.sessionReady)
@@ -291,37 +297,114 @@ async function refreshDocuments(current: () => boolean) {
   if (revision === libraryRevision && current())
     useReaderStore.getState().setDocuments(documents);
 }
-function publishCatalog(snapshot: ProviderSnapshot, refreshModels = false) {
-  useReaderStore.setState((current) =>
-    snapshot.revision < current.catalogRevision
-      ? current
-      : {
-          aiConfig: snapshot.config,
-          providers: snapshot.providers,
-          catalogRevision: snapshot.revision,
-          modelRefresh: current.modelRefresh + Number(refreshModels),
-        },
+// Model lists belong to a particular executable binding, shared by both tasks
+// and the sidebar. A scan can supersede an in-flight request for that binding.
+async function loadModels(id: string, entry: ModelCatalog) {
+  const { bindingVersion, request } = entry;
+  let result: ModelCatalog;
+  try {
+    const models = await api.agentModels(id, request?.signal, bindingVersion);
+    result = { bindingVersion, models };
+  } catch (error) {
+    result = {
+      bindingVersion,
+      models: entry.models,
+      error: (error as Error).message,
+    };
+  }
+  useReaderStore.setState((state) =>
+    state.modelCatalogs.get(id) === entry
+      ? { modelCatalogs: new Map(state.modelCatalogs).set(id, result) }
+      : state,
   );
+}
+
+type ScanReason = "open" | "manual";
+function publishCatalog(
+  { config, providers, revision }: ProviderSnapshot,
+  scan?: ScanReason,
+) {
+  const current = useReaderStore.getState();
+  if (revision < current.catalogRevision) return;
+  const selected = new Set([config.primary, translationAssistant(config)]);
+  const modelCatalogs = new Map<string, ModelCatalog>();
+  for (const { id, bindingVersion, available } of providers) {
+    if (!available) continue;
+    const cached = current.modelCatalogs.get(id);
+    const entry =
+      cached?.bindingVersion === bindingVersion ? cached : undefined;
+    // Opening settings can join the startup lookup. An explicit rescan
+    // always asks the CLI again, even when the binding is unchanged.
+    const refresh = scan === "manual" || (scan === "open" && !entry?.request);
+    if (
+      selected.has(id) &&
+      (!entry || refresh || revision !== current.catalogRevision)
+    ) {
+      modelCatalogs.set(id, {
+        bindingVersion,
+        models: entry?.models,
+        request: new AbortController(),
+      });
+    } else if (entry) modelCatalogs.set(id, entry);
+  }
+  useReaderStore.setState({
+    aiConfig: config,
+    providers,
+    catalogRevision: revision,
+    modelCatalogs,
+  });
+  for (const [id, old] of current.modelCatalogs)
+    if (modelCatalogs.get(id) !== old) old.request?.abort();
+  for (const [id, entry] of modelCatalogs)
+    if (entry.request && entry !== current.modelCatalogs.get(id))
+      void loadModels(id, entry);
 }
 export async function refreshAIConfig() {
   publishCatalog(await api.providerSnapshot());
 }
-export async function changeCatalog(
-  send: (revision: number) => Promise<ProviderSnapshot>,
-  scan = false,
+async function writeCatalog(
+  send: () => Promise<ProviderSnapshot>,
+  scan?: ScanReason,
 ) {
-  const store = useReaderStore.getState();
-  if (store.aiModelSaving) throw new Error("正在保存助手设置");
-  store.setAIModelSaving(true);
   try {
-    const snapshot = await send(store.catalogRevision);
+    const snapshot = await send();
     publishCatalog(snapshot, scan);
     return snapshot;
   } catch (error) {
     if ((error as { status?: number }).status === 412) await refreshAIConfig();
     throw error;
+  }
+}
+// Scanning can add providers. Serialize edits behind it without locking the
+// pickers while the dialog opens, and apply each edit to the latest snapshot.
+export async function scanCatalog(reason: ScanReason) {
+  const store = useReaderStore.getState();
+  if (store.catalogScan) return store.catalogScan;
+  if (store.aiModelSaving) throw new Error("正在保存助手设置");
+  const catalogScan = writeCatalog(
+    async () => api.scanProviders((await api.providerSnapshot()).revision),
+    reason,
+  );
+  useReaderStore.setState({ catalogScan });
+  try {
+    return await catalogScan;
   } finally {
-    store.setAIModelSaving(false);
+    useReaderStore.setState({ catalogScan: undefined });
+  }
+}
+export async function changeCatalog(
+  send: (revision: number) => Promise<ProviderSnapshot>,
+) {
+  const store = useReaderStore.getState();
+  if (store.aiModelSaving) throw new Error("正在保存助手设置");
+  useReaderStore.setState({ aiModelSaving: true });
+  try {
+    if (store.catalogScan) await store.catalogScan;
+    return await writeCatalog(() =>
+      send(useReaderStore.getState().catalogRevision),
+    );
+  } finally {
+    useReaderStore.setState({ aiModelSaving: false });
   }
 }
 export const translationAssistant = (c: AIConfig) =>
