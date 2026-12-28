@@ -265,9 +265,14 @@ beforeEach(async ({ task }) => {
       logs: { secrets: [], sessionId: "test", record: diagnosticLog },
       ...diagnostics,
       setSettings() {},
+      receive: vi.fn(),
+      export: vi.fn(),
     }),
   }));
-  vi.doMock("./clipboard", () => ({ writeClipboardText: vi.fn() }));
+  vi.doMock("./clipboard", () => ({
+    writeClipboardText: vi.fn(),
+    writeClipboardImage: vi.fn(),
+  }));
   vi.doMock("./command-line", () => ({
     commandLineStatus: vi.fn(),
     setCommandLine: vi.fn(),
@@ -850,4 +855,104 @@ it("rejects foreign frames and origins before invoking desktop actions", () => {
   window.webContents.mainFrame.url = "https://example.org";
   expect(() => restart(event())).toThrow("Invalid sender");
   expect(window.webContents.send).not.toHaveBeenCalled();
+});
+
+it("rejects stale invocations and ignores invalid frame acknowledgements", async () => {
+  const choose = handlers.get("neoread:import")!;
+  const previous = window.webContents.mainFrame;
+  window.webContents.mainFrame = { ...previous };
+  const stale = { ...event(), senderFrame: previous };
+  for (const invalid of [stale, { ...event(), senderFrame: null }]) {
+    expect(() => choose(invalid, "")).toThrow("Invalid sender");
+    expect(() => handlers.get("neoread:export-diagnostics")!(invalid)).toThrow(
+      "Invalid sender",
+    );
+    expect(() =>
+      handlers.get("neoread:clipboard-write")!(invalid, "secret"),
+    ).toThrow("Invalid sender");
+    expect(() =>
+      ipc.emit("neoread:diagnostic-event", invalid, {}),
+    ).not.toThrow();
+  }
+  const result = move();
+  await vi.waitFor(() =>
+    expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush"),
+  );
+  ipc.emit("neoread:flushed", stale, null);
+  window.webContents.mainFrame.url = "https://example.org";
+  ipc.emit("neoread:flushed", event(), null);
+  expect(ipc.listenerCount("neoread:flushed")).toBe(1);
+  window.webContents.mainFrame.url = previous.url;
+  ipc.emit("neoread:flushed", event(), null);
+  expect(await result).toBe(true);
+});
+
+it("does nothing when the import picker is cancelled", async () => {
+  showOpenDialog.mockResolvedValueOnce({
+    canceled: true,
+    filePaths: ["secret.pdf"],
+  });
+  vi.mocked(fetch).mockClear();
+  await handlers.get("neoread:import")!(event(), "");
+  expect(fetch).not.toHaveBeenCalled();
+  expect(window.webContents.send).not.toHaveBeenCalledWith(
+    "neoread:library-changed",
+  );
+});
+
+it("refreshes partial imports before rejecting the picker and logs only safe counts and categories", async () => {
+  const { readFile } = await import("node:fs/promises");
+  vi.mocked(readFile)
+    .mockResolvedValueOnce(Buffer.from("pdf"))
+    .mockRejectedValueOnce(
+      Object.assign(new Error("secret.pdf"), { code: "ENOENT" }),
+    );
+  showOpenDialog.mockResolvedValueOnce({
+    canceled: false,
+    filePaths: ["one.pdf", "secret.pdf", "three.pdf"],
+  });
+  vi.mocked(fetch)
+    .mockClear()
+    .mockResolvedValueOnce(Response.json({ id: "one" }));
+  await expect(
+    handlers.get("neoread:import")!(event(), "smart:science"),
+  ).rejects.toThrow("无法读取所选 PDF");
+  expect(fetch).toHaveBeenCalledOnce();
+  const [url, init] = vi.mocked(fetch).mock.calls[0];
+  expect(url).toBe("http://127.0.0.1:1234/api/documents");
+  expect(init?.headers).toMatchObject({
+    Authorization: expect.stringMatching(/^Bearer .+/),
+  });
+  expect((init?.body as FormData).get("smartCategory")).toBe("science");
+  expect(window.webContents.send.mock.calls).toEqual([
+    ["neoread:library-changed"],
+  ]);
+  expect(diagnosticLog).toHaveBeenCalledWith("desktop", {
+    level: "error",
+    event: "document.import_failed",
+    count: 1,
+    errorCode: "ENOENT",
+  });
+});
+
+it("opens the whole system batch in order with one refresh", async () => {
+  const { readFile } = await import("node:fs/promises");
+  vi.mocked(readFile).mockResolvedValue(Buffer.from("pdf"));
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(Response.json({ id: "a" }))
+    .mockResolvedValueOnce(Response.json({ id: "b" }));
+  handlers.get("neoread:take-opened-files")!(event());
+  app.emit(
+    "second-instance",
+    {},
+    ["NeoRead.exe", "one.pdf", "two.pdf"],
+    "/incoming",
+  );
+  await vi.waitFor(() =>
+    expect(window.webContents.send.mock.calls).toEqual([
+      ["neoread:library-changed"],
+      ["neoread:open-files", { documents: ["a"] }],
+      ["neoread:open-files", { documents: ["b"] }],
+    ]),
+  );
 });

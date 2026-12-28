@@ -1,3 +1,4 @@
+import { appIPC } from "./ipc-source";
 import { expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -33,33 +34,35 @@ it("keeps native export usable after failure and rejects events from other frame
   const originalWarn = console.warn,
     originalError = console.error;
   const originalListeners = process.listeners("uncaughtExceptionMonitor");
-  const mainFrame = {};
+  const mainFrame = { url: "http://127.0.0.1:1234/" };
   const webContents = { mainFrame };
   const window = {
     webContents,
     isDestroyed: () => false,
   } as unknown as Electron.BrowserWindow;
   const service = startDiagnosticService(() => window);
+  const source = appIPC(window, "http://127.0.0.1:1234");
+  const receive = source.listen(service.receive);
   try {
     expect(JSON.stringify(mocks.menu.mock.calls)).toContain("导出诊断包");
     const recorded = vi.spyOn(service.logs, "record");
     const input = { level: "info", event: "api.finish", status: 200 };
-    service.receive(
+    receive(
       { sender: {}, senderFrame: mainFrame } as Electron.IpcMainEvent,
       input,
     );
-    service.receive(
+    receive(
       { sender: webContents, senderFrame: {} } as Electron.IpcMainEvent,
       input,
     );
     expect(recorded).not.toHaveBeenCalled();
-    service.receive(
+    receive(
       { sender: webContents, senderFrame: mainFrame } as Electron.IpcMainEvent,
       input,
     );
     expect(recorded).toHaveBeenCalledWith("renderer", input);
     expect(() =>
-      service.invoke({
+      source.invoke(service.export)({
         sender: {},
         senderFrame: mainFrame,
       } as Electron.IpcMainInvokeEvent),
@@ -103,7 +106,7 @@ it("keeps native export usable after failure and rejects events from other frame
       },
     });
     expect(() =>
-      service.receive(
+      receive(
         {
           sender: webContents,
           senderFrame: mainFrame,

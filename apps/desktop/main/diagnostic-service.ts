@@ -5,8 +5,6 @@ import {
   MenuItem,
   shell,
   type BrowserWindow,
-  type IpcMainEvent,
-  type IpcMainInvokeEvent,
 } from "electron";
 import { version } from "../package.json";
 import { join, dirname } from "node:path";
@@ -174,20 +172,6 @@ export function startDiagnosticService(
     };
   }
   record("desktop.start");
-  const validSender = (event: IpcMainEvent | IpcMainInvokeEvent) => {
-    try {
-      const window = getWindow();
-      return (
-        !!window &&
-        !window.isDestroyed() &&
-        !!event.senderFrame &&
-        event.sender === window.webContents &&
-        event.senderFrame === window.webContents.mainFrame
-      );
-    } catch {
-      return false;
-    } // A frame can be disposed between IPC delivery and this check.
-  };
   return {
     logs,
     get directory() {
@@ -198,18 +182,9 @@ export function startDiagnosticService(
     setSettings(value: unknown) {
       settings = diagnosticSettings(value);
     },
-    receive(event: IpcMainEvent, value: unknown) {
-      if (!validSender(event)) return;
+    receive(value: unknown) {
       const input = validateDiagnosticEvent(value);
       if (input) logs.record("renderer", input);
-    },
-    receiveSettings(event: IpcMainEvent, value: unknown) {
-      if (!validSender(event)) return;
-      settings = diagnosticSettings(value);
-    },
-    invoke(event: IpcMainInvokeEvent) {
-      if (!validSender(event)) throw new Error("Invalid sender");
-      return exportBundle();
     },
     failure(message: string, detail: string) {
       return (failurePromise ||= (async () => {

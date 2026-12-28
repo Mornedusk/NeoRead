@@ -1,47 +1,13 @@
-import {
-  clipboard,
-  ClipboardItem,
-  nativeImage,
-  type IpcMainInvokeEvent,
-  type WebContents,
-} from "electron";
+import { clipboard, ClipboardItem, nativeImage } from "electron";
 
-function assertAppSender(
-  event: IpcMainInvokeEvent,
-  contents: WebContents | undefined,
-  appURL: string,
-) {
-  if (
-    !contents ||
-    event.sender !== contents ||
-    !event.senderFrame ||
-    event.senderFrame !== contents.mainFrame ||
-    new URL(event.senderFrame.url).origin !== new URL(appURL).origin
-  )
-    throw new Error("Invalid sender");
-}
-
-export function writeClipboardText(
-  event: IpcMainInvokeEvent,
-  text: unknown,
-  contents: WebContents | undefined,
-  appURL: string,
-) {
-  assertAppSender(event, contents, appURL);
+export function writeClipboardText(text: unknown) {
   if (typeof text !== "string") throw new Error("Invalid clipboard text");
   return clipboard.writeText(text);
 }
 
 // The renderer's async clipboard API is blocked by the permission handler,
 // so figure copies go through here with the PNG bytes and an optional caption.
-export function writeClipboardImage(
-  event: IpcMainInvokeEvent,
-  data: unknown,
-  text: unknown,
-  contents: WebContents | undefined,
-  appURL: string,
-) {
-  assertAppSender(event, contents, appURL);
+export function writeClipboardImage(data: unknown, text: unknown) {
   if (!(data instanceof Uint8Array) || typeof text !== "string")
     throw new Error("Invalid clipboard image");
   const png = Buffer.from(data);

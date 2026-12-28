@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { startupAppearanceFromHash } from "../startup-appearance";
-import type { ProxySettings } from "@neoread/core/proxy-settings";
+import type { DesktopBridge } from "../bridge";
 async function proxyRequest(channel: string, ...args: unknown[]) {
   try {
     return await ipcRenderer.invoke(channel, ...args);
@@ -15,25 +15,36 @@ async function proxyRequest(channel: string, ...args: unknown[]) {
     );
   }
 }
-contextBridge.exposeInMainWorld("neoreadDesktop", {
+function subscribe<T>(
+  channel: string,
+  take: string,
+  callback: (value: T) => void,
+) {
+  const listener = (_event: unknown, value: T) => callback(value);
+  ipcRenderer.on(channel, listener);
+  void ipcRenderer
+    .invoke(take)
+    .then((pending: T[]) => pending.forEach(callback));
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+const bridge: DesktopBridge = {
   platform: process.platform,
-  saveExportFile: (name: string, bytes: Uint8Array) =>
+  saveExportFile: (name, bytes) =>
     ipcRenderer.invoke("neoread:save-export-file", name, bytes),
-  markdownPDF: (id: string, html: string) =>
+  markdownPDF: (id, html) =>
     ipcRenderer.invoke("neoread:markdown-pdf", id, html),
-  cancelMarkdownPDF: (id: string) =>
+  cancelMarkdownPDF: (id) =>
     ipcRenderer.invoke("neoread:cancel-markdown-pdf", id),
   startupAppearance: startupAppearanceFromHash(location.hash),
   exportDiagnostics: () => ipcRenderer.invoke("neoread:export-diagnostics"),
-  recordDiagnostic: (event: unknown) =>
+  recordDiagnostic: (event) =>
     ipcRenderer.send("neoread:diagnostic-event", event),
-  diagnosticSettings: (settings: unknown) =>
+  diagnosticSettings: (settings) =>
     ipcRenderer.send("neoread:diagnostic-settings", settings),
   proxySettings: () => proxyRequest("neoread:proxy-settings"),
-  saveProxySettings: (settings: ProxySettings) =>
+  saveProxySettings: (settings) =>
     proxyRequest("neoread:save-proxy-settings", settings),
-  checkProxy: (settings: ProxySettings) =>
-    proxyRequest("neoread:check-proxy", settings),
+  checkProxy: (settings) => proxyRequest("neoread:check-proxy", settings),
   restart: () => proxyRequest("neoread:restart"),
   libraryLocation: () => proxyRequest("neoread:library-location"),
   libraryWarning: () => proxyRequest("neoread:library-warning"),
@@ -41,15 +52,13 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
   resetLibrary: () => proxyRequest("neoread:reset-library"),
   moveLibrary: () => proxyRequest("neoread:move-library"),
   commandLine: () => proxyRequest("neoread:command-line"),
-  setCommandLine: (installed: boolean) =>
+  setCommandLine: (installed) =>
     proxyRequest("neoread:set-command-line", installed),
-  writeClipboardText: (text: string) =>
+  writeClipboardText: (text) =>
     ipcRenderer.invoke("neoread:clipboard-write", text),
-  writeClipboardImage: (data: Uint8Array, text: string) =>
+  writeClipboardImage: (data, text) =>
     ipcRenderer.invoke("neoread:clipboard-write-image", data, text),
-  onBeforeClose: (
-    callback: () => Promise<void | { noteSaveDiscarded: boolean }>,
-  ) => {
+  onBeforeClose: (callback) => {
     const listener = () => {
       void callback().then(
         (result) =>
@@ -64,49 +73,28 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
     ipcRenderer.on("neoread:flush", listener);
     return () => ipcRenderer.removeListener("neoread:flush", listener);
   },
-  setAppearance: (
-    appearance: "light" | "sepia" | "dark" | "system",
-    palettes: {
-      pdfDarkContrast?: "high" | "soft";
-      systemLightMode?: "light" | "sepia";
-      systemDarkContrast?: "high" | "soft";
-    },
-  ) => ipcRenderer.invoke("neoread:appearance", appearance, palettes),
-  setDocumentTabActive: (active: boolean) =>
+  setAppearance: (appearance, palettes) =>
+    ipcRenderer.invoke("neoread:appearance", appearance, palettes),
+  setDocumentTabActive: (active) =>
     ipcRenderer.invoke("neoread:document-tab-active", active),
-  chooseHarnessFile: (): Promise<string | null> =>
-    ipcRenderer.invoke("neoread:choose-harness-file"),
-  chooseChatWorkDirectory: (): Promise<string | null> =>
+  chooseHarnessFile: () => ipcRenderer.invoke("neoread:choose-harness-file"),
+  chooseChatWorkDirectory: () =>
     ipcRenderer.invoke("neoread:choose-chat-work-directory"),
   importFiles: (folder = "") => ipcRenderer.invoke("neoread:import", folder),
-  showDocumentFile: (id: string, type: "pdf") =>
+  showDocumentFile: (id, type) =>
     ipcRenderer.invoke("neoread:document-file", id, type, "show"),
-  openDocumentFile: (id: string, type: "pdf") =>
+  openDocumentFile: (id, type) =>
     ipcRenderer.invoke("neoread:document-file", id, type, "open"),
-  openExternal: (url: string) =>
-    ipcRenderer.invoke("neoread:open-external", url),
-  onOpenLink: (callback: (target: unknown) => void) => {
-    const listener = (_event: unknown, target: unknown) => callback(target);
-    ipcRenderer.on("neoread:open-link", listener);
-    // Links that arrived before this listener are delivered once.
-    void ipcRenderer
-      .invoke("neoread:take-links")
-      .then((targets: unknown[]) => targets.forEach(callback));
-    return () => ipcRenderer.removeListener("neoread:open-link", listener);
-  },
-  onOpenFiles: (callback: (opened: unknown) => void) => {
-    const listener = (_event: unknown, opened: unknown) => callback(opened);
-    ipcRenderer.on("neoread:open-files", listener);
-    // Files opened before this listener are delivered once.
-    void ipcRenderer
-      .invoke("neoread:take-opened-files")
-      .then((batches: unknown[]) => batches.forEach(callback));
-    return () => ipcRenderer.removeListener("neoread:open-files", listener);
-  },
-  onLibraryChanged: (callback: () => void) => {
+  openExternal: (url) => ipcRenderer.invoke("neoread:open-external", url),
+  onOpenLink: (callback) =>
+    subscribe("neoread:open-link", "neoread:take-links", callback),
+  onOpenFiles: (callback) =>
+    subscribe("neoread:open-files", "neoread:take-opened-files", callback),
+  onLibraryChanged: (callback) => {
     const listener = () => callback();
     ipcRenderer.on("neoread:library-changed", listener);
     return () =>
       ipcRenderer.removeListener("neoread:library-changed", listener);
   },
-});
+};
+contextBridge.exposeInMainWorld("neoreadDesktop", bridge);

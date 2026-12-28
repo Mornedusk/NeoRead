@@ -1,0 +1,57 @@
+export interface DesktopBridge {
+  saveExportFile?: (name: string, bytes: Uint8Array) => Promise<boolean>;
+  markdownPDF?: (id: string, html: string) => Promise<Uint8Array>;
+  cancelMarkdownPDF?: (id: string) => Promise<void>;
+  platform: string;
+  startupAppearance?: Partial<import("@neoread/core").ReaderTheme>;
+  exportDiagnostics?: () => Promise<boolean>;
+  recordDiagnostic?: (
+    event: import("@neoread/core/diagnostics").DiagnosticEvent,
+  ) => void;
+  diagnosticSettings?: (settings: unknown) => void;
+  proxySettings?: () => Promise<import("@neoread/core").ProxySettingsState>;
+  saveProxySettings?: (
+    settings: import("@neoread/core").ProxySettings,
+  ) => Promise<import("@neoread/core").ProxySettingsState>;
+  checkProxy?: (
+    settings: import("@neoread/core").ProxySettings,
+  ) => Promise<import("@neoread/core").ProxyCheckResult>;
+  restart?: () => Promise<void>;
+  libraryLocation?: () => Promise<string>;
+  libraryWarning?: () => Promise<string>;
+  importLibrary?: () => Promise<boolean>;
+  resetLibrary?: () => Promise<boolean>;
+  moveLibrary?: () => Promise<boolean>;
+  commandLine?: () => Promise<import("@neoread/core").CommandLineStatus>;
+  setCommandLine?: (
+    installed: boolean,
+  ) => Promise<import("@neoread/core").CommandLineStatus>;
+  writeClipboardText: (text: string) => Promise<void>;
+  writeClipboardImage: (data: Uint8Array, text: string) => Promise<void>;
+  setAppearance: (
+    appearance: "light" | "sepia" | "dark" | "system",
+    palettes: {
+      pdfDarkContrast?: "high" | "soft";
+      systemLightMode?: "light" | "sepia";
+      systemDarkContrast?: "high" | "soft";
+    },
+  ) => Promise<void>;
+  chooseHarnessFile?: () => Promise<string | null>;
+  chooseChatWorkDirectory?: () => Promise<string | null>;
+  importFiles: (folder?: string) => Promise<void>;
+  showDocumentFile: (id: string, type: "pdf") => Promise<void>;
+  openDocumentFile: (id: string, type: "pdf") => Promise<void>;
+  openExternal: (url: string) => Promise<void>;
+  onOpenLink?: (
+    callback: (target: import("@neoread/core").NeoReadLinkTarget) => void,
+  ) => () => void;
+  /** Documents chosen with the system Open With menu, already imported. */
+  onOpenFiles?: (
+    callback: (opened: { documents: string[] }) => void,
+  ) => () => void;
+  onBeforeClose: (
+    callback: () => Promise<void | { noteSaveDiscarded: boolean }>,
+  ) => () => void;
+  setDocumentTabActive?: (active: boolean) => Promise<void>;
+  onLibraryChanged: (callback: () => void) => () => void;
+}

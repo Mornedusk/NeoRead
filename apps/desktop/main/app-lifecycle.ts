@@ -1,3 +1,4 @@
+import { appIPC } from "./ipc-source";
 import { app, dialog, ipcMain } from "electron";
 import { resolve } from "node:path";
 import { LINK_SCHEMES } from "@neoread/core/neoread-link";
@@ -111,7 +112,7 @@ export function installLifecycle(
   }
   const window = windows.main;
   let canFlush = false;
-  function bindClose(savePlacement: () => Promise<void>) {
+  function bindClose(origin: string, savePlacement: () => Promise<void>) {
     canFlush = true;
     window.on("close", (event) => {
       if (phase !== "running" && phase !== "flushing") return;
@@ -125,18 +126,11 @@ export function installLifecycle(
       const timer = setTimeout(() => {
         void finish("保存超时，请重试。");
       }, 10000);
-      const handler = (
-        event: Electron.IpcMainEvent,
-        error: string | null,
-        noteSaveDiscarded?: boolean,
-      ) => {
-        if (
-          event.sender !== window.webContents ||
-          event.senderFrame !== window.webContents.mainFrame
-        )
-          return;
-        void finish(error, noteSaveDiscarded === true);
-      };
+      const handler = appIPC(window, origin).listen(
+        (error: string | null, noteSaveDiscarded?: boolean) => {
+          void finish(error, noteSaveDiscarded === true);
+        },
+      );
       const finish = async (
         error: string | null,
         noteSaveDiscarded = false,

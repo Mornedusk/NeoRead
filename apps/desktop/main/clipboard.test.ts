@@ -1,3 +1,4 @@
+import { appIPC } from "./ipc-source";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   clipboard,
@@ -22,26 +23,31 @@ function sender(url = "http://127.0.0.1:1234/") {
   const frame = { url };
   const contents = { mainFrame: frame } as WebContents;
   const event = { sender: contents, senderFrame: frame } as IpcMainInvokeEvent;
-  return { contents, event };
+  const window = {
+    webContents: contents,
+    isDestroyed: () => false,
+  } as Electron.BrowserWindow;
+  const source = appIPC(window, "http://127.0.0.1:1234");
+  return {
+    window,
+    event,
+    writeText: source.invoke(writeClipboardText),
+    writeImage: source.invoke(writeClipboardImage),
+  };
 }
 it("writes exact text from the app main frame", () => {
-  const { contents, event } = sender();
-  writeClipboardText(
-    event,
-    "回答\n**原文**",
-    contents,
-    "http://127.0.0.1:1234",
-  );
+  const { writeText, event } = sender();
+  writeText(event, "回答\n**原文**");
   expect(clipboard.writeText).toHaveBeenCalledWith("回答\n**原文**");
 });
 it.each([
   "other-window",
   "child-frame",
   "external-origin",
-  "missing-window",
+  "destroyed-window",
   "non-text",
 ])("rejects %s clipboard requests", (scenario) => {
-  const { contents, event } = sender(
+  const { window, writeText, event } = sender(
     scenario === "external-origin" ? "https://example.com" : undefined,
   );
   const request = {
@@ -54,25 +60,15 @@ it.each([
           >)
         : event.senderFrame,
   };
+  if (scenario === "destroyed-window") window.isDestroyed = () => true;
   expect(() =>
-    writeClipboardText(
-      request,
-      scenario === "non-text" ? {} : "text",
-      scenario === "missing-window" ? undefined : contents,
-      "http://127.0.0.1:1234",
-    ),
+    writeText(request, scenario === "non-text" ? {} : "text"),
   ).toThrow();
   expect(clipboard.writeText).not.toHaveBeenCalled();
 });
 it("writes a figure image with its caption from the app main frame", () => {
-  const { contents, event } = sender();
-  writeClipboardImage(
-    event,
-    new Uint8Array([137, 80, 78, 71]),
-    "图 1",
-    contents,
-    "http://127.0.0.1:1234",
-  );
+  const { writeImage, event } = sender();
+  writeImage(event, new Uint8Array([137, 80, 78, 71]), "图 1");
   expect(nativeImage.createFromBuffer).toHaveBeenCalledWith(
     Buffer.from([137, 80, 78, 71]),
   );
@@ -87,9 +83,7 @@ it.each([
   ["undecodable data", undefined, new Uint8Array(), ""],
   ["non-text caption", undefined, new Uint8Array([1]), {}],
 ])("rejects image requests with %s", (_, url, data, text) => {
-  const { contents, event } = sender(url);
-  expect(() =>
-    writeClipboardImage(event, data, text, contents, "http://127.0.0.1:1234"),
-  ).toThrow();
+  const { writeImage, event } = sender(url);
+  expect(() => writeImage(event, data, text)).toThrow();
   expect(clipboard.write).not.toHaveBeenCalled();
 });

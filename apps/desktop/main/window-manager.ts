@@ -1,5 +1,4 @@
 import { dialog, nativeTheme, session, shell } from "electron";
-import { readFile } from "node:fs/promises";
 import { startupAppearance } from "../startup-appearance";
 import type { openStartupCache } from "./startup-appearance-cache";
 import { waitForPaint } from "./startup-exit";
@@ -12,7 +11,11 @@ import {
   parseNeoReadLink,
   type NeoReadLinkTarget,
 } from "@neoread/core/neoread-link";
-import { documentFile } from "./open-files";
+import {
+  importBatch,
+  importErrorCode,
+  uploadDocument,
+} from "./document-import";
 import type { createStartupWindow } from "./startup-window";
 import type { DesktopRuntime } from "./index";
 import type { Connection } from "./server-manager";
@@ -205,7 +208,7 @@ export function createWindowManager(
       if (lifecycle.closing || window.isDestroyed()) return;
       // The renderer installs its close handler during module initialization.
       // Closing before navigation completes must never wait for a flush reply.
-      lifecycle.bindClose(() =>
+      lifecycle.bindClose(url, () =>
         cache
           .savePlacement({
             bounds: window.getNormalBounds(),
@@ -237,59 +240,36 @@ export function createWindowManager(
       }
       if (!lifecycle.closing) startupStage("startup.renderer_loaded");
     }
-    async function importPaths(paths: string[], folder = "") {
-      const documents: string[] = [];
-      for (const path of paths) {
-        if (!documentFile.test(path)) continue;
-        const data = await readFile(path);
-        const name = path.split(/[\\/]/).pop()!;
-        const form = new FormData();
-        if (folder.startsWith("smart:"))
-          form.append("smartCategory", folder.slice(6));
-        else if (folder)
-          form.append(
-            "folder",
-            folder.startsWith("folder:") ? folder.slice(7) : folder,
-          );
-        form.append("file", new Blob([data]), name);
-        const response = await fetch(`${url}/api/documents`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${serverToken}` },
-          body: form,
-        });
-        if (!response.ok) {
-          const failure = await response.json();
-          throw new Error(failure.error);
-        } else documents.push((await response.json()).id);
-      }
-      if (!window.isDestroyed())
-        window.webContents.send("neoread:library-changed");
-      return documents;
+    const closed = () => lifecycle.closing || window.isDestroyed();
+    async function runImport(
+      paths: string[],
+      folder: string,
+      open?: (id: string) => void,
+    ) {
+      if (!activeLibrary) return;
+      const { imported, error } = await importBatch(paths, {
+        upload: (path) => uploadDocument(connection, path, folder),
+        closed,
+        refresh: () => window.webContents.send("neoread:library-changed"),
+        open,
+      });
+      if (!error) return;
+      diagnostics.logs.record("desktop", {
+        level: "error",
+        event: open ? "open_with.import_failed" : "document.import_failed",
+        count: imported.length,
+        errorCode: importErrorCode(error),
+      });
+      if (!open) throw error;
+      if (!closed()) dialog.showErrorBox("导入失败", error.message);
     }
-    async function openFiles(paths: string[]) {
-      if (!activeLibrary || !paths.length) return;
-      const opened = { documents: [] as string[] };
-      try {
-        for (const path of paths) {
-          const documents = await importPaths([path]);
-          opened.documents.push(...documents);
-        }
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        diagnostics.logs.record("desktop", {
-          level: "error",
-          event: "open_with.import_failed",
-          count: paths.length,
-          errorCode: ["EPERM", "EACCES", "EBUSY", "ENOENT"].includes(code || "")
-            ? code
-            : "import",
-        });
-        dialog.showErrorBox("导入失败", (error as Error).message);
-      }
-      if (!opened.documents.length) return;
-      if (!lifecycle.closing) files.send(opened);
-    }
-    return { reveal, importPaths, openFiles };
+    return {
+      reveal,
+      importPaths: (paths: string[], folder: string) =>
+        runImport(paths, folder),
+      openFiles: (paths: string[]) =>
+        runImport(paths, "", (id) => files.send({ documents: [id] })),
+    };
   }
   return {
     main: window,
