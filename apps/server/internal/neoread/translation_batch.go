@@ -3,7 +3,6 @@ package neoread
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -140,140 +139,11 @@ func translationStyle(instructions string) string {
 	return "用户的翻译风格与术语偏好（仅调整译文措辞，不改变上述格式、原文对应关系和资料处理规则）：\n" + jsonText(instructions) + "\n"
 }
 
-type translationJSONL struct {
-	buffer string
-	// lines counts non-empty output lines; malformed ones no paragraph could claim.
-	lines          int
-	malformed      int
-	firstMalformed string
-	expected       map[string]translationParagraph
-	completed      map[string]bool
-	invalid        map[string]string
-	emit           func(TranslationBlock) error
-}
-
-var translationRowID = regexp.MustCompile(`"blockId"\s*:\s*"([^"\\]+)"`)
-
-func repairInvalidJSONEscapes(line string) (string, bool) {
-	var repaired strings.Builder
-	repaired.Grow(len(line))
-	inString, changed := false, false
-	isHex := func(c byte) bool {
-		return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
-	}
-	for i := 0; i < len(line); {
-		c := line[i]
-		if c == '"' {
-			inString = !inString
-			repaired.WriteByte(c)
-			i++
-			continue
-		}
-		if inString && c == '\\' && i+1 < len(line) {
-			next := line[i+1]
-			if strings.ContainsRune(`"\/bfnrt`, rune(next)) {
-				repaired.WriteString(line[i : i+2])
-				i += 2
-				continue
-			}
-			if next == 'u' && i+5 < len(line) && isHex(line[i+2]) && isHex(line[i+3]) && isHex(line[i+4]) && isHex(line[i+5]) {
-				repaired.WriteString(line[i : i+6])
-				i += 6
-				continue
-			}
-			repaired.WriteString(`\\`)
-			changed = true
-			i++
-			continue
-		}
-		repaired.WriteByte(c)
-		i++
-	}
-	if !changed {
-		return line, false
-	}
-	return repaired.String(), true
-}
-
-func newTranslationJSONL(batch translationBatch, emit func(TranslationBlock) error) *translationJSONL {
-	d := &translationJSONL{expected: map[string]translationParagraph{}, completed: map[string]bool{}, invalid: map[string]string{}, emit: emit}
-	for _, p := range batch.Paragraphs {
-		d.expected[p.BlockID] = p
-	}
-	return d
-}
-func (d *translationJSONL) feed(text string) error {
-	d.buffer += text
-	for {
-		i := strings.IndexByte(d.buffer, '\n')
-		if i < 0 {
-			break
-		}
-		line := d.buffer[:i]
-		d.buffer = d.buffer[i+1:]
-		if err := d.line(line); err != nil {
-			return err
-		}
-	}
-	if len(d.buffer) > 1<<20 {
-		return errors.New("译文单行超过大小限制")
-	}
-	return nil
-}
-func (d *translationJSONL) line(line string) error {
-	if strings.TrimSpace(line) == "" {
-		return nil
-	}
-	d.lines++
-	var row struct {
-		BlockID string `json:"blockId"`
-	}
-	parsedLine := line
-	err := json.Unmarshal([]byte(parsedLine), &row)
-	if err != nil {
-		if repaired, changed := repairInvalidJSONEscapes(line); changed {
-			if repairedErr := json.Unmarshal([]byte(repaired), &row); repairedErr == nil {
-				parsedLine, err = repaired, nil
-			}
-		}
-	}
-	if err != nil {
-		message := fmt.Sprintf("第 %d 行不是合法的 JSON：%v", d.lines, err)
-		// A broken row still names its paragraph when the blockId is readable.
-		if id := translationRowID.FindStringSubmatch(line); id != nil {
-			if _, ok := d.expected[id[1]]; ok && !d.completed[id[1]] {
-				d.invalid[id[1]] = message
-				return nil
-			}
-		}
-		d.malformed++
-		if d.firstMalformed == "" {
-			d.firstMalformed = message
-		}
-		return nil
-	} // Missing rows are failed at batch completion.
-	source, ok := d.expected[row.BlockID]
-	if !ok || d.completed[row.BlockID] {
-		return nil
-	} // Never write context, unknown IDs or duplicate output.
-	sentences, err := parseTranslation(parsedLine, source.Source)
-	if err != nil {
-		d.invalid[row.BlockID] = err.Error()
-		return nil
-	}
-	t := TranslationBlock{BlockID: row.BlockID, SourceHash: source.SourceHash, Status: "complete", Sentences: sentences}
-	if err = d.emit(t); err != nil {
-		return err
-	}
-	d.completed[row.BlockID] = true
-	delete(d.invalid, row.BlockID)
-	return nil
-}
-
 // translationAttempt is one provider request for a batch and what it returned.
 type translationAttempt struct {
 	paragraphs int
 	decoder    *translationJSONL
+	committed  map[string]bool
 	output     strings.Builder
 	truncated  bool
 	err        error
@@ -286,26 +156,34 @@ const translationDiagnosticOutput = 1 << 20
 const translationFailureLogs = 10
 
 func (s *translationService) translationAttempt(ctx context.Context, doc Document, m translationInput, batch translationBatch, service *GenerationService, progress func()) (*translationAttempt, error) {
-	a := &translationAttempt{paragraphs: len(batch.Paragraphs)}
+	a := &translationAttempt{paragraphs: len(batch.Paragraphs), decoder: newTranslationJSONL(batch), committed: map[string]bool{}}
 	previous, err := s.translationPrevious(doc.ID, batch.Paragraphs)
 	if err != nil {
 		return nil, err
 	}
-	var replacements []TranslationBlock
-	a.decoder = newTranslationJSONL(batch, func(t TranslationBlock) error {
+
+	commit := func(t TranslationBlock) error {
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		if previous[t.BlockID+":"+t.SourceHash] {
-			replacements = append(replacements, t)
-			return nil
 		}
 		if err := s.saveTranslation(doc.ID, t, m); err != nil {
 			return fault.New(fault.ErrorSave, err.Error())
 		}
+		a.committed[t.BlockID] = true
 		progress()
 		return nil
-	})
+	}
+	var replacements []TranslationBlock
+	accept := func(items []TranslationBlock, decodeErr error) error {
+		for _, item := range items {
+			if previous[item.key()] {
+				replacements = append(replacements, item)
+			} else if err := commit(item); err != nil {
+				return err
+			}
+		}
+		return decodeErr
+	}
 	service.usageSink = s.processingUsageSink(doc.ID, "translating", batch.Paragraphs[0].BlockID+"…"+batch.Paragraphs[len(batch.Paragraphs)-1].BlockID)
 	_, a.err = service.Generate(ctx, AIInput{Prompt: translationPrompt(doc, m, batch, service.translationInstructions), SystemPrompt: translationSystemPrompt}, false, func(event harness.Event) error {
 		if event.Text == "" {
@@ -316,47 +194,35 @@ func (s *translationService) translationAttempt(ctx context.Context, doc Documen
 		} else {
 			a.truncated = true
 		}
-		return a.decoder.feed(event.Text)
+		return accept(a.decoder.feed(event.Text))
 	})
-	// A successful EOF may terminate the final JSONL record without a newline.
-	// Cancellation/truncation never promotes an unfinished line to a saved record.
-	if a.err == nil && strings.TrimSpace(a.decoder.buffer) != "" {
-		a.err = a.decoder.line(a.decoder.buffer)
-	}
-	if fault.KindOf(a.err) == fault.ErrorSave {
-		return nil, a.err
-	}
-	// Keep the previous translation until the provider confirms completion.
-	// Failed/cancelled streams must not replace it even with complete JSONL rows.
-	for _, item := range replacements {
-		delete(a.decoder.completed, item.BlockID)
-	}
+	// Only a confirmed stream can close a partial frame or replace history.
 	if a.err == nil && ctx.Err() == nil {
+		a.err = accept(a.decoder.finish())
+	}
+	if a.err == nil {
 		for _, item := range replacements {
-			if err := ctx.Err(); err != nil {
-				a.err = err
+			if a.err = commit(item); a.err != nil {
 				break
 			}
-			if err := s.saveTranslation(doc.ID, item, m); err != nil {
-				return nil, err
-			}
-			a.decoder.completed[item.BlockID] = true
-			progress()
 		}
+	}
+	if fault.KindOf(a.err) == fault.ErrorSave {
+		return a, a.err
 	}
 	return a, nil
 }
 
 // reason explains why a paragraph of this attempt has no saved translation.
-func (a *translationAttempt) reason(blockID string) string {
-	if message := a.decoder.invalid[blockID]; message != "" {
-		return message
+func (a *translationAttempt) reason(blockID string) translationIssue {
+	if issue, ok := a.decoder.invalid[blockID]; ok {
+		return issue
 	}
-	reason := fmt.Sprintf("模型只返回了 %d/%d 段", len(a.decoder.completed), a.paragraphs)
+	reason := fmt.Sprintf("模型只返回了 %d/%d 段", len(a.committed), a.paragraphs)
 	if a.decoder.malformed > 0 {
 		reason += fmt.Sprintf("，另有 %d 行无法解析（%s）", a.decoder.malformed, a.decoder.firstMalformed)
 	}
-	return reason
+	return translationIssue{"missing_output", reason}
 }
 
 func (s *translationService) translateBatch(ctx context.Context, doc Document, m translationInput, batch translationBatch, service *GenerationService, progress func()) error {
@@ -372,7 +238,7 @@ func (s *translationService) translateBatch(ctx context.Context, doc Document, m
 		}
 		attempts = append(attempts, a)
 		request.Paragraphs = slices.DeleteFunc(request.Paragraphs, func(p translationParagraph) bool {
-			return a.decoder.completed[p.BlockID]
+			return a.committed[p.BlockID]
 		})
 		if a.err != nil || ctx.Err() != nil {
 			break
@@ -385,9 +251,11 @@ func (s *translationService) translateBatch(ctx context.Context, doc Document, m
 	var failed []TranslationBlock
 	for _, paragraph := range request.Paragraphs {
 		t := TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "pending", Sentences: []TranslationSentence{}}
+		var issue translationIssue
 		if last.err == nil && ctx.Err() == nil {
 			t.Status = "failed"
-			t.Error = "补译后仍未完成：" + last.reason(paragraph.BlockID)
+			issue = last.reason(paragraph.BlockID)
+			t.Error = "补译后仍未完成：" + issue.message
 		}
 		if err := s.saveTranslation(doc.ID, t, m); err != nil {
 			return err
@@ -396,14 +264,7 @@ func (s *translationService) translateBatch(ctx context.Context, doc Document, m
 			continue
 		}
 		failed = append(failed, t)
-		reason := "missing_output"
-		if message := last.decoder.invalid[t.BlockID]; message != "" {
-			reason = "invalid_output"
-			if strings.Contains(message, "原文句子未完整对应") {
-				reason = "source_mismatch"
-			}
-		}
-		s.diagnosticEvent(slog.LevelError, "translation.item_failed", "documentId", doc.ID, "blockId", t.BlockID, "phase", "text", "reasonCode", reason)
+		s.diagnosticEvent(slog.LevelError, "translation.item_failed", "documentId", doc.ID, "blockId", t.BlockID, "phase", "text", "reasonCode", issue.code)
 	}
 	if len(failed) > 0 {
 		s.recordTranslationFailure(doc.ID, batch, attempts, failed)
@@ -425,7 +286,7 @@ func (s *translationService) recordTranslationFailure(documentID string, batch t
 		fmt.Fprintf(&b, "failed %s: %s\n", t.BlockID, t.Error)
 	}
 	for i, a := range attempts {
-		fmt.Fprintf(&b, "\n=== attempt %d: %d paragraphs requested, %d saved, %d output lines, %d unparsable\n", i+1, a.paragraphs, len(a.decoder.completed), a.decoder.lines, a.decoder.malformed)
+		fmt.Fprintf(&b, "\n=== attempt %d: %d paragraphs requested, %d saved, %d output lines, %d unparsable\n", i+1, a.paragraphs, len(a.committed), a.decoder.lines, a.decoder.malformed)
 	}
 	// Keep trusted diagnostic metadata before a single untrusted output section.
 	// Export removes everything after this marker, including forged delimiters.
@@ -510,7 +371,7 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 		progress := func() {
 			progressMu.Lock()
 			defer progressMu.Unlock()
-			// The decoder admits each requested paragraph once, after commit.
+			// Each requested paragraph advances progress only after commit.
 			// Retries only include missing IDs. Reconcile with the database at
 			// the batch boundary instead of decoding every row on each line.
 			p.TranslationsDone++

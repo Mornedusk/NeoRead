@@ -150,7 +150,7 @@ func TestRetranslationWaitsForProviderCompletionAndRetainsFailedOutput(t *testin
 				t.Fatal(err)
 			}
 			if outcome != "success" {
-				if attempt.err == nil || len(attempt.decoder.completed) != 0 {
+				if attempt.err == nil || len(attempt.committed) != 0 || len(attempt.decoder.received) != 2 {
 					t.Fatal("failed replacement considered complete", attempt)
 				}
 				assertVisibleOldTranslation(t, s)
@@ -256,7 +256,7 @@ func TestRetranslationFailureVisibleWithPreviousTranslationPreserved(t *testing.
 		t.Fatalf("failed replacement no longer retryable: %+v %v", current, err)
 	}
 	previous, err := s.translation.translationPrevious("doc", m.translationParagraphs())
-	if err != nil || !previous[item.BlockID+":"+item.SourceHash] {
+	if err != nil || !previous[item.key()] {
 		t.Fatal("previous translation lost", err)
 	}
 }

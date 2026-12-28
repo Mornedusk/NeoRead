@@ -71,7 +71,7 @@ func (s *translationService) retranslationOptions(p *Processing) (*translationRu
 	return &options, nil
 }
 
-func (s *translationService) translationPrevious(documentID string, paragraphs []translationParagraph) (map[string]bool, error) {
+func (s *translationService) translationPrevious(documentID string, paragraphs []translationParagraph) (map[translationKey]bool, error) {
 	ids := make([]string, len(paragraphs))
 	for i, paragraph := range paragraphs {
 		ids[i] = paragraph.BlockID
@@ -81,13 +81,13 @@ func (s *translationService) translationPrevious(documentID string, paragraphs [
 		return nil, err
 	}
 	defer rows.Close()
-	previous := map[string]bool{}
+	previous := map[translationKey]bool{}
 	for rows.Next() {
 		var block, hash string
 		if err := rows.Scan(&block, &hash); err != nil {
 			return nil, err
 		}
-		previous[block+":"+hash] = true
+		previous[translationKey{block, hash}] = true
 	}
 	return previous, rows.Err()
 }

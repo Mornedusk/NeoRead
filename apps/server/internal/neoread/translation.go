@@ -3,7 +3,6 @@ package neoread
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -173,40 +172,4 @@ func (s *translationService) documentTranslations(w http.ResponseWriter, r *http
 		return
 	}
 	respond(w, 200, items)
-}
-
-func parseTranslation(raw, source string) ([]TranslationSentence, error) {
-	raw = strings.TrimSpace(raw)
-	if strings.HasPrefix(raw, "```") {
-		if i := strings.IndexByte(raw, '\n'); i >= 0 {
-			raw = strings.TrimSpace(raw[i+1:])
-			raw = strings.TrimSpace(strings.TrimSuffix(raw, "```"))
-		}
-	}
-	var out struct {
-		Sentences []TranslationSentence `json:"sentences"`
-	}
-	if json.Unmarshal([]byte(raw), &out) != nil || len(out.Sentences) == 0 {
-		return nil, errors.New("译文格式不完整，请重试此段")
-	}
-	var joined strings.Builder
-	for i, sentence := range out.Sentences {
-		out.Sentences[i].Anchor = ""
-		if strings.TrimSpace(sentence.Source) == "" || strings.TrimSpace(sentence.Target) == "" {
-			return nil, errors.New("译文存在空句，请重试此段")
-		}
-		joined.WriteString(sentence.Source)
-		joined.WriteByte(' ')
-	}
-	normalize := func(v string) string { return strings.Join(strings.Fields(v), "") }
-	if normalize(joined.String()) == normalize(source) {
-		return out.Sentences, nil
-	}
-	if !similarText(joined.String(), source) {
-		return nil, errors.New("原文句子未完整对应，请重试此段")
-	}
-	for i, anchor := range alignAnchors(source, out.Sentences) {
-		out.Sentences[i].Anchor = anchor
-	}
-	return out.Sentences, nil
 }

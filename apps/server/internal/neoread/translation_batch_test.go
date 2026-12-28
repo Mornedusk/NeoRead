@@ -91,17 +91,21 @@ func TestTranslationBatchBoundariesAndContext(t *testing.T) {
 func TestTranslationJSONLPublishesOnlyCompleteValidatedLines(t *testing.T) {
 	p := translationParagraph{BlockID: "p1-b1", SourceHash: "version", Source: "Sentence."}
 	var saved []TranslationBlock
-	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{p}}, func(b TranslationBlock) error { saved = append(saved, b); return nil })
+	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{p}})
 	line := translationParagraphLine(p)
 	for _, chunk := range []string{`{"oops":`, "\n", strings.Replace(line, "p1-b1", "p1-b9", 1), line[:len(line)-1]} {
-		if err := d.feed(chunk); err != nil {
+		rows, err := d.feed(chunk)
+		saved = append(saved, rows...)
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	if len(saved) != 0 {
 		t.Fatal("published invalid or incomplete line")
 	}
-	if err := d.feed("\n" + line); err != nil {
+	rows, err := d.feed("\n" + line)
+	saved = append(saved, rows...)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(saved) != 1 || saved[0].BlockID != p.BlockID {
@@ -346,33 +350,29 @@ func TestTranslationDeadlineDoesNotChangeChatDeadline(t *testing.T) {
 
 func TestTranslationJSONLRepairsUnescapedLatexBackslashes(t *testing.T) {
 	p := translationParagraph{BlockID: "p1-b2", SourceHash: "h2", Source: "Two."}
-	var got TranslationBlock
-	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{p}}, func(block TranslationBlock) error {
-		got = block
-		return nil
-	})
+	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{p}})
 	line := `{"blockId":"p1-b2","sourceHash":"h2","sentences":[{"source":"Two.","target":"$\pi$、$\eta$、$\ll$、$\log n$"}]}`
-	if err := d.feed(line + "\n"); err != nil {
-		t.Fatal(err)
+	items, err := d.feed(line + "\n")
+	if err != nil || len(items) != 1 {
+		t.Fatal(items, err)
 	}
-	if !d.completed[p.BlockID] || len(got.Sentences) != 1 || got.Sentences[0].Target != `$\pi$、$\eta$、$\ll$、$\log n$` {
+	got := items[0]
+	if !d.received[p.BlockID] || len(got.Sentences) != 1 || got.Sentences[0].Target != `$\pi$、$\eta$、$\ll$、$\log n$` {
 		t.Fatalf("unescaped LaTeX was not repaired: decoder=%+v block=%+v", d, got)
 	}
 }
 
 func TestTranslationJSONLKeepsServerSourceHash(t *testing.T) {
 	p := translationParagraph{BlockID: "p1-b2", SourceHash: "h2", Source: "Two."}
-	var got TranslationBlock
-	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{p}}, func(block TranslationBlock) error {
-		got = block
-		return nil
-	})
+	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{p}})
 	// A model that still echoes a miscopied hash must not fail the paragraph.
 	line := `{"blockId":"p1-b2","sourceHash":"stale","sentences":[{"source":"Two.","target":"二。"}]}`
-	if err := d.feed(line + "\n"); err != nil {
-		t.Fatal(err)
+	items, err := d.feed(line + "\n")
+	if err != nil || len(items) != 1 {
+		t.Fatal(items, err)
 	}
-	if !d.completed[p.BlockID] || got.SourceHash != "h2" {
+	got := items[0]
+	if !d.received[p.BlockID] || got.SourceHash != "h2" {
 		t.Fatalf("paragraph was not saved under the sent hash: decoder=%+v block=%+v", d, got)
 	}
 	prompt := translationPrompt(Document{Title: "t"}, layoutManifest{Pages: 1}, translationBatch{Paragraphs: []translationParagraph{p}}, "")
@@ -395,13 +395,13 @@ func TestRepairInvalidJSONEscapesPreservesValidEscapesAndOutsideText(t *testing.
 
 func TestTranslationJSONLNamesStructurallyBrokenLines(t *testing.T) {
 	a, b := translationParagraph{BlockID: "p1-b1", SourceHash: "h1", Source: "One."}, translationParagraph{BlockID: "p1-b2", SourceHash: "h2", Source: "Two."}
-	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{a, b}}, func(TranslationBlock) error { return nil })
+	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{a, b}})
 	for _, line := range []string{"```jsonl", `{"blockId":"p1-b2","sourceHash":"h2","sentences":`, translationParagraphLine(a)} {
-		if err := d.feed(strings.TrimSuffix(line, "\n") + "\n"); err != nil {
+		if _, err := d.feed(strings.TrimSuffix(line, "\n") + "\n"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !strings.HasPrefix(d.invalid["p1-b2"], "第 2 行不是合法的 JSON") || d.malformed != 1 || !strings.HasPrefix(d.firstMalformed, "第 1 行") || !d.completed["p1-b1"] {
+	if !strings.HasPrefix(d.invalid["p1-b2"].message, "第 2 行不是合法的 JSON") || d.malformed != 1 || !strings.HasPrefix(d.firstMalformed, "第 1 行") || !d.received["p1-b1"] {
 		t.Fatalf("broken lines not attributed: %+v %d %q", d.invalid, d.malformed, d.firstMalformed)
 	}
 }
@@ -531,7 +531,7 @@ func TestTranslationFailureNamesTheCauseAndKeepsTheOutput(t *testing.T) {
 	}
 	// Only the most recent diagnostics are kept.
 	batch := translationBatch{Paragraphs: []translationParagraph{{BlockID: "p1-b2"}}}
-	attempt := &translationAttempt{decoder: newTranslationJSONL(batch, nil)}
+	attempt := &translationAttempt{decoder: newTranslationJSONL(batch)}
 	for i := 0; i < translationFailureLogs+2; i++ {
 		s.translation.recordTranslationFailure("doc", batch, []*translationAttempt{attempt}, []TranslationBlock{{BlockID: "p1-b2", Error: "x"}})
 	}
@@ -551,10 +551,10 @@ func TestTranslationPromptSendsMathTextButAlignsExtractedText(t *testing.T) {
 	if !strings.Contains(prompt, `"source":"where L^{(1)}_{i} ( ξ ) are polynomials. They interpolate."`) || strings.Contains(prompt, `"source":"where L (1)`) {
 		t.Fatalf("prompt does not carry mathText:\n%s", prompt)
 	}
-	var saved []TranslationBlock
-	d := newTranslationJSONL(translationBatch{Paragraphs: paragraphs}, func(b TranslationBlock) error { saved = append(saved, b); return nil })
+	d := newTranslationJSONL(translationBatch{Paragraphs: paragraphs})
 	line := `{"blockId":"p1-b1","sentences":[{"source":"where $L^{(1)}_i(\\xi)$ are polynomials.","target":"其中 $L^{(1)}_i(\\xi)$ 是多项式。"},{"source":"They interpolate.","target":"它们用于插值。"}]}` + "\n"
-	if err := d.feed(line); err != nil {
+	saved, err := d.feed(line)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(saved) != 1 || saved[0].SourceHash != translationHash(text) || len(saved[0].Sentences) != 2 {
