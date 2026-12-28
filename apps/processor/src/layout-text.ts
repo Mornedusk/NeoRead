@@ -1,3 +1,4 @@
+import { pdfOverAccents } from "@neoread/core/pdf";
 import { union } from "./layout-geometry";
 import {
   partitionText,
@@ -94,13 +95,81 @@ function spacedStarts(lines: TextSpan[][], height: number) {
 const sameLine = (a: TextSpan, b: TextSpan) =>
   Math.abs(a.bounds.y - b.bounds.y) <
   Math.min(a.bounds.height, b.bounds.height) * 0.45;
+
+// PDF.js boxes cover the font em, not the ink. A full-size AIP tilde
+// overlaps most of its base's box (rise 0.24 em). Require both a raised
+// centre and a raised origin, so different font ascents cannot turn an
+// infix operator into a mark. Keep full-size glyphs on the row above out.
+function accentBase(mark: TextSpan, spans: TextSpan[]) {
+  const m = mark.bounds;
+  const centre = m.x + m.width / 2;
+  let best: { base: TextSpan; index: number; rise: number } | undefined;
+  for (const base of spans) {
+    const b = base.bounds;
+    if (centre < b.x || centre >= b.x + b.width || !b.height) continue;
+    const rise = (b.y + b.height / 2 - m.y - m.height / 2) / b.height;
+    if (
+      rise < 0.15 ||
+      rise > 0.85 ||
+      m.y + m.height < b.y - b.height * 0.2 ||
+      (mark.baseline !== undefined &&
+        base.baseline !== undefined &&
+        base.baseline - mark.baseline < b.height * 0.1) ||
+      (best && best.rise <= rise)
+    )
+      continue;
+    const letters = Array.from(base.text);
+    const index = Math.floor(((centre - b.x) / b.width) * letters.length);
+    if (/^\p{L}$/u.test(letters[index]) && !pdfOverAccents.has(letters[index]))
+      best = { base, index, rise };
+  }
+  return best;
+}
+
+// Resolve overlays before measuring the body or grouping rows. Each pair
+// travels with the base's box, even when the mark was painted first.
+function accentedSpans(spans: TextSpan[]) {
+  const overlays = new Map<TextSpan, { letters: string[]; raw: TextSpan[] }>();
+  const used = new Set<TextSpan>();
+  for (const mark of spans) {
+    const accent = pdfOverAccents.get(mark.text.trim());
+    if (!accent) continue;
+    const match = accentBase(mark, spans);
+    if (!match) continue;
+    const { base, index } = match;
+    const overlay = overlays.get(base) ?? {
+      letters: Array.from(base.text),
+      raw: [base],
+    };
+    overlay.letters[index] += accent;
+    overlay.raw.push(mark);
+    overlays.set(base, overlay);
+    used.add(mark);
+  }
+  if (!used.size) return spans;
+  const order = new Map(spans.map((s, i) => [s, i]));
+  return spans
+    .filter((s) => !used.has(s))
+    .map((base) => {
+      const overlay = overlays.get(base);
+      if (!overlay) return base;
+      overlay.raw.sort((a, b) => order.get(a)! - order.get(b)!);
+      return {
+        ...base,
+        text: spanText(overlay.raw),
+        mathText: overlay.letters.join(""),
+      };
+    });
+}
+
 /**
  * Spans grouped into lines in reading order. Body-sized spans form the lines;
  * a smaller span (a subscript or superscript) joins the line its centre falls
  * in, so it stays after the character it belongs to instead of moving to the
  * end of the line.
  */
-export function readingLines(spans: TextSpan[]): TextSpan[][] {
+export function readingLines(input: TextSpan[]): TextSpan[][] {
+  const spans = accentedSpans(input);
   const heights = spans.map((s) => s.bounds.height).sort((a, b) => a - b);
   const body = heights[Math.floor(heights.length / 2)] ?? 0;
   const small = (s: TextSpan) => s.bounds.height < body * 0.85;
@@ -160,7 +229,8 @@ export function readingLines(spans: TextSpan[]): TextSpan[][] {
 // the remaining tokens follow the enclosed content.
 function splitEnclosing(line: TextSpan[]) {
   return line.flatMap((span): TextSpan[] => {
-    const tokens = span.math ? span.text.trim().split(/\s+/) : [];
+    const tokens =
+      span.math && !span.mathText ? span.text.trim().split(/\s+/) : [];
     if (tokens.length < 2) return [span];
     const { x, width } = span.bounds;
     const inside = line.filter(
@@ -202,13 +272,13 @@ function scriptText(lines: TextSpan[][]) {
         .filter((s) => !small(s))
         .map(centre)
         .sort((a, b) => a - b);
-      if (!base.length) return spanText(line);
+      if (!base.length) return line.map((s) => s.mathText ?? s.text).join(" ");
       const middle = base[Math.floor(base.length / 2)];
       let out = "";
       let sup = "",
         sub = "";
       for (const span of line) {
-        let text = span.text.replace(/\s+/g, " ").trim();
+        let text = (span.mathText ?? span.text).replace(/\s+/g, " ").trim();
         if (!text) continue;
         const offset = centre(span) - middle;
         if (small(span) && Math.abs(offset) > body * 0.1) {

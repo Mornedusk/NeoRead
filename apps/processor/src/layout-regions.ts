@@ -1,5 +1,5 @@
 import { readingRanks } from "./d2ro";
-import { intersection, type Box } from "./layout-geometry";
+import { intersection, relation, type Box } from "./layout-geometry";
 
 export const labels = [
   "abstract",
@@ -37,6 +37,10 @@ export interface Region {
 export interface TextSpan {
   text: string;
   bounds: Box;
+  /** PDF text origin in the same downward, page-relative coordinates as bounds. */
+  baseline?: number;
+  /** Base with overlaid marks, while text keeps the PDF content order. */
+  mathText?: string;
   /** From a math font whose codes were restored to Unicode. */
   math?: true;
 }
@@ -53,7 +57,7 @@ export interface ReadingRegion extends Region {
   text: string;
   members?: number[];
   caption?: string;
-  /** Block text with scripts marked for the translation model, if different. */
+  /** Text with overlays and scripts restored for reflow and translation. */
   mathText?: string;
 }
 export const minimumConfidence = 0.5;
@@ -193,6 +197,16 @@ export interface TextPartition {
   nests: Map<number, number[]>;
 }
 
+// PDF.js gives non-advancing combining glyphs a real origin but zero
+// width. Their coverage is the fraction of the vertical segment in the box.
+function spanCoverage(region: Box, span: Box) {
+  if (!span.height) return 0;
+  if (span.width)
+    return intersection(region, span) / (span.width * span.height);
+  if (span.x < region.x || span.x >= region.x + region.width) return 0;
+  return Math.max(0, -relation(region, span).dy) / span.height;
+}
+
 // Each span belongs to at most one region. Unmatched spans are retained separately.
 export function partitionText(
   regions: Pick<Region, "label" | "bounds">[],
@@ -208,9 +222,7 @@ export function partitionText(
     for (const outer of [false, true]) {
       regions.forEach((region, i) => {
         if (nests.has(i) !== outer) return;
-        const overlap =
-          intersection(region.bounds, span.bounds) /
-          (span.bounds.width * span.bounds.height || 1);
+        const overlap = spanCoverage(region.bounds, span.bounds);
         if (overlap > score) {
           score = overlap;
           best = i;

@@ -1,6 +1,8 @@
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { expect, it } from "vitest";
 import { extractTextSpans } from "./text";
+import { readingRegions } from "./layout";
+import { repairTextBlocks } from "./repair";
 
 function documentWithForm(stream: string, form = "", grouped = false) {
   const objects = [
@@ -26,6 +28,45 @@ function documentWithForm(stream: string, form = "", grouped = false) {
     useSystemFonts: true,
   });
 }
+
+it("retains a 0.24 em lift lost in a PDF.js prose run, including on text repair", async () => {
+  const task = documentWithForm(
+    "BT /F1 10 Tf 40 350 Td (of) Tj 12 2.4 Td (~) Tj /F2 10 Tf -0.7 -2.4 Td (b) Tj /F1 7 Tf 5 -1.5 Td (i) Tj ET",
+  );
+  try {
+    const pdf = await task.promise;
+    const page = await pdf.getPage(1);
+    const layer = (await page.getTextContent()).items.flatMap((i) =>
+      "str" in i ? [i.str] : [],
+    );
+    expect(layer[0]).toBe("of ~");
+    const region = {
+      label: "text",
+      order: 0,
+      confidence: 1,
+      bounds: { x: 0, y: 0, width: 1, height: 1 },
+    };
+    for (const scale of [1, 2]) {
+      const spans = await extractTextSpans(page, scale);
+      expect(spans.map((s) => s.text)).toEqual(["of", "~", "b", "i"]);
+      expect(spans[2].baseline! - spans[1].baseline!).toBeCloseTo(2.4 / 400, 6);
+      const block = readingRegions([region], spans).blocks[0];
+      expect(block.text.replace(/\s/g, "")).toBe(
+        layer.join("").replace(/\s/g, ""),
+      );
+      expect(block.mathText).toBe("of b\u0303_{i}");
+    }
+    const repaired = await repairTextBlocks(pdf, [
+      { ...region, id: "p1-b1", page: 1, text: "old" },
+    ]);
+    expect(repaired.blocks[0]).toMatchObject({
+      text: "of ~ b i",
+      mathText: "of b\u0303_{i}",
+    });
+  } finally {
+    await task.destroy();
+  }
+});
 
 it("drops slightly offset overprint without dropping the same word elsewhere", async () => {
   const task = documentWithForm(

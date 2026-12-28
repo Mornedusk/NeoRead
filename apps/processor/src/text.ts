@@ -2,9 +2,12 @@ import {
   installPDFMathFontText,
   pdfFontAscent,
   pdfItemMathTable,
+  pdfOverAccents,
 } from "@neoread/core/pdf";
 import type { OPS as PDFOps, PDFPageProxy, Util as PDFUtil } from "pdfjs-dist";
 import type { TextSpan } from "./layout";
+
+const raisedGlyphs = new Set(pdfOverAccents.keys());
 
 // PDF.js extracts the whole source page of a cropped figure. Its operator list
 // carries the Form XObject clip, while text items only identify the font.
@@ -91,7 +94,7 @@ export async function extractTextSpans(
     viewport.transform,
     pdfjs,
   );
-  const content = await page.getTextContent();
+  const content = await page.getTextContent({ raisedGlyphs });
   const spans: TextSpan[] = [];
   const rows = new Map<number, TextSpan[]>();
   for (const item of content.items) {
@@ -141,7 +144,11 @@ export async function extractTextSpans(
           ) ?? false;
     }
     if (overprinted) continue;
-    const span: TextSpan = { text: item.str, bounds };
+    const span: TextSpan = {
+      text: item.str,
+      bounds,
+      baseline: transform[5] / height,
+    };
     if (pdfItemMathTable(page.commonObjs, item.fontName)) span.math = true;
     spans.push(span);
     const existing = rows.get(row);

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { sentenceTextRanges } from "./pdf-sentence-matching";
+import { reflowSourceParts } from "../translation/reflow";
 
 const normalized = (s: string) => s.toLowerCase().replace(/\s/g, "");
 const source = normalized(
@@ -7,6 +8,29 @@ const source = normalized(
 );
 const pdf = normalized(
   "Each time 𝑡𝑖 merges a record-local graph, it checks all followers.",
+);
+
+it.each(["˜ b", "b ˜"])(
+  "maps %s in reflow to the original layer's exact sentence and quote",
+  (raw) => {
+    const text = `First. Read ${raw} ⊥ now. Last.`;
+    const parts = reflowSourceParts(
+      text,
+      undefined,
+      "First. Read b\u0303_{⊥} now. Last.",
+    );
+    expect(parts[1].display).toBe("Read b\u0303_{⊥} now. ");
+    const block = normalized(text);
+    const layer = "📚" + block + "tail";
+    const start = "📚first.".length;
+    const sentence = normalized(parts[1].text);
+    expect(sentenceTextRanges(layer, block, [sentence])).toEqual([
+      { start, end: start + sentence.length },
+    ]);
+    expect(sentenceTextRanges(layer, block, [normalized(raw + " ⊥")])).toEqual([
+      { start: start + 4, end: start + 7 },
+    ]);
+  },
 );
 
 it("keeps reordered subscripts in the full PDF sentence range", () => {

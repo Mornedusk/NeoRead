@@ -630,6 +630,77 @@ it("anchors even an inserted citation number to its original PDF range", async (
   expect(selection.location.quote).toBe("8–10");
 });
 
+it.each(["˜ b", "b ˜", "\u0303 b", "b \u0303"])(
+  "round-trips %s and its subscript between reflow and PDF offsets",
+  async (raw) => {
+    const text = `📚 Read ${raw} ⊥ here.`;
+    const mathText = "📚 Read b\u0303_{⊥} here.";
+    const block = { ...paragraph, text, mathText };
+    const translation = {
+      ...complete,
+      sentences: [{ source: text, target: "读 b\u0303_{⊥}。" }],
+    };
+    for (const t of [undefined, translation]) {
+      await act(async () =>
+        root.render(
+          <TranslationText
+            block={block}
+            translation={t}
+            documentId="doc"
+            retry={vi.fn()}
+            policy={{ ...defaultPolicy, reflow: true }}
+          />,
+        ),
+      );
+      const source = host.querySelector<HTMLElement>("[data-source-sentence]")!;
+      expect(source.dataset.anchor).toBe(text);
+      expect(source.textContent).toBe("📚 Read b\u0303⊥ here.");
+      expect(host.querySelector("em, i")).toBeNull();
+      const sub = source.querySelector("sub")!;
+      expect(sub.textContent).toBe("⊥");
+      if (t)
+        expect(
+          host.querySelector("[data-translation-block] sub")?.textContent,
+        ).toBe("⊥");
+      const letter = sub.previousSibling!;
+      const range = document.createRange();
+      range.setStart(letter, letter.textContent!.lastIndexOf("b"));
+      range.setEnd(sub.firstChild!, 1);
+      Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+      const selection = reflowSourceSelection(host, range, [block])!;
+      expect(selection.text).toBe("b\u0303⊥");
+      expect(selection.location.quote).toBe(raw + " ⊥");
+      expect(selection.location.sourceAnchors?.[0].source).toBe(raw + " ⊥");
+      const replay = (location: Annotation["location"]) =>
+        pdfSourceMarkRanges(
+          host,
+          {
+            id: "x",
+            documentId: "doc",
+            kind: "highlight",
+            note: "",
+            color: "yellow",
+            quote: selection.text,
+            createdAt: "",
+            location,
+          },
+          [block],
+          {} as ReaderAdapter,
+        )
+          .map(String)
+          .join("");
+      expect(replay(selection.location)).toBe(selection.text);
+      for (const [quote, rendered] of [
+        [raw + " ⊥", "b\u0303⊥"],
+        ["b", "b\u0303"],
+        ["⊥", "⊥"],
+        ["here", "here"],
+      ])
+        expect(replay({ type: "pdf", page: 1, quote })).toBe(rendered);
+    }
+  },
+);
+
 it("preserves source and translated UTF-16 selections before and after typesetting scripts", async () => {
   const text = "📚 repeated b ˜ ⊥ and f RMF probe, 13 repeated.";
   const marked = "📚 repeated b ˜_{⊥} and f_{RMF} probe,^{13} repeated.";

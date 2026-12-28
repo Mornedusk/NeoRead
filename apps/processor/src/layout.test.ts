@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignText, decodeRegions, isAsset } from "./layout";
+import { assignText, decodeRegions, isAsset, type TextSpan } from "./layout";
 
 function outputs(rows: number[][]) {
   const count = rows.length;
@@ -727,6 +727,132 @@ describe("equation numbers", () => {
     expect(blocks[1].bounds.x + blocks[1].bounds.width).toBeCloseTo(0.9288);
   });
 });
+describe("overlaid math accents", () => {
+  const span = (
+    text: string,
+    x: number,
+    y = 0.5,
+    width = 0.01,
+    height = 0.02,
+  ) => ({ text, bounds: { x, y, width, height } });
+  const block = (...spans: TextSpan[]) =>
+    readingRegions(rectangles([22, 0.9, 0, 0, 100, 100, 0], 100, 100), spans)
+      .blocks[0];
+
+  it.each([0.198, 0.202])(
+    "attaches the script to the base under a tilde at x=%s",
+    (x) => {
+      const accent = span("˜", x, 0.495);
+      const base = span("b", 0.2);
+      const sub = span("⊥", 0.21, 0.507, 0.01, 0.014);
+      for (const pair of [
+        [accent, base],
+        [base, accent],
+      ]) {
+        expect(block(...pair, sub)).toMatchObject({
+          text: pair.map((s) => s.text).join(" ") + " ⊥",
+          mathText: "b\u0303_{⊥}",
+        });
+      }
+    },
+  );
+
+  it.each([
+    ["˜", "b", "\u0303"],
+    ["∼", "b", "\u0303"],
+    ["ˉ", "v", "\u0304"],
+    ["‾", "v", "\u0304"],
+    ["ˊ", "x", "\u0301"],
+    ["ˋ", "x", "\u0300"],
+    ["˘", "x", "\u0306"],
+    ["˚", "x", "\u030a"],
+    ["°", "x", "\u030a"],
+    ["←", "v", "\u20d6"],
+    ["↔", "v", "\u20e1"],
+    ["⇀", "v", "\u20d1"],
+    ["↼", "v", "\u20d0"],
+    ["ˆ", "x", "\u0302"],
+    ["¯", "v", "\u0304"],
+    ["˙", "x", "\u0307"],
+    ["¨", "x", "\u0308"],
+    ["´", "a", "\u0301"],
+    ["`", "u", "\u0300"],
+    ["ˇ", "a", "\u030c"],
+    ["→", "v", "\u20d7"],
+    ["~", "b", "\u0303"],
+    ["^", "x", "\u0302"],
+  ])("keeps small %s out of the preceding row", (glyph, letter, mark) => {
+    const result = block(
+      span("previous", 0.16, 0.477, 0.08),
+      span(glyph, 0.2, 0.493, 0.01, 0.008),
+      span(letter, 0.2),
+    );
+    expect(result.mathText).toBe("previous " + letter + mark);
+  });
+
+  it("keeps detached combining glyphs even with zero advance", () => {
+    for (const [first, last] of [
+      [0x0300, 0x036f],
+      [0x20d0, 0x20ff],
+    ]) {
+      for (let code = first; code <= last; code++) {
+        const mark = String.fromCharCode(code);
+        const base = span("b", 0.2);
+        const accent = span(mark, 0.205, 0.495, 0);
+        expect(block(accent, base)).toMatchObject({
+          text: mark + " b",
+          mathText: "b" + mark,
+        });
+        expect(block(base, accent)).toMatchObject({
+          text: "b " + mark,
+          mathText: "b" + mark,
+        });
+      }
+    }
+  });
+
+  it("indexes proportional character cells by code point inside a span", () => {
+    expect(
+      block(
+        span("of 𝑏v", 0.2, 0.5, 0.05),
+        span("˜", 0.23, 0.495),
+        span("¯", 0.24, 0.495),
+      ).mathText,
+    ).toBe("of 𝑏\u0303v\u0304");
+  });
+
+  it("preserves baseline operators, superscripts and citations", () => {
+    const result = block(
+      span("∼", 0.1),
+      span("10 mm", 0.12),
+      span("a", 0.2),
+      span("~", 0.22),
+      span("b", 0.24),
+      span("a", 0.3),
+      span("→", 0.32),
+      span("b", 0.34),
+      span("x", 0.4),
+      span("2", 0.41, 0.495, 0.008, 0.014),
+      span("analysis.", 0.5),
+      span("13", 0.51, 0.495, 0.008, 0.014),
+    );
+    expect(result.mathText).toBe("∼ 10 mm a ~ b a → b x^{2} analysis.^{13}");
+  });
+
+  it("requires horizontal support and a raised baseline even with different ascents", () => {
+    expect(block(span("90", 0.2), span("°", 0.21, 0.495)).text).toBe("90 °");
+    expect(
+      block(span("90", 0.2), span("°", 0.205, 0.495)).mathText,
+    ).toBeUndefined();
+    const letter = { ...span("a", 0.2), baseline: 0.515 };
+    expect(
+      block(letter, { ...span("~", 0.201, 0.495), baseline: 0.515 }).mathText,
+    ).toBeUndefined();
+    expect(block(letter, span("→", 0.211, 0.495)).mathText).toBeUndefined();
+    expect(block(letter, span("~", 0.201, 0.476)).mathText).toBeUndefined();
+  });
+});
+
 it("marks inline scripts for the model while block text keeps the layer order", () => {
   const line = (
     text: string,

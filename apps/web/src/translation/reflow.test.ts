@@ -96,6 +96,52 @@ it("projects layout scripts onto the extracted sentence boundaries without losin
   ).toEqual(plain);
 });
 
+it("projects only geometry-confirmed accents, respecting sentence and operator boundaries", () => {
+  const text = "Use a ~ b → c and ˜ b ⊥. Then of 𝑏v ˜.";
+  const layout = "Use a ~ b → c and b\u0303_{⊥}. Then of 𝑏\u0303v.";
+  const parts = [
+    {
+      text: "Use a ~ b → c and ˜ b ⊥. ",
+      display: "Use a ~ b → c and b\u0303_{⊥}. ",
+    },
+    { text: "Then of 𝑏v ˜.", display: "Then of 𝑏\u0303v." },
+  ];
+  expect(reflowSourceParts(text, undefined, layout)).toEqual(parts);
+  for (const source of [
+    "Use a ~ b → c and ˜ b ⊥.",
+    "Use a ~ b → c and b\u0303⊥.",
+    "Use a ~ b → c and ˜ b_{⊥}.",
+  ]) {
+    const t = translated([
+      { source, anchor: parts[0].text.trim(), target: "一" },
+      { source: parts[1].text, target: "二" },
+    ]);
+    expect(reflowSourceParts(text, t, layout)).toEqual(parts);
+  }
+  expect(
+    reflowSourceParts(text, undefined, layout.replace("\u0303", "\u0302")),
+  ).toEqual(reflowSourceParts(text));
+  expect(reflowSourceParts("a ~ b", undefined, "a ~ b")).toEqual([
+    { text: "a ~ b" },
+  ]);
+});
+
+it("preserves literal operators beside overlays and reorders only the marks in a multi-letter span", () => {
+  const text = "˜ b → c ˙ ˆ and \u20d7 𝑣 or b \u0303.";
+  const display = "b\u0303 → c\u0302\u0307 and 𝑣\u20d7 or b\u0303.";
+  expect(reflowSourceParts(text, undefined, display)).toEqual([
+    { text, display },
+  ]);
+});
+
+it("does not include the following infix arrow in a selected vector", () => {
+  const host = document.createElement("div");
+  host.innerHTML =
+    '<div data-reflow-source="a"><span data-source-sentence="0" data-anchor="v → → x">v\u20d7 → x</span></div>';
+  expect(reflowQuoteRanges(host, "a", "v →").map(String)).toEqual(["v\u20d7"]);
+  expect(reflowQuoteRanges(host, "a", "→ x").map(String)).toEqual(["→ x"]);
+});
+
 it("recovers flattened citations without replacing a model's KaTeX or changing its sentence indexes", () => {
   const translation = translated([
     { source: "Probe, 13", target: "探针" },

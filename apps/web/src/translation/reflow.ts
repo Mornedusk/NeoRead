@@ -1,4 +1,5 @@
 import { sentenceDOM } from "./sentence-dom";
+import { accentKeys } from "./reflow-alignment";
 import type { TranslationBlock, TranslationSentence } from "@neoread/core";
 import { sentenceAnchor } from "@neoread/core";
 import { lcsMatches } from "../text-align";
@@ -60,14 +61,18 @@ function layoutParts(plain: ReflowPart[], mathText?: string): ReflowPart[] {
   if (!mathText) return plain;
   const dense = (s: string) => s.replace(/\s/g, "");
   const layout = layoutText(mathText);
-  if (dense(layout.plain) !== plain.map((p) => dense(p.text)).join(""))
-    return plain;
+  const content = dense(layout.plain);
+  let offset = 0;
   let scriptIndex = 0;
   let at = 0;
   const parts: ReflowPart[] = [];
   for (const part of plain) {
     const start = at;
-    let count = dense(part.text).length;
+    const extracted = dense(part.text);
+    const visible = content.slice(offset, offset + extracted.length);
+    if (extracted !== visible && !accentKeys(extracted, visible)) return plain;
+    offset += extracted.length;
+    let count = extracted.length;
     while (count > 0 && at < mathText.length) {
       const next = layout.scripts[scriptIndex];
       if (next?.start === at) {
@@ -79,12 +84,17 @@ function layoutParts(plain: ReflowPart[], mathText?: string): ReflowPart[] {
     if (count !== 0) return plain;
     while (at < mathText.length && /\s/.test(mathText[at])) at++;
     const display = mathText.slice(start, at);
-    // A model's formula or textual repair has priority. If it only changed
-    // whitespace, the original physical scripts can still be recovered.
-    const repaired = part.display && dense(part.display) !== dense(part.text);
+    // A model's formula or textual repair has priority. A flattened version
+    // of the same layout can recover its physical scripts.
+    const model =
+      part.display &&
+      dense(
+        extracted === visible ? part.display : layoutText(part.display).plain,
+      );
+    const repaired = model && model !== extracted && model !== visible;
     parts.push(repaired || display === part.text ? part : { ...part, display });
   }
-  return parts;
+  return offset === content.length ? parts : plain;
 }
 
 /**
