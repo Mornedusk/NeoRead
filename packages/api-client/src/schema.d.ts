@@ -5461,6 +5461,10 @@ export interface components {
             height: number;
         };
         PDFBlock: {
+            toc?: {
+                title: string;
+                page: string;
+            };
             id: string;
             page: number;
             label: string;

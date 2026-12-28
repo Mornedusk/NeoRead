@@ -27,7 +27,7 @@ export function estimateRow(
   const chars = Math.max(1, Math.floor(width / (font * heading * 0.56)));
   return (
     gap +
-    Math.max(1, Math.ceil(block.text.length / chars)) *
+    Math.max(1, Math.ceil((block.toc?.title ?? block.text).length / chars)) *
       font *
       heading *
       line *

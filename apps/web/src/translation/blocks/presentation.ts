@@ -1,3 +1,4 @@
+import { readingTranslation } from "../reflow";
 import { blockAsset, recognizedText } from "../../block-content";
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
 
@@ -116,6 +117,7 @@ export function resolveBlockPresentation(
   translation: TranslationBlock | undefined,
   policy: BlockPolicy,
 ) {
+  translation = readingTranslation(block, translation);
   const label = kinds.get(block.label) ?? "paragraph";
   // Match the server's asset rule. A crop attached to scanned prose serves
   // OCR only. A non-OCR image uses its caption as the translation source.
@@ -129,9 +131,9 @@ export function resolveBlockPresentation(
   const ocr = !asset && !preserved && block.ocr;
   const text = asset
     ? caption
-    : ocr && !block.text.trim()
+    : ocr && !block.toc && !block.text.trim()
       ? recognizedText(translation)
-      : block.text;
+      : (block.toc?.title ?? block.text);
   const prose = !preserved && text?.trim() ? text : undefined;
   const placeholder = ocr && !prose;
   const target =
@@ -157,6 +159,7 @@ export function resolveBlockPresentation(
     (formula || (table && translation?.table));
   return {
     kind,
+    translation,
     original,
     caption,
     placeholder,

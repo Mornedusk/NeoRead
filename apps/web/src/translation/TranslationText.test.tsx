@@ -9,6 +9,9 @@ import type {
   ReaderAdapter,
 } from "@neoread/core";
 import { MessageMarkdown } from "../chat/MessageMarkdown";
+import { logicalSelection } from "./logical-selection";
+import { reflowBlockText } from "./reflow";
+import { readFileSync } from "node:fs";
 import { reflowSourceSelection } from "./reflow-selection";
 import { pdfSourceMarkRanges } from "./pdf-source-marks";
 import { translatedSelection } from "./selection";
@@ -1499,4 +1502,207 @@ it("anchors an isolated OCR semicolon to just the native period", async () => {
   expect(
     pdfSourceMarkRanges(host, mark, [block], {} as ReaderAdapter).map(String),
   ).toEqual([";"]);
+});
+
+it.each([
+  [true, false],
+  [true, true],
+  [false, true],
+])(
+  "renders TOC pages once per visible side (reflow %s, translate %s)",
+  async (reflow, translate) => {
+    const title = "𝑥 repeated repeated",
+      page = "465";
+    const block = {
+      ...base,
+      image: undefined,
+      label: "content",
+      text: "  " + title + ".".repeat(124) + page,
+      toc: { title, page },
+    };
+    const translation = {
+      ...complete,
+      blockId: block.id,
+      sentences: [{ source: title, target: "重复……465" }],
+    };
+    const render = (b: PDFBlock) =>
+      act(async () =>
+        root.render(
+          <TranslationText
+            documentId="d"
+            retry={() => {}}
+            block={b}
+            policy={{ ...defaultPolicy, reflow, translate }}
+            translation={b.toc ? translation : undefined}
+          />,
+        ),
+      );
+    await render(block);
+    const rows = host.querySelectorAll(".toc-row");
+    expect(rows).toHaveLength(Number(reflow) + Number(translate));
+    for (const row of rows) {
+      expect(row.querySelector('.toc-leader[aria-hidden="true"]')).toBeTruthy();
+      expect(row.textContent?.match(/465/g)).toHaveLength(1);
+      expect(row.textContent).not.toContain("...");
+    }
+    if (reflow) {
+      const node = host.querySelector("[data-source-sentence]")!;
+      expect(node.getAttribute("data-anchor")).toBe(title);
+      const range = document.createRange();
+      range.setStart(node.firstChild!, title.lastIndexOf("repeated"));
+      range.setEnd(node.firstChild!, title.length);
+      Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+      const selection = reflowSourceSelection(host, range, [block])!;
+      expect(selection.text).toBe("repeated");
+      expect(selection.location.sourceAnchors?.[0]).toMatchObject({
+        text: block.text,
+        start: block.text.lastIndexOf("repeated"),
+        end: 2 + title.length,
+      });
+      const ranges = pdfSourceMarkRanges(
+        host,
+        { kind: "highlight", location: selection.location } as Annotation,
+        [block],
+        {} as ReaderAdapter,
+      );
+      expect(ranges[0].startOffset).toBe(title.lastIndexOf("repeated"));
+      await render({ ...block, toc: undefined, text: "Ordinary ... prose" });
+      expect(host.querySelector(".toc-row")).toBeNull();
+      expect(host.textContent).toContain("Ordinary ... prose");
+    }
+  },
+);
+
+it("reserves only one inline gap when a TOC leader collapses", () => {
+  const css = readFileSync("apps/web/src/translation/translation.css", "utf8");
+  const rule = (name: string) => css.split("." + name + " {")[1].split("}")[0];
+  expect(rule("toc-row")).toContain("display: flex");
+  expect(rule("toc-row")).not.toContain("gap:");
+  expect(rule("toc-leader")).toContain("min-width: 0");
+  expect(rule("toc-page")).toContain("margin-inline-start: 0.4em");
+});
+
+it.each([
+  { targets: [" "], expected: "" },
+  { targets: ["索引……3"], expected: "索引" },
+  { targets: ["索引", "3"], expected: "索引" },
+  { targets: ["第 3"], expected: "第 3" },
+])(
+  "projects an OCR contents title and target $targets without guessing numeric suffixes",
+  async ({ targets, expected }) => {
+    const block = {
+      ...base,
+      ocr: true,
+      label: "content",
+      text: "Native",
+      toc: { title: "Index", page: "3" },
+    };
+    const translation = {
+      ...complete,
+      blockId: block.id,
+      ocrText: "Index......3",
+      sentences: targets.map((target) => ({ source: "Index......3", target })),
+    };
+    await act(async () =>
+      root.render(
+        <TranslationText
+          documentId="d"
+          block={block}
+          retry={() => {}}
+          policy={{ ...defaultPolicy, reflow: true }}
+          translation={translation}
+        />,
+      ),
+    );
+    expect(host.querySelector("[data-reflow-source]")?.textContent).toBe(
+      "Index",
+    );
+    expect(
+      host.querySelector("[data-translation-block]")?.textContent ?? "",
+    ).toBe(expected);
+    expect(host.querySelectorAll(".toc-page")).toHaveLength(expected ? 2 : 1);
+    expect(reflowBlockText(block, translation)).toBe(
+      "Index 3" + (expected ? "\n\n" + expected + " 3" : ""),
+    );
+  },
+);
+
+it("copies an unmounted OCR contents row and saves only the translated title", () => {
+  const block = {
+    ...base,
+    ocr: true,
+    label: "content",
+    text: "Native",
+    toc: { title: "Index", page: "465" },
+  };
+  const translation = {
+    ...complete,
+    blockId: block.id,
+    ocrText: "Index......465",
+    sentences: [{ source: "Index", target: "索引……465" }],
+  };
+  const rows = [{ ...base, id: "first" }, block, { ...base, id: "last" }];
+  const translations = new Map([[block.id, translation]]);
+  const container = document.createElement("div");
+  container.innerHTML =
+    '<div data-reader-row="first">start</div><div data-reader-row="last">end</div>';
+  const range = document.createRange();
+  range.selectNodeContents(container);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  const logical = logicalSelection(container, range, rows, translations);
+  expect(logical.text).toBe("start\n\nIndex 465\n\n索引 465\n\nend");
+  const selection = translatedSelection(
+    container,
+    range,
+    rows,
+    translations,
+    logical,
+  )!.selection;
+  expect(selection.location.translation?.ranges?.[0]).toMatchObject({
+    targetText: "索引",
+    quote: "索引",
+    sourceText: "Index",
+    start: 0,
+    end: 2,
+  });
+});
+
+it("clips old whole-line and partial TOC marks to the visible title", async () => {
+  const block = {
+    ...base,
+    image: undefined,
+    label: "content",
+    text: "  Index......465",
+    toc: { title: "Index", page: "465" },
+  };
+  await act(async () =>
+    root.render(
+      <TranslationText
+        documentId="d"
+        block={block}
+        retry={() => {}}
+        policy={{ ...defaultPolicy, reflow: true, translate: false }}
+      />,
+    ),
+  );
+  for (const start of [0, 4]) {
+    const anchor = {
+      blockId: block.id,
+      page: block.page,
+      bounds: block.bounds,
+      text: block.text,
+      start,
+      end: block.text.length,
+      source: block.text.slice(start).trim(),
+    };
+    const annotation = {
+      kind: "highlight",
+      location: { type: "pdf", page: block.page, sourceAnchors: [anchor] },
+    } as Annotation;
+    expect(
+      pdfSourceMarkRanges(host, annotation, [block], {} as ReaderAdapter).map(
+        String,
+      ),
+    ).toEqual([start ? "dex" : "Index"]);
+  }
 });

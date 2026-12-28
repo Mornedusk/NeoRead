@@ -48,7 +48,9 @@ export function pdfSourceMarkRanges(
     const candidates = blocks.filter(
       (block) =>
         block.page === anchor.page &&
-        compact(anchorText(block)).includes(compact(anchor.source)),
+        (compact(anchorText(block)).includes(compact(anchor.source)) ||
+          (!!block.toc &&
+            compact(block.toc.title).includes(compact(anchor.source)))),
     );
     const block =
       candidates.find((block) => block.id === anchor.blockId) ??
@@ -87,7 +89,17 @@ export function pdfSourceMarkRanges(
   const rendered = passages.flatMap(({ blockId, anchor }) => {
     const node = reflowSourceElement(host, blockId);
     if (!node) return [];
-    const { text, start, end } = anchor;
+    let { text, start, end } = anchor;
+    const toc = blocks.find((b) => b.id === blockId)?.toc;
+    if (toc && text && start !== undefined && end !== undefined) {
+      const offset = text.indexOf(toc.title);
+      if (offset >= 0) {
+        start = Math.max(0, start - offset);
+        end = Math.min(toc.title.length, end - offset);
+        if (start >= end) return [];
+        text = toc.title;
+      }
+    }
     if (text && start !== undefined && end !== undefined) {
       const exact =
         text === node.textContent ? textRange(node, start, end) : undefined;

@@ -108,7 +108,7 @@ func (m layoutManifest) translationFrontMatter() []string {
 		if b.Page != 1 {
 			break
 		}
-		text := b.prose()
+		text := b.translationProse()
 		if b.Label == "paragraph_title" || strings.EqualFold(text, "abstract") || text == "摘要" {
 			break
 		}
@@ -117,4 +117,11 @@ func (m layoutManifest) translationFrontMatter() []string {
 		}
 	}
 	return out
+}
+
+func (b PDFBlock) translationProse() string {
+	if entry := b.tocEntry(); entry != nil {
+		return entry.Title
+	}
+	return b.prose()
 }

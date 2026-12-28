@@ -72,6 +72,8 @@ export function logicalSelection(
       if (row) parts.push(texText(clipRange(row, range)).trim());
       continue;
     }
+    const withPage = (text: string) =>
+      block.toc ? text + " " + block.toc.page : text;
     const translation = translations.get(block.id);
     const view = resolveBlockPresentation(block, translation, policy);
     if (view.kind === "formula" && !view.original && view.latex)
@@ -85,14 +87,14 @@ export function logicalSelection(
     )
       parts.push(block.text);
     if (view.source) {
-      const text = restoredSource(view.source, translation);
+      const text = block.toc?.title ?? restoredSource(view.source, translation);
       result.source.push({ block, text, source: view.source });
-      parts.push(text);
+      parts.push(withPage(text));
     }
     if (view.target?.sentences?.length) {
       const text = view.target.sentences.map((s) => s.target).join("");
       result.target.push({ block, text });
-      parts.push(text);
+      parts.push(withPage(text));
     }
   }
   result.text = parts.filter(Boolean).join("\n\n");

@@ -1,4 +1,4 @@
-import { nativeTranslation } from "./reflow";
+import { nativeTranslation, readingTranslation } from "./reflow";
 import { formulaCoordinates } from "./formula-coordinates";
 import { selectionContext } from "../readers/selection-context";
 import type {
@@ -31,7 +31,7 @@ export function translatedSelection(
   for (const { block, node, text: part } of (
     logical ?? logicalSelection(host, range, blocks, byId)
   ).target) {
-    const translation = byId.get(block.id);
+    const translation = readingTranslation(block, byId.get(block.id));
     if (translation?.status !== "complete") continue;
     const clipped = node ? clipRange(node, range) : undefined;
     const targetText = translation.sentences.map((s) => s.target).join("");
@@ -46,7 +46,10 @@ export function translatedSelection(
         ? sentenceIndexesIn(node, clipped)
         : translation.sentences.map((_, i) => i);
     if (!sentenceIndexes.length) continue;
-    const native = nativeTranslation(block.text, translation);
+    const native = nativeTranslation(
+      block.toc?.title ?? block.text,
+      translation,
+    );
     const sources = native
       ? sentenceIndexes.map((i) => sentenceAnchor(native.sentences[i]))
       : [block.text];

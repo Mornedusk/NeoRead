@@ -26,7 +26,7 @@ func originalArchiveMarkdown(title string, source layoutManifest, assets *export
 	page := 0
 	hasContent := false
 	writeBlock := func(b PDFBlock) {
-		body := b.prose()
+		body := b.exportProse()
 		if body == "" && (!isImageAsset(b) || b.Image == "") {
 			return
 		}

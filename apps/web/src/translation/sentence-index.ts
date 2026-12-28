@@ -1,6 +1,7 @@
 import { blockAsset } from "../block-content";
 import {
   nativeTranslation,
+  readingTranslation,
   segmentSentences,
   sentenceNodes,
   sentenceText,
@@ -99,22 +100,29 @@ export class SentenceIndex {
       this.saved.clear();
     }
     if (
+      this.previous?.blocks === data.blocks &&
       data.store &&
       this.previous?.store === data.store &&
       this.previous.version === data.store.version - 1
     ) {
       for (const id of data.store.changed) {
-        const row = data.store.byId.get(id);
+        const row = readingTranslation(
+          this.blocks.get(id),
+          data.store.byId.get(id),
+        );
         if (row?.status === "complete") this.translations.set(id, row);
         else this.translations.delete(id);
         this.changed.add(id);
         this.pdf.delete(id);
       }
     } else if (
+      this.previous?.blocks !== data.blocks ||
       this.previous?.translations !== data.translations ||
       this.previous.version !== data.version
     ) {
       const next = completedTranslations(data.translations);
+      for (const [id, row] of next)
+        next.set(id, readingTranslation(this.blocks.get(id), row)!);
       for (const [id, block] of this.translations)
         if (next.get(id) !== block) this.changed.add(id);
       for (const [id, block] of next)
@@ -221,7 +229,7 @@ export class SentenceIndex {
     const block = this.blocks.get(id);
     if (!block) return;
     const source = this.dom.source(id);
-    if (!source && (blockAsset(block) || !block.text)) return;
+    if (!source && (blockAsset(block) || (!block.toc && !block.text))) return;
     return {
       blockId: id,
       sourceHash: "",
@@ -231,11 +239,12 @@ export class SentenceIndex {
             source: sentenceText(node),
             target: "",
           }))
-        : segmentSentences(block.text),
+        : segmentSentences(block.toc?.title ?? block.text),
     };
   }
   private projected(t: TranslationBlock) {
-    return nativeTranslation(this.blocks.get(t.blockId)?.text ?? "", t);
+    const block = this.blocks.get(t.blockId);
+    return nativeTranslation(block?.toc?.title ?? block?.text ?? "", t);
   }
   linkedTargets(t: TranslationBlock, i: number) {
     return this.dom.ranges(
@@ -297,7 +306,7 @@ export class SentenceIndex {
           const source = this.dom.source(blockId)
             ? this.dom.ranges(blockId, "source")
             : (this.engine.sentenceRanges?.([
-                { blockId, sources: [block.text] },
+                { blockId, sources: [block.toc?.title ?? block.text] },
               ]) ?? []);
           ranges.push(...searchRanges(source, query));
         }
