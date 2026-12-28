@@ -225,6 +225,12 @@ func (s *Store) Documents() ([]Document, error) {
 	}
 	return docs, rows.Err()
 }
+
+// ActiveDocument is the admission boundary for new work. Document also
+// includes trashed PDFs so that restore and cleanup can still locate them.
+func (s *Store) ActiveDocument(id string) (Document, error) {
+	return scanDocument(s.DB.QueryRow(`SELECT `+documentColumns+` FROM documents WHERE type='pdf' AND deleted_at='' AND id=?`, id))
+}
 func (s *Store) Document(id string) (Document, error) {
 	return scanDocument(s.DB.QueryRow(`SELECT `+documentColumns+` FROM documents WHERE type='pdf' AND id=?`, id))
 }

@@ -29,7 +29,7 @@ func (s *translationService) subscribeTranslations(id string) ([]TranslationBloc
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, nil, err
 	}
-	d, err := s.Store.Document(id)
+	d, err := s.Store.ActiveDocument(id)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -150,8 +150,8 @@ subscribers:
 }
 
 func (s *translationService) streamTranslations(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || d.Type != "pdf" {
+	d, err := s.Store.ActiveDocument(r.PathValue("id"))
+	if err != nil {
 		fail(w, 404, "文档不存在")
 		return
 	}
@@ -194,7 +194,7 @@ func (s *translationService) streamTranslations(w http.ResponseWriter, r *http.R
 				return
 			}
 		case <-heartbeat.C:
-			if _, err = s.Store.Document(d.ID); err != nil {
+			if _, err = s.Store.ActiveDocument(d.ID); err != nil {
 				_ = send("error", map[string]string{"error": "文档不存在"})
 				return
 			}

@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-
-	"neoread.local/server/internal/fault"
 )
 
 type TranslationSentence struct {
@@ -71,25 +69,39 @@ func newTranslation(b PDFBlock) TranslationBlock {
 	return TranslationBlock{BlockID: b.ID, SourceHash: translationHash(""), Status: "pending", Sentences: []TranslationSentence{}}
 }
 
-func (s *translationService) retryFailedTranslations(documentID string) error {
-	m, err := s.readLayout(documentID)
-	if err != nil {
-		return nil
+// Retry makes failed rows runnable together with their processing stage.
+func (s *translationService) resumeTranslation(p Processing, op processingUpdate) error {
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
+	s.Store.processingWriteMu.Lock()
+	defer s.Store.processingWriteMu.Unlock()
+	if op != replaceProcessing {
+		current, err := s.Store.processing(p.DocumentID)
+		if err != nil {
+			return err
+		}
+		p = mergeProcessing(current, p, op)
 	}
-	items, err := s.translations(documentID, m)
-	if err != nil {
+	plan := translationPlan{state: p}
+	m, err := s.readLayout(p.DocumentID)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	for _, t := range items {
-		if t.Conversion == "" && t.Status == "failed" {
-			t.Status = "pending"
-			t.Error = ""
-			if err = s.saveTranslation(documentID, t); err != nil {
-				return err
+	if err == nil {
+		if len(p.TranslationBlocks) > 0 {
+			m = selectTranslationBlocks(m, p.TranslationBlocks)
+		}
+		items, err := s.textTranslations(p.DocumentID, m)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			if item.Status == "failed" {
+				plan.pending = append(plan.pending, TranslationBlock{BlockID: item.BlockID, SourceHash: item.SourceHash, Status: "pending", Sentences: []TranslationSentence{}})
 			}
 		}
 	}
-	return nil
+	return s.commitTranslationPlan(plan)
 }
 
 func (s *translationService) saveTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
@@ -107,11 +119,6 @@ func (s *translationService) saveTranslation(documentID string, t TranslationBlo
 // writeTranslation saves one record. Callers hold feed.mu, and
 // annotationMu when the record is complete.
 func (s *translationService) writeTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
-	t.Table = nil
-	body, err := json.Marshal(t)
-	if err != nil {
-		return err
-	}
 	tx, err := s.Store.DB.Begin()
 	if err != nil {
 		return err
@@ -124,7 +131,7 @@ func (s *translationService) writeTranslation(documentID string, t TranslationBl
 			return err
 		}
 	}
-	if _, err = tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?) ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body`, documentID, t.BlockID, t.SourceHash, t.Status, string(body)); err != nil {
+	if err = writeTextRow(tx, documentID, t); err != nil {
 		return err
 	}
 	if _, err = tx.Exec("INSERT INTO annotation_recovery(document_id,checked) VALUES(?,0) ON CONFLICT(document_id) DO UPDATE SET checked=0", documentID); err != nil {
@@ -146,8 +153,8 @@ func (s *translationService) writeTranslation(documentID string, t TranslationBl
 	return nil
 }
 func (s *translationService) documentTranslations(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || d.Type != "pdf" {
+	d, err := s.Store.ActiveDocument(r.PathValue("id"))
+	if err != nil {
 		fail(w, 404, "文档不存在")
 		return
 	}
@@ -166,111 +173,6 @@ func (s *translationService) documentTranslations(w http.ResponseWriter, r *http
 		return
 	}
 	respond(w, 200, items)
-}
-
-// Requests only enqueue work. The translation lane owns provider calls and persists
-// completed responses independently, so closing a reader never loses progress.
-func (s *translationService) requestTranslation(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || d.Type != "pdf" {
-		fail(w, 404, "文档不存在")
-		return
-	}
-	var req struct {
-		BlockID string `json:"blockId"`
-		Force   bool   `json:"force"`
-	}
-	if !decode(w, r, &req) {
-		return
-	}
-	if req.Force && strings.TrimSpace(req.BlockID) == "" {
-		fail(w, 400, "重新翻译需要指定段落")
-		return
-	}
-	s.queue.control.Lock()
-	defer s.queue.control.Unlock()
-	if req.BlockID == "" && d.ByChapter {
-		fail(w, 400, "图书请按章节翻译")
-		return
-	}
-	m, err := s.readLayout(d.ID)
-	if err != nil {
-		fail(w, 409, "正文仍在解析中")
-		return
-	}
-	s.queue.mu.Lock()
-	defer s.queue.mu.Unlock()
-	p, err := s.Store.processing(d.ID)
-	if err != nil || (!req.Force && !p.Enabled) {
-		fail(w, 409, "请先开始翻译")
-		return
-	}
-	if req.Force {
-		if p.Retranslating || s.queue.blocked[d.ID] || p.Phase == "learning" {
-			fail(w, 409, "正文仍在解析中")
-			return
-		}
-		if p.TranslationScopeKind == "chapter" && len(p.TranslationBlocks) > 0 {
-			fail(w, 409, "请先暂停或完成当前章节翻译，再重新翻译单个段落")
-			return
-		}
-		selected := selectTranslationBlocks(m, []string{req.BlockID})
-		items, readErr := s.textTranslations(d.ID, selected)
-		if readErr != nil {
-			fail(w, 500, "无法读取译文")
-			return
-		}
-		if len(items) == 0 {
-			fail(w, 404, "没有可翻译的段落")
-			return
-		}
-		if err = s.queueTranslationBlock(p, items[0]); err != nil {
-			s.diagnosticEvent(slog.LevelError, "translation.block_queue_failed", "documentId", d.ID, "blockId", req.BlockID, "errorCode", fault.ErrorSave)
-			fail(w, 500, "无法保存翻译任务")
-			return
-		}
-		s.diagnosticEvent(slog.LevelInfo, "translation.block_queued", "documentId", d.ID, "blockId", req.BlockID)
-		respond(w, 202, map[string]bool{"queued": true})
-		return
-	}
-	items, err := s.textTranslations(d.ID, m)
-	if err != nil {
-		fail(w, 500, "无法读取译文")
-		return
-	}
-	found := req.BlockID == ""
-	for _, t := range items {
-		if req.BlockID != "" && t.BlockID != req.BlockID {
-			continue
-		}
-		found = true
-		if t.Status == "complete" || t.Status == "running" {
-			continue
-		}
-		t.Status = "pending"
-		t.Error = ""
-		if err = s.saveTranslation(d.ID, t); err != nil {
-			fail(w, 500, "无法保存翻译任务")
-			return
-		}
-	}
-	if !found {
-		fail(w, 404, "没有可翻译的段落")
-		return
-	}
-	if p.Status != "running" || (p.Translating != nil && p.Translating.Status != "running") {
-		if p.Phase == "ready" {
-			p.Phase = "translating"
-		}
-		p.Status = "queued"
-		p.Detail = "等待继续处理"
-		p.queueTranslation = true
-		if err = s.Store.saveProcessing(p); err != nil {
-			fail(w, 500, "无法安排翻译任务")
-			return
-		}
-	}
-	respond(w, 202, map[string]bool{"queued": true})
 }
 
 func parseTranslation(raw, source string) ([]TranslationSentence, error) {

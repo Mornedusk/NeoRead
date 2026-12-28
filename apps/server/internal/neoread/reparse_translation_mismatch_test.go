@@ -75,7 +75,7 @@ func TestReparseMismatchDistinguishesQueuedPDFAndUntouchedBooks(t *testing.T) {
 			if _, err = s.Store.DB.Exec("DELETE FROM translations WHERE document_id='doc' AND block_id=? AND source_hash=?", blockID, current.SourceHash); err != nil {
 				t.Fatal(err)
 			}
-			result, err := s.translation.queueTranslationRange(Document{ID: "doc", Type: "pdf", ByChapter: library == "books"}, m, 1, m.Pages)
+			result, err := s.translation.submitTranslation(translationRequest{document: "doc", chapter: &PageRange{1, m.Pages}})
 			if err != nil || result.Queued != 1 {
 				t.Fatal("chapter retry did not materialize mismatch", result, err)
 			}

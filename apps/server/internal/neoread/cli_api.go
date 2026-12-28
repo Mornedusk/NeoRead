@@ -101,8 +101,8 @@ func (s *libraryService) readDocumentText(d Document, translations bool) (docume
 }
 
 func (s *libraryService) documentText(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || d.DeletedAt != "" {
+	d, err := s.Store.ActiveDocument(r.PathValue("id"))
+	if err != nil {
 		fail(w, 404, "文档不存在")
 		return
 	}
@@ -291,8 +291,8 @@ func (s *libraryService) librarySearch(w http.ResponseWriter, r *http.Request) {
 	}
 	var docs []Document
 	if id := query.Get("document"); id != "" {
-		d, err := s.Store.Document(id)
-		if err != nil || d.DeletedAt != "" {
+		d, err := s.Store.ActiveDocument(id)
+		if err != nil {
 			fail(w, 404, "文档不存在")
 			return
 		}

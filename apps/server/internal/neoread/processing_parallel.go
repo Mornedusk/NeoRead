@@ -7,26 +7,35 @@ import (
 	"slices"
 )
 
+type processingUpdate uint8
+
+const (
+	replaceProcessing processingUpdate = iota
+	translationProgress
+	conversionProgress
+	scanTextProgress
+	retryFailed
+	wakeWaiting
+	recoverRunning
+	restoreInterrupted
+)
+
 // The translation lane owns its counters and state. Serialize read/merge/write in
 // Store so lane progress and queue requests never overwrite each other.
-func mergeProcessing(current, update Processing) Processing {
-	if update.convertingUpdate {
-		if update.scanTextChanged {
+func mergeProcessing(current, update Processing, op processingUpdate) Processing {
+	switch op {
+	case conversionProgress, scanTextProgress:
+		if op == scanTextProgress {
 			current.LayoutRevision = id()
 		}
 		current.Converting = update.Converting
 		current.ConversionsDone, current.ConversionsTotal = update.ConversionsDone, update.ConversionsTotal
 		return current
-	}
-	if update.enable {
-		current.Enabled = true
-	}
-	if update.lane != "" {
+	case translationProgress:
 		current.Translating = &ProcessingStage{Status: update.Status, Detail: update.Detail, Warning: update.Warning}
 		current.WaitReason = update.WaitReason
 		current.TranslationsDone, current.TranslationsTotal = update.TranslationsDone, update.TranslationsTotal
-		if update.LayoutRevision != "" {
-			current.LayoutRevision = update.LayoutRevision
+		if update.Retranslating {
 			current.PagesDone, current.PagesTotal = update.PagesDone, update.PagesTotal
 		}
 		if update.Status == "complete" {
@@ -43,20 +52,15 @@ func mergeProcessing(current, update Processing) Processing {
 				current.TranslationScopeKind = ""
 			}
 		}
-	} else {
-		if update.queueTranslation {
-			current.TranslationBlocks = update.TranslationBlocks
-			current.TranslationScopeKind = update.TranslationScopeKind
-		}
+	case retryFailed, wakeWaiting, recoverRunning, restoreInterrupted:
 		if stage := current.Translating; stage != nil {
-			if (update.resetStages && (stage.Status == "failed" || stage.Status == "waiting")) || (update.wakeStages && stage.Status == "waiting") || (update.recoverStages && stage.Status == "running") {
-				stage.Status = "queued"
-				stage.Detail = "等待继续处理"
+			reset := stage.Status == "waiting" && (op == wakeWaiting || op == retryFailed || op == restoreInterrupted) ||
+				stage.Status == "failed" && (op == retryFailed || op == restoreInterrupted) ||
+				stage.Status == "running" && (op == recoverRunning || op == restoreInterrupted)
+			if reset {
+				current.Translating = &ProcessingStage{Status: "queued", Detail: "等待继续处理"}
 				current.WaitReason = ""
 			}
-		}
-		if update.queueTranslation && (current.Translating == nil || current.Translating.Status != "running") {
-			current.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译正文"}
 		}
 		if current.Translating == nil {
 			current.Status, current.Detail, current.WaitReason = update.Status, update.Detail, update.WaitReason
@@ -92,7 +96,7 @@ func (s *processingService) translateContent(ctx context.Context, p *Processing,
 	defer finish()
 	wakes := s.queue.wakes.Load()
 	p.Phase, p.Detail = "translating", "正在翻译正文"
-	if err = s.Store.saveProcessing(*p); err != nil {
+	if err = s.Store.updateProcessing(*p, translationProgress); err != nil {
 		return err
 	}
 	err = s.translation.settleTranslations(ctx, p, input)
@@ -112,10 +116,10 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 		return nil
 	}
 	work := *p
-	work.lane, work.Phase, work.Status = "translating", "translating", "running"
+	work.Phase, work.Status = "translating", "running"
 	work.Warning = ""
 	var m, source layoutManifest
-	runErr := s.Store.saveProcessing(work)
+	runErr := s.Store.updateProcessing(work, translationProgress)
 	if runErr == nil && work.Retranslating {
 		runErr = s.refreshRetranslationLayout(ctx, &work)
 	}
@@ -188,7 +192,7 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 	// Capability waits are already published under configMu. Do not overwrite a
 	// configuration wake that requeued this lane between return and finalization.
 	if work.Status != "waiting" || runErr != nil {
-		saveErr = s.Store.saveProcessing(work)
+		saveErr = s.Store.updateProcessing(work, translationProgress)
 	}
 	s.queue.mu.Unlock()
 	latest, readErr := s.Store.processing(p.DocumentID)

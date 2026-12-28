@@ -3,8 +3,9 @@ package neoread
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"maps"
-	"net/http"
+	"os"
 )
 
 // Task choices and layout progress are persisted. Connections, capabilities
@@ -91,92 +92,76 @@ func (s *translationService) translationPrevious(documentID string, paragraphs [
 	return previous, rows.Err()
 }
 
-func (s *translationService) requestRetranslation(w http.ResponseWriter, r *http.Request) {
-	s.requestReparseAndTranslation(w, r, true)
-}
-
-func (s *translationService) requestReparseAndTranslation(w http.ResponseWriter, r *http.Request, requireProvider bool) {
-	lock := s.annotation.annotationRecoveryLock(r.PathValue("id"))
+func (s *translationService) submitRestart(id string, requireProvider bool) (Processing, error) {
+	var p Processing
+	lock := s.annotation.annotationRecoveryLock(id)
 	if !lock.TryLock() {
-		fail(w, 409, "正在检查批注，请稍后重新翻译")
-		return
+		return p, translationRejection{409, "正在检查批注，请稍后重新翻译"}
 	}
 	defer lock.Unlock()
 	config := s.aiConfig()
 	providerReady := config.ready(config.translationProvider())
-	if requireProvider && !providerReady {
-		fail(w, 409, "请先配置并检测翻译模型")
-		return
-	}
 	s.queue.control.Lock()
 	defer s.queue.control.Unlock()
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || d.DeletedAt != "" {
-		fail(w, 404, "文档不存在")
-		return
+	d, err := s.Store.ActiveDocument(id)
+	if err != nil {
+		return p, translationRejection{404, "文档不存在"}
 	}
-	if d.Type != "pdf" {
-		fail(w, 400, "文档不支持重新解析并翻译")
-		return
+	if requireProvider && !providerReady {
+		return p, translationRejection{409, "请先配置并检测翻译模型"}
 	}
-	if requireProvider && (d.Type != "pdf" || d.ByChapter) {
-		fail(w, 400, "图书请按章节翻译")
-		return
+	if requireProvider && d.ByChapter {
+		return p, translationRejection{400, "图书请按章节翻译"}
 	}
-	if !requireProvider && s.tasks.busy(d.ID) {
-		fail(w, 409, "文档正在处理，请稍后重试")
-		return
+	if !requireProvider && s.tasks.busy(id) {
+		return p, translationRejection{409, "文档正在处理，请稍后重试"}
 	}
-	var policy Processing
-	if !requireProvider {
-		var settings string
+	var options translationRunOptions
+	if providerReady {
+		options = snapshotTranslationOptions(config)
+	}
+	options.Automatic = !requireProvider
+	var settings string
+	if options.Automatic {
 		if err = s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='neoread'").Scan(&settings); err != nil && err != sql.ErrNoRows {
-			fail(w, 500, "无法读取翻译设置")
-			return
+			return p, err
 		}
-		policy = initialDocumentProcessing(d, settings)
 	}
-	m, _ := s.readLayout(d.ID)
 	s.queue.mu.Lock()
-	p, err := s.Store.processing(d.ID)
-	if err != nil || (p.Status != "complete" && p.Status != "paused" && p.Status != "failed" && p.Status != "waiting") {
-		s.queue.mu.Unlock()
-		fail(w, 409, "请等待当前翻译完成后再重新翻译")
-		return
-	}
-	s.queue.joinLocked(d.ID)
 	defer s.queue.mu.Unlock()
-	// Joining prevents a previous worker's delayed results from replacing this run.
-	p, err = s.Store.processing(d.ID)
-	if err == nil {
-		var options translationRunOptions
-		if providerReady {
-			options = snapshotTranslationOptions(config)
+	// Recheck admission and the manifest after the previous worker exits.
+	for {
+		p, err = s.Store.processing(id)
+		if err != nil {
+			return p, err
 		}
-		options.Automatic = !requireProvider
+		if p.Status != "complete" && p.Status != "paused" && p.Status != "failed" && p.Status != "waiting" {
+			return p, translationRejection{409, "请等待当前翻译完成后再重新翻译"}
+		}
+		m, readErr := s.readLayout(id)
+		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+			return p, readErr
+		}
+		if s.queue.active[id] != nil {
+			s.queue.joinLocked(id)
+			continue
+		}
 		if options.Automatic {
-			p.AutoTranslateMaxPages = policy.AutoTranslateMaxPages
+			p.AutoTranslateMaxPages = initialDocumentProcessing(d, settings).AutoTranslateMaxPages
 		}
-		err = s.queueRetranslation(p, m, options)
+		if err = s.queueRetranslation(p, m, options); err != nil {
+			return p, err
+		}
+		return s.Store.processing(id)
 	}
-	if err != nil {
-		fail(w, 409, "无法开始重新翻译："+err.Error())
-		return
-	}
-	p, err = s.Store.processing(d.ID)
-	if err != nil {
-		fail(w, 500, "无法读取翻译任务")
-		return
-	}
-	status := http.StatusOK
-	if !requireProvider {
-		status = http.StatusAccepted
-	}
-	respond(w, status, p)
 }
 
 func (s *translationService) queueRetranslation(p Processing, m translationInput, options translationRunOptions) error {
 	options.LayoutRun, options.LayoutReady = id(), false
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
+	s.Store.processingWriteMu.Lock()
+	defer s.Store.processingWriteMu.Unlock()
 	var previousItems []TranslationBlock
 	var err error
 	if m != nil {
@@ -184,26 +169,6 @@ func (s *translationService) queueRetranslation(p Processing, m translationInput
 		if err != nil {
 			return err
 		}
-	}
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
-	s.Store.processingWriteMu.Lock()
-	defer s.Store.processingWriteMu.Unlock()
-	tx, err := s.Store.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err = captureAnnotationAnchors(tx, p.DocumentID, previousItems); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
-SELECT document_id,block_id,source_hash,body FROM translations WHERE document_id=? AND status='complete'
-ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`, p.DocumentID); err != nil {
-		return err
-	}
-	if _, err = tx.Exec("INSERT INTO translation_restarts(document_id,options) VALUES(?,?) ON CONFLICT(document_id) DO UPDATE SET options=excluded.options", p.DocumentID, jsonText(options)); err != nil {
-		return err
 	}
 	p.TranslationBlocks = nil
 	p.TranslationScopeKind = ""
@@ -216,12 +181,5 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`,
 	p.CompletedAt, p.Warning = "", ""
 	p.TranslationsDone, p.TranslationsTotal = translationCounts(previousItems)
 	p.Translating = &ProcessingStage{Status: "queued", Detail: "等待重新解析版面"}
-	p.UpdatedAt = now()
-	if _, err = tx.Exec("UPDATE document_processing SET phase=?,status=?,body=? WHERE document_id=?", p.Phase, p.Status, jsonText(p), p.DocumentID); err != nil {
-		return err
-	}
-	if _, err = tx.Exec("INSERT INTO annotation_recovery(document_id,checked) VALUES(?,0) ON CONFLICT(document_id) DO UPDATE SET checked=0", p.DocumentID); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.commitTranslationPlan(translationPlan{state: p, restart: &options, previous: previousItems})
 }

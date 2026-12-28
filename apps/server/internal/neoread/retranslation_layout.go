@@ -46,7 +46,7 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 	if !validLayoutRun(options.LayoutRun) {
 		return errors.New("重译版面任务无效")
 	}
-	d, err := s.Store.Document(p.DocumentID)
+	d, err := s.Store.ActiveDocument(p.DocumentID)
 	if err != nil {
 		return err
 	}
@@ -82,7 +82,7 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 		}
 		work := filepath.Join(filepath.Dir(dir), "retranslation-layout-work")
 		p.Detail = "正在重新解析全文版面"
-		if err = s.Store.saveProcessing(*p); err != nil {
+		if err = s.Store.updateProcessing(*p, translationProgress); err != nil {
 			return err
 		}
 		finish, stageErr := s.startUsageStage(d.ID, "learning")
@@ -184,7 +184,7 @@ ON CONFLICT(document_id) DO UPDATE SET status='queued'`, p.DocumentID); err != n
 			return err
 		}
 	}
-	if _, err = tx.Exec("UPDATE document_processing SET phase=?,status=?,body=? WHERE document_id=?", prepared.Phase, prepared.Status, jsonText(prepared), d.ID); err != nil {
+	if err = writeProcessing(tx, prepared); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {

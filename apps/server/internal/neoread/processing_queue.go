@@ -54,8 +54,7 @@ func (s *processingQueue) wakeProcessing() {
 		p.Status = "queued"
 		p.Detail = "等待继续处理"
 		p.WaitReason = ""
-		p.wakeStages = true
-		_ = s.Store.saveProcessing(p)
+		_ = s.Store.updateProcessing(p, wakeWaiting)
 	}
 }
 

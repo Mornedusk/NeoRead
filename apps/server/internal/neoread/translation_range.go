@@ -2,320 +2,321 @@ package neoread
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
+	"os"
 	"slices"
+	"strings"
+	"time"
 	"unicode/utf8"
 )
 
 type translationRange struct {
-	Queued     int `json:"queued"`
-	Characters int `json:"characters"`
-	// Retained for older clients. A request now queues the whole chapter.
-	NextPage int `json:"nextPage"`
-	// Parsing reports that the chapter's pages are being parsed first; its
-	// translation is queued when parsing finishes.
-	Parsing bool `json:"parsing"`
+	Queued     int  `json:"queued"`
+	Characters int  `json:"characters"`
+	NextPage   int  `json:"nextPage"`
+	Parsing    bool `json:"parsing"`
 }
 
-// queueTranslationRange selects a chapter as the input to the shared queue.
-// Callers hold queue.mu.
-func (s *translationService) queueTranslationRange(d Document, m layoutManifest, from, to int) (translationRange, error) {
-	chapter := m
-	chapter.Blocks = nil
+func (m layoutManifest) inRange(span PageRange) layoutManifest {
+	var blocks []PDFBlock
 	for _, b := range m.Blocks {
-		if b.Page >= from && b.Page <= to {
-			chapter.Blocks = append(chapter.Blocks, b)
+		if b.Page >= span.From && b.Page <= span.To {
+			blocks = append(blocks, b)
 		}
 	}
-	return s.queueTranslationInput(d, chapter)
+	m.Blocks = blocks
+	return m
 }
 
-// Queue every unfinished unit in the selected input. PDF chapters use
-// the same pending records and translation workers as papers; idle units outside
-// this input remain untouched. Callers hold queue.mu.
-func (s *translationService) queueTranslationInput(d Document, input layoutManifest) (translationRange, error) {
-	result := translationRange{}
-	items, err := s.translations(d.ID, input)
-	if err != nil {
-		return result, err
-	}
-	costs := map[string]int{}
-	for _, paragraph := range input.translationParagraphs() {
-		costs[paragraph.BlockID] = utf8.RuneCountInString(paragraph.Source)
-	}
-	pending := false
-	scope := []string{}
-	for _, t := range items {
-		if t.Conversion != "" {
-			continue
-		}
-		t.Table = nil
-		if t.Status != "complete" {
-			scope = append(scope, t.BlockID)
-		}
-		pending = pending || t.Status == "pending" || t.Status == "running"
-		if t.Status == "pending" {
-			inserted, err := s.Store.DB.Exec(`INSERT OR IGNORE INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?)`, d.ID, t.BlockID, t.SourceHash, t.Status, jsonText(t))
-			if err != nil {
-				return result, err
-			}
-			count, err := inserted.RowsAffected()
-			if err != nil {
-				return result, err
-			}
-			if count == 0 {
-				continue
-			}
-		} else if t.Status != "idle" && t.Status != "failed" {
-			continue
-		}
-		t.Status, t.Error = "pending", ""
-		if err = s.saveTranslation(d.ID, t); err != nil {
-			return result, err
-		}
-		result.Queued++
-		result.Characters += costs[t.BlockID]
-	}
-	if result.Queued > 0 || pending {
-		if err := s.Store.enqueueDocument(d); err != nil {
-			return result, err
-		}
-		p, err := s.Store.processing(d.ID)
-		if err != nil {
-			return result, err
-		}
-		if p.TranslationScopeKind != "chapter" {
-			p.TranslationBlocks = nil
-		}
-		for _, blockID := range scope {
-			if !slices.Contains(p.TranslationBlocks, blockID) {
-				p.TranslationBlocks = append(p.TranslationBlocks, blockID)
-			}
-		}
-		p.TranslationScopeKind = "chapter"
-		p.enable, p.queueTranslation = true, true
-		err = s.Store.saveProcessing(p)
-		return result, err
-	}
-	return result, nil
+type translationRequest struct {
+	document, block string
+	chapter         *PageRange
+	replace         bool
 }
 
-// Callers hold queue.mu. Snapshot and queue the replacement atomically so
-// readers and annotation reconciliation retain the last successful translation.
-// Only the text row is redone: a table's conversion has its own row and queue.
-func (s *translationService) queueTranslationBlock(p Processing, item TranslationBlock) error {
-	active := p.Translating != nil && (p.Translating.Status == "running" || p.Translating.Status == "queued")
-	if active && (item.Status == "running" || item.Status == "pending") && (p.Enabled || slices.Contains(p.TranslationBlocks, item.BlockID)) {
-		return nil
-	}
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
-	s.Store.processingWriteMu.Lock()
-	defer s.Store.processingWriteMu.Unlock()
-	tx, err := s.Store.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err = tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
-SELECT document_id,block_id,source_hash,body FROM translations
-WHERE document_id=? AND block_id=? AND source_hash=? AND status='complete'
-ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`, p.DocumentID, item.BlockID, item.SourceHash); err != nil {
-		return err
-	}
-	item.Status, item.Error, item.FormulaMarkdown = "pending", "", ""
-	item.Sentences = []TranslationSentence{}
-	item.Table = nil
-	if _, err = tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?)
-ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body`, p.DocumentID, item.BlockID, item.SourceHash, item.Status, jsonText(item)); err != nil {
-		return err
-	}
-	if (!p.Enabled || len(p.TranslationBlocks) > 0 || !active) && !slices.Contains(p.TranslationBlocks, item.BlockID) {
-		p.TranslationBlocks = append(p.TranslationBlocks, item.BlockID)
-		p.TranslationScopeKind = "paragraph"
-	}
-	if p.Translating == nil || p.Translating.Status != "running" {
-		p.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译指定段落"}
-	}
-	aggregateProcessing(&p)
-	p.UpdatedAt = now()
-	if _, err = tx.Exec("UPDATE document_processing SET phase=?,status=?,body=? WHERE document_id=?", p.Phase, p.Status, jsonText(p), p.DocumentID); err != nil {
-		return err
-	}
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	s.publishChanges(p.DocumentID, []TranslationBlock{item})
-	return nil
+type translationRejection struct {
+	status  int
+	message string
 }
 
-// Requesting a range is explicit consent, so it also resumes paused processing.
-// Book pages that were never parsed go through the layout lane first.
+func (e translationRejection) Error() string { return e.message }
+
+func (s *translationService) requestTranslation(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		BlockID string `json:"blockId"`
+		Force   bool   `json:"force"`
+	}
+	if decode(w, r, &in) {
+		s.respondTranslation(w, translationRequest{document: r.PathValue("id"), block: in.BlockID, replace: in.Force})
+	}
+}
+
 func (s *translationService) requestTranslationRange(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || d.Type != "pdf" {
-		fail(w, 404, "PDF 不存在")
-		return
-	}
-	var req struct {
-		FromPage    int  `json:"fromPage"`
-		ToPage      int  `json:"toPage"`
+	var in struct {
+		PageRange
 		Retranslate bool `json:"retranslate"`
 	}
-	if !decode(w, r, &req) {
-		return
+	if decode(w, r, &in) {
+		s.respondTranslation(w, translationRequest{document: r.PathValue("id"), chapter: &in.PageRange, replace: in.Retranslate})
 	}
+}
+
+func (s *translationService) respondTranslation(w http.ResponseWriter, req translationRequest) {
+	result, err := s.submitTranslation(req)
+	var rejection translationRejection
+	switch {
+	case errors.As(err, &rejection):
+		fail(w, rejection.status, rejection.message)
+	case err != nil:
+		fail(w, 500, "无法保存翻译任务")
+	case req.chapter != nil:
+		respond(w, 202, result)
+	default:
+		respond(w, 202, map[string]bool{"queued": true})
+	}
+}
+
+// A plan is a proposed state transition. Constructing it neither cancels a
+// worker nor writes anything. Only an accepted plan may cross the join barrier.
+type translationPlan struct {
+	restart                    *translationRunOptions
+	state                      Processing
+	result                     translationRange
+	preempt                    bool
+	restore, previous, pending []TranslationBlock
+}
+
+func (s *translationService) submitTranslation(req translationRequest) (result translationRange, err error) {
 	s.queue.control.Lock()
 	defer s.queue.control.Unlock()
 	s.queue.mu.Lock()
 	defer s.queue.mu.Unlock()
-	p, err := s.Store.processing(d.ID)
-	if err != nil {
-		p = initialProcessing(d.ID)
-	}
-	if p.Retranslating {
-		fail(w, 409, "正文正在重新解析，请稍后再试")
-		return
-	}
-	var known *layoutManifest
-	m, err := s.readLayout(d.ID)
-	pages := m.Pages
-	if err == nil {
-		known = &m
-	} else if !d.ByChapter {
-		fail(w, 409, "正文仍在解析中")
-		return
-	} else if pages, err = pdfPageCount(s.Store.File(d)); err != nil {
-		// Some PDFs defeat the page-tree reader; the layout worker clamps the range.
-		pages = req.ToPage
-	}
-	if req.FromPage < 1 || req.ToPage < req.FromPage || req.ToPage > pages {
-		fail(w, 400, "页码范围无效")
-		return
-	}
-	var items []TranslationBlock
-	if known != nil {
-		if items, err = s.translations(d.ID, m); err != nil {
-			fail(w, 500, "无法读取译文")
+	started := time.Now()
+	phase := "validation"
+	defer func() {
+		if !req.replace || (err == nil && result.Queued == 0) {
 			return
 		}
-	}
-	if req.Retranslate {
-		if !d.ByChapter || known == nil || len(unparsedPages(known, req.FromPage, req.ToPage)) > 0 {
-			fail(w, 409, "请先完成本章解析和翻译")
-			return
-		}
-		chapter := m
-		chapter.Blocks = nil
-		for _, b := range m.Blocks {
-			if b.Page >= req.FromPage && b.Page <= req.ToPage {
-				chapter.Blocks = append(chapter.Blocks, b)
+		level, outcome := slog.LevelInfo, "queued"
+		if err != nil {
+			level, outcome = slog.LevelError, "failed"
+			var rejected translationRejection
+			if errors.As(err, &rejected) {
+				phase, outcome = "validation", "rejected"
 			}
 		}
-		if _, err = s.preemptParagraphTranslation(d.ID, m); err != nil {
-			fail(w, 500, "无法停止旧段落翻译")
-			return
+		if req.chapter != nil {
+			s.diagnosticEvent(level, "translation.chapter.retranslation", "documentId", req.document, "phase", phase, "outcome", outcome, "count", result.Queued, "durationMs", time.Since(started).Milliseconds())
+		} else if err == nil {
+			s.diagnosticEvent(level, "translation.block_queued", "documentId", req.document, "blockId", req.block)
+		} else if phase == "enqueue" {
+			s.diagnosticEvent(level, "translation.block_queue_failed", "documentId", req.document, "errorCode", "save")
 		}
-		if err = s.prepareChapterRetranslation(d.ID, chapter); err != nil {
-			fail(w, 409, "无法开始本章重译，请等待当前翻译完成后重试")
-			return
-		}
-		result, err := s.queueTranslationInput(d, chapter)
+	}()
+	if req.chapter != nil && s.queue.active[req.document] != nil {
+		var plan translationPlan
+		plan, err = s.planTranslation(req, false)
 		if err != nil {
-			fail(w, 500, "无法安排翻译任务")
-			return
+			return result, err
 		}
-		respond(w, 202, result)
-		return
+		if plan.preempt {
+			// The queue's blocked set prevents a new claim while mu is released.
+			// Keep the durable scope until the new one commits, even across a crash.
+			phase = "join"
+			s.diagnosticEvent(slog.LevelInfo, "translation.paragraph_preempt.start", "documentId", req.document)
+			defer func() {
+				level, outcome := slog.LevelInfo, "complete"
+				if err != nil {
+					level, outcome = slog.LevelError, "failed"
+				}
+				s.diagnosticEvent(level, "translation.paragraph_preempt.finish", "documentId", req.document, "outcome", outcome, "durationMs", time.Since(started).Milliseconds())
+			}()
+			s.queue.joinLocked(req.document)
+		}
 	}
-	start, end, ok := chapterWindow(known, items, req.FromPage, req.ToPage)
-	if !ok {
-		respond(w, 202, translationRange{})
-		return
-	}
-	p, err = s.preemptParagraphTranslation(d.ID, m)
+	phase = "enqueue"
+	return s.enqueueTranslationLocked(req, false)
+}
+
+// queue.mu is held. A chapter finishing layout enters here too. Nothing
+// waits for a worker while feed.mu, processingWriteMu or a transaction is held.
+func (s *translationService) enqueueTranslationLocked(req translationRequest, afterLayout bool) (translationRange, error) {
+	s.feed.mu.Lock()
+	defer s.feed.mu.Unlock()
+	s.Store.processingWriteMu.Lock()
+	defer s.Store.processingWriteMu.Unlock()
+	plan, err := s.planTranslation(req, afterLayout)
 	if err != nil {
-		fail(w, 500, "无法停止旧段落翻译")
-		return
+		return translationRange{}, err
 	}
-	if d.ByChapter && len(unparsedPages(known, start, end)) > 0 {
-		if s.queue.active[d.ID] != nil {
-			fail(w, 409, "正在处理其他章节，请稍后再试")
-			return
+	if plan.state.DocumentID == "" {
+		return translationRange{}, nil
+	}
+	if err = s.commitTranslationPlan(plan); err != nil {
+		return translationRange{}, err
+	}
+	return plan.result, nil
+}
+
+func (s *translationService) planTranslation(req translationRequest, afterLayout bool) (translationPlan, error) {
+	var plan translationPlan
+	d, err := s.Store.ActiveDocument(req.document)
+	if errors.Is(err, sql.ErrNoRows) {
+		return plan, translationRejection{404, "文档不存在"}
+	}
+	if err != nil {
+		return plan, err
+	}
+	p, err := s.Store.processing(d.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		p = initialProcessing(d.ID)
+	} else if err != nil {
+		return plan, err
+	}
+	if p.Retranslating || s.queue.blocked[d.ID] {
+		return plan, translationRejection{409, "正文正在重新解析，请稍后再试"}
+	}
+	m, err := s.readLayout(d.ID)
+	missing := errors.Is(err, os.ErrNotExist)
+	if err != nil && !missing {
+		return plan, err
+	}
+	input := m
+	if span := req.chapter; span != nil {
+		if span.From < 1 || span.To < span.From {
+			return plan, translationRejection{400, "页码范围无效"}
 		}
-		p.Enabled, p.Chapter = true, &PageRange{req.FromPage, req.ToPage}
+		pages := m.Pages
+		if missing {
+			if !d.ByChapter {
+				return plan, translationRejection{409, "正文仍在解析中"}
+			}
+			pages, err = pdfPageCount(s.Store.File(d))
+			if err != nil {
+				pages = span.To
+			}
+		}
+		if span.To > pages && !afterLayout {
+			return plan, translationRejection{400, "页码范围无效"}
+		}
+		input = m.inRange(*span)
+		plan.result.Parsing = missing || len(unparsedPages(&m, span.From, min(span.To, pages))) != 0
+		if req.replace && (!d.ByChapter || plan.result.Parsing) {
+			return plan, translationRejection{409, "请先完成本章解析和翻译"}
+		}
+		if afterLayout && (p.Chapter == nil || *p.Chapter != *span || plan.result.Parsing) {
+			return plan, translationRejection{409, "本章解析任务已变更"}
+		}
+		plan.preempt = len(p.TranslationBlocks) > 0 && p.TranslationScopeKind != "chapter"
+		if !afterLayout && ((plan.result.Parsing && s.queue.active[d.ID] != nil && !plan.preempt) || p.Chapter != nil) {
+			return plan, translationRejection{409, "正在处理其他章节，请稍后再试"}
+		}
+	} else {
+		if req.replace && strings.TrimSpace(req.block) == "" {
+			return plan, translationRejection{400, "重新翻译需要指定段落"}
+		}
+		if req.block == "" && d.ByChapter {
+			return plan, translationRejection{400, "图书请按章节翻译"}
+		}
+		if missing || p.Chapter != nil || req.replace && p.Phase == "learning" {
+			return plan, translationRejection{409, "正文仍在解析中"}
+		}
+		if !req.replace && !p.Enabled {
+			return plan, translationRejection{409, "请先开始翻译"}
+		}
+		if p.TranslationScopeKind == "chapter" && len(p.TranslationBlocks) > 0 {
+			return plan, translationRejection{409, "请先暂停或完成当前章节翻译，再重新翻译单个段落"}
+		}
+		if req.block != "" {
+			input = selectTranslationBlocks(m, []string{req.block})
+			if len(input.textItems()) == 0 {
+				return plan, translationRejection{404, "没有可翻译的段落"}
+			}
+		}
+	}
+	ids := input.blockIDs()
+	if plan.preempt {
+		ids = append(ids, p.TranslationBlocks...)
+	}
+	rows, err := loadTranslationRows(s.Store.DB, d.ID, ids, plan.preempt || req.replace)
+	if err != nil {
+		return plan, err
+	}
+	if plan.preempt {
+		plan.restore = rows.retract(selectTranslationBlocks(m, p.TranslationBlocks))
+		p.TranslationBlocks, p.TranslationScopeKind = nil, ""
+		p.Translating = nil
+	}
+	if plan.result.Parsing {
+		p.Enabled, p.Chapter = true, req.chapter
 		p.TranslationScopeKind = "chapter"
 		p.Phase, p.Status, p.Detail = "learning", "queued", "等待解析本章"
 		p.Translating, p.CompletedAt = nil, ""
-		if err = s.Store.saveProcessing(p); err != nil {
-			fail(w, 500, "无法安排解析任务")
-			return
-		}
-		respond(w, 202, translationRange{Parsing: true})
-		return
+		plan.state = p
+		return plan, nil
 	}
-	result, err := s.queueTranslationRange(d, m, req.FromPage, req.ToPage)
-	if err != nil {
-		fail(w, 500, "无法安排翻译任务")
-		return
-	}
-	respond(w, 202, result)
+	return plan.queueText(req, p, input, rows, afterLayout)
 }
 
-// The canceled worker has joined. Revoke only its unfinished current records,
-// restoring a successful replacement snapshot when one exists.
-func (s *translationService) retractParagraphTranslations(documentID string, input translationInput) error {
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
-	tx, err := s.Store.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var restored []TranslationBlock
-	for _, item := range input.translationItems() {
-		if item.Conversion != "" {
-			continue
+func (plan translationPlan) queueText(req translationRequest, p Processing, input layoutManifest, rows translationRows, afterLayout bool) (translationPlan, error) {
+	active := p.Translating != nil && (p.Translating.Status == "running" || p.Translating.Status == "queued")
+	var scope []string
+	for _, para := range input.translationParagraphs() {
+		key := translationKey{para.BlockID, para.SourceHash}
+		current, saved := rows.current[key]
+		status := current.Status
+		if !saved && input.Run != "" && rows.translated[para.BlockID] {
+			status = "failed"
 		}
-		var body string
-		err = tx.QueryRow("SELECT body FROM translations WHERE document_id=? AND block_id=? AND source_hash=?", documentID, item.BlockID, item.SourceHash).Scan(&body)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if err = json.Unmarshal([]byte(body), &item); err != nil {
-			return err
-		}
-		if item.Status == "complete" {
-			continue
-		}
-		err = tx.QueryRow("SELECT body FROM translation_previous WHERE document_id=? AND block_id=? AND source_hash=?", documentID, item.BlockID, item.SourceHash).Scan(&body)
-		if err == nil {
-			item = TranslationBlock{}
-			if err = json.Unmarshal([]byte(body), &item); err != nil {
-				return err
+		if req.replace {
+			if req.chapter != nil && status != "complete" && status != "failed" {
+				return translationPlan{}, translationRejection{409, "无法开始本章重译，请等待当前翻译完成后重试"}
 			}
-		} else if errors.Is(err, sql.ErrNoRows) {
-			item.Status, item.Error, item.FormulaMarkdown = "idle", "", ""
-			item.Sentences = []TranslationSentence{}
-		} else {
-			return err
+			if req.chapter == nil && active && (status == "running" || status == "pending") && (p.Enabled || slices.Contains(p.TranslationBlocks, para.BlockID)) {
+				return translationPlan{}, nil
+			}
+			if status == "complete" {
+				plan.previous = append(plan.previous, current)
+			}
+		} else if status == "complete" {
+			continue
 		}
-		if _, err = tx.Exec("UPDATE translations SET status=?,body=? WHERE document_id=? AND block_id=? AND source_hash=?", item.Status, jsonText(item), documentID, item.BlockID, item.SourceHash); err != nil {
-			return err
+		scope = append(scope, para.BlockID)
+		if !req.replace && (status == "pending" || status == "running") {
+			continue
 		}
-		if _, err = tx.Exec("DELETE FROM translation_previous WHERE document_id=? AND block_id=? AND source_hash=?", documentID, item.BlockID, item.SourceHash); err != nil {
-			return err
-		}
-		restored = append(restored, item)
+		plan.pending = append(plan.pending, TranslationBlock{BlockID: para.BlockID, SourceHash: para.SourceHash, Status: "pending", Sentences: []TranslationSentence{}})
+		plan.result.Queued++
+		plan.result.Characters += utf8.RuneCountInString(para.Source)
 	}
-	if err = tx.Commit(); err != nil {
-		return err
+	if len(scope) == 0 && !afterLayout {
+		return translationPlan{}, nil
 	}
-	s.publishChanges(documentID, restored)
-	return nil
+	p.Chapter = nil
+	if req.chapter != nil {
+		p.Enabled = true
+		p.TranslationScopeKind = "chapter"
+	} else if req.block != "" && (!p.Enabled || len(p.TranslationBlocks) > 0 || (!active && req.replace)) {
+		p.TranslationScopeKind = "paragraph"
+	}
+	if p.TranslationScopeKind != "" {
+		seen := map[string]bool{}
+		for _, id := range p.TranslationBlocks {
+			seen[id] = true
+		}
+		for _, block := range scope {
+			if !seen[block] {
+				p.TranslationBlocks = append(p.TranslationBlocks, block)
+			}
+		}
+	}
+	if p.Translating == nil || p.Translating.Status != "running" {
+		p.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译正文"}
+		p.WaitReason = ""
+	}
+	aggregateProcessing(&p)
+	plan.state = p
+	return plan, nil
 }

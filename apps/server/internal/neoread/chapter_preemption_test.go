@@ -150,8 +150,8 @@ func TestChapterPreemptsAndJoinsParagraphBeforeGeneration(t *testing.T) {
 			default:
 			}
 			state, _ := s.Store.processing("doc")
-			if state.TranslationScopeKind == "chapter" || len(state.TranslationBlocks) != 0 {
-				t.Fatal("chapter scope was published before join", state)
+			if state.TranslationScopeKind != "paragraph" || !slices.Equal(state.TranslationBlocks, []string{oldID}) {
+				t.Fatal("durable scope changed before join", state)
 			}
 			release.Do(func() { close(releaseJoin) })
 			select {

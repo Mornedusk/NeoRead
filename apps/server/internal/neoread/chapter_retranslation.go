@@ -1,60 +1,101 @@
 package neoread
 
-import (
-	"errors"
-	"log/slog"
-)
+import "database/sql"
 
-// Callers hold queue.mu. Save the old chapter and its annotation anchors
-// before making completed units eligible for the shared translation queue.
-func (s *translationService) prepareChapterRetranslation(documentID string, input layoutManifest) error {
-	items, err := s.translationRecords(documentID, input, chapterProgress, input.blockIDs())
-	if err != nil {
-		return err
-	}
-	for _, item := range items {
-		// Image conversions have their own queue and never hold text back.
-		if item.Conversion != "" {
+// Project the exact rows that would remain after withdrawing a paragraph
+// scope. The resulting view is also the input to chapter eligibility checks.
+func (rows translationRows) retract(input layoutManifest) []TranslationBlock {
+	var changes []TranslationBlock
+	for _, item := range input.textItems() {
+		key := item.key()
+		current, ok := rows.current[key]
+		if !ok || current.Status == "complete" {
 			continue
 		}
-		if item.Status != "complete" && item.Status != "failed" {
-			return errors.New("chapter translation is not finished")
+		if previous, ok := rows.previous[key]; ok {
+			item = previous
+		} else {
+			item.Status = "idle"
+		}
+		rows.current[key] = item
+		changes = append(changes, item)
+	}
+	return changes
+}
+
+func writeTextRow(tx *sql.Tx, id string, item TranslationBlock) error {
+	item.Table = nil
+	_, err := tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?)
+ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body`, id, item.BlockID, item.SourceHash, item.Status, jsonText(item))
+	return err
+}
+
+func (plan translationPlan) write(tx *sql.Tx) error {
+	id := plan.state.DocumentID
+	var active bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM documents WHERE id=? AND type='pdf' AND deleted_at='')", id).Scan(&active); err != nil {
+		return err
+	}
+	if !active {
+		return translationRejection{404, "文档不存在"}
+	}
+	for _, item := range plan.restore {
+		if err := writeTextRow(tx, id, item); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM translation_previous WHERE document_id=? AND block_id=? AND source_hash=?", id, item.BlockID, item.SourceHash); err != nil {
+			return err
 		}
 	}
-	s.feed.mu.Lock()
-	defer s.feed.mu.Unlock()
+	if len(plan.previous) > 0 || plan.restart != nil {
+		if err := captureAnnotationAnchors(tx, id, plan.previous); err != nil {
+			return err
+		}
+		if plan.restart != nil {
+			if _, err := tx.Exec("INSERT INTO translation_restarts(document_id,options) VALUES(?,?) ON CONFLICT(document_id) DO UPDATE SET options=excluded.options", id, jsonText(plan.restart)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
+ SELECT document_id,block_id,source_hash,body FROM translations WHERE document_id=? AND status='complete'
+ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`, id); err != nil {
+				return err
+			}
+		} else {
+			for _, item := range plan.previous {
+				if _, err := tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body) VALUES(?,?,?,?)
+ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`, id, item.BlockID, item.SourceHash, jsonText(item)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for _, item := range plan.pending {
+		if err := writeTextRow(tx, id, item); err != nil {
+			return err
+		}
+	}
+	if len(plan.pending) > 0 || plan.restart != nil {
+		if _, err := tx.Exec("INSERT INTO annotation_recovery(document_id,checked) VALUES(?,0) ON CONFLICT(document_id) DO UPDATE SET checked=0", id); err != nil {
+			return err
+		}
+	}
+	return writeProcessing(tx, plan.state)
+}
+
+// Caller holds feed.mu and processingWriteMu until every committed change
+// has been published. A failure at any row leaves the old scope intact.
+func (s *translationService) commitTranslationPlan(plan translationPlan) error {
 	tx, err := s.Store.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err = captureAnnotationAnchors(tx, documentID, items); err != nil {
+	if err = plan.write(tx); err != nil {
 		return err
-	}
-	count := 0
-	for _, item := range items {
-		if item.Conversion != "" {
-			continue
-		}
-		if item.Status != "complete" {
-			continue
-		}
-		if _, err = tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
-SELECT document_id,block_id,source_hash,body FROM translations WHERE document_id=? AND block_id=? AND source_hash=? AND status='complete'
-ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`, documentID, item.BlockID, item.SourceHash); err != nil {
-			return err
-		}
-		item.Status, item.Error, item.FormulaMarkdown = "idle", "", ""
-		item.Sentences = []TranslationSentence{}
-		item.Table = nil
-		if _, err = tx.Exec("UPDATE translations SET status='idle',body=? WHERE document_id=? AND block_id=? AND source_hash=?", jsonText(item), documentID, item.BlockID, item.SourceHash); err != nil {
-			return err
-		}
-		count++
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.diagnosticEvent(slog.LevelInfo, "translation.chapter.retranslation", "documentId", documentID, "count", count)
+	s.publishChanges(plan.state.DocumentID, append(plan.restore, plan.pending...))
 	return nil
 }

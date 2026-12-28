@@ -94,8 +94,7 @@ func (s *processingQueue) requeueInterrupted(id, detail string) {
 		return
 	}
 	p.Status, p.Detail = "queued", detail
-	p.recoverStages, p.resetStages = true, true
-	_ = s.Store.saveProcessing(p)
+	_ = s.Store.updateProcessing(p, restoreInterrupted)
 }
 
 func (s *libraryService) restoreDocument(w http.ResponseWriter, r *http.Request) {

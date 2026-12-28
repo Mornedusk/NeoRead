@@ -466,7 +466,7 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 	if err != nil {
 		return err
 	}
-	doc, err := s.Store.Document(p.DocumentID)
+	doc, err := s.Store.ActiveDocument(p.DocumentID)
 	if err != nil {
 		return err
 	}
@@ -494,7 +494,7 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 		if len(items) > 0 {
 			p.Phase = "translating"
 			p.Detail = fmt.Sprintf("正在翻译正文 · %d / %d 段", p.TranslationsDone, p.TranslationsTotal)
-			if err = s.Store.saveProcessing(*p); err != nil {
+			if err = s.Store.updateProcessing(*p, translationProgress); err != nil {
 				return err
 			}
 		}
@@ -515,7 +515,7 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 			// the batch boundary instead of decoding every row on each line.
 			p.TranslationsDone++
 			p.Detail = fmt.Sprintf("正在翻译正文 · %d / %d 段", p.TranslationsDone, p.TranslationsTotal)
-			if err := s.Store.saveProcessing(*p); err != nil {
+			if err := s.Store.updateProcessing(*p, translationProgress); err != nil {
 				log.Printf("cannot save translation progress: %v", err)
 			}
 		}
@@ -648,7 +648,7 @@ func (s *translationService) agentConfigOrWait(p *Processing, options *translati
 	}
 	p.WaitReason = ""
 	s.diagnosticEvent(slog.LevelWarn, "translation.agent_waiting", "documentId", p.DocumentID, "reasonCode", reason)
-	return config, true, s.Store.saveProcessing(*p)
+	return config, true, s.Store.updateProcessing(*p, translationProgress)
 }
 
 // agentBlockedError pauses the queue after a provider call fails.
@@ -671,5 +671,5 @@ func (s *translationService) waitForBlockedAgent(p *Processing, blocked agentBlo
 	p.Detail = "翻译已暂停：" + blocked.Error()
 	p.WaitReason = string(fault.KindOf(blocked))
 	s.diagnosticEvent(slog.LevelWarn, "translation.agent_blocked", "documentId", p.DocumentID, "errorCode", p.WaitReason)
-	return s.Store.saveProcessing(*p)
+	return s.Store.updateProcessing(*p, translationProgress)
 }

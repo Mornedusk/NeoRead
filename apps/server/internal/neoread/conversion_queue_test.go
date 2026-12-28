@@ -106,14 +106,7 @@ func TestChapterRequestDoesNotRedoFinishedConversions(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	table := m.Blocks[1]
 	saveCompleteTable(t, s, table)
-	d, err := s.Store.Document("doc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.processing.queue.mu.Lock()
-	_, err = s.translation.queueTranslationInput(d, m)
-	s.processing.queue.mu.Unlock()
-	if err != nil {
+	if _, err := s.translation.submitTranslation(translationRequest{document: "doc", chapter: &PageRange{1, 1}}); err != nil {
 		t.Fatal(err)
 	}
 	if row := conversionStatus(t, s, table); row.Status != "complete" || row.TableMarkdown != tableResult {
@@ -126,10 +119,10 @@ func TestChapterRetranslationKeepsCaptionedTable(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	table := m.Blocks[1]
 	saveCompleteTable(t, s, table)
-	m.Blocks = m.Blocks[1:]
-	s.processing.queue.mu.Lock()
-	err := s.translation.prepareChapterRetranslation("doc", m)
-	s.processing.queue.mu.Unlock()
+	if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.translation.submitTranslation(translationRequest{document: "doc", chapter: &PageRange{1, 1}, replace: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,13 +134,13 @@ func TestChapterRetranslationKeepsCaptionedTable(t *testing.T) {
 // Only image-queue saves replace the conversion stage; a text lane save that
 // carries an old copy leaves it alone.
 func TestLaneSaveKeepsConversionStage(t *testing.T) {
-	current := Processing{Converting: &ProcessingStage{Status: "running"}, ConversionsDone: 3, ConversionsTotal: 4}
-	lane := Processing{lane: "translating", Status: "running", Converting: &ProcessingStage{Status: "waiting"}}
-	if got := mergeProcessing(current, lane); got.Converting.Status != "running" || got.ConversionsDone != 3 {
+	current := Processing{LayoutRevision: "new-scan", Converting: &ProcessingStage{Status: "running"}, ConversionsDone: 3, ConversionsTotal: 4}
+	lane := Processing{LayoutRevision: "old-scan", Status: "running", Converting: &ProcessingStage{Status: "waiting"}}
+	if got := mergeProcessing(current, lane, translationProgress); got.Converting.Status != "running" || got.ConversionsDone != 3 || got.LayoutRevision != "new-scan" {
 		t.Fatalf("lane save replaced the conversion stage: %+v", got.Converting)
 	}
-	queue := Processing{Converting: &ProcessingStage{Status: "complete"}, ConversionsDone: 4, ConversionsTotal: 4, convertingUpdate: true}
-	if got := mergeProcessing(current, queue); got.Converting.Status != "complete" || got.ConversionsDone != 4 {
+	queue := Processing{Converting: &ProcessingStage{Status: "complete"}, ConversionsDone: 4, ConversionsTotal: 4}
+	if got := mergeProcessing(current, queue, conversionProgress); got.Converting.Status != "complete" || got.ConversionsDone != 4 {
 		t.Fatalf("image queue save dropped: %+v", got.Converting)
 	}
 }
@@ -180,12 +173,12 @@ func TestConversionStageSaveKeepsLaneProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.lane, p.Status, p.TranslationsDone, p.TranslationsTotal = "translating", "running", 5, 9
-	if err = s.Store.saveProcessing(p); err != nil {
+	p.Status, p.TranslationsDone, p.TranslationsTotal = "running", 5, 9
+	if err = s.Store.updateProcessing(p, translationProgress); err != nil {
 		t.Fatal(err)
 	}
-	stale.Converting, stale.convertingUpdate = &ProcessingStage{Status: "running"}, true
-	if err = s.Store.saveProcessing(stale); err != nil {
+	stale.Converting = &ProcessingStage{Status: "running"}
+	if err = s.Store.updateProcessing(stale, conversionProgress); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.Store.processing("doc")

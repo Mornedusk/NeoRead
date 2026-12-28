@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -519,12 +520,19 @@ func captureAnnotationAnchors(tx *sql.Tx, document string, translations []Transl
 		return err
 	}
 	for key, body := range rows {
-		var a Annotation
-		if err = json.Unmarshal([]byte(body), &a); err != nil {
+		var anchor struct {
+			Location json.RawMessage
+			Quote    string
+		}
+		if err = json.Unmarshal([]byte(body), &anchor); err != nil {
 			return err
 		}
-		a = enrichTranslationAnnotation(a, translations)
-		if _, err = tx.Exec("UPDATE annotations SET body=? WHERE id=? AND document_id=?", jsonText(a), key, document); err != nil {
+		a := Annotation{Location: anchor.Location, Quote: anchor.Quote}
+		updated := enrichTranslationAnnotation(a, translations)
+		if bytes.Equal(updated.Location, a.Location) {
+			continue
+		}
+		if _, err = tx.Exec("UPDATE annotations SET body=json_set(body,'$.location',json(?)) WHERE id=? AND document_id=?", string(updated.Location), key, document); err != nil {
 			return err
 		}
 	}

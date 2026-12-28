@@ -47,8 +47,8 @@ func countTranslationStatus(out *translationChapterStatus, items []TranslationBl
 }
 
 func (s *translationService) translationChapterState(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || d.Type != "pdf" || !d.ByChapter {
+	d, err := s.Store.ActiveDocument(r.PathValue("id"))
+	if err != nil || !d.ByChapter {
 		fail(w, 404, "图书不存在")
 		return
 	}
@@ -69,13 +69,7 @@ func (s *translationService) translationChapterState(w http.ResponseWriter, r *h
 	m, err := s.readLayout(d.ID)
 	if err == nil {
 		known = &m
-		chapter := m
-		chapter.Blocks = nil
-		for _, b := range m.Blocks {
-			if b.Page >= req.FromPage && b.Page <= req.ToPage {
-				chapter.Blocks = append(chapter.Blocks, b)
-			}
-		}
+		chapter := m.inRange(PageRange{req.FromPage, req.ToPage})
 		items, err := s.translationRecords(d.ID, chapter, chapterProgress, chapter.blockIDs())
 		if err != nil {
 			fail(w, 500, "无法读取译文")

@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log"
@@ -36,31 +37,21 @@ type Processing struct {
 	Translating *ProcessingStage `json:"translating,omitempty"`
 	// Converting is the image queue's stage: formulas and tables, independent
 	// of text translation.
-	Converting       *ProcessingStage `json:"converting,omitempty"`
-	ConversionsDone  int              `json:"conversionsDone,omitempty"`
-	ConversionsTotal int              `json:"conversionsTotal,omitempty"`
-	// convertingUpdate marks a save from the image queue: only these replace
-	// the conversion stage, so text lane saves never overwrite its progress.
-	convertingUpdate  bool
-	scanTextChanged   bool
-	lane              string
-	resetStages       bool
-	wakeStages        bool
-	recoverStages     bool
-	queueTranslation  bool
-	enable            bool
-	UsageTracked      bool   `json:"usageTracked,omitempty"`
-	StartedAt         string `json:"startedAt,omitempty"`
-	CompletedAt       string `json:"completedAt,omitempty"`
-	Incomplete        bool   `json:"incomplete"`
-	DocumentID        string `json:"documentId"`
-	Phase             string `json:"phase"`
-	Status            string `json:"status"`
-	PagesDone         int    `json:"pagesDone"`
-	PagesTotal        int    `json:"pagesTotal"`
-	TranslationsDone  int    `json:"translationsDone"`
-	TranslationsTotal int    `json:"translationsTotal"`
-	Detail            string `json:"detail"`
+	Converting        *ProcessingStage `json:"converting,omitempty"`
+	ConversionsDone   int              `json:"conversionsDone,omitempty"`
+	ConversionsTotal  int              `json:"conversionsTotal,omitempty"`
+	UsageTracked      bool             `json:"usageTracked,omitempty"`
+	StartedAt         string           `json:"startedAt,omitempty"`
+	CompletedAt       string           `json:"completedAt,omitempty"`
+	Incomplete        bool             `json:"incomplete"`
+	DocumentID        string           `json:"documentId"`
+	Phase             string           `json:"phase"`
+	Status            string           `json:"status"`
+	PagesDone         int              `json:"pagesDone"`
+	PagesTotal        int              `json:"pagesTotal"`
+	TranslationsDone  int              `json:"translationsDone"`
+	TranslationsTotal int              `json:"translationsTotal"`
+	Detail            string           `json:"detail"`
 	// WaitReason records the fault kind of a failed call. Empty for an unavailable agent.
 	WaitReason string `json:"waitReason,omitempty"`
 	Warning    string `json:"warning,omitempty"`
@@ -136,22 +127,33 @@ func (s *Store) processing(id string) (Processing, error) {
 	return p, e
 }
 func (s *Store) saveProcessing(p Processing) error {
+	return s.updateProcessing(p, replaceProcessing)
+}
+func (s *Store) updateProcessing(p Processing, op processingUpdate) error {
 	s.processingWriteMu.Lock()
 	defer s.processingWriteMu.Unlock()
-	if p.lane != "" || p.resetStages || p.wakeStages || p.recoverStages || p.queueTranslation || p.enable || p.convertingUpdate {
+	if op != replaceProcessing {
 		current, err := s.processing(p.DocumentID)
 		if err != nil {
 			return err
 		}
-		p = mergeProcessing(current, p)
+		p = mergeProcessing(current, p, op)
 	}
+	return writeProcessing(s.DB, p)
+}
+
+type processingWriter interface {
+	Exec(string, ...any) (sql.Result, error)
+}
+
+func writeProcessing(db processingWriter, p Processing) error {
 	normalizeNoTextProcessing(&p)
 	p.UpdatedAt = now()
 	b, e := json.Marshal(p)
 	if e != nil {
 		return e
 	}
-	_, e = s.DB.Exec("INSERT INTO document_processing(document_id,phase,status,body) VALUES(?,?,?,?) ON CONFLICT(document_id) DO UPDATE SET phase=excluded.phase,status=excluded.status,body=excluded.body", p.DocumentID, p.Phase, p.Status, b)
+	_, e = db.Exec("INSERT INTO document_processing(document_id,phase,status,body) VALUES(?,?,?,?) ON CONFLICT(document_id) DO UPDATE SET phase=excluded.phase,status=excluded.status,body=excluded.body", p.DocumentID, p.Phase, p.Status, b)
 	return e
 }
 func initialProcessing(id string) Processing {
@@ -249,52 +251,42 @@ func (s *processingService) processingList(w http.ResponseWriter, r *http.Reques
 	respond(w, 200, out)
 }
 func (s *processingService) retryProcessing(w http.ResponseWriter, r *http.Request) {
-	d, e := s.Store.Document(r.PathValue("id"))
+	p, err := s.retryDocument(r.PathValue("id"))
+	respondProcessing(w, p, err)
+}
+func (s *processingService) retryDocument(id string) (Processing, error) {
+	s.queue.control.Lock()
+	defer s.queue.control.Unlock()
+	d, e := s.Store.ActiveDocument(id)
 	if e != nil {
-		fail(w, 404, "文档不存在")
-		return
+		return Processing{}, e
 	}
 	s.queue.mu.Lock()
 	defer s.queue.mu.Unlock()
 	p, e := s.Store.processing(d.ID)
-	if e != nil {
+	if errors.Is(e, sql.ErrNoRows) {
 		e = s.Store.enqueueDocument(d)
 		if e == nil {
 			p, e = s.Store.processing(d.ID)
 		}
 	}
 	if e != nil {
-		fail(w, 500, "无法创建解析任务")
-		return
+		return p, e
 	}
 	if !p.Enabled {
-		fail(w, 409, "请先开始翻译")
-		return
+		return p, translationRejection{409, "请先开始翻译"}
 	}
-	if p.Status == "complete" || (p.Status == "running" && !hasFailedStage(p)) {
-		respond(w, 200, p)
-		return
+	if p.Status == "complete" || p.Status == "running" && !hasFailedStage(p) {
+		return p, nil
 	}
-	p.Status = "queued"
-	p.Detail = "等待继续处理"
-	p.resetStages = true
-	if e = s.translation.retryFailedTranslations(d.ID); e != nil {
-		fail(w, 500, "无法恢复翻译任务")
-		return
+	p.Status, p.Detail = "queued", "等待继续处理"
+	if e = s.translation.resumeTranslation(p, retryFailed); e != nil {
+		return p, e
 	}
-	if e = s.Store.saveProcessing(p); e != nil {
-		fail(w, 500, "无法继续处理")
-		return
-	}
-	latest, err := s.Store.processing(d.ID)
-	if err != nil {
-		fail(w, 500, "无法读取处理状态")
-		return
-	}
-	respond(w, 200, latest)
+	return s.Store.processing(id)
 }
 func (s *processingService) documentBlocks(w http.ResponseWriter, r *http.Request) {
-	d, e := s.Store.Document(r.PathValue("id"))
+	d, e := s.Store.ActiveDocument(r.PathValue("id"))
 	if e != nil {
 		fail(w, 404, "文档不存在")
 		return
@@ -401,8 +393,7 @@ func (s *processingService) start(parent context.Context, background ...func(con
 			}
 			p.Status = "queued"
 			p.Detail = "继续上次的处理"
-			p.recoverStages = true
-			_ = s.Store.saveProcessing(p)
+			_ = s.Store.updateProcessing(p, recoverRunning)
 		}
 	}
 	for _, phase := range processingLanes(physicalMemoryBytes()) {
@@ -479,7 +470,7 @@ func (s *processingService) start(parent context.Context, background ...func(con
 }
 
 func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
-	d, e := s.Store.Document(p.DocumentID)
+	d, e := s.Store.ActiveDocument(p.DocumentID)
 	if e != nil {
 		return e
 	}

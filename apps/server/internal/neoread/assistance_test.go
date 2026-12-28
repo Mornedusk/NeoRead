@@ -228,8 +228,8 @@ func TestPausedParallelProgressCannotReenableProcessing(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale := p
-	stale.Enabled, stale.lane, stale.Status = true, "translating", "queued"
-	if err := s.Store.saveProcessing(stale); err != nil {
+	stale.Enabled, stale.Status = true, "queued"
+	if err := s.Store.updateProcessing(stale, translationProgress); err != nil {
 		t.Fatal(err)
 	}
 	s.processing.queue.wakeProcessing()

@@ -209,7 +209,7 @@ func (s *processingService) parseBookBatch(ctx context.Context, documentID strin
 	lock.Lock()
 	defer lock.Unlock()
 	progress := bookLayoutProgress{}
-	d, err := s.Store.Document(documentID)
+	d, err := s.Store.ActiveDocument(documentID)
 	if err != nil {
 		return progress, bookLayoutFailed("document", "document_unreadable", "store", err)
 	}
@@ -273,13 +273,7 @@ func (s *processingService) parseBookBatch(ctx context.Context, documentID strin
 // parsed pages. Their records stay synthesized idle states: nothing is saved
 // or queued, so parsing never starts translation.
 func (s *translationService) publishParsedTranslations(id string, m layoutManifest, from, to int) error {
-	pages := m
-	pages.Blocks = nil
-	for _, b := range m.Blocks {
-		if b.Page >= from && b.Page <= to {
-			pages.Blocks = append(pages.Blocks, b)
-		}
-	}
+	pages := m.inRange(PageRange{from, to})
 	s.feed.mu.Lock()
 	defer s.feed.mu.Unlock()
 	return s.publishBlocks(id, pages, nil)

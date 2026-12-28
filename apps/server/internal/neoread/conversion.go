@@ -236,8 +236,7 @@ func (s *processingService) convertImage(ctx context.Context, documentID string,
 			defer s.queue.mu.Unlock()
 			if p, err := s.Store.processing(documentID); err == nil && (p.Converting == nil || p.Converting.Status != "running") {
 				p.Converting = &ProcessingStage{Status: "running", Detail: "本地识别文字、公式与表格"}
-				p.convertingUpdate = true
-				_ = s.Store.saveProcessing(p)
+				_ = s.Store.updateProcessing(p, conversionProgress)
 			}
 		})
 		if callErr != nil && strings.Contains(callErr.Error(), "未返回完整") {
@@ -291,9 +290,11 @@ func (s *processingService) updateConversionProgress(documentID string, m layout
 		err = s.conversionProgress(&p, m)
 	}
 	if err == nil {
-		p.convertingUpdate = true
-		p.scanTextChanged = scanChanged
-		err = s.Store.saveProcessing(p)
+		op := conversionProgress
+		if scanChanged {
+			op = scanTextProgress
+		}
+		err = s.Store.updateProcessing(p, op)
 		if err == nil && p.Converting != nil && p.Converting.Status == "complete" && hasScanText(m) {
 			err = s.Store.queueDocumentCorpus(documentID)
 		}
@@ -372,8 +373,8 @@ func (s *processingService) recoverConversions() {
 // requestConversions queues one block's image work immediately: it neither
 // starts nor waits for a translation run, and it leaves text rows untouched.
 func (s *processingService) requestConversions(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || d.Type != "pdf" || d.DeletedAt != "" {
+	d, err := s.Store.ActiveDocument(r.PathValue("id"))
+	if err != nil {
 		fail(w, 404, "文档不存在")
 		return
 	}
