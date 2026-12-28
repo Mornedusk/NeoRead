@@ -37,6 +37,20 @@ func TestTOCEntry(t *testing.T) {
 	}
 }
 
+func TestTOCAttachedSpacedLeader(t *testing.T) {
+	for _, tc := range []struct{ line, title, page string }{
+		{"The General Case. . . . 275", "The General Case", "275"},
+		{"Magnetic Fields. . . . 373", "Magnetic Fields", "373"},
+		{"The General Case. . . . . . 275", "The General Case", "275"},
+		{"Magnetic Fields. . . . . . . . 373", "Magnetic Fields", "373"},
+		{"Ch.  . . . . . . 3", "Ch.", "3"},
+	} {
+		if got := parseTOCEntry("content", tc.line); got == nil || *got != (TOCEntry{tc.title, tc.page}) {
+			t.Errorf("%q: %+v", tc.line, got)
+		}
+	}
+}
+
 func TestTOCEffectiveText(t *testing.T) {
 	for _, tc := range []struct {
 		native, ocr, source string
