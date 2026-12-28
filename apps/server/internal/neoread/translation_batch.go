@@ -19,7 +19,9 @@ import (
 	"neoread.local/server/internal/harness"
 )
 
-const translationBatchCharacters = 10000
+// About eight 400-character paragraphs per step, so block-based CLIs can
+// publish progress without paying the context overhead on every paragraph.
+const translationBatchCharacters = 3200
 const (
 	defaultTextConcurrency = 3
 	minTextConcurrency     = 1

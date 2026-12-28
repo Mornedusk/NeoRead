@@ -88,6 +88,29 @@ func TestTranslationBatchBoundariesAndContext(t *testing.T) {
 		t.Fatal("metadata not attached")
 	}
 }
+
+func TestTranslationPaperBatchSizeAndContext(t *testing.T) {
+	var m layoutManifest
+	var items []TranslationBlock
+	for i := range 24 {
+		b := PDFBlock{ID: fmt.Sprintf("p1-b%d", i+1), Page: 1, Label: "text", Text: strings.Repeat("Sentence. ", 40) + "Done."}
+		m.Blocks = append(m.Blocks, b)
+		items = append(items, newTranslation(b))
+	}
+	batches := translationBatches(m, items, translationBatchCharacters)
+	if len(batches) != 3 {
+		t.Fatalf("got %d batches for 24 paper paragraphs", len(batches))
+	}
+	for i, batch := range batches {
+		if len(batch.Paragraphs) != 8 || batch.Paragraphs[0].BlockID != m.Blocks[i*8].ID {
+			t.Fatalf("batch %d has %d paragraphs", i, len(batch.Paragraphs))
+		}
+	}
+	middle := batches[1]
+	if len(middle.Before) != 2 || len(middle.After) != 2 || middle.Before[0].BlockID != "p1-b7" || middle.Before[1].BlockID != "p1-b8" || middle.After[0].BlockID != "p1-b17" || middle.After[1].BlockID != "p1-b18" {
+		t.Fatal("missing adjacent paragraphs")
+	}
+}
 func TestTranslationJSONLPublishesOnlyCompleteValidatedLines(t *testing.T) {
 	p := translationParagraph{BlockID: "p1-b1", SourceHash: "version", Source: "Sentence."}
 	var saved []TranslationBlock
@@ -136,7 +159,7 @@ func TestTranslationRunsThreeBatchesAndSavesBeforeProviderCompletes(t *testing.T
 	m.Blocks[2].ID = "p1-b3"
 	m.Blocks[3].ID = "p1-b4"
 	for i := range m.Blocks {
-		m.Blocks[i].Text = strings.Repeat(fmt.Sprintf("段%d", i), 5001)
+		m.Blocks[i].Text = strings.Repeat(fmt.Sprintf("段%d", i), translationBatchCharacters/2+1)
 	}
 	started := make(chan string, 4)
 	released := make(chan struct{})
