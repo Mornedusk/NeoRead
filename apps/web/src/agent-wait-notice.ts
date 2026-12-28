@@ -36,8 +36,8 @@ export function agentWaitNotice(
       description: `${paused}，更换模型后自动继续`,
     };
   return {
-    title: "主 Agent 不可用",
-    description: `${paused}，选择并测试主 Agent 后自动继续`,
+    title: "翻译助手不可用",
+    description: `${paused}，请在设置中检查或切换翻译助手，恢复可用后将自动继续`,
   };
 }
 
@@ -52,8 +52,10 @@ export function useAgentWaitNotice(
   openSettings: () => void,
 ) {
   const documents = useReaderStore((s) => s.documents);
-  const primary =
-    useReaderStore((s) => s.aiConfig && translationAssistant(s.aiConfig)) ?? "";
+  const assistant = useReaderStore((s) => {
+    const id = s.aiConfig && translationAssistant(s.aiConfig);
+    return s.providers.find((p) => p.id === id)?.name || id || "";
+  });
   const announced = useRef(new Set<string>());
   const shown = useRef(false);
   const open = useRef(openSettings);
@@ -71,7 +73,7 @@ export function useAgentWaitNotice(
       const titles = ids.map(
         (id) => documents.find((d) => d.id === id)?.title || "未命名文档",
       );
-      const notice = agentWaitNotice(titles, primary, reason);
+      const notice = agentWaitNotice(titles, assistant, reason);
       shown.current = true;
       toast.warning(notice.title, {
         id: toastId,
@@ -100,7 +102,7 @@ export function useAgentWaitNotice(
       if (!ids.length) shown.current = false;
     }, settleMs);
     return () => clearTimeout(timer);
-  }, [key, documents, primary, reason]);
+  }, [key, documents, assistant, reason]);
   useEffect(
     () => () => {
       toast.dismiss(toastId);

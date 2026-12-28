@@ -49,7 +49,8 @@ describe("useAgentWaitNotice", () => {
         { id: "a", title: "Paper A" },
         { id: "b", title: "Paper B" },
       ] as never,
-      aiConfig: { primary: "codex" } as never,
+      aiConfig: { primary: "agy", translationProvider: "dsh", models: {} },
+      providers: [{ id: "dsh", name: "DeepSeek Harness" }] as never,
     });
     host = document.createElement("div");
     document.body.append(host);
@@ -62,22 +63,37 @@ describe("useAgentWaitNotice", () => {
     vi.unstubAllGlobals();
   });
 
-  it("points an unusable agent to Agent settings", async () => {
+  it("directs paused translation to its own assistant settings", async () => {
     const open = vi.fn();
     await render([job("a", true)], open);
-    expect(lastTitle()).toBe("主 Agent 不可用");
-    expect(lastOptions().description).toContain("Paper A");
+    expect(lastTitle()).toBe("翻译助手不可用");
+    expect(lastOptions().description).toBe(
+      "《Paper A》的翻译已暂停，请在设置中检查或切换翻译助手，恢复可用后将自动继续",
+    );
     lastOptions().action.onClick();
     expect(open).toHaveBeenCalled();
   });
 
   it("names a rejected login or exhausted quota of the connected agent", async () => {
     await render([job("a", true, "authentication")]);
-    expect(lastTitle()).toBe("codex 登录已失效");
+    expect(lastTitle()).toBe("DeepSeek Harness 登录已失效");
     lastOptions().action.onClick();
     // A new document waiting reopens the notice with its own reason.
     await render([job("b", true, "billing")]);
-    expect(lastTitle()).toBe("codex 额度不足");
+    expect(lastTitle()).toBe("DeepSeek Harness 额度不足");
+  });
+
+  it("identifies the effective assistant when only parallel translation waits", async () => {
+    useReaderStore.setState({ aiConfig: { primary: "agy", models: {} } });
+    await render([
+      {
+        ...job("a", false, "permission"),
+        status: "running",
+        translating: { status: "waiting", detail: "" },
+      },
+    ]);
+    expect(lastTitle()).toBe("agy 无权使用当前模型");
+    expect(lastOptions().description).toContain("《Paper A》的翻译已暂停");
   });
 
   it("stays closed after dismissal until another document waits, and closes on resume", async () => {

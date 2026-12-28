@@ -98,7 +98,9 @@ export function App() {
     setSettingsTarget(target);
     setSettings(true);
   };
-  useAgentWaitNotice(jobs, () => setSettings(true));
+  useAgentWaitNotice(jobs, () =>
+    openSettings({ tab: "agent", anchor: "settings-task-models" }),
+  );
   const [about, setAbout] = useState(false);
   const [commandQuery, setCommandQuery] = useState("");
   const [busy, setBusy] = useState(false);
