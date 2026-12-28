@@ -152,3 +152,16 @@ it("rejects a two-row group even when its tallest spans line up", () => {
   ];
   expect(readingRegions([formula], group).blocks).toHaveLength(1);
 });
+
+it("keeps a slightly lower wrapped label in its own column", () => {
+  const left = column(0.05, 0.25, 0),
+    right = column(0.55, 0.2, 1);
+  const { blocks } = readingRegions(
+    [left, right],
+    [loose("(2.1)", 0.85, 0.252)],
+  );
+  expect(blocks[0].bounds).toEqual(left.bounds);
+  expect(blocks[1].text).toBe("(2.1)");
+  const alone = readingRegions([left], [loose("(2.1)", 0.85, 0.252)]);
+  expect(alone.blocks[0].bounds).toEqual(left.bounds);
+});

@@ -113,16 +113,31 @@ function formulaGroups(items: NumberCandidate[], spans: TextSpan[]) {
   for (const number of items.filter(numberLike)) {
     const b = number.bounds,
       x = b.x + b.width / 2;
+    const wrapDistance = 2 * Math.max(line, b.height);
     const candidates = formulas
       .flatMap((f) => {
         const fb = f.bounds,
           right = fb.x + fb.width;
         const gap = relation(fb, b).below;
         const covered = intersection(fb, b) / (b.width * b.height);
+        // A same-row label cannot jump half a page or a neighbouring
+        // column whose formula ends just above this line.
         const same = rowOverlap(fb, b) && right <= b.x + 0.005;
         const wrapped =
-          gap >= -line * 0.3 && gap <= line * 1.5 && x > fb.x + fb.width / 2;
+          gap >= -line * 0.3 && gap <= wrapDistance && x > fb.x + fb.width / 2;
         if (covered < 0.5 && !same && !wrapped) return [];
+        if (
+          b.x - right > 0.5 ||
+          formulas.some(
+            (other) =>
+              other !== f &&
+              other.bounds.x >= right &&
+              other.bounds.x < x &&
+              other.bounds.y <= b.y &&
+              relation(other.bounds, b).below <= wrapDistance,
+          )
+        )
+          return [];
         const crop = union([
           fb,
           ...(groups.get(f) ?? []).map((n) => n.bounds),
