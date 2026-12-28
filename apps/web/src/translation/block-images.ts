@@ -20,7 +20,10 @@ type Resource = {
 };
 type Entry = {
   id: string;
-  subscribers: Map<symbol, { width: number; receive: Listener }>;
+  subscribers: Map<
+    symbol,
+    { width: number; receive: Listener; delivered?: string }
+  >;
   resource?: Resource;
   active?: AbortController;
 };
@@ -44,12 +47,26 @@ export function blockImageCache(render: Render) {
       free(entry.resource);
     }
   }
+  function notify(entry: Entry, failed = false) {
+    const resource = entry.resource;
+    for (const subscriber of entry.subscribers.values()) {
+      if (resource && resource.width >= subscriber.width) {
+        if (subscriber.delivered === resource.url) continue;
+        subscriber.delivered = resource.url;
+        subscriber.receive(resource.url);
+      } else if (failed) subscriber.receive(undefined);
+    }
+  }
   function pump() {
     while (busy < 2 && queue.size) {
       const entry = queue.values().next().value!;
       queue.delete(entry);
       const width = demand(entry);
-      if (entry.active || width <= (entry.resource?.width ?? 0)) continue;
+      if (width <= (entry.resource?.width ?? 0)) {
+        notify(entry);
+        continue;
+      }
+      if (entry.active) continue;
       const controller = (entry.active = new AbortController());
       busy++;
       void draw(entry, width, controller.signal).finally(() => {
@@ -87,19 +104,9 @@ export function blockImageCache(render: Render) {
       free(entry.resource);
       entry.resource = resource;
       pixels += resource.pixels;
-      if (demand(entry) <= width)
-        for (const { receive } of entry.subscribers.values())
-          receive(resource.url);
+      notify(entry);
     } catch {
-      if (!signal.aborted && demand(entry) <= width)
-        for (const subscriber of entry.subscribers.values()) {
-          const available = entry.resource;
-          subscriber.receive(
-            available && available.width >= subscriber.width
-              ? available.url
-              : undefined,
-          );
-        }
+      if (!signal.aborted && demand(entry) <= width) notify(entry, true);
     } finally {
       if (pending) URL.revokeObjectURL(pending);
     }
@@ -111,15 +118,17 @@ export function blockImageCache(render: Render) {
     const key = Symbol();
     width = Math.ceil(width / 256) * 256;
     entry.subscribers.set(key, { width, receive });
-    if (entry.resource && entry.resource.width >= width)
-      receive(entry.resource.url);
+    if (entry.resource && entry.resource.width >= width) notify(entry);
     else {
       queue.add(entry);
       pump();
     }
     return () => {
       entry.subscribers.delete(key);
-      if (entry.subscribers.size) return;
+      if (entry.subscribers.size) {
+        notify(entry);
+        return;
+      }
       queue.delete(entry);
       if (entry.active) {
         entry.active.abort();

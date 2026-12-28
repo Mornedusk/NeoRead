@@ -102,3 +102,29 @@ it("never reports an undersized cached crop as a successful upgrade", async () =
   expect(large).toHaveBeenLastCalledWith("blob:2");
   cache.dispose();
 });
+
+it("delivers a cached small image once when a queued upgrade leaves while both slots are busy", async () => {
+  const finish: ((blob: Blob) => void)[] = [];
+  const render = vi.fn(
+    () => new Promise<Blob>((resolve) => finish.push(resolve)),
+  );
+  const cache = blockImageCache(render),
+    small = vi.fn(),
+    large = vi.fn();
+  cache.subscribe("A", 300, small);
+  cache.subscribe("B", 300, vi.fn());
+  cache.subscribe("C", 300, vi.fn());
+  const leave = cache.subscribe("A", 1200, large);
+  finish[0](new Blob());
+  await tick();
+  expect(render).toHaveBeenCalledTimes(3);
+  leave();
+  expect(small).toHaveBeenCalledWith("blob:1");
+  finish[1](new Blob());
+  finish[2](new Blob());
+  await tick();
+  expect(small).toHaveBeenCalledOnce();
+  expect(large).not.toHaveBeenCalled();
+  expect(render).toHaveBeenCalledTimes(3);
+  cache.dispose();
+});
