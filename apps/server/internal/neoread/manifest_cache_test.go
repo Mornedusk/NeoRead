@@ -17,6 +17,17 @@ func TestManifestCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a, _ := s.indexedLayout("doc")
+	b, _ := s.indexedLayout("doc")
+	block := first.Blocks[0]
+	if a.index() != b.index() || a.index().byID[block.ID] != 0 || a.selectPages(PageRange{block.Page, block.Page}).Blocks[0].ID != block.ID {
+		t.Fatal("index not shared")
+	}
+	selected := a.selectIDs([]string{"missing", block.ID, block.ID})
+	if len(selected.Blocks) != 1 || selected.Blocks[0].ID != block.ID {
+		t.Fatal("wrong subset")
+	}
+	selected.Blocks[0].ID = "mutated"
 	var wg sync.WaitGroup
 	for range 12 {
 		wg.Go(func() {

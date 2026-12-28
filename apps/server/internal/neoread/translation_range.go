@@ -178,7 +178,8 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 	if p.Retranslating || s.queue.blocked[d.ID] {
 		return plan, translationRejection{409, "正文正在重新解析，请稍后再试"}
 	}
-	m, err := s.readLayout(d.ID)
+	layout, err := s.indexedLayout(d.ID)
+	m := layout.layoutManifest
 	missing := errors.Is(err, os.ErrNotExist)
 	if err != nil && !missing {
 		return plan, err
@@ -201,7 +202,7 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 		if span.To > pages && !afterLayout {
 			return plan, translationRejection{400, "页码范围无效"}
 		}
-		input = m.inRange(*span)
+		input = layout.selectPages(*span)
 		plan.result.Parsing = missing || span.unparsed(&m) > 0
 		if req.replace && (!d.ByChapter || plan.result.Parsing) {
 			return plan, translationRejection{409, "请先完成本章解析和翻译"}
@@ -230,10 +231,17 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 			return plan, translationRejection{409, "请先暂停或完成当前章节翻译，再重新翻译单个段落"}
 		}
 		if req.block != "" {
-			input = selectTranslationBlocks(m, []string{req.block})
-			if len(input.textItems()) == 0 {
-				return plan, translationRejection{404, "没有可翻译的段落"}
-			}
+			input = layout.selectIDs([]string{req.block})
+		} else {
+			input = m.clone()
+		}
+	}
+	if err := s.applyScanText(d.ID, input.Blocks); err != nil {
+		return plan, err
+	}
+	if req.chapter == nil && req.block != "" {
+		if len(input.textItems()) == 0 {
+			return plan, translationRejection{404, "没有可翻译的段落"}
 		}
 	}
 	ids := input.blockIDs()
@@ -245,7 +253,11 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 		return plan, err
 	}
 	if plan.preempt {
-		plan.restore = rows.retract(selectTranslationBlocks(m, p.TranslationBlocks))
+		previous := layout.selectIDs(p.TranslationBlocks)
+		if err := s.applyScanText(d.ID, previous.Blocks); err != nil {
+			return plan, err
+		}
+		plan.restore = rows.retract(previous)
 		p.TranslationBlocks, p.TranslationScopeKind = nil, ""
 		p.Translating = nil
 	}

@@ -76,6 +76,9 @@ func TestLayoutPublicationPreflight(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
+			if tc == "success" && bytes.ContainsAny(after, "\r\n") {
+				t.Fatal("indented manifest")
+			}
 			if tc != "success" {
 				if err == nil || !bytes.Equal(after, []byte(before)) {
 					t.Fatal("published invalid draft", err)

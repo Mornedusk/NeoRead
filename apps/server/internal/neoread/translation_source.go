@@ -1,22 +1,37 @@
 package neoread
 
 import (
+	"slices"
 	"strings"
 )
 
 func selectTranslationBlocks(m layoutManifest, ids []string) layoutManifest {
-	selected := make(map[string]struct{}, len(ids))
+	return indexLayout(m).selectIDs(ids)
+}
+func (m indexedLayout) selectIDs(ids []string) layoutManifest {
+	positions := make([]int, 0, len(ids))
 	for _, id := range ids {
-		selected[id] = struct{}{}
-	}
-	blocks := make([]PDFBlock, 0, len(ids))
-	for _, block := range m.Blocks {
-		if _, ok := selected[block.ID]; ok {
-			blocks = append(blocks, block)
+		if i, ok := m.index().byID[id]; ok {
+			positions = append(positions, i)
 		}
 	}
-	m.Blocks = blocks
-	return m
+	return m.subset(positions)
+}
+func (m indexedLayout) selectPages(span PageRange) layoutManifest {
+	var positions []int
+	for p := span.From; p <= min(span.To, m.Pages); p++ {
+		positions = append(positions, m.index().byPage[p]...)
+	}
+	return m.subset(positions)
+}
+func (m indexedLayout) subset(positions []int) layoutManifest {
+	slices.Sort(positions)
+	out := m.layoutManifest
+	out.Blocks = make([]PDFBlock, 0, len(positions))
+	for _, i := range slices.Compact(positions) {
+		out.Blocks = append(out.Blocks, m.Blocks[i])
+	}
+	return out
 }
 
 // Translation operates on ordered text independently of page geometry.

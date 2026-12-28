@@ -233,7 +233,7 @@ func prepareLayout(dir, work string, target layoutTarget) (layoutDraft, error) {
 	if err = fields.set("blocks", rows); err != nil {
 		return draft, err
 	}
-	draft.data, err = json.MarshalIndent(fields.root, "", "  ")
+	draft.data, err = json.Marshal(fields.root)
 	if err != nil {
 		return draft, err
 	}
