@@ -1,9 +1,12 @@
-import { isPDFDelimiterAssembly } from "@neoread/core/pdf";
-import { visualMathCrop } from "./visual-math-gate";
+import { union, isPDFDelimiterAssembly } from "@neoread/core/pdf";
+import { hasVisualMath } from "./visual-math-gate";
+import { constrainCrop } from "./crop-bounds";
 import { attachFormulaNumbers } from "./formula-numbers";
 import { groupFigures } from "./layout-figures";
 import {
   bibliographies,
+  minimumConfidence,
+  spanCoverage,
   partitionText,
   type Region,
   type TextSpan,
@@ -143,15 +146,36 @@ export function readingRegions(raw: Region[], input: TextSpan[]) {
     ...final.unmatched.filter((s) => isPDFDelimiterAssembly(s.text)),
     ...input.filter((s) => illegalControl.test(s.text)),
   ];
+  // Each piece has one owner, including non-advancing glyphs. On equal
+  // coverage retain the first block in reading order.
+  const evidence = composed.map((): Region["bounds"][] => []);
+  for (const item of [
+    ...extra,
+    ...inline.filter((r) => r.confidence >= minimumConfidence),
+  ]) {
+    let best = -1,
+      score = 0;
+    composed.forEach((r, i) => {
+      if (r.label !== "text") return;
+      const coverage = spanCoverage(r.bounds, item.bounds);
+      if (coverage > score) {
+        score = coverage;
+        best = i;
+      }
+    });
+    if (best >= 0 && (!("label" in item) || score >= 0.5))
+      evidence[best].push(item.bounds);
+  }
   const routed = composed.map((region, i) => {
     if (region.label !== "text") return region;
-    const cropBounds = visualMathCrop(
+    const group = final.groups[i];
+    if (!evidence[i].length && !hasVisualMath(group)) return region;
+    const cropBounds = constrainCrop(
       region.bounds,
-      final.groups[i],
-      inline,
-      extra,
+      union([region.bounds, ...group.map((s) => s.bounds), ...evidence[i]]),
+      composed,
     );
-    return cropBounds ? { ...region, ocr: true as const, cropBounds } : region;
+    return { ...region, ocr: true as const, cropBounds };
   });
   return readingBlocks(routed, final);
 }

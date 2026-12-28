@@ -195,7 +195,7 @@ export interface TextPartition {
 
 // PDF.js gives non-advancing combining glyphs a real origin but zero
 // width. Their coverage is the fraction of the vertical segment in the box.
-function spanCoverage(region: Box, span: Box) {
+export function spanCoverage(region: Box, span: Box) {
   if (!span.height) return 0;
   if (span.width)
     return intersection(region, span) / (span.width * span.height);

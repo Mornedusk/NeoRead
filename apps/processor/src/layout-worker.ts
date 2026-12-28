@@ -223,7 +223,13 @@ async function runJob(args: string[], resident = false) {
           block.image = `assets/${block.id}.png`;
           await writeFile(
             join(output, block.image),
-            cropPNG(canvas, composed[i].cropBounds ?? block.bounds),
+            cropPNG(
+              canvas,
+              composed[i].cropBounds ?? block.bounds,
+              block.ocr
+                ? { anchor: block.bounds, siblings: composed }
+                : undefined,
+            ),
             { mode: 0o600 },
           );
         }
