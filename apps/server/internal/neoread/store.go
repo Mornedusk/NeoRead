@@ -115,18 +115,14 @@ func OpenStore(root string) (*Store, error) {
 			}
 		}
 	}
-	db, err := sql.Open("sqlite", path)
+	// Connection-local pragmas must also apply when database/sql replaces a connection.
+	const options = "?_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_pragma=cache_size(-64000)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(268435456)"
+	db, err := sql.Open("sqlite", path+options)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(`PRAGMA journal_mode=WAL;
- PRAGMA synchronous=NORMAL;
- PRAGMA foreign_keys=ON;
- PRAGMA busy_timeout=5000;
- PRAGMA cache_size=-64000;
- PRAGMA temp_store=MEMORY;
- PRAGMA mmap_size=268435456;
  CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY,type TEXT NOT NULL,title TEXT NOT NULL,author TEXT NOT NULL,size INTEGER NOT NULL,created_at TEXT NOT NULL,last_opened_at TEXT NOT NULL,favorite INTEGER NOT NULL DEFAULT 0,progress TEXT,percentage REAL NOT NULL DEFAULT 0);
  DROP TABLE IF EXISTS document_integrity;
  CREATE TABLE IF NOT EXISTS document_navigation(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,revision INTEGER NOT NULL,body TEXT NOT NULL);
@@ -198,7 +194,7 @@ func OpenStore(root string) (*Store, error) {
 		return nil, err
 	}
 	if path != ":memory:" {
-		readers, err := sql.Open("sqlite", path+"?_pragma=query_only(ON)&_pragma=busy_timeout(5000)")
+		readers, err := sql.Open("sqlite", path+options+"&_pragma=query_only(ON)")
 		if err != nil {
 			db.Close()
 			return nil, err
