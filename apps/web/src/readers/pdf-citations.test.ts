@@ -66,6 +66,38 @@ it("only falls back to numbered bibliography blocks, preserving references withi
   expect(numberedReference([block, refs], "8")).toBeUndefined();
 });
 
+it.each([
+  ["14", "15"],
+  ["^{14}", "^{15}"],
+  ["(14)", "(15)"],
+  ["14.", "15."],
+  ["[14]", "[15]"],
+])(
+  "locates %s and %s using the same ordinal boundaries as reflow",
+  (first, second) => {
+    const refs = {
+      ...block,
+      label: "reference",
+      text: "plain extraction",
+      mathText:
+        first +
+        " First.\n" +
+        second +
+        " R. D. Milroy, Phys. Plasmas 6 , 2771 (1999).",
+    };
+    expect(numberedReference([refs], "15")?.y).toBeCloseTo(0.45);
+    expect(numberedReference([refs], "6")).toBeUndefined();
+    const merged = {
+      ...refs,
+      text: refs.mathText.replace("\n", " "),
+      mathText: undefined,
+    };
+    expect(numberedReference([merged], "15")?.y).toBeGreaterThan(
+      block.bounds.y,
+    );
+  },
+);
+
 it("uses glyph widths for proportional-font lines and excludes the next line's baseline", async () => {
   const glyphs = [...("WWWW[6]" + "i".repeat(30))].map((unicode) => ({
     unicode,

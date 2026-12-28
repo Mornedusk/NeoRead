@@ -1,6 +1,7 @@
 import type { PDFDocumentProxy } from "../pdfjs";
 import type { PDFBlock, PDFLocation } from "@neoread/core";
 import { destinationPoint } from "./pdf-link-preview";
+import { referenceEntries } from "./reference-entries";
 
 // TextContent can merge differently colored links into an entire line. Use the
 // PDF's glyph advances, distributing the line's remaining width over its spaces.
@@ -137,16 +138,21 @@ export function numberedReference(
 ): PDFLocation | undefined {
   for (const block of blocks) {
     if (!["reference", "reference_content"].includes(block.label)) continue;
-    const lines = block.text.split("\n");
-    for (const [index, line] of lines.entries()) {
-      const number = /^\s*(?:\[(\d+)\]|(\d+)\.)\s/.exec(line);
-      if ((number?.[1] ?? number?.[2]) === label)
-        return {
-          type: "pdf",
-          page: block.page,
-          x: block.bounds.x,
-          y: block.bounds.y + (block.bounds.height * index) / lines.length,
-        };
-    }
+    const text = (block.mathText ?? block.text).trim();
+    const entry = referenceEntries(text).find((item) => item.label === label);
+    if (!entry) continue;
+    // Preserve line positions when available. A merged run without line
+    // geometry can only estimate its PDF position from the text offset.
+    const lines = text.split("\n").length;
+    const fraction =
+      lines > 1
+        ? (text.slice(0, entry.offset).split("\n").length - 1) / lines
+        : entry.offset / text.length;
+    return {
+      type: "pdf",
+      page: block.page,
+      x: block.bounds.x,
+      y: block.bounds.y + block.bounds.height * fraction,
+    };
   }
 }

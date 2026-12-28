@@ -4,15 +4,7 @@ import type { NavigationToken } from "../readers/navigation-token";
 import { copyText } from "../chat/clipboard";
 import { blockActionsHold } from "../BlockActions";
 import { useReaderStore } from "../store";
-import { ReadingLinkNavigation } from "../reading-links";
-import {
-  act,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ComponentProps,
-} from "react";
+import { act, useEffect, useMemo, useState, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -67,37 +59,19 @@ vi.mock("../chat/clipboard", () => ({
   copyText: vi.fn(async () => true),
   copyImage: vi.fn(async () => true),
 }));
-vi.mock("../chat/MessageMarkdown", () => ({
-  MessageMarkdown: ({
-    content,
-    citationBlockId,
-  }: {
-    content: string;
-    citationBlockId?: string;
-  }) => {
-    fixture.renderMarkdown(content);
-    const navigate = useContext(ReadingLinkNavigation);
-    const citation =
-      content === "如图三" ? "figure:3" : /^\[(\d+)\]$/.exec(content)?.[1];
-    return (
-      <p>
-        {citation ? (
-          <a
-            href={citation.startsWith("figure:") ? "#figure" : "#citation"}
-            onClick={(e) => {
-              e.preventDefault();
-              navigate?.(citationBlockId!, citation);
-            }}
-          >
-            {content}
-          </a>
-        ) : (
-          content
-        )}
-      </p>
-    );
-  },
-}));
+vi.mock(import("../chat/MessageMarkdown"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const { memo } = await import("react");
+  return {
+    ...actual,
+    MessageMarkdown: memo(
+      (props: ComponentProps<typeof actual.MessageMarkdown>) => {
+        fixture.renderMarkdown(props.content);
+        return <actual.MessageMarkdown {...props} />;
+      },
+    ),
+  };
+});
 const adapter = {
   open: vi.fn(async () => {}),
   getTOC: vi.fn(async () => []),
@@ -1265,7 +1239,9 @@ it("focuses the image from a translated figure reference even with sync disabled
   await click("关闭同步滚动");
   vi.mocked(adapter.focusBlock!).mockClear();
   await act(async () =>
-    host.querySelector<HTMLAnchorElement>('a[href="#figure"]')!.click(),
+    host
+      .querySelector<HTMLAnchorElement>("[data-translation-block] a")!
+      .click(),
   );
   expect(adapter.focusBlock).toHaveBeenCalledExactlyOnceWith(
     "figure-3",
@@ -2878,80 +2854,128 @@ it("keeps first-language reflow tools in sync with text and local recognition pr
   expect(host.querySelector("[aria-label='复制 LaTeX']")).toBeTruthy();
 });
 
-it("jumps to and highlights a citation within a merged reflow bibliography", async () => {
-  const reference = {
-    id: "p9-ref",
-    page: 9,
-    label: "reference",
-    text: "[1] First. [2] Second.",
-    bounds: { x: 0.1, y: 0.2, width: 0.8, height: 0.6 },
-  };
-  const paragraph = {
-    id: "p2-b2",
-    page: 2,
-    label: "text",
-    text: "Prior work [2].",
-    bounds: reference.bounds,
-  };
-  await renderReflowView(
-    defaultTheme,
-    [paragraph, reference],
-    [
-      {
-        id: "hit",
-        blockId: reference.id,
-        excerpt: "First",
-        location: { type: "pdf", page: 9 },
-      },
-    ],
-  );
-  const pane = host.querySelector<HTMLElement>(".translation-document")!;
-  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
-  const row = pane.querySelector<HTMLElement>(
-    '[data-reflow-block="p9-ref"][data-reader-row][data-search-hit]',
-  )!;
-  row.getBoundingClientRect = () =>
-    new DOMRect(0, 1000 - pane.scrollTop, 600, 400);
-  const second = row.querySelector<HTMLElement>('[data-reference-number="2"]')!;
-  second.getBoundingClientRect = () =>
-    new DOMRect(0, 1200 - pane.scrollTop, 600, 200);
-  const flash = vi.fn();
-  second.animate = flash;
-  expect(row.querySelector("a")).toBeNull();
-  await act(async () =>
-    pane
-      .querySelector<HTMLAnchorElement>('[data-reflow-source="p2-b2"] a')!
-      .click(),
-  );
-  expect(fixture.ready!.getLocation()).toMatchObject({
-    page: 9,
-    reflowBlockId: "p9-ref",
-    y: 0.5,
-  });
-  expect(pane.scrollTop).toBeCloseTo(900);
-  expect(flash).toHaveBeenCalledOnce();
+it("uses layout numbering and typesets a reference body without linking it", async () => {
+  await renderReflowView(defaultTheme, [
+    {
+      id: "p9-ref",
+      page: 9,
+      bounds: { x: 0.1, y: 0.2, width: 0.8, height: 0.6 },
+      label: "reference",
+      text: "15 R. D. Milroy, H 2 O, 1999.",
+      mathText: "^{15} R. D. Mil- roy, H_{2}O, 1999.",
+    },
+  ]);
+  const entry = host.querySelector('[data-reference-number="15"]')!;
+  expect(entry.querySelector(".reference-marker")?.textContent).toBe("15");
+  expect(entry.querySelector("sub")?.textContent).toBe("2");
+  expect(entry.textContent).toContain("Milroy, H2O");
+  expect(entry.querySelector("a")).toBeNull();
 });
+
+it.each([
+  ["Prior work [2].", undefined, "[1] First. [2] Second.", "2"],
+  [
+    "Prior work. 15",
+    "Prior work.^{15}",
+    "^{14} First. ^{15} R. D. Milroy.",
+    "15",
+  ],
+  ["Prior work.^{15}", undefined, "14 First. 15 R. D. Milroy.", "15"],
+  ["Prior work.^{15}", undefined, "[14] First. [15] R. D. Milroy.", "15"],
+])(
+  "jumps from %s to the second entry in %s / %s",
+  async (text, mathText, refs, label) => {
+    const reference = {
+      id: "p9-ref",
+      page: 9,
+      label: "reference",
+      text: refs,
+      bounds: { x: 0.1, y: 0.2, width: 0.8, height: 0.6 },
+    };
+    const paragraph = {
+      id: "p2-b2",
+      page: 2,
+      label: "text",
+      text,
+      mathText,
+      bounds: reference.bounds,
+    };
+    await renderReflowView(
+      defaultTheme,
+      [paragraph, reference],
+      [
+        {
+          id: "hit",
+          blockId: reference.id,
+          excerpt: "First",
+          location: { type: "pdf", page: 9 },
+        },
+      ],
+    );
+    const pane = host.querySelector<HTMLElement>(".translation-document")!;
+    pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+    const row = pane.querySelector<HTMLElement>(
+      '[data-reflow-block="p9-ref"][data-reader-row][data-search-hit]',
+    )!;
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, 1000 - pane.scrollTop, 600, 400);
+    const second = row.querySelector<HTMLElement>(
+      `[data-reference-number="${label}"]`,
+    )!;
+    expect(second.textContent).not.toContain("^{");
+    second.getBoundingClientRect = () =>
+      new DOMRect(0, 1200 - pane.scrollTop, 600, 200);
+    const flash = vi.fn();
+    second.animate = flash;
+    expect(row.querySelector("a")).toBeNull();
+    await act(async () =>
+      pane
+        .querySelector<HTMLAnchorElement>('[data-reflow-source="p2-b2"] a')!
+        .click(),
+    );
+    expect(fixture.ready!.getLocation()).toMatchObject({
+      page: 9,
+      reflowBlockId: "p9-ref",
+      y: 0.5,
+    });
+    expect(pane.scrollTop).toBeCloseTo(900);
+    expect(flash).toHaveBeenCalledOnce();
+  },
+);
 
 it.each(["对照", "译文"])(
   "aligns a merged citation to the outer row in %s",
   async (mode) => {
-    fixture.translations[0].sentences[0].target = "[2]";
+    fixture.translations[0].sentences[0].target = "离子速度。^{27,28}";
     const reference = {
       id: "refs",
       page: 9,
       label: "reference_content",
-      text: "[1] First. [2] Second.",
+      text: "27 First. 28 Second.",
+      mathText: "^{27} First. ^{28} Second.",
       bounds: { x: 0.1, y: 0.2, width: 0.8, height: 0.6 },
     };
     await renderView(defaultTheme, [
       reference,
-      { ...reference, id: "empty", label: "reference", text: "  " },
-      { ...reference, id: "crop", text: "", image: "references.png" },
+      {
+        ...reference,
+        id: "empty",
+        label: "reference",
+        text: "  ",
+        mathText: undefined,
+      },
+      {
+        ...reference,
+        id: "crop",
+        text: "",
+        mathText: undefined,
+        image: "references.png",
+      },
     ]);
     await click(mode);
     const { pane, block } = translationGeometry();
     const link = block.querySelector<HTMLAnchorElement>(
-      "[data-translation-block] a",
+      "[data-translation-block] sup a:last-child",
     )!;
     expect(
       block.matches("section[data-reader-row]:not([data-translation-block])"),
@@ -2966,7 +2990,7 @@ it.each(["对照", "译文"])(
       'section[data-reader-row="refs"]',
     )!;
     const entry = row.querySelector<HTMLElement>(
-      '[data-reference-number="2"]',
+      '[data-reference-number="28"]',
     )!;
     row.getBoundingClientRect = () =>
       new DOMRect(0, 1000 - pane.scrollTop, 600, 400);
