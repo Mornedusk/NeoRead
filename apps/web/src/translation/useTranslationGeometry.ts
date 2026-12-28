@@ -24,7 +24,6 @@ export function useTranslationGeometry(
     focusedBlock,
     pressedBlock,
     translationMotion,
-    reading,
   }: ReturnType<typeof useReadingSession>,
   { visibleBlocks: blocks, error }: ReturnType<typeof useTranslationContent>,
   paneMode: "source" | "parallel" | "translation",
@@ -33,6 +32,11 @@ export function useTranslationGeometry(
   engine?: ReaderAdapter,
 ) {
   const track = useRef<HTMLDivElement>(null);
+  // This pane owns its resize anchor even while the PDF owns shared progress.
+  const local = useRef<PDFReadingAnchor | undefined>(undefined);
+  const reestimate = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   const [width, setWidth] = useState(800);
   const font =
     16 *
@@ -123,6 +127,7 @@ export function useTranslationGeometry(
       const top = host.scrollTop - v.origin;
       const next = rows.window(top, v.height, top - v.top);
       v.top = top;
+      if (measured.current) local.current = anchorAt(top + v.height / 2);
       if (next.start !== range.start || next.end !== range.end) setRange(next);
     },
     align() {
@@ -143,19 +148,14 @@ export function useTranslationGeometry(
         body.getBoundingClientRect().top - view.top + host.scrollTop;
       const v = viewport.current;
       const y = host.scrollTop + v.height / 2 - v.origin;
-      const index = rows.at(y);
-      const fraction =
-        index < 0
-          ? 0
-          : Math.min(
-              1,
-              Math.max(0, (y - rows.top(index)) / rows.height(index)),
-            );
+      const before = anchorAt(y);
       const changes: [number, number][] = [];
       for (const entry of entries) {
         if (entry.target === host) {
           const w = Math.round(entry.contentRect.width);
-          if (w > 0 && w !== width) setWidth(w);
+          clearTimeout(reestimate.current);
+          if (w > 0 && w !== width)
+            reestimate.current = setTimeout(() => setWidth(w), 120);
           continue;
         }
         const el = entry.target as HTMLElement;
@@ -171,7 +171,7 @@ export function useTranslationGeometry(
           entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height,
         ]);
       }
-      const delta = rows.measure(changes, index, fraction);
+      rows.measure(changes, -1);
       v.height = view.height || v.height;
       v.origin = origin;
       measured.current = true;
@@ -185,7 +185,7 @@ export function useTranslationGeometry(
       }
       if (destination.current) align();
       else {
-        if (delta) host.scrollTop += delta;
+        if (before) restoreLocal(host, before);
         refresh();
       }
     },
@@ -201,17 +201,11 @@ export function useTranslationGeometry(
     measured.current = false;
     const ro = (observer.current = new ResizeObserver(resize));
     ro.observe(host);
-    if (!destination.current && reading.current) {
-      const index = ids.get(reading.current.blockId);
-      if (index !== undefined && index < rows.length)
-        host.scrollTop =
-          v.origin +
-          rows.top(index) +
-          rows.height(index) * reading.current.fraction -
-          v.height / 2;
-    }
+    if (!destination.current && local.current)
+      restoreLocal(host, local.current);
     refresh();
     return () => {
+      clearTimeout(reestimate.current);
       observed.current.clear();
       ro.disconnect();
       observer.current = undefined;
@@ -258,6 +252,19 @@ export function useTranslationGeometry(
     keep(el?.closest<HTMLElement>("[data-reader-row]")?.dataset.readerRow);
   }
   const ordered = [...indexes].sort((a, b) => a - b);
+  function restoreLocal(host: HTMLElement, anchor: PDFReadingAnchor) {
+    const i = ids.get(anchor.blockId);
+    if (i === undefined || i >= rows.length) return;
+    const metric = metrics.get(anchor.blockId),
+      v = viewport.current;
+    const target =
+      v.origin +
+      rows.top(i) +
+      (metric?.margin ?? 0) +
+      (metric?.height || rows.height(i)) * anchor.fraction -
+      v.height / 2;
+    if (Math.abs(target - host.scrollTop) > 0.5) host.scrollTop = target;
+  }
   function capture(host: HTMLElement) {
     const v = viewport.current;
     if (!measured.current) {
@@ -279,7 +286,9 @@ export function useTranslationGeometry(
           ),
         };
     }
-    const y = host.scrollTop + v.height / 2 - v.origin;
+    return anchorAt(host.scrollTop + v.height / 2 - v.origin);
+  }
+  function anchorAt(y: number) {
     const i = rows.at(y);
     if (i < 0) return;
     const metric = metrics.get(blocks[i].id);

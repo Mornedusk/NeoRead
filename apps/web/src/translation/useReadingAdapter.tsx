@@ -121,6 +121,7 @@ export function useReadingAdapter({
     centerBlock,
     input,
     locationBlock,
+    readablePage: readingSync.readablePage,
   });
   useEffect(() => {
     if (!root.current || !engine) return;
@@ -208,10 +209,11 @@ export function useReadingAdapter({
         const page =
           currentBlock()?.page ??
           (state.current.reflow ? 1 : target.getLocation().page);
-        await actions.move(jump, {
-          type: "pdf",
-          page: Math.max(1, page + delta),
-        });
+        const next = textPane()
+          ? actions.readablePage(page, delta)
+          : Math.max(1, page + delta);
+        if (next !== undefined)
+          await actions.move(jump, { type: "pdf", page: next });
       });
     // Chat calls flashReference separately after awaiting the visit. Associate
     // that continuation with its original command, even if another jump won.
@@ -268,9 +270,7 @@ export function useReadingAdapter({
         const block = currentBlock();
         return block
           ? blockLocation(block, reading.current?.fraction)
-          : state.current.reflow
-            ? { type: "pdf", page: 1 }
-            : target.getLocation();
+          : target.getLocation();
       },
       isNear(location) {
         if (!textPane()) return target.isNear?.(location) ?? false;

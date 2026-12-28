@@ -119,8 +119,10 @@ import { PDFReadingView } from "./PDFReadingView";
 import { ReflowBlockOverlay } from "../readers/reflow-block-focus";
 let root: Root, host: HTMLDivElement;
 const events = { location: vi.fn(), selection: vi.fn() };
+const batchResize = new Map<Element, ResizeObserverCallback>();
 const rowResizes = new Map<Element, () => void>();
 beforeEach(async () => {
+  batchResize.clear();
   rowResizes.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fixture.setReadingMode = undefined;
@@ -135,6 +137,7 @@ beforeEach(async () => {
       }
       observe(element: Element) {
         if (element.hasAttribute("data-virtual-row")) {
+          batchResize.set(element, this.notify);
           const row = element.firstElementChild!;
           rowResizes.set(row, () =>
             this.notify(
@@ -3006,10 +3009,10 @@ it.each(["对照", "译文"])(
     ).toBe(true);
     expect(
       Array.from(
-        pane.querySelectorAll<HTMLElement>("section[data-empty]"),
+        pane.querySelectorAll<HTMLElement>('section[data-reader-row="empty"]'),
         (row) => row.dataset.readerRow,
       ),
-    ).toEqual(["empty"]);
+    ).toEqual([]);
     const row = pane.querySelector<HTMLElement>(
       'section[data-reader-row="refs"]',
     )!;
@@ -3284,5 +3287,85 @@ it("mounts a bounded window when jumping through a thousand pages", async () => 
       page,
       reflowBlockId: id,
     });
+  }
+});
+
+it("skips empty reference runs and navigates only to readable pages", async () => {
+  const bounds = { x: 0, y: 0, width: 1, height: 0.1 };
+  await renderView(defaultTheme, [
+    ...Array.from({ length: 500 }, (_, i) => ({
+      id: "empty" + i,
+      page: 2,
+      label: "reference_content",
+      text: "  ",
+      bounds,
+    })),
+    { id: "last", page: 4, label: "text", text: "Last", bounds },
+  ]);
+  await click("重排");
+  expect(host.querySelectorAll("[data-virtual-row]")).toHaveLength(2);
+  await act(async () => fixture.ready!.goTo({ type: "pdf", page: 3 }));
+  expect(fixture.ready!.getLocation()).toMatchObject({
+    page: 4,
+    reflowBlockId: "last",
+  });
+  await act(async () => fixture.ready!.next());
+  expect(fixture.ready!.getLocation()).toMatchObject({
+    page: 4,
+    reflowBlockId: "last",
+  });
+  await act(async () => fixture.ready!.previous());
+  expect(fixture.ready!.getLocation()).toMatchObject({ page: 1 });
+});
+
+it("preserves the independent translation content center through a divider drag and late resize batch", async () => {
+  const bounds = { x: 0, y: 0, width: 1, height: 1 };
+  await renderView(defaultTheme, [
+    { id: "forty", page: 42, label: "text", text: "forty", bounds },
+    { id: "later", page: 500, label: "text", text: "later", bounds },
+  ]);
+  await click("对照");
+  await click("关闭同步滚动");
+  const { pane, block } = translationGeometry();
+  const first = block.parentElement!,
+    second = pane.querySelector<HTMLElement>('[data-virtual-row="forty"]')!;
+  const entry = (target: Element, width: number, height: number) =>
+    ({
+      target,
+      contentRect: new DOMRect(0, 0, width, height),
+    }) as ResizeObserverEntry;
+  const resize = (entries: ResizeObserverEntry[]) =>
+    batchResize.get(first)!(entries, {} as ResizeObserver);
+  await act(async () =>
+    resize([entry(first, 600, 200), entry(second, 600, 400)]),
+  );
+  await act(async () => {
+    pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    pane.scrollTop = 600;
+    pane.dispatchEvent(new Event("scroll"));
+    await new Promise(requestAnimationFrame);
+  });
+  await act(async () => {
+    host
+      .querySelector(".translation-source")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    fixture.events!.readingAnchor?.({ blockId: "later", fraction: 0.5 });
+  });
+  const original = batchResize.get(first);
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      for (let w = 600; w > 500; w--) resize([entry(pane, w, 600)]);
+      resize([entry(first, 501, 300), entry(second, 501, 800)]);
+    });
+    expect(pane.scrollTop).toBeCloseTo(800);
+    expect(batchResize.get(first)).toBe(original);
+    await act(async () => vi.advanceTimersByTimeAsync(150));
+    await act(async () =>
+      resize([entry(first, 501, 300), entry(second, 501, 800)]),
+    );
+    expect(pane.scrollTop).toBeCloseTo(800);
+  } finally {
+    vi.useRealTimers();
   }
 });

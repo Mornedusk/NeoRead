@@ -186,9 +186,6 @@
   section:is([data-label="reference"], [data-label="reference_content"]) {
   margin-bottom: 0.8em;
 }
-.translation-document section[data-empty] {
-  margin-bottom: 0;
-}
 .translation-references {
   display: grid;
   grid-template-columns: minmax(4ch, max-content) minmax(0, 1fr);

@@ -30,7 +30,7 @@ export function useReadingPosition({
     reading,
     progressSeeded,
     pane,
-    targetNode,
+
     cancelTranslationMotion,
   } = readingSession;
   const [chapterPage, setChapterPage] = useState(
@@ -79,14 +79,9 @@ export function useReadingPosition({
       // Width-only changes (dragging the parallel divider) leave the inset and
       // the reading block's offset unchanged; skip the block scan and layout reads.
       if (frame.clientHeight === height) return;
-      const initialized = height !== undefined;
+
       height = frame.clientHeight;
-      const id = reading.current?.blockId;
-      const node = id ? targetNode(id) : undefined;
-      const before = node?.getBoundingClientRect().top;
       host.style.setProperty("--translation-inset", `${height / 2}px`);
-      if (initialized && node && before !== undefined)
-        host.scrollTop += node.getBoundingClientRect().top - before;
     };
     resize();
     const observer = new ResizeObserver(resize);

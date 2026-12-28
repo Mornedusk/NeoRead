@@ -131,6 +131,25 @@ export function useRestoreReading({
     events.selection(null);
     window.getSelection()?.removeAllRanges();
     void engine.focusSentences?.("", []);
+    const savedAnchor = reading.current;
+    const savedBlock =
+      savedAnchor && state.current.blockById.get(savedAnchor.blockId);
+    if (
+      paneMode !== "source" &&
+      savedBlock &&
+      !readingSync.geometry.has(savedBlock.id)
+    ) {
+      const page = readingSync.readablePage(savedBlock.page);
+      const nearest =
+        page !== undefined &&
+        locationBlock({
+          type: "pdf",
+          page,
+          x: savedBlock.bounds.x,
+          y: savedBlock.bounds.y,
+        });
+      if (nearest) reading.current = { blockId: nearest.id, fraction: 0 };
+    }
     const anchor = reading.current;
     const token = (explicitFocus.current.token ??= new NavigationToken());
     const stale = () => cancelled || token.cancelled;

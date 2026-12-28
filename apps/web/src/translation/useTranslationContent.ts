@@ -1,3 +1,4 @@
+import { isEmptyReference } from "./blocks/presentation";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { TranslationStore, useTranslations } from "./useTranslations";
 
@@ -73,7 +74,10 @@ export function useTranslationContent({
   const visibleBlocks = useMemo(
     () =>
       blocks.filter(
-        (b) => !isPDFPageDecoration(b) && !equationNumbers.pairedIds.has(b.id),
+        (b) =>
+          !isPDFPageDecoration(b) &&
+          !isEmptyReference(b) &&
+          !equationNumbers.pairedIds.has(b.id),
       ),
     [blocks, equationNumbers],
   );

@@ -215,6 +215,25 @@ export function useReadingSync({
     }
     return map;
   }, [readable]);
+  const pageNumbers = useMemo(
+    () => Array.from(pages.keys()).sort((a, b) => a - b),
+    [pages],
+  );
+  function readablePage(page: number, direction: -1 | 0 | 1 = 0) {
+    let lo = 0,
+      hi = pageNumbers.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (pageNumbers[mid] < page) lo = mid + 1;
+      else hi = mid;
+    }
+    if (direction === -1) return pageNumbers[lo - 1];
+    if (direction === 1)
+      return pageNumbers[lo + (pageNumbers[lo] === page ? 1 : 0)];
+    const left = pageNumbers[lo - 1],
+      right = pageNumbers[lo];
+    return right === undefined || page - left < right - page ? left : right;
+  }
   const locationBlock = (location: DocumentLocation) => {
     if (location.type !== "pdf") return;
     const linked =
@@ -268,13 +287,19 @@ export function useReadingSync({
     }: { annotation?: boolean; sourceLocation?: DocumentLocation } = {},
   ) => {
     if (token.cancelled) return;
-    if (!reflow) {
+    if (!reflow && mode !== "translation") {
       await (annotation && source?.jumpToAnnotation
         ? source.jumpToAnnotation(sourceLocation)
         : source?.goTo(sourceLocation));
       if (token.cancelled) return;
     }
-    const block = locationBlock(location);
+    const textPane = reflow || mode === "translation";
+    const actual = textPane ? readablePage(location.page) : location.page;
+    if (actual === undefined) return;
+    const block =
+      actual === location.page
+        ? locationBlock(location)
+        : pages.get(actual)?.[0];
     if (!block) {
       setChapterPage(location.page);
       reading.current = undefined;
@@ -434,6 +459,7 @@ export function useReadingSync({
   };
   return {
     geometry,
+    readablePage,
     pages,
     followTranslation,
     focusBlock,
