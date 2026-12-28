@@ -16,7 +16,7 @@ func (s *documentAccess) readTranslationBlocks(id string, ids []string) (layoutM
 		return layoutManifest{}, err
 	}
 	m := layout.selectIDs(ids)
-	return m, s.applyScanText(id, m.Blocks)
+	return m, s.applyOCR(id, m.Blocks)
 }
 
 func (m indexedLayout) selectIDs(ids []string) layoutManifest {
@@ -55,11 +55,18 @@ type translationInput interface {
 	translationItems() []TranslationBlock
 }
 
+func (b PDFBlock) translationParagraph() translationParagraph {
+	source := translationSource(b)
+	if source == "" {
+		return translationParagraph{}
+	}
+	return translationParagraph{BlockID: b.ID, SourceHash: translationHash(source), Source: source}
+}
+
 func (m layoutManifest) translationParagraphs() []translationParagraph {
 	out := []translationParagraph{}
 	for _, b := range m.Blocks {
-		if source := translationSource(b); source != "" {
-			p := translationParagraph{BlockID: b.ID, SourceHash: translationHash(source), Source: source}
+		if p := b.translationParagraph(); p.Source != "" {
 			out = append(out, p)
 		}
 	}
@@ -71,10 +78,12 @@ func (m layoutManifest) translationParagraphs() []translationParagraph {
 func (m layoutManifest) translationItems() []TranslationBlock {
 	out := []TranslationBlock{}
 	for _, b := range m.Blocks {
-		if needsTranslation(b) {
+		// A fresh OCR job determines its text key at completion.
+		item, ok := conversionItem(b)
+		if needsTranslation(b) && (item.Conversion != conversionOCR || b.ocrText != "") {
 			out = append(out, newTranslation(b))
 		}
-		if item, ok := conversionItem(b); ok {
+		if ok {
 			out = append(out, item)
 		}
 	}
@@ -99,7 +108,7 @@ func (m layoutManifest) translationFrontMatter() []string {
 		if b.Page != 1 {
 			break
 		}
-		text := strings.TrimSpace(b.Text)
+		text := b.prose()
 		if b.Label == "paragraph_title" || strings.EqualFold(text, "abstract") || text == "摘要" {
 			break
 		}

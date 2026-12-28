@@ -37,7 +37,7 @@ func tableCells(row string) int {
 func tableMarkdown(response string) (string, error) {
 	invalid := errors.New("表格转换未返回完整的 Markdown 表格，请重试")
 	content := unfenceOCR(response)
-	if strings.Contains(content, "```") || strings.Contains(content, "~~~") {
+	if hasOCRFence(content) {
 		return "", invalid
 	}
 	lines := strings.Split(content, "\n")

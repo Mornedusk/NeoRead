@@ -279,12 +279,21 @@ func parseEquation(atoms []texAtom, outside bool) (equation, error) {
 
 func normalizeFormula(raw, source string) (string, error) {
 	text := unfenceOCR(raw)
-	if strings.Contains(text, "~~~") || strings.Contains(text, "```") {
-		return "", unbalanced
-	}
 	atoms, err := scanTeX(text)
 	if err != nil {
 		return "", err
+	}
+	// Only top-level lines can be Markdown fences. A line of tildes
+	// inside a TeX environment is spacing.
+	offset := 0
+	for _, a := range atoms {
+		if a.depth == 0 && (a.raw == "~" || a.raw == "`") {
+			line, _, _ := strings.Cut(text[strings.LastIndexByte(text[:offset], '\n')+1:], "\n")
+			if parseFence(line) != nil {
+				return "", unbalanced
+			}
+		}
+		offset += len(a.raw)
 	}
 	var parts []equation
 	start := 0

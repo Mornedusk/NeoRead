@@ -37,18 +37,27 @@ type TranslationBlock struct {
 	Error    string `json:"error,omitempty"`
 }
 
-func translationSource(b PDFBlock) string {
+func translatableBlock(b PDFBlock) bool {
 	if isPDFPageDecoration(b) {
-		return ""
+		return false
 	}
 	switch b.Label {
-	case "reference", "reference_content", "display_formula", "inline_formula", "formula_number", "header", "footer", "number":
+	case "reference", "reference_content", "display_formula", "inline_formula", "formula_number":
+		return false
+	}
+	return true
+}
+func translationSource(b PDFBlock) string {
+	if !translatableBlock(b) {
 		return ""
 	}
 	if isImageAsset(b) {
 		return strings.TrimSpace(b.Caption)
 	}
-	return strings.TrimSpace(b.Text)
+	if b.ocrDependency != "" {
+		return ""
+	}
+	return b.prose()
 }
 func translationHash(source string) string {
 	sum := sha256.Sum256([]byte("zh-CN:v1:" + source))

@@ -232,11 +232,11 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 			input = m.clone()
 		}
 	}
-	if err := s.applyScanText(d.ID, input.Blocks); err != nil {
+	if err := s.applyOCR(d.ID, input.Blocks); err != nil {
 		return plan, err
 	}
 	if req.chapter == nil && req.block != "" {
-		if len(input.textItems()) == 0 {
+		if len(input.Blocks) == 0 || (!needsTranslation(input.Blocks[0]) && input.Blocks[0].ocrDependency == "") {
 			return plan, translationRejection{404, "没有可翻译的段落"}
 		}
 	}
@@ -250,10 +250,11 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 	}
 	if plan.preempt {
 		previous := layout.selectIDs(p.TranslationBlocks)
-		if err := s.applyScanText(d.ID, previous.Blocks); err != nil {
+		if err := s.applyOCR(d.ID, previous.Blocks); err != nil {
 			return plan, err
 		}
 		plan.restore = rows.retract(previous)
+		p.deferredOCR = nil
 		p.TranslationBlocks, p.TranslationScopeKind = nil, ""
 		p.Translating = nil
 	}
@@ -268,10 +269,44 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 	return plan.queueText(req, p, input, rows, afterLayout)
 }
 
+// Resolve a translation request only once its actual source key is known.
+func (plan *translationPlan) enqueueText(para translationParagraph, current TranslationBlock, replace bool) bool {
+	if current.Status == "complete" {
+		if !replace {
+			return false
+		}
+		plan.previous = append(plan.previous, current)
+	}
+	if replace || current.Status != "pending" && current.Status != "running" {
+		item := TranslationBlock{BlockID: para.BlockID, SourceHash: para.SourceHash, Status: "pending", Sentences: []TranslationSentence{}}
+		plan.pending = append(plan.pending, item)
+		plan.result.Characters += utf8.RuneCountInString(para.Source)
+		plan.result.Queued++
+	}
+	return true
+}
+
 func (plan translationPlan) queueText(req translationRequest, p Processing, input layoutManifest, rows translationRows, afterLayout bool) (translationPlan, error) {
 	active := p.Translating != nil && (p.Translating.Status == "running" || p.Translating.Status == "queued")
 	plan.newTranslation = !active || plan.preempt
 	var scope []string
+	// Reserve scope by block ID until OCR determines the actual text key.
+	for _, b := range input.Blocks {
+		if b.ocrDependency == "" {
+			continue
+		}
+		if b.ocrDependency == "idle" {
+			return translationPlan{}, translationRejection{409, "文字识别任务尚未就绪"}
+		}
+		if b.ocrDependency != "failed" {
+			if p.deferredOCR == nil {
+				p.deferredOCR = make(map[string]bool)
+			}
+			p.deferredOCR[b.ID] = p.deferredOCR[b.ID] || req.replace
+		}
+		scope = append(scope, b.ID)
+		plan.result.Queued++
+	}
 	for _, para := range input.translationParagraphs() {
 		key := translationKey{para.BlockID, para.SourceHash}
 		current, saved := rows.current[key]
@@ -286,19 +321,10 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 			if req.chapter == nil && active && (status == "running" || status == "pending") && (p.Enabled || slices.Contains(p.TranslationBlocks, para.BlockID)) {
 				return translationPlan{}, nil
 			}
-			if status == "complete" {
-				plan.previous = append(plan.previous, current)
-			}
-		} else if status == "complete" {
-			continue
 		}
-		scope = append(scope, para.BlockID)
-		if !req.replace && (status == "pending" || status == "running") {
-			continue
+		if plan.enqueueText(para, current, req.replace) {
+			scope = append(scope, para.BlockID)
 		}
-		plan.pending = append(plan.pending, TranslationBlock{BlockID: para.BlockID, SourceHash: para.SourceHash, Status: "pending", Sentences: []TranslationSentence{}})
-		plan.result.Queued++
-		plan.result.Characters += utf8.RuneCountInString(para.Source)
 	}
 	if len(scope) == 0 && !afterLayout {
 		return translationPlan{}, nil

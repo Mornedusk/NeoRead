@@ -74,7 +74,7 @@ func translationExportMarkdown(title string, m layoutManifest, items []Translati
 		}
 		if isTable(b) && t.Table != nil && t.Table.Markdown != "" {
 			out.WriteString(strings.TrimSpace(t.Table.Markdown) + "\n\n")
-		} else if b.Image != "" {
+		} else if isImageAsset(b) && b.Image != "" {
 			label := b.Caption
 			if label == "" {
 				label = b.Text
@@ -107,7 +107,7 @@ func translationExportMarkdown(title string, m layoutManifest, items []Translati
 			// Preserve sentence boundaries, especially Markdown lists and tables.
 			notes = marks.block(b.ID, t, parts, b.Label != "algorithm")
 			text = strings.Join(parts, "\n")
-		} else if b.Image != "" {
+		} else if isImageAsset(b) && b.Image != "" {
 			return
 		}
 		text = strings.TrimSpace(text)

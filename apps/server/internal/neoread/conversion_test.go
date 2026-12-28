@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"neoread.local/server/internal/vision"
 )
@@ -174,8 +177,8 @@ func TestConversionScanOCR(t *testing.T) {
 	}
 	drainConversions(t, s)
 	p, err := s.Store.processing("doc")
-	if err != nil || p.LayoutRevision == "" {
-		t.Fatal("reader not notified", err)
+	if err != nil || p.LayoutRevision != "" {
+		t.Fatal("OCR changed layout revision", err)
 	}
 	w := request(t, s, "GET", "/api/documents/doc/blocks", nil)
 	var blocks []PDFBlock
@@ -211,5 +214,319 @@ func TestConversionRetryTransientOnly(t *testing.T) {
 	drainConversions(t, s)
 	if calls["Formula Recognition:"] != 3 || calls["Table Recognition:"] != 1 || conversionStatus(t, s, m.Blocks[0]).Status != "failed" {
 		t.Fatal(calls)
+	}
+}
+
+func TestNativeOCRTranslationDependency(t *testing.T) {
+	for _, raw := range []string{`Let \(x\in\mathbb{R}^3\).`, `Let \(x`} {
+		s, p, m := formulaFixture(t)
+		b := m.Blocks[0]
+		b.Label, b.Text, b.OCR = "text", "Let x R3.", true
+		m.Blocks = []PDFBlock{b}
+		if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		p.LayoutRevision = "layout"
+		p.Phase = "translating"
+		if err := s.Store.saveProcessing(p); err != nil {
+			t.Fatal(err)
+		}
+		if isImageAsset(b) {
+			t.Fatal("crop treated as an asset")
+		}
+		if err := s.processing.queueConversions("doc", m.Blocks, false); err != nil {
+			t.Fatal(err)
+		}
+		doc, crop, claim, ok := s.processing.claimConversion(t.Context())
+		if !ok || claim.Conversion != conversionOCR {
+			t.Fatal(claim)
+		}
+		if _, err := s.translation.submitTranslation(translationRequest{document: doc, block: b.ID, replace: true}); err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.Store.processing(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "waiting" || p.WaitReason != ocrWait(b.ID) {
+			t.Fatal(p, err)
+		}
+		_, q, unsubscribe, err := s.translation.subscribeTranslations(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unsubscribe()
+		s.processing.vision = vision.FromInference(func(_ context.Context, _ string, _ []byte, ready func()) (string, error) { ready(); return raw, nil })
+		s.processing.convertImage(t.Context(), doc, crop, claim)
+		p, err = s.Store.processing(doc)
+		if err != nil || p.LayoutRevision != "layout" || p.Status != "queued" {
+			t.Fatal(p, err)
+		}
+		want, status, source := raw, "complete", raw
+		if raw == `Let \(x` {
+			want, status, source = "", "failed", b.Text
+		}
+		check := func(item TranslationBlock) {
+			t.Helper()
+			if item.BlockID != b.ID || item.OCRText != want || item.OCRStatus != status || item.SourceHash != translationHash(source) || item.Status != "pending" {
+				t.Fatal(item)
+			}
+		}
+		select {
+		case item := <-q.ch:
+			check(item)
+		case <-time.After(time.Second):
+			t.Fatal("missing OCR delta")
+		}
+		snapshot, _, stop, err := s.translation.subscribeTranslations(doc)
+		if err != nil || len(snapshot) != 1 {
+			t.Fatal(snapshot, err)
+		}
+		stop()
+		check(snapshot[0])
+		got, err := s.readTranslationBlocks(doc, []string{b.ID})
+		if err != nil || got.Blocks[0].Text != b.Text || len(got.Blocks[0].OCRLines) != 0 {
+			t.Fatal(got, err)
+		}
+		paras := got.translationParagraphs()
+		if len(paras) != 1 || paras[0].Source != source || paras[0].SourceHash != translationHash(source) {
+			t.Fatal(paras)
+		}
+		w := request(t, s, "GET", "/api/documents/doc/blocks", nil)
+		var blocks []PDFBlock
+		if err = json.Unmarshal(w.Body.Bytes(), &blocks); err != nil || len(blocks) != 1 || blocks[0].Text != b.Text || blocks[0].Image != "" {
+			t.Fatal(w.Body)
+		}
+	}
+}
+
+func TestChapterWaitsForScanBeforeCreatingTextRow(t *testing.T) {
+	s, _, m := formulaFixture(t)
+	b := m.Blocks[0]
+	b.Label, b.OCR, b.Text = "text", true, ""
+	m.Blocks = []PDFBlock{b}
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1 WHERE id='doc'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.processing.queueConversions("doc", m.Blocks, false); err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.translation.submitTranslation(translationRequest{document: "doc", chapter: &PageRange{From: 1, To: 1}})
+	if err != nil || result.Queued != 1 {
+		t.Fatal(result, err)
+	}
+	p, err := s.Store.processing("doc")
+	if err != nil || len(p.TranslationBlocks) != 1 {
+		t.Fatal(p, err)
+	}
+	if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "waiting" {
+		t.Fatal(p, err)
+	}
+	drainConversions(t, s)
+	p, err = s.Store.processing("doc")
+	if err != nil || p.Status != "queued" {
+		t.Fatal(p, err)
+	}
+	input, err := s.readTranslationBlocks("doc", p.TranslationBlocks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.translation.textTranslations("doc", input)
+	if err != nil || len(rows) != 1 || rows[0].Status != "pending" || rows[0].SourceHash != translationHash("x_t=yx") {
+		t.Fatal(rows, err)
+	}
+	batches := translationBatches(input, rows, 100)
+	if len(batches) != 1 || batches[0].Paragraphs[0].Source != "x_t=yx" {
+		t.Fatal(batches)
+	}
+}
+
+func serveOCRTranslation(t *testing.T, s *Server, source string) {
+	t.Helper()
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		input := readTranslationInput(t, r)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, para := range input.Batch.Paragraphs {
+			if para.Source != source {
+				t.Errorf("wrong input %q", para.Source)
+			}
+			sendTranslationDelta(w, translationParagraphLine(para))
+		}
+		finishTranslationStream(w)
+	}))
+	t.Cleanup(provider.Close)
+	configureTranslationTest(t, s, provider.URL)
+}
+
+func TestDeferredOCRReplacePreservesHistory(t *testing.T) {
+	for _, success := range []bool{true, false} {
+		s, p, m := formulaFixture(t)
+		b := m.Blocks[0]
+		b.OCR, b.Label, b.Text = true, "text", "Native text."
+		m.Blocks = []PDFBlock{b}
+		if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		p.Phase = "translating"
+		if err := s.Store.saveProcessing(p); err != nil {
+			t.Fatal(err)
+		}
+		source := b.Text
+		if success {
+			source = `Let \(x\) be real.`
+		}
+		serveOCRTranslation(t, s, source)
+		old := TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "complete", Sentences: []TranslationSentence{{Source: source, Target: "旧译文。"}}}
+		if err := s.translation.saveTranslation("doc", old); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.processing.queueConversions("doc", m.Blocks, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.translation.submitTranslation(translationRequest{document: "doc", block: b.ID, replace: true}); err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.Store.processing("doc")
+		if err != nil || !p.deferredOCR[b.ID] {
+			t.Fatal(p, err)
+		}
+		if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "waiting" {
+			t.Fatal(p, err)
+		}
+		s.processing.vision = vision.FromInference(func(_ context.Context, _ string, _ []byte, ready func()) (string, error) {
+			ready()
+			if !success {
+				return `\(`, nil
+			}
+			return source, nil
+		})
+		drainConversions(t, s)
+		rows, err := loadTranslationRows(s.Store.DB, "doc", nil, true)
+		if err != nil || rows.current[old.key()].Status != "pending" || rows.previous[old.key()].Status != "complete" {
+			t.Fatal(rows, err)
+		}
+		p, err = s.Store.processing("doc")
+		if err != nil || len(p.deferredOCR) != 0 || p.Status != "queued" {
+			t.Fatal(p, err)
+		}
+		if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "complete" {
+			t.Fatal(p, err)
+		}
+		rows, err = loadTranslationRows(s.Store.DB, "doc", nil, true)
+		got := rows.current[old.key()]
+		if err != nil || got.Status != "complete" || len(got.Sentences) != 1 || got.Sentences[0].Target != "译文。" || len(rows.previous) != 0 {
+			t.Fatal(rows, err)
+		}
+	}
+}
+
+func TestPublishedCropAdmissionSerializesTranslation(t *testing.T) {
+	s, p := processingFixture(t)
+	p.Phase = "translating"
+	if err := s.Store.saveProcessing(p); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	b := PDFBlock{ID: "p1-b2", Page: 1, Label: "text", Text: "Native.", OCR: true, Image: "assets/p1-b2.png", Bounds: pdfPageBounds{Width: 1, Height: 1}}
+	m := layoutManifest{Pages: 1, Blocks: []PDFBlock{b}}
+	for name, body := range map[string]string{"manifest.json": jsonText(m), b.Image: "crop"} {
+		if err := atomicFile(filepath.Join(work, name), []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Hold the single SQLite writer across the rename. A concurrent request
+	// must wait on the document lock, never plan against the old SQL rows.
+	tx, err := s.Store.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	published := make(chan error, 1)
+	go func() { published <- s.processing.publishLayout(t.Context(), "doc", work, layoutTarget{pages: 1}) }()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		current, err := s.cachedLayout("doc")
+		if err == nil && len(current.Blocks) == 1 && current.Blocks[0].ID == b.ID {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("manifest was not published", err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	submitted := make(chan error, 1)
+	go func() {
+		_, err := s.translation.submitTranslation(translationRequest{document: "doc", block: b.ID})
+		submitted <- err
+	}()
+	locks := &s.Store.processingLocks
+	for {
+		locks.mu.Lock()
+		entry := locks.entries["doc"]
+		blocked := entry != nil && entry.users >= 2
+		locks.mu.Unlock()
+		if blocked {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("translation did not join the publication lock")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-published; err != nil {
+		t.Fatal(err)
+	}
+	if err = <-submitted; err != nil {
+		t.Fatal(err)
+	}
+	p, err = s.Store.processing("doc")
+	if _, ok := p.deferredOCR[b.ID]; err != nil || !ok {
+		t.Fatal(p, err)
+	}
+	rows, err := loadTranslationRows(s.Store.DB, "doc", nil, false)
+	if err != nil || len(rows.current) != 1 {
+		t.Fatal(rows, err)
+	}
+	for _, item := range rows.current {
+		if item.Conversion != conversionOCR || item.Status != "pending" {
+			t.Fatal(item)
+		}
+	}
+}
+
+func TestMixedChapterIncludesAlreadyFailedScan(t *testing.T) {
+	s, _, m := formulaFixture(t)
+	scan, plain := m.Blocks[0], m.Blocks[1]
+	scan.Label, scan.Text, scan.OCR = "text", "", true
+	plain.Label, plain.Text, plain.Image = "text", "Ready.", ""
+	m.Blocks = []PDFBlock{scan, plain}
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1 WHERE id='doc'"); err != nil {
+		t.Fatal(err)
+	}
+	failed, _ := conversionItem(scan)
+	failed.Status = "failed"
+	if err := s.processing.saveConversionRow("doc", failed); err != nil {
+		t.Fatal(err)
+	}
+	serveOCRTranslation(t, s, plain.Text)
+	result, err := s.translation.submitTranslation(translationRequest{document: "doc", chapter: &PageRange{From: 1, To: 1}})
+	if err != nil || result.Queued != 2 {
+		t.Fatal(result, err)
+	}
+	p, err := s.Store.processing("doc")
+	if err != nil || len(p.TranslationBlocks) != 2 {
+		t.Fatal(p, err)
+	}
+	if err = s.processing.processTranslation(t.Context(), &p); err == nil || p.Status != "failed" || p.TranslationsDone != 1 || p.TranslationsTotal != 2 {
+		t.Fatal(p, err)
 	}
 }
