@@ -13,6 +13,8 @@ const job: Processing = {
   status: "running",
   pagesDone: 3,
   pagesTotal: 13,
+  enabled: true,
+  incomplete: false,
   translationsDone: 0,
   translationsTotal: 0,
   detail: "",

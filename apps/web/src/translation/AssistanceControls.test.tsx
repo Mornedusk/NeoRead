@@ -24,6 +24,7 @@ const paused: Processing = {
   enabled: false,
   pagesDone: 0,
   pagesTotal: 0,
+  incomplete: false,
   translationsDone: 0,
   translationsTotal: 0,
   detail: "辅助阅读未开启",

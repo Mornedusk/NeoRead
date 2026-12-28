@@ -9,6 +9,8 @@ const base: Processing = {
   status: "running",
   pagesDone: 1,
   pagesTotal: 1,
+  enabled: true,
+  incomplete: false,
   translationsDone: 8,
   translationsTotal: 22,
   detail: "",

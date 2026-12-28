@@ -89,6 +89,8 @@ const processing: Processing = {
   status: "complete",
   pagesDone: 1,
   pagesTotal: 1,
+  enabled: true,
+  incomplete: false,
   translationsDone: 1,
   translationsTotal: 1,
   detail: "",

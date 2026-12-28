@@ -24,6 +24,8 @@ const job = (patch: Partial<Processing> = {}): Processing => ({
   status: "running",
   pagesDone: 0,
   pagesTotal: 2,
+  enabled: true,
+  incomplete: false,
   translationsDone: 0,
   translationsTotal: 0,
   detail: "",
