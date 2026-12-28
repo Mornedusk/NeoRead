@@ -7,19 +7,16 @@ import { ReadingMarkdown } from "./Sentences";
 // A merged bibliography is one scroll row. Measure only on a citation
 // click, and never guess between duplicate numbers (e.g. different chapters).
 export function referenceTarget(
-  pane: HTMLElement | null,
+  row: HTMLElement | undefined,
   label: string,
-  blocks: Map<string, PDFBlock>,
+  block: PDFBlock,
 ) {
-  if (!pane || !/^\d+$/.test(label)) return;
-  const matches = pane.querySelectorAll<HTMLElement>(
+  if (!row || !/^\d+$/.test(label)) return;
+  const matches = row.querySelectorAll<HTMLElement>(
     `li[data-reference-number="${label}"]`,
   );
   if (matches.length !== 1) return;
   const entry = matches[0];
-  const row = entry.closest<HTMLElement>("section[data-reader-row]");
-  const block = row && blocks.get(row.dataset.readerRow!);
-  if (!row || !block) return;
   const box = row.getBoundingClientRect();
   const fraction = box.height
     ? (entry.getBoundingClientRect().top - box.top) / box.height

@@ -131,11 +131,9 @@ export async function resolvePDFCitation(
   }
 }
 
-/** Fallback for PDFs that contain a numbered bibliography without link annotations. */
-export function numberedReference(
-  blocks: PDFBlock[],
-  label: string,
-): PDFLocation | undefined {
+/** Resolve labels in document order, independently of the mounted window. */
+export function referenceCandidates(blocks: PDFBlock[], label: string) {
+  const candidates: { block: PDFBlock; location: PDFLocation }[] = [];
   for (const block of blocks) {
     if (!["reference", "reference_content"].includes(block.label)) continue;
     const text = (block.mathText ?? block.text).trim();
@@ -148,11 +146,19 @@ export function numberedReference(
       lines > 1
         ? (text.slice(0, entry.offset).split("\n").length - 1) / lines
         : entry.offset / text.length;
-    return {
-      type: "pdf",
-      page: block.page,
-      x: block.bounds.x,
-      y: block.bounds.y + block.bounds.height * fraction,
-    };
+    candidates.push({
+      block,
+      location: {
+        type: "pdf",
+        page: block.page,
+        x: block.bounds.x,
+        y: block.bounds.y + block.bounds.height * fraction,
+      },
+    });
   }
+  return candidates;
+}
+export function numberedReference(blocks: PDFBlock[], label: string) {
+  const matches = referenceCandidates(blocks, label);
+  return matches.length === 1 ? matches[0].location : undefined;
 }

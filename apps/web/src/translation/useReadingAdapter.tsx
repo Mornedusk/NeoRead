@@ -19,7 +19,10 @@ import { toast } from "sonner";
 import { flashReflowReference } from "./reflow-reference";
 
 import { installCitationHover } from "../readers/citation-hover";
-import { numberedReference } from "../readers/pdf-citations";
+import {
+  numberedReference,
+  referenceCandidates,
+} from "../readers/pdf-citations";
 import { referenceTarget } from "./blocks/References";
 
 import { searchPDFBlocks } from "./pdf-search";
@@ -159,24 +162,26 @@ export function useReadingAdapter({
         await centerBlock(jump, block, "translation");
         return;
       }
-      // A citation can address an individual entry in a distant merged row.
-      // Materialize just that row before deriving the entry's exact fraction.
-      const numbered = numberedReference(blocks, label);
-      const candidate = numbered && locationBlock(numbered);
-      if (pane.current && candidate && !targetNode(candidate.id)) {
-        flushSync(() => readingSession.setFocusedBlock(candidate.id));
-      }
-      const reference = referenceTarget(
-        pane.current,
-        label,
-        state.current.blockById,
-      );
+      const candidates = referenceCandidates(blocks, label);
+      const unique = candidates.length === 1 ? candidates[0] : undefined;
       const resolved =
-        reference && (state.current.reflow || mode === "translation")
+        unique && (state.current.reflow || mode === "translation")
           ? undefined
           : await engine?.resolveCitation?.(blockId, label);
       if (jump.token.cancelled) return;
-      const target = reference?.location ?? resolved ?? numbered;
+      // A native link wins. Only measure an entry after its enclosing block
+      // has been resolved globally, including duplicate numbers across chapters.
+      const linked = resolved && locationBlock(resolved);
+      const candidate = resolved
+        ? candidates.find((c) => c.block.id === linked?.id)
+        : unique;
+      if (pane.current && candidate && !targetNode(candidate.block.id)) {
+        flushSync(() => readingSession.setFocusedBlock(candidate.block.id));
+      }
+      const reference =
+        candidate &&
+        referenceTarget(targetNode(candidate.block.id), label, candidate.block);
+      const target = reference?.location ?? resolved ?? candidate?.location;
       if (!target) throw new Error(`未找到参考论文 [${label}] 的位置`);
       if (facade.current) events.internalLink?.(facade.current.getLocation());
       await move(jump, target, { sourceLocation: resolved });

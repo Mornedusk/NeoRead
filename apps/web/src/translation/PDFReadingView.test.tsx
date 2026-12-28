@@ -3369,3 +3369,49 @@ it("preserves the independent translation content center through a divider drag 
     vi.useRealTimers();
   }
 });
+
+it("resolves duplicate chapter citations before mounting the linked remote entry", async () => {
+  const bounds = { x: 0, y: 0, width: 1, height: 1 };
+  const ref = {
+    id: "first",
+    page: 2,
+    label: "reference_content",
+    text: "[7] First.",
+    bounds,
+  };
+  fixture.translations[0].sentences[0].target = "Prior work [7].";
+  await renderView(defaultTheme, [
+    ref,
+    ...Array.from({ length: 300 }, (_, i) => ({
+      id: "gap" + i,
+      page: i + 3,
+      label: "text",
+      text: "gap",
+      bounds,
+    })),
+    { ...ref, id: "second", page: 500, text: "[7] Second." },
+  ]);
+  await click("译文");
+  expect(host.querySelector('[data-reader-row="second"]')).toBeNull();
+  adapter.resolveCitation = vi.fn(async () => ({
+    type: "pdf" as const,
+    page: 500,
+    x: 0,
+    y: 0,
+  }));
+  try {
+    await act(async () =>
+      host
+        .querySelector<HTMLAnchorElement>("[data-translation-block] a")!
+        .click(),
+    );
+    expect(adapter.resolveCitation).toHaveBeenCalled();
+    expect(fixture.ready!.getLocation()).toMatchObject({
+      page: 500,
+      reflowPosition: { blockId: "second" },
+    });
+    expect(host.querySelector('[data-reader-row="second"]')).toBeTruthy();
+  } finally {
+    delete adapter.resolveCitation;
+  }
+});
