@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { isReaderScrolling } from "../readers/reader-scroll";
 import {
   useEffect,
@@ -10,14 +11,13 @@ import {
 import type {
   Document as ReaderDocument,
   PDFBlock,
-  Processing,
   ReaderAdapter,
   ReaderAnnotationTarget,
   ReaderEvents,
   ReaderTheme,
 } from "@neoread/core";
 
-import { reflowBlockText } from "./reflow";
+import { reflowBlockText, restoredSource } from "./reflow";
 
 import { copyText } from "../chat/clipboard";
 import { ReflowBlockOverlay } from "../readers/reflow-block-focus";
@@ -27,7 +27,12 @@ import {
   TranslationHover,
   translationBlockAction,
 } from "./translation-block-actions";
-import { originalAssets, paragraphTools } from "./paragraph-tools";
+import { referenceTarget } from "./blocks/References";
+import { paragraphTools } from "./paragraph-tools";
+import {
+  resolveBlockPresentation,
+  type BlockPolicy,
+} from "./blocks/presentation";
 import type { BlockTool } from "../BlockActions";
 import { useStableHandlers } from "./useStableHandlers";
 
@@ -40,12 +45,10 @@ export function useParagraphTools({
   translationContent,
   readingAdapter,
   readingSync,
-  reflow,
   engine,
   mode,
   doc,
-  processing,
-  sourceOnly,
+  policy,
   events,
   theme,
 }: {
@@ -53,17 +56,16 @@ export function useParagraphTools({
   translationContent: ReturnType<typeof useTranslationContent>;
   readingAdapter: ReturnType<typeof useReadingAdapter>;
   readingSync: ReturnType<typeof useReadingSync>;
-  reflow: boolean;
   engine: ReaderAdapter | undefined;
   mode: "source" | "parallel" | "translation";
   doc: ReaderDocument;
-  processing: Processing | undefined;
-  sourceOnly: boolean;
+  policy: BlockPolicy;
   events: ReaderEvents;
   theme: ReaderTheme;
 }) {
   const { pane, state, rowNodes, pressedBlock, deferredFocus, selecting } =
     readingSession;
+  const { reflow } = policy;
   const { translations, translate } = translationContent;
   const { visitCitation } = readingAdapter;
   const { focusTranslation } = readingSync;
@@ -83,28 +85,28 @@ export function useParagraphTools({
     // Source hovers mark the counterpart; only the translation side gets this
     // pane's toolbar, the source shows its own.
     paragraphHover.current?.set(
-      pane.current,
-      blockId,
-      state.current.blocks,
-      origin === "translation",
+      blockId ? rowNodes.current.get(blockId) : undefined,
+      blockId && origin === "translation"
+        ? state.current.blockById.get(blockId)
+        : undefined,
     );
   };
   // Converting and retranslating live in the paragraph's hover capsule.
-  const paragraphToolsFor = (block: PDFBlock): BlockTool[] => {
-    const { translations, processing, sourceOnly, theme } = state.current;
-    return paragraphTools(
-      block,
-      translations.find((t) => t.blockId === block.id),
-      {
+  const { paragraphToolsFor, presentationFor } = useStableHandlers({
+    presentationFor(block: PDFBlock) {
+      const translation = translationContent.byId.get(block.id);
+      return {
+        translation,
+        view: resolveBlockPresentation(block, translation, policy),
+      };
+    },
+    paragraphToolsFor(block: PDFBlock): BlockTool[] {
+      return paragraphTools(presentationFor(block).view, {
         retry: () => rowEvents.retry(block.id),
-        convertTable: () => rowEvents.convertTable(block.id),
-        paused:
-          processing?.enabled === false || processing?.status === "paused",
-        showTranslation: !sourceOnly,
-        ...originalAssets(theme),
-      },
-    );
-  };
+        convertAsset: () => rowEvents.convertAsset(block.id),
+      });
+    },
+  });
   const overlay = useRef<ReflowBlockOverlay<PDFBlock> | undefined>(undefined);
   useEffect(() => {
     const host = pane.current;
@@ -119,10 +121,14 @@ export function useParagraphTools({
         () => state.current.blocks,
         (block, action) => {
           if (action === "copy" && !block.image) {
-            const translation = state.current.translations.find(
-              (t) => t.blockId === block.id,
+            const { translation, view } = presentationFor(block);
+            void copyText(
+              view.target
+                ? reflowBlockText(block.text, translation)
+                : view.source
+                  ? restoredSource(view.source, translation)
+                  : block.text,
             );
-            void copyText(reflowBlockText(block.text, translation));
             return;
           }
           state.current.events.blockAction?.(block, action);
@@ -139,14 +145,16 @@ export function useParagraphTools({
   useEffect(() => {
     if (reflow) return;
     const value = new TranslationHover<PDFBlock>(
-      (block, action) =>
+      (block, action) => {
+        const { view, translation } = presentationFor(block);
         translationBlockAction(
           block,
           action,
-          state.current.translations.find((t) => t.blockId === block.id),
+          view.target ? translation : undefined,
           (b, a, translation) =>
             state.current.events.blockAction?.(b, a, translation),
-        ),
+        );
+      },
       () => rowEvents.leave(),
       paragraphToolsFor,
     );
@@ -159,17 +167,41 @@ export function useParagraphTools({
   useEffect(() => {
     paragraphHover.current?.refresh();
     overlay.current?.refresh();
-  }, [translations, processing?.enabled, processing?.status, sourceOnly]);
+  }, [translations, policy]);
   // Rows are memoized; their handlers must keep one identity across renders.
   const rowEvents = useStableHandlers({
     register: (id: string, node: HTMLElement | null) => {
       if (node) rowNodes.current.set(id, node);
       else rowNodes.current.delete(id);
     },
-    citation: (blockId: string, label: string) =>
-      void visitCitation(blockId, label),
+    citation: (blockId: string, label: string) => {
+      const target = referenceTarget(
+        pane.current,
+        label,
+        state.current.blockById,
+      );
+      if (target) {
+        // Keep PDF link annotations authoritative when the source is visible.
+        target.entry.animate?.(
+          [
+            { backgroundColor: "var(--primary-10)" },
+            { backgroundColor: "var(--primary-10)" },
+          ],
+          2500,
+        );
+        if (reflow || mode === "translation") {
+          const adapter = readingSession.facade.current;
+          if (adapter) events.internalLink?.(adapter.getLocation());
+          void readingSync
+            .go(target.location)
+            .catch((error) => toast.error(error.message));
+          return;
+        }
+      }
+      void visitCitation(blockId, label);
+    },
     retry: (blockId: string) => void translate(blockId),
-    convertTable: (blockId: string) => void translate(blockId, true),
+    convertAsset: (blockId: string) => void translate(blockId, true),
     figureHover: (target: ReaderAnnotationTarget | null) =>
       events.annotationHover?.(target),
     figureSelect: (target: ReaderAnnotationTarget) =>

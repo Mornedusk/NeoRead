@@ -3,6 +3,7 @@ import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
 import { TranslationHover } from "./translation-block-actions";
+import { defaultPolicy, resolveBlockPresentation } from "./blocks/presentation";
 import { paragraphTools } from "./paragraph-tools";
 
 const bounds = { x: 0, y: 0, width: 1, height: 1 };
@@ -16,7 +17,8 @@ const table: PDFBlock = {
   bounds,
 };
 const pane = document.createElement("div");
-pane.innerHTML = `<section data-translation-block="p1-b2"></section>`;
+const row = document.createElement("section");
+pane.append(row);
 document.body.append(pane);
 afterEach(() => {
   vi.restoreAllMocks();
@@ -40,16 +42,19 @@ it("shows and refreshes a paragraph's tools in the hover capsule", async () => {
     () => {},
     () => {},
     (block) =>
-      paragraphTools(block, translation, {
-        retry: () => {},
-        convertTable: convert,
-      }),
+      paragraphTools(
+        resolveBlockPresentation(block, translation, defaultPolicy),
+        {
+          retry: () => {},
+          convertAsset: convert,
+        },
+      ),
   );
   const label = () =>
     [...pane.querySelectorAll("[data-block-action]")].map((button) =>
       button.getAttribute("aria-label"),
     );
-  await act(async () => hover.set(pane, table.id, [table], true));
+  await act(async () => hover.set(row, table));
   expect(label()).toEqual([
     "重试表格",
     "重新翻译此段",
@@ -86,12 +91,16 @@ it.each([
     const hover = new TranslationHover<PDFBlock>(
       () => {},
       () => {},
-      (current) => paragraphTools(current, translation, { retry: () => {} }),
+      (current) =>
+        paragraphTools(
+          resolveBlockPresentation(current, translation, defaultPolicy),
+          { retry: () => {} },
+        ),
     );
     const button = () =>
       pane.querySelector<HTMLButtonElement>('[aria-label="' + title + '"]');
     try {
-      await act(async () => hover.set(pane, block.id, [block], true));
+      await act(async () => hover.set(row, block));
       expect(button()).toBeNull();
       for (const text of ["old", source]) {
         translation =

@@ -149,3 +149,59 @@ it("falls back to whole source-aligned sentences without highlighting neighborin
     [],
   );
 });
+
+it("maps a legacy table prefix before checking repeated quotes, only with matching evidence", () => {
+  const host = document.createElement("div");
+  host.innerHTML =
+    '<div data-translation-block="t"><div data-sentence="0">Base</div><div data-sentence="1">Base</div></div>';
+  const translation: TranslationBlock = {
+    blockId: "t",
+    sourceHash: "caption",
+    status: "complete",
+    sentences: [
+      { source: "A", target: "Base" },
+      { source: "B", target: "Base" },
+    ],
+  };
+  const part = {
+    blockId: "t",
+    sourceHash: "caption",
+    sentenceIndexes: [0],
+    start: 4,
+    end: 8,
+    quote: "Base",
+    renderedText: "CellBaseBase",
+    targetText: "BaseBase",
+  };
+  const annotation: Annotation = {
+    id: "a",
+    documentId: "doc",
+    kind: "highlight",
+    quote: "Base",
+    color: "yellow",
+    note: "",
+    createdAt: "",
+    location: {
+      type: "pdf",
+      page: 1,
+      translation: { ...part, ranges: [part] },
+    },
+  };
+  const ranges = () =>
+    translatedAnnotationRanges(host, [annotation], [translation]);
+  expect(ranges()).toHaveLength(1);
+  expect(ranges()[0].range.startContainer.parentElement?.dataset.sentence).toBe(
+    "0",
+  );
+  for (const invalid of [
+    { sourceHash: "wrong" },
+    { quote: "Cell" },
+    { renderedText: "CellBaseText" },
+    { targetText: "Other" },
+    { sentenceIndexes: [1] },
+    { start: 0, end: 4 },
+  ]) {
+    annotation.location.translation!.ranges = [{ ...part, ...invalid }];
+    expect(ranges()).toEqual([]);
+  }
+});

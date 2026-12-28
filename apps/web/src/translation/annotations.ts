@@ -1,4 +1,9 @@
-import type { Annotation, TranslationBlock } from "@neoread/core";
+import { sentenceIndexesIn } from "./dom-ranges";
+import type {
+  Annotation,
+  TranslationBlock,
+  TranslationLocation,
+} from "@neoread/core";
 
 export function textRange(
   root: HTMLElement,
@@ -34,16 +39,17 @@ export function translatedAnnotationRanges(
   for (const annotation of annotations) {
     const mark = annotation.location.translation;
     if (!mark) continue;
-    for (const part of mark.ranges ?? [{ ...mark, quote: annotation.quote }]) {
-      if (
-        !translations.some(
-          (t) =>
-            t.blockId === part.blockId &&
-            t.sourceHash === part.sourceHash &&
-            t.status === "complete",
-        )
-      )
-        continue;
+    const parts: NonNullable<TranslationLocation["ranges"]> = mark.ranges ?? [
+      { ...mark, quote: annotation.quote },
+    ];
+    for (const part of parts) {
+      const translation = translations.find(
+        (t) =>
+          t.blockId === part.blockId &&
+          t.sourceHash === part.sourceHash &&
+          t.status === "complete",
+      );
+      if (!translation) continue;
       const node = Array.from(
         host.querySelectorAll<HTMLElement>("[data-translation-block]"),
       ).find((n) => n.dataset.translationBlock === part.blockId);
@@ -57,12 +63,45 @@ export function translatedAnnotationRanges(
         if (range) result.push({ annotation, range });
         continue;
       }
-      const range = textRange(node, part.start, part.end);
-      if (range?.toString().trim() === part.quote.trim())
-        result.push({ annotation, range });
+      const range = savedRange(node, part, translation);
+      if (range) result.push({ annotation, range });
     }
   }
   return result;
+}
+
+// Old parallel rows included table text or recognition status before the
+// sentences. Only an exact suffix proves the shift, even if the unshifted
+// offset happens to spell the same quote in another sentence.
+function savedRange(
+  node: HTMLElement,
+  part: NonNullable<TranslationLocation["ranges"]>[number],
+  translation: TranslationBlock,
+) {
+  const saved = part.renderedText;
+  const current = node.textContent ?? "";
+  let shift = 0;
+  if (saved && saved !== current) {
+    if (!current || !saved.endsWith(current)) return;
+    if (
+      part.targetText &&
+      part.targetText !== translation.sentences.map((s) => s.target).join("")
+    )
+      return;
+    shift = saved.length - current.length;
+  }
+  const range = textRange(node, part.start - shift, part.end - shift);
+  if (!range || range.toString().trim() !== part.quote.trim()) return;
+  if (shift) {
+    const indexes = sentenceIndexesIn(node, range);
+    if (
+      !indexes.length ||
+      indexes.length !== part.sentenceIndexes.length ||
+      indexes.some((i, k) => i !== part.sentenceIndexes[k])
+    )
+      return;
+  }
+  return range;
 }
 
 // Recovery has already selected and persisted the sentence window on the

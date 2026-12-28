@@ -61,3 +61,12 @@ it("displays the original algorithm crop without extracted code or stale transla
   expect(host.textContent).not.toContain("latch(record)");
   expect(host.textContent).not.toContain("旧算法译文");
 });
+
+it("keeps indentation and line breaks for an algorithm without a crop", async () => {
+  const text = "Algorithm 1\n  for i\n    step(i)";
+  await renderAlgorithm({ ...algorithm, text });
+  expect(host.querySelector("pre.translation-algorithm")?.textContent).toBe(
+    text,
+  );
+  expect(host.querySelector("[data-translation-block]")).toBeNull();
+});

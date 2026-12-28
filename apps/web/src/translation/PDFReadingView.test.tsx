@@ -262,7 +262,7 @@ it("uses repaired text for search and focuses the matching block", async () => {
   await click("对照");
   expect(
     host
-      .querySelector('[data-translation-block="p1-b1"]')
+      .querySelector('[data-reader-row="p1-b1"]')
       ?.hasAttribute("data-search-hit"),
   ).toBe(true);
   await act(async () => fixture.ready!.focusLocation!(results[0].location));
@@ -437,12 +437,12 @@ it("navigates to the matching bibliography block and restores the translated vie
   // Any row can be measured during the midpoint search, including the
   // paragraph between the current location and the bibliography.
   const preceding = host.querySelector<HTMLElement>(
-    '[data-translation-block="p9-first"]',
+    '[data-reader-row="p9-first"]',
   )!;
   preceding.getBoundingClientRect = () =>
     new DOMRect(40, 900 - pane.scrollTop, 520, 200);
   const reference = host.querySelector<HTMLElement>(
-    '[data-translation-block="p9-ref"]',
+    '[data-reader-row="p9-ref"]',
   )!;
   reference.getBoundingClientRect = () =>
     new DOMRect(40, 1200 - pane.scrollTop, 520, 200);
@@ -494,9 +494,7 @@ it("links block hover in both directions and clears it without changing sentence
       id: "p1-b1",
     } as import("@neoread/core").PDFBlock),
   );
-  const block = host.querySelector<HTMLElement>(
-    '[data-translation-block="p1-b1"]',
-  )!;
+  const block = host.querySelector<HTMLElement>('[data-reader-row="p1-b1"]')!;
   expect(block.hasAttribute("data-hovered")).toBe(true);
   await act(async () => fixture.events!.blockHover?.(null));
   expect(block.hasAttribute("data-hovered")).toBe(false);
@@ -525,9 +523,7 @@ it("links block hover in both directions and clears it without changing sentence
 
 it("keeps the translation toolbar while the pointer moves onto it", async () => {
   await click("对照");
-  const block = host.querySelector<HTMLElement>(
-    '[data-translation-block="p1-b1"]',
-  )!;
+  const block = host.querySelector<HTMLElement>('[data-reader-row="p1-b1"]')!;
   await act(async () =>
     block.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })),
   );
@@ -651,7 +647,7 @@ it("can disable automatic original centering while reading the translation", asy
       ?.getAttribute("aria-pressed"),
   ).toBe("false");
   const pane = host.querySelector<HTMLElement>(".translation-document")!;
-  const block = pane.querySelector<HTMLElement>("[data-translation-block]")!;
+  const block = pane.querySelector<HTMLElement>("[data-reader-row]")!;
   pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
   block.getBoundingClientRect = () => new DOMRect(0, 80, 600, 400);
   await act(async () =>
@@ -684,9 +680,7 @@ it("can disable automatic original centering while reading the translation", asy
       .querySelector<HTMLButtonElement>('[aria-label="关闭同步滚动"]')!
       .click();
   });
-  const translatedBlock = host.querySelector<HTMLElement>(
-    "[data-translation-block]",
-  )!;
+  const translatedBlock = host.querySelector<HTMLElement>("[data-reader-row]")!;
   await act(async () => {
     translatedBlock.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
@@ -750,7 +744,7 @@ it.each(["重排", "对照", "译文"])(
 
 function translationGeometry(height = 200) {
   const pane = host.querySelector<HTMLElement>(".translation-document")!;
-  const block = pane.querySelector<HTMLElement>("[data-translation-block]")!;
+  const block = pane.querySelector<HTMLElement>("[data-reader-row]")!;
   Object.defineProperties(pane, {
     clientWidth: { value: 600, configurable: true },
     clientHeight: { value: 600, configurable: true },
@@ -947,7 +941,7 @@ it("replaces an unfinished click with an image focus and does not re-highlight o
   await click("对照");
   const { pane, block } = translationGeometry();
   const image = pane.querySelector<HTMLElement>(
-    '[data-translation-block="p1-image"]',
+    '[data-reader-row="p1-image"]',
   )!;
   image.getBoundingClientRect = () =>
     new DOMRect(40, 1000 - pane.scrollTop, 520, 200);
@@ -1087,10 +1081,10 @@ it.each([false, true])(
       .mockImplementation(function (this: HTMLElement) {
         if (this.classList.contains("translation-document"))
           return new DOMRect(600, 0, expanded ? 600 : 0, 600);
-        if (this.dataset.translationBlock)
+        if (this.dataset.readerRow)
           return new DOMRect(
             640,
-            (this.dataset.translationBlock === "p1-b2"
+            (this.dataset.readerRow === "p1-b2"
               ? expanded
                 ? 1000
                 : 6000
@@ -1667,7 +1661,7 @@ it("copies the translation and asks with both sides from the translation pane", 
   try {
     await click("对照");
     const paragraph = host.querySelector<HTMLElement>(
-      'section[data-translation-block="p1-b1"]',
+      'section[data-reader-row="p1-b1"]',
     )!;
     await act(async () =>
       paragraph.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })),
@@ -1943,7 +1937,7 @@ it.each(["原文", "对照", "译文"])(
       .mockImplementation(function (this: HTMLElement) {
         if (this.classList.contains("translation-document"))
           return new DOMRect(0, 0, 600, 600);
-        const id = this.dataset.reflowBlock ?? this.dataset.translationBlock;
+        const id = this.dataset.reflowBlock ?? this.dataset.readerRow;
         if (id)
           return new DOMRect(
             0,
@@ -2366,7 +2360,7 @@ it("keeps the current paragraph centered before the first frame when alternating
         0;
       if (this.dataset.reflowBlock === "p1-b1")
         return new DOMRect(0, 1000 - top, 600, 200);
-      if (this.dataset.translationBlock === "p1-b1")
+      if (this.dataset.readerRow === "p1-b1")
         return new DOMRect(0, 400 - top, 600, 100);
       return new DOMRect(0, 0, 600, 400);
     });
@@ -2396,7 +2390,7 @@ it("keeps the current paragraph centered before the first frame when alternating
         .querySelector<HTMLElement>(
           mode === "重排"
             ? '[data-reflow-block="p1-b1"]'
-            : '[data-translation-block="p1-b1"]',
+            : '[data-reader-row="p1-b1"]',
         )!
         .getBoundingClientRect();
       const viewport = pane.getBoundingClientRect();
@@ -2817,3 +2811,119 @@ it.each(["parallel", "reflow"] as const)(
     expect(fixture.renderMarkdown.mock.calls).toEqual([["更新段落"]]);
   },
 );
+
+it("keeps first-language reflow tools in sync with text and local recognition preferences", async () => {
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 300, 40),
+  );
+  const bounds = { x: 0.1, y: 0.2, width: 0.8, height: 0.1 };
+  const blocks = [
+    { id: "p1-b1", page: 1, label: "text", text: "母语原文", bounds },
+    {
+      id: "p1-b2",
+      page: 1,
+      label: "display_formula",
+      text: "$x$",
+      image: "formula.png",
+      bounds,
+    },
+  ];
+  fixture.translations = blocks.map((block) => ({
+    blockId: block.id,
+    sourceHash: "hash",
+    status: "idle",
+    sentences: [],
+  }));
+  const draw = async (formulaOriginal: boolean) =>
+    act(async () =>
+      root.render(
+        <PDFReadingView
+          document={{ id: "native", type: "pdf" } as Document}
+          nativeLanguage
+          theme={{ ...defaultTheme, textReflow: true, formulaOriginal }}
+          readingMode="reflow"
+          onReadingModeChange={() => {}}
+          annotations={[]}
+          blocks={blocks}
+          events={events}
+          onReady={() => {}}
+        />,
+      ),
+    );
+  await draw(false);
+  const hover = async (id: string) =>
+    act(async () =>
+      host
+        .querySelector(`[data-reflow-block="${id}"]`)!
+        .dispatchEvent(new MouseEvent("pointermove", { bubbles: true })),
+    );
+  await hover("p1-b1");
+  expect(host.querySelector("[data-reflow-source]")?.textContent).toBe(
+    "母语原文",
+  );
+  expect(host.querySelector("[data-block-action='copy']")).toBeTruthy();
+  expect(
+    host.querySelector(
+      "[data-block-action='translate'],[data-translation-block]",
+    ),
+  ).toBeNull();
+  await hover("p1-b2");
+  expect(host.querySelector("[aria-label='识别公式']")).toBeTruthy();
+  await draw(true);
+  expect(host.querySelector("[aria-label='识别公式']")).toBeNull();
+  expect(host.querySelector("[aria-label='复制 LaTeX']")).toBeTruthy();
+});
+
+it("jumps to and highlights a citation within a merged reflow bibliography", async () => {
+  const reference = {
+    id: "p9-ref",
+    page: 9,
+    label: "reference",
+    text: "[1] First. [2] Second.",
+    bounds: { x: 0.1, y: 0.2, width: 0.8, height: 0.6 },
+  };
+  const paragraph = {
+    id: "p2-b2",
+    page: 2,
+    label: "text",
+    text: "Prior work [2].",
+    bounds: reference.bounds,
+  };
+  await renderReflowView(
+    defaultTheme,
+    [paragraph, reference],
+    [
+      {
+        id: "hit",
+        blockId: reference.id,
+        excerpt: "First",
+        location: { type: "pdf", page: 9 },
+      },
+    ],
+  );
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  const row = pane.querySelector<HTMLElement>(
+    '[data-reflow-block="p9-ref"][data-reader-row][data-search-hit]',
+  )!;
+  row.getBoundingClientRect = () =>
+    new DOMRect(0, 1000 - pane.scrollTop, 600, 400);
+  const second = row.querySelector<HTMLElement>('[data-reference-number="2"]')!;
+  second.getBoundingClientRect = () =>
+    new DOMRect(0, 1200 - pane.scrollTop, 600, 200);
+  const flash = vi.fn();
+  second.animate = flash;
+  expect(row.querySelector("a")).toBeNull();
+  await act(async () =>
+    pane
+      .querySelector<HTMLAnchorElement>('[data-reflow-source="p2-b2"] a')!
+      .click(),
+  );
+  expect(fixture.ready!.getLocation()).toMatchObject({
+    page: 9,
+    reflowBlockId: "p9-ref",
+    y: 0.5,
+  });
+  expect(pane.scrollTop).toBeCloseTo(900);
+  expect(flash).toHaveBeenCalledOnce();
+});

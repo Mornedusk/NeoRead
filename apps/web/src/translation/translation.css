@@ -149,14 +149,79 @@
   /* Inline buttons sit on a flat reading surface; avoid per-paragraph blur layers. */
   backdrop-filter: none;
 }
-.translation-document [data-label="doc_title"] {
-  font-size: 1.45em;
-  font-weight: 600;
+.translation-document section[data-label="doc_title"] {
+  font-size: 1.55em;
+  margin-block: 0.5em 1em;
 }
-.translation-document [data-label="paragraph_title"] {
-  font-size: 1.15em;
+.translation-document section[data-label="paragraph_title"] {
+  font-size: 1.2em;
+  margin-block: 1.8em 0.65em;
+}
+.translation-title {
   font-weight: 600;
-  margin-top: 1.8em;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+.translation-title .reflow-source {
+  font-weight: inherit;
+}
+.translation-abstract {
+  margin-inline: 4%;
+  font-size: 0.95em;
+  line-height: 1.65;
+}
+.translation-caption {
+  font-size: 0.9em;
+  line-height: 1.55;
+  margin-top: 0.6em;
+}
+.translation-footnote {
+  border-top: 1px solid var(--border);
+  padding-top: 0.6em;
+  font-size: 0.86em;
+  color: var(--muted-foreground);
+  line-height: 1.55;
+}
+.translation-algorithm {
+  border-block: 1px solid var(--muted-foreground);
+  padding: 0.65em 0.4em;
+  white-space: pre-wrap;
+  tab-size: 4;
+  font-size: 0.92em;
+  line-height: 1.5;
+}
+/* Old layouts can contain a merged bibliography followed by empty boxes
+   for each entry. Keep their row anchors without inserting blank paragraphs. */
+.translation-document
+  section:is([data-label="reference"], [data-label="reference_content"]) {
+  margin-bottom: 0.8em;
+}
+.translation-document
+  section:is([data-label="reference"], [data-label="reference_content"]):has(
+    > .translation-body:empty
+  ) {
+  margin-bottom: 0;
+}
+.translation-references {
+  display: grid;
+  grid-template-columns: minmax(4ch, max-content) minmax(0, 1fr);
+  gap: 0.85em 0.8em;
+  margin: 0;
+  padding: 0;
+  font-size: 0.94em;
+  line-height: 1.5;
+  list-style: none;
+}
+.translation-references > li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.reference-marker {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted-foreground);
 }
 .translation-sentence,
 .translation-sentence > .message-markdown,
@@ -168,10 +233,6 @@
 }
 .translation-sentence::after {
   content: " ";
-}
-.translation-sentence[data-linked] {
-  background: color-mix(in srgb, var(--primary) 13%, transparent);
-  border-radius: 3px;
 }
 .translation-document ::highlight(neoread-translation-selection) {
   background-color: rgba(59, 130, 246, 0.3);
@@ -313,18 +374,18 @@
   color: #1f1e1d;
 }
 
-.translation-document [data-translation-block][data-focused],
-.translation-document [data-translation-block][data-hovered] {
+.translation-document [data-reader-row][data-focused],
+.translation-document [data-reader-row][data-hovered] {
   background: rgb(97 137 113 / 7%);
   border-radius: 4px;
   outline: 1px solid rgb(88 122 104 / 30%);
   box-shadow: 0 0 0 3px rgb(97 137 113 / 3%);
 }
-.translation-document [data-translation-block][data-search-hit] {
+.translation-document [data-reader-row][data-search-hit] {
   background: var(--primary-10);
 }
 
-.translation-document [data-translation-block][data-focused],
+.translation-document [data-reader-row][data-focused],
 .neoread-block-hover.neoread-block-focus,
 .neoread-block-hover[data-block-kind="text"],
 .translation-document [data-block-kind="text"][data-hovered] {
@@ -335,7 +396,7 @@
 .neoread-block-hover[data-block-kind="text"] {
   border: 0.5px solid var(--primary-10);
 }
-.translation-document [data-translation-block][data-focused],
+.translation-document [data-reader-row][data-focused],
 .translation-document [data-block-kind="text"][data-hovered] {
   outline: 0.5px solid var(--primary-10);
 }

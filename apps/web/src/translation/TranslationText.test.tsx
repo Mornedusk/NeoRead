@@ -2,7 +2,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { PDFBlock, TranslationBlock } from "@neoread/core";
+import type { Annotation, PDFBlock, TranslationBlock } from "@neoread/core";
+import { translatedSelection } from "./selection";
+import { translatedAnnotationRanges } from "./annotations";
+import { PDFTranslationRow } from "./PDFTranslationRow";
+import { defaultPolicy } from "./blocks/presentation";
 import { ReflowSource, TranslationText } from "./TranslationText";
 import example from "../../../server/internal/neoread/example-paper/paper.json";
 import "../chat/MathFormula";
@@ -525,7 +529,6 @@ it("offers a completed paragraph's retranslation outside its selectable text", a
         translation={complete}
         documentId="doc"
         retry={retry}
-        markTranslation
       />,
     ),
   );
@@ -548,8 +551,7 @@ it("hides translation actions in source-only reflow", async () => {
         translation={complete}
         documentId="doc"
         retry={() => {}}
-        source={<p>A sentence.</p>}
-        showTranslation={false}
+        policy={{ ...defaultPolicy, reflow: true, translate: false }}
       />,
     ),
   );
@@ -571,7 +573,7 @@ it.each([
           translation={{ ...complete, status: "pending", sentences: [] }}
           documentId="doc"
           retry={retry}
-          paused={paused}
+          policy={{ ...defaultPolicy, paused }}
         />,
       ),
     );
@@ -722,7 +724,7 @@ it.each([
           }}
           documentId="doc"
           retry={() => {}}
-          tableOriginal
+          policy={{ ...defaultPolicy, tableOriginal: true }}
         />,
       ),
     );
@@ -755,7 +757,7 @@ it.each([
           documentId="doc"
           formulaNumber="(9)"
           retry={() => {}}
-          formulaOriginal
+          policy={{ ...defaultPolicy, formulaOriginal: true }}
         />,
       ),
     );
@@ -781,7 +783,7 @@ it("does not repeat a merged equation number beside its original crop", async ()
         }}
         documentId="doc"
         retry={() => {}}
-        formulaOriginal
+        policy={{ ...defaultPolicy, formulaOriginal: true }}
       />,
     ),
   );
@@ -800,4 +802,262 @@ it("copies fallback formula text but never treats table text as Markdown", async
   expect(writeClipboardText).toHaveBeenCalledExactlyOnceWith(text);
   await render({ ...base, label: "table", text });
   expect(host.querySelector('[aria-label="复制 Markdown"]')).toBeNull();
+});
+
+it.each(["reference", "reference_content"])(
+  "keeps %s markers plain while linking citations in prose",
+  async (label) => {
+    const visit = vi.fn();
+    await act(async () =>
+      root.render(
+        <>
+          <TranslationText
+            block={{ ...paragraph, label, text: "[1] Author. [2] Other." }}
+            onCitation={visit}
+            documentId="doc"
+            retry={vi.fn()}
+          />
+          <TranslationText
+            block={paragraph}
+            onCitation={visit}
+            documentId="doc"
+            retry={vi.fn()}
+            translation={{
+              ...complete,
+              sentences: [{ source: "See [1].", target: "参见 [1]。" }],
+            }}
+          />
+        </>,
+      ),
+    );
+    expect(host.querySelectorAll(".translation-references li")).toHaveLength(2);
+    expect(host.querySelector(".translation-references a")).toBeNull();
+    expect(host.querySelectorAll("[data-translation-block]")).toHaveLength(1);
+    const link = host.querySelector<HTMLAnchorElement>(
+      ".translation-sentence a",
+    )!;
+    expect(link.textContent).toBe("1");
+    link.click();
+    expect(visit).toHaveBeenCalledWith(paragraph.id, "1");
+  },
+);
+
+it.each([
+  ["doc_title", '[role="heading"][aria-level="1"]'],
+  ["paragraph_title", '[role="heading"][aria-level="2"]'],
+  ["abstract", ".translation-abstract"],
+  ["content", ".translation-sentences"],
+  ["unknown_label", ".translation-sentences"],
+  ["figure_title", ".translation-caption"],
+  ["footnote", ".translation-footnote"],
+  ["vision_footnote", ".translation-footnote"],
+  ["aside_text", ".translation-footnote"],
+])("renders %s with shared sentence anchors", async (label, selector) => {
+  await act(async () =>
+    root.render(
+      <TranslationText
+        block={{ ...paragraph, label }}
+        translation={complete}
+        policy={{ ...defaultPolicy, reflow: true }}
+        retry={vi.fn()}
+        documentId="doc"
+      />,
+    ),
+  );
+  expect(host.querySelector(selector)).toBeTruthy();
+  expect(host.querySelector("[data-source-sentence]")?.textContent).toBe(
+    "A sentence.",
+  );
+  expect(
+    host.querySelector("[data-translation-block] [data-sentence]")?.textContent,
+  ).toBe("一句话。");
+});
+
+it.each([
+  ["Figure 1.", "图 1"],
+  ["Table 2.", "表 2"],
+])(
+  "emphasizes %s labels without changing the sentence text",
+  async (source, target) => {
+    const caption = source + " Results.";
+    const text = target + " 结果。";
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={{ ...base, label: "chart", caption }}
+          translation={{
+            ...complete,
+            sentences: [{ source: caption, target: text }],
+          }}
+          policy={{ ...defaultPolicy, reflow: true }}
+          retry={vi.fn()}
+          documentId="doc"
+        />,
+      ),
+    );
+    expect(host.querySelector("[data-reflow-source] strong")?.textContent).toBe(
+      source,
+    );
+    expect(
+      host.querySelector("[data-translation-block] strong")?.textContent,
+    ).toBe(target);
+    expect(host.querySelector("[data-translation-block]")?.textContent).toBe(
+      text,
+    );
+  },
+);
+
+it("uses the main table status for a whitespace-only caption", async () => {
+  await act(async () =>
+    root.render(
+      <TranslationText
+        block={{ ...base, caption: "  \n " }}
+        translation={{
+          ...complete,
+          status: "idle",
+          table: { source: "image", status: "failed" },
+        }}
+        policy={{ ...defaultPolicy, reflow: true }}
+        retry={vi.fn()}
+        documentId="doc"
+      />,
+    ),
+  );
+  expect(host.querySelector("[aria-label='识别表格']")).toBeTruthy();
+  expect(
+    host.querySelector(
+      "[data-block-action='translate'], [data-translation-block], [data-reflow-source], .translation-caption",
+    ),
+  ).toBeNull();
+  expect(host.textContent).not.toContain("INTERNAL");
+});
+
+it("treats an OCR crop as prose and a non-OCR crop as a captioned asset", async () => {
+  const block = { ...base, label: "text", caption: "Figure 1. Caption." };
+  await render({ ...block, ocr: true }, complete);
+  expect(host.querySelector("img")).toBeNull();
+  expect(host.querySelector("[data-translation-block]")?.textContent).toBe(
+    "一句话。",
+  );
+  await render(block, complete);
+  expect(host.querySelector("img")).toBeTruthy();
+  expect(
+    host.querySelector(".translation-caption [data-translation-block]")
+      ?.textContent,
+  ).toBe("一句话。");
+});
+
+it("keeps an unpaired formula number out of translation", async () => {
+  await render(
+    { ...paragraph, label: "formula_number", text: "(12)" },
+    complete,
+  );
+  expect(host.textContent).toBe("(12)");
+  expect(host.querySelector("[data-translation-block],button")).toBeNull();
+});
+
+it("replays UTF-16 caption selections in both directions across reflow, recognition and original images", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const block = { ...base, caption: "Table 1. Results." };
+  const translation: TranslationBlock = {
+    ...complete,
+    sentences: [
+      { source: "Table 1.", target: "表 1. 📊Results" },
+      { source: "Results.", target: "Results" },
+    ],
+    table: { source: "image", status: "complete", markdown: tableMarkdown },
+  };
+  const layouts = [
+    { reflow: false, tableOriginal: false },
+    { reflow: true, tableOriginal: false },
+    { reflow: true, tableOriginal: true },
+    { reflow: false, tableOriginal: true },
+    { reflow: false, tableOriginal: false, pending: true },
+  ];
+  const events = {
+    register: vi.fn(),
+    retry: vi.fn(),
+    convertAsset: vi.fn(),
+    citation: vi.fn(),
+    figureHover: vi.fn(),
+    figureSelect: vi.fn(),
+    click: vi.fn(),
+    keyDown: vi.fn(),
+    pointer: vi.fn(),
+    leave: vi.fn(),
+  };
+  const annotations: Annotation[] = [];
+  for (const { reflow, tableOriginal, pending } of [
+    ...layouts,
+    ...[...layouts].reverse(),
+  ]) {
+    const current: TranslationBlock = pending
+      ? { ...translation, table: { source: "image", status: "running" } }
+      : translation;
+    await act(async () =>
+      root.render(
+        <PDFTranslationRow
+          block={block}
+          translation={current}
+          policy={{ ...defaultPolicy, reflow, tableOriginal }}
+          focused={false}
+          searchHit
+          annotated
+          imageTheme="light"
+          renderImage={undefined}
+          documentId="doc"
+          events={events}
+        />,
+      ),
+    );
+    const section = host.querySelector(
+      "section[data-reader-row][data-search-hit]",
+    )!;
+    expect(section.hasAttribute("data-reflow-block")).toBe(reflow);
+    expect(section.querySelector(":scope > .translation-body")).toBeTruthy();
+    expect(section.hasAttribute("data-translation-block")).toBe(false);
+    expect(host.querySelectorAll("[data-translation-block]")).toHaveLength(1);
+    expect(!!host.querySelector(".translation-table")).toBe(
+      !tableOriginal && !pending,
+    );
+    expect(!!host.querySelector(".translation-table-status")).toBe(!!pending);
+    const sentence = section.querySelector('[data-sentence="1"]')!;
+    const range = document.createRange();
+    range.selectNodeContents(sentence);
+    Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+    const { selection } = translatedSelection(host, range, [block], [current])!;
+    expect(selection.location.translation?.ranges).toEqual([
+      expect.objectContaining({
+        start: "表 1. 📊Results".length,
+        end: "表 1. 📊ResultsResults".length,
+        renderedText: "表 1. 📊ResultsResults",
+        quote: "Results",
+        sentenceIndexes: [1],
+      }),
+    ]);
+    annotations.push({
+      id: String(annotations.length),
+      documentId: "doc",
+      kind: "highlight",
+      quote: selection.text,
+      location: selection.location,
+      note: "",
+      color: "yellow",
+      createdAt: "",
+    });
+    const replay = translatedAnnotationRanges(host, annotations, [current]);
+    expect(replay).toHaveLength(annotations.length);
+    for (const { range } of replay)
+      expect(sentence.contains(range.startContainer)).toBe(true);
+    range.selectNodeContents(section);
+    expect(
+      translatedSelection(host, range, [block], [current])?.selection.text,
+    ).toBe("表 1. 📊ResultsResults");
+  }
 });

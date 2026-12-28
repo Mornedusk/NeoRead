@@ -13,11 +13,8 @@ import type {
   TranslationBlock,
 } from "@neoread/core";
 
-import {
-  ReflowSource,
-  showsOriginal,
-  TranslationText,
-} from "./TranslationText";
+import { TranslationText } from "./TranslationText";
+import type { BlockPolicy } from "./blocks/presentation";
 
 import { FigureNoteMarker } from "./FigureNoteMarker";
 
@@ -25,7 +22,7 @@ type PDFRowEvents = {
   register: (id: string, node: HTMLElement | null) => void;
   citation: (blockId: string, label: string) => void;
   retry: (blockId: string) => void;
-  convertTable: (blockId: string) => void;
+  convertAsset: (blockId: string) => void;
   figureHover: (target: ReaderAnnotationTarget | null) => void;
   figureSelect: (target: ReaderAnnotationTarget) => void;
   click: (event: ReactMouseEvent<HTMLElement>, block: PDFBlock) => void;
@@ -41,8 +38,7 @@ type PDFRowEvents = {
 export const PDFTranslationRow = memo(function PDFTranslationRow({
   block,
   translation,
-  reflow,
-  showTranslation,
+  policy,
   focused,
   searchHit,
   annotated,
@@ -51,15 +47,11 @@ export const PDFTranslationRow = memo(function PDFTranslationRow({
   documentId,
   renderImage,
   imageTheme,
-  paused,
-  formulaOriginal,
-  tableOriginal,
   events,
 }: {
   block: PDFBlock;
   translation?: TranslationBlock;
-  reflow: boolean;
-  showTranslation: boolean;
+  policy: BlockPolicy;
   focused: boolean;
   searchHit: boolean;
   annotated: boolean;
@@ -69,9 +61,6 @@ export const PDFTranslationRow = memo(function PDFTranslationRow({
   documentId: string;
   renderImage: ComponentProps<typeof TranslationText>["renderImage"];
   imageTheme: string;
-  paused: boolean;
-  formulaOriginal: boolean;
-  tableOriginal: boolean;
   events: PDFRowEvents;
 }) {
   const register = useCallback(
@@ -79,30 +68,48 @@ export const PDFTranslationRow = memo(function PDFTranslationRow({
     [events, block.id],
   );
   const retry = useCallback(() => events.retry(block.id), [events, block.id]);
-  const convertTable = useCallback(
-    () => events.convertTable(block.id),
+  const convertAsset = useCallback(
+    () => events.convertAsset(block.id),
     [events, block.id],
   );
-  const text = (
-    <TranslationText
-      block={block}
-      onCitation={events.citation}
-      formulaNumber={formulaNumber}
-      translation={translation}
-      documentId={documentId}
-      renderImage={renderImage}
-      imageTheme={imageTheme}
-      retry={retry}
-      convertTable={convertTable}
-      paused={paused}
-      showTranslation={showTranslation}
-      formulaOriginal={formulaOriginal}
-      tableOriginal={tableOriginal}
-      inlineTools={false}
-    />
-  );
-  const indicator = (
-    <>
+  const { reflow } = policy;
+  return (
+    <section
+      ref={register}
+      data-reader-row={block.id}
+      data-reflow-block={reflow ? block.id : undefined}
+      data-block-kind={block.image ? "image" : "text"}
+      data-label={block.label}
+      data-focused={focused || undefined}
+      data-search-hit={searchHit || undefined}
+      className={annotated ? "translation-annotated" : ""}
+      aria-current={focused || undefined}
+      tabIndex={reflow ? undefined : 0}
+      onClick={reflow ? undefined : (event) => events.click(event, block)}
+      onKeyDown={reflow ? undefined : (event) => events.keyDown(event, block)}
+      onPointerEnter={
+        reflow ? undefined : (event) => events.pointer(event, block.id)
+      }
+      onPointerMove={
+        reflow ? undefined : (event) => events.pointer(event, block.id)
+      }
+      onPointerLeave={reflow ? undefined : events.leave}
+    >
+      <div className="translation-body">
+        <TranslationText
+          block={block}
+          onCitation={events.citation}
+          formulaNumber={formulaNumber}
+          translation={translation}
+          documentId={documentId}
+          renderImage={renderImage}
+          imageTheme={imageTheme}
+          retry={retry}
+          convertAsset={convertAsset}
+          policy={policy}
+          inlineTools={false}
+        />
+      </div>
       {annotated && (
         <span
           className="translation-note-indicator"
@@ -116,61 +123,6 @@ export const PDFTranslationRow = memo(function PDFTranslationRow({
           events={{ hover: events.figureHover, select: events.figureSelect }}
         />
       )}
-    </>
-  );
-  if (reflow)
-    return (
-      <section
-        ref={register}
-        data-reflow-block={block.id}
-        data-block-kind={block.image ? "image" : "text"}
-        data-label={block.label}
-        data-search-hit={searchHit || undefined}
-        className={annotated ? "translation-annotated" : ""}
-      >
-        <div className="translation-body">
-          {showsOriginal(block) ? (
-            <div
-              data-translation-block={showTranslation ? block.id : undefined}
-            >
-              {text}
-            </div>
-          ) : (
-            <TranslationText
-              {...text.props}
-              source={
-                <ReflowSource
-                  block={block}
-                  translation={translation}
-                  onCitation={events.citation}
-                />
-              }
-              markTranslation
-            />
-          )}
-        </div>
-        {indicator}
-      </section>
-    );
-  return (
-    <section
-      ref={register}
-      data-translation-block={block.id}
-      data-block-kind={block.image ? "image" : "text"}
-      data-label={block.label}
-      data-focused={focused || undefined}
-      data-search-hit={searchHit || undefined}
-      aria-current={focused || undefined}
-      tabIndex={0}
-      onClick={(event) => events.click(event, block)}
-      onKeyDown={(event) => events.keyDown(event, block)}
-      onPointerEnter={(event) => events.pointer(event, block.id)}
-      onPointerMove={(event) => events.pointer(event, block.id)}
-      onPointerLeave={events.leave}
-      className={annotated ? "translation-annotated" : ""}
-    >
-      <div className="translation-body">{text}</div>
-      {indicator}
     </section>
   );
 });

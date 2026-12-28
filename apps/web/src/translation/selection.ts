@@ -9,7 +9,7 @@ import type {
 } from "@neoread/core";
 import { sentenceAnchor } from "@neoread/core";
 import { texText } from "../chat/tex-text";
-import { clipRange, textOffset } from "./dom-ranges";
+import { clipRange, sentenceIndexesIn, textOffset } from "./dom-ranges";
 
 /** The selected text on one side of an interleaved reflow view. */
 export function selectedSideText(
@@ -32,6 +32,7 @@ export function translatedSelection(
   blocks: PDFBlock[],
   translations: TranslationBlock[],
 ) {
+  const text: string[] = [];
   const ranges: NonNullable<TranslationLocation["ranges"]> = [];
   const passages: PDFPassage[] = [],
     links: PDFSentenceLink[] = [];
@@ -47,16 +48,9 @@ export function translatedSelection(
     const clipped = clipRange(node, range);
     const quote = clipped.toString().trim();
     if (!quote) continue;
-    const sentenceIndexes = Array.from(
-      node.querySelectorAll<HTMLElement>("[data-sentence]"),
-    )
-      .filter(
-        (n) =>
-          clipped.intersectsNode(n) &&
-          !!clipRange(n, clipped).toString().trim(),
-      )
-      .map((n) => Number(n.dataset.sentence));
+    const sentenceIndexes = sentenceIndexesIn(node, clipped);
     if (!sentenceIndexes.length) continue;
+    text.push(texText(clipped));
     const start = textOffset(node, clipped);
     ranges.push({
       blockId: block.id,
@@ -103,7 +97,7 @@ export function translatedSelection(
     rect = range.getBoundingClientRect();
   const selection: ReaderSelection = {
     context: selectionContext(range, host),
-    text: texText(range).trim(),
+    text: text.join("").trim(),
     anchor: {
       x: (rect.left + rect.right) / 2,
       top: rect.top,

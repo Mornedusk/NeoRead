@@ -1,0 +1,66 @@
+import type { ComponentType, ReactNode } from "react";
+import type { TranslationBlock } from "@neoread/core";
+import type {
+  BlockKind,
+  BlockPresentation,
+  DisplayBlock,
+} from "./presentation";
+import { ReadingMarkdown, Sentences } from "./Sentences";
+import { References } from "./References";
+import { Formula } from "./Formula";
+import { Algorithm, Caption, Figure, Table } from "./Figures";
+
+export interface RendererProps {
+  block: DisplayBlock;
+  view: BlockPresentation;
+  translation?: TranslationBlock;
+  onCitation?: (blockId: string, label: string) => void;
+  formulaNumber?: string;
+  image: ReactNode;
+}
+
+function Title(props: RendererProps) {
+  return (
+    <div
+      className="translation-title"
+      role="heading"
+      aria-level={props.block.label === "doc_title" ? 1 : 2}
+    >
+      <Sentences {...props} />
+    </div>
+  );
+}
+
+function Abstract(props: RendererProps) {
+  return (
+    <div className="translation-abstract">
+      <Sentences {...props} />
+    </div>
+  );
+}
+
+function Footnote(props: RendererProps) {
+  return (
+    <aside className="translation-footnote">
+      <Sentences {...props} />
+    </aside>
+  );
+}
+
+function Original({ block, image }: RendererProps) {
+  return image || <ReadingMarkdown content={block.text} />;
+}
+
+export const renderers = {
+  paragraph: Sentences,
+  title: Title,
+  abstract: Abstract,
+  footnote: Footnote,
+  reference: References,
+  formula: Formula,
+  original: Original,
+  figure: Figure,
+  table: Table,
+  caption: Caption,
+  algorithm: Algorithm,
+} satisfies Record<BlockKind, ComponentType<RendererProps>>;

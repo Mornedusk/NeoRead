@@ -29,7 +29,6 @@ export class TranslationHover<B extends PDFBlock> {
   private host = document.createElement("div");
   private root = createRoot(this.host);
   private block?: B;
-  private id?: string;
   private marked?: HTMLElement;
   private leaving?: ReturnType<typeof setTimeout>;
   /** The tools last rendered, so a state change re-renders only when needed. */
@@ -60,40 +59,19 @@ export class TranslationHover<B extends PDFBlock> {
     this.leaving = undefined;
   }
 
-  /** Marks the paragraph of `blockId`; `actions` also shows the toolbar in it. */
-  set(
-    pane: HTMLElement | null | undefined,
-    blockId: string | undefined,
-    blocks: readonly B[],
-    actions: boolean,
-  ) {
-    // Any new hover state, including an immediate clear, replaces a pending leave.
+  /** Source hover only marks the row. Translation hover supplies its actions. */
+  set(paragraph?: HTMLElement, block?: B) {
     this.stay();
-    // Pointer moves repeat the same paragraph; skip the lookup for them.
-    const paragraph =
-      blockId && blockId === this.id && this.marked?.isConnected
-        ? this.marked
-        : blockId
-          ? (pane?.querySelector<HTMLElement>(
-              `section[data-translation-block=${JSON.stringify(blockId)}]`,
-            ) ?? undefined)
-          : undefined;
-    this.id = blockId;
     if (paragraph !== this.marked) {
       this.marked?.removeAttribute("data-hovered");
       paragraph?.setAttribute("data-hovered", "true");
       this.marked = paragraph;
     }
-    if (!actions || !paragraph) {
+    if (!paragraph || !block) {
       this.hideActions();
       return;
     }
-    if (this.host.parentElement === paragraph) return;
-    const block = blocks.find((b) => b.id === blockId);
-    if (!block) {
-      this.hideActions();
-      return;
-    }
+    if (this.host.parentElement === paragraph && this.block === block) return;
     this.render(block);
     paragraph.append(this.host);
   }
@@ -120,7 +98,7 @@ export class TranslationHover<B extends PDFBlock> {
   }
 
   clear() {
-    this.set(undefined, undefined, [], false);
+    this.set();
   }
 
   /** Hides the toolbar but keeps the hovered paragraph marked. */

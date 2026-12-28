@@ -51,7 +51,7 @@ import { selectSentence } from "../readers/sentence-selection";
 
 import "./translation.css";
 
-import { originalAssets } from "./paragraph-tools";
+import type { BlockPolicy } from "./blocks/presentation";
 
 import type { ReadingMode } from "./reading-mode";
 
@@ -141,8 +141,6 @@ export function PDFReadingView({
     sourceOnly,
   });
   const {
-    blockSelector,
-    nodeBlockId,
     focusedBlock,
     root,
     pane,
@@ -198,17 +196,35 @@ export function PDFReadingView({
     onReady,
   });
   const { visitCitation, ready } = readingAdapter;
+  const paused =
+    processing?.enabled === false || processing?.status === "paused";
+  const policy = useMemo<BlockPolicy>(
+    () => ({
+      reflow,
+      paused,
+      translate: !sourceOnly && !nativeLanguage,
+      recognize: !sourceOnly,
+      formulaOriginal: theme.formulaOriginal === true,
+      tableOriginal: theme.tableOriginal !== false,
+    }),
+    [
+      reflow,
+      paused,
+      sourceOnly,
+      nativeLanguage,
+      theme.formulaOriginal,
+      theme.tableOriginal,
+    ],
+  );
   const paragraphTools = useParagraphTools({
     readingSession,
     translationContent,
     readingAdapter,
     readingSync,
-    reflow,
     engine,
     mode,
     doc,
-    processing,
-    sourceOnly,
+    policy,
     events,
     theme,
   });
@@ -248,8 +264,6 @@ export function PDFReadingView({
   });
   const { autoCenterButton, toolbar } = readingToolbar;
 
-  const assets = originalAssets(theme);
-
   useSentenceMarks(
     root,
     engine,
@@ -276,8 +290,6 @@ export function PDFReadingView({
     sourceSelection,
     setPopup,
   );
-  const paused =
-    processing?.enabled === false || processing?.status === "paused";
   return (
     <div
       className="pdf-reading"
@@ -348,12 +360,12 @@ export function PDFReadingView({
                 // The paragraph toolbar handles its own presses.
                 if ((event.target as Element).closest(".block-actions")) return;
                 const section = (event.target as Element).closest<HTMLElement>(
-                  blockSelector,
+                  "section[data-reader-row]",
                 );
                 pressedBlock.current =
                   section && event.button === 0
                     ? {
-                        id: nodeBlockId(section)!,
+                        id: section.dataset.readerRow!,
                         x: event.clientX,
                         y: event.clientY,
                       }
@@ -426,8 +438,7 @@ export function PDFReadingView({
                   key={block.id}
                   block={block}
                   translation={byId.get(block.id)}
-                  reflow={reflow}
-                  showTranslation={!sourceOnly && !nativeLanguage}
+                  policy={policy}
                   focused={focusedBlock === block.id}
                   searchHit={searchHits.has(block.id)}
                   annotated={annotatedIds.has(block.id)}
@@ -436,9 +447,6 @@ export function PDFReadingView({
                   documentId={doc.id}
                   renderImage={blockImages?.url}
                   imageTheme={imageKey}
-                  paused={paused}
-                  formulaOriginal={assets.formulaOriginal}
-                  tableOriginal={assets.tableOriginal}
                   events={rowEvents}
                 />
               ))}
@@ -472,13 +480,9 @@ export function PDFReadingView({
                 documentId={doc.id}
                 renderImage={blockImages?.url}
                 imageTheme={imageKey}
-                {...assets}
+                policy={policy}
                 retry={() => void translate(popup.block.id)}
-                convertTable={() => void translate(popup.block.id, true)}
-                paused={
-                  processing?.enabled === false ||
-                  processing?.status === "paused"
-                }
+                convertAsset={() => void translate(popup.block.id, true)}
               />
               <Button
                 variant="ghost"

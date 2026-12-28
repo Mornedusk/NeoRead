@@ -16,3 +16,14 @@ export function textOffset(node: Node, range: Range): number {
   before.setEnd(range.startContainer, range.startOffset);
   return before.toString().length;
 }
+
+/** Exclude sentences touched only at a boundary or in trailing whitespace. */
+export function sentenceIndexesIn(root: HTMLElement, range: Range) {
+  return Array.from(root.querySelectorAll<HTMLElement>("[data-sentence]"))
+    .filter(
+      (node) =>
+        range.intersectsNode(node) &&
+        !!clipRange(node, range).toString().trim(),
+    )
+    .map((node) => Number(node.dataset.sentence));
+}
