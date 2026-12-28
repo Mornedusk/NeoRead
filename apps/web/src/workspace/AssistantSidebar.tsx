@@ -1,3 +1,4 @@
+import { tone } from "../tone";
 import { CustomPrompts } from "../chat/CustomPrompts";
 
 import { useSyncExternalStore, type CSSProperties } from "react";
@@ -168,15 +169,15 @@ export function AssistantSidebar({
       >
         <TabsList className="panel-tabs">
           <TabsTrigger value="ai">
-            <Sparkles className="size-3.5" />
+            <Sparkles {...tone("agent")} className="size-3.5" />
             Agent
           </TabsTrigger>
           <TabsTrigger value="notes">
-            <StickyNote className="size-3.5" />
+            <StickyNote {...tone("attention")} className="size-3.5" />
             批注<small>{annotations.length || ""}</small>
           </TabsTrigger>
           <TabsTrigger value="paper-note">
-            <BookOpen className="size-3.5" />
+            <BookOpen {...tone("positive")} className="size-3.5" />
             笔记
           </TabsTrigger>
         </TabsList>

@@ -1,3 +1,4 @@
+import { processingTone, tone } from "./tone";
 import { useEffect, useRef, useState } from "react";
 import { Check, ImageIcon, ScanLine, RefreshCw, Languages } from "lucide-react";
 import type { Processing } from "@neoread/core";
@@ -40,6 +41,7 @@ export function RecognitionProgress({ job }: { job: Processing }) {
   const label = value === null ? "本地引擎启动中…" : "本地识别公式与表格";
   return (
     <div
+      {...tone("agent")}
       className="recognition-progress"
       data-leaving={!active}
       aria-hidden={!active}
@@ -306,7 +308,7 @@ export function CoverProcessing({
             className="processing-step"
             data-stage={stage.key}
             data-active={!unavailable && !leaving && stage.active}
-            data-done={stage.done || undefined}
+            {...tone(unavailable ? undefined : processingTone(state))}
             title={
               stage.key === "converting"
                 ? job.converting?.detail
@@ -430,7 +432,7 @@ function CoverBookLayout({
       <div
         className="processing-step"
         data-active={layout.status === "running"}
-        data-done={!active || undefined}
+        {...tone(processingTone(layout.status))}
       >
         <div className="processing-step-heading" role="status">
           {!active && <Check className="size-3 processing-complete-icon" />}

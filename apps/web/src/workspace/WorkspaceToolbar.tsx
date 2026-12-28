@@ -1,3 +1,4 @@
+import { tone } from "../tone";
 import { label } from "../shortcuts/shortcuts";
 
 import { createPortal } from "react-dom";
@@ -89,7 +90,7 @@ export function WorkspaceToolbar({
       )}
       <div ref={setReadingToolbar} />
       <IconButton label="添加书签" onClick={() => void annotate("bookmark")}>
-        <BookmarkPlus />
+        <BookmarkPlus {...tone("attention")} />
       </IconButton>
       <Popover>
         <PopoverTrigger
@@ -121,7 +122,7 @@ export function WorkspaceToolbar({
         expanded={right}
         onClick={() => setRight(!right)}
       >
-        <Sparkles />
+        <Sparkles {...tone("agent")} />
       </IconButton>
       <IconButton label="设置" onClick={onSettings}>
         <Settings2 />
@@ -145,7 +146,7 @@ export function WorkspaceToolbar({
             expanded={left}
             onClick={() => setLeft(!left)}
           >
-            <PanelLeft />
+            <PanelLeft {...tone("library")} />
           </IconButton>,
           tabHosts.nav,
         )}
@@ -162,7 +163,7 @@ export function WorkspaceToolbar({
           expanded={left}
           onClick={() => setLeft(!left)}
         >
-          <PanelLeft />
+          <PanelLeft {...tone("library")} />
         </IconButton>
         <span className="toolbar-divider" />
         <span className="neoread-title" title={doc.title}>

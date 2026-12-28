@@ -1,3 +1,4 @@
+import { tone } from "../tone";
 import { useState } from "react";
 import {
   BookOpen,
@@ -267,7 +268,8 @@ export function PaperDetail({
             onClick={() => void setStarred([doc], !doc.favorite)}
           >
             <Star
-              className={doc.favorite ? "fill-current text-amber-500" : ""}
+              {...tone(doc.favorite ? "attention" : undefined)}
+              className={doc.favorite ? "fill-current" : ""}
             />
           </Button>
           <Button

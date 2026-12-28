@@ -213,11 +213,3 @@
 .image-preview-scroll img {
   display: block;
 }
-:root[data-reduced-motion="true"] {
-  .book-cover {
-    transition: none;
-  }
-  .book-cover:hover {
-    transform: none;
-  }
-}

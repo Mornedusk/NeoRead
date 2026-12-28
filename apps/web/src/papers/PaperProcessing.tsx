@@ -1,3 +1,4 @@
+import { processingTone, tone } from "../tone";
 import { useEffect, useRef, useState } from "react";
 import { Languages, RefreshCw } from "lucide-react";
 import { api } from "@neoread/api";
@@ -21,7 +22,11 @@ export function PaperProcessing({ job }: { job?: Processing }) {
     const total = job.conversionsTotal ?? 0,
       done = job.conversionsDone ?? 0;
     return (
-      <span className="paper-title-processing tabular-nums" role="status">
+      <span
+        {...tone("agent")}
+        className="paper-title-processing tabular-nums"
+        role="status"
+      >
         本地识别 {done}/{total}
         <Progress
           aria-label="本地识别进度"
@@ -96,7 +101,11 @@ export function PaperProcessing({ job }: { job?: Processing }) {
     }
   };
   return (
-    <span className="paper-title-processing" role="status">
+    <span
+      {...tone(processingTone(status))}
+      className="paper-title-processing"
+      role="status"
+    >
       <span>{label}</span>
       <Progress
         aria-label={`${name}进度`}

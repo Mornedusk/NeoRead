@@ -1,3 +1,4 @@
+import { tone } from "./tone";
 import { AgentDeck } from "./AgentDeck";
 import { ModelSelector, saveConfig } from "./ModelSelector";
 import { Switch } from "@neoread/ui/components/switch";
@@ -7,7 +8,7 @@ import { PaperServiceSettings } from "./papers/PaperServiceSettings";
 import { AutoTranslationSettings } from "./papers/AutoTranslationSettings";
 import { TranslationPromptSettings } from "./TranslationPromptSettings";
 import { CustomPromptSettings } from "./CustomPromptSettings";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SettingsTarget } from "./settings-destinations";
 import { LocalModelSettings } from "./LocalModelSettings";
 import { LayoutSettings } from "./LayoutSettings";
@@ -66,7 +67,11 @@ import {
 } from "./papers/columns";
 import { openExternalLink } from "./reading-links";
 import { AppearancePicker } from "./AppearancePicker";
-import { themeBrandColor, useResolvedTheme } from "./appearance";
+import {
+  defaultBrandColor,
+  themeBrandColor,
+  useResolvedTheme,
+} from "./appearance";
 function BrandColorSetting({
   theme,
   setTheme,
@@ -74,9 +79,11 @@ function BrandColorSetting({
   theme: ReaderTheme;
   setTheme: (patch: Partial<ReaderTheme>) => void;
 }) {
-  const { mode, defaultColor, customColor } = themeBrandColor(
-    useResolvedTheme(theme),
-  );
+  const input = useRef<HTMLInputElement>(null);
+  const { mode, customColor } = themeBrandColor(useResolvedTheme(theme));
+  useLayoutEffect(() => {
+    if (input.current) input.current.value = customColor ?? defaultBrandColor();
+  }, [mode, customColor]);
   return (
     <div className="mt-3 flex items-center justify-between gap-3">
       <label htmlFor="brand-color" className="text-sm font-medium">
@@ -104,7 +111,7 @@ function BrandColorSetting({
           key={mode}
           id="brand-color"
           type="color"
-          value={customColor ?? defaultColor}
+          ref={input}
           className="h-8 w-9 cursor-pointer p-[3px] pointer-coarse:size-11"
           onChange={(event) => {
             const color = event.currentTarget.value;
@@ -235,23 +242,23 @@ export function Settings({
         <Tabs value={tab} onValueChange={setTab} className="settings-tabs">
           <TabsList aria-label="设置分类" className="settings-nav">
             <TabsTrigger value="agent">
-              <Bot />
+              <Bot {...tone("agent")} />
               Agent
             </TabsTrigger>
             <TabsTrigger value="display">
-              <Monitor />
+              <Monitor {...tone("reading")} />
               显示
             </TabsTrigger>
             <TabsTrigger value="reading">
-              <Highlighter />
+              <Highlighter {...tone("attention")} />
               阅读
             </TabsTrigger>
             <TabsTrigger value="diagnostics">
-              <FileText />
+              <FileText {...tone("discovery")} />
               诊断
             </TabsTrigger>
             <TabsTrigger value="papers">
-              <Library />
+              <Library {...tone("library")} />
               文献库
             </TabsTrigger>
           </TabsList>

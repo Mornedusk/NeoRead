@@ -19,6 +19,19 @@
   position: relative;
   min-width: 0;
 }
+:root:not([data-reduced-motion="true"]) {
+  .book-cover-frame {
+    transition: transform 240ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .paper-card[data-selected] .book-cover-frame {
+    transform: translateY(-2px);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .book-cover-frame:hover {
+      transform: translateY(-2px);
+    }
+  }
+}
 .dark .book-cover.cover-0 {
   background: #383a32;
   color: #dddfcf;
@@ -44,8 +57,7 @@
   padding: 12px;
   border-radius: 9px;
   color: var(--foreground);
-  background: color-mix(in oklch, var(--background) 88%, transparent);
-  backdrop-filter: blur(12px);
+  background: var(--surface);
   box-shadow: 0 2px 12px rgb(0 0 0 / 7%);
   animation: cover-stage-enter 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }

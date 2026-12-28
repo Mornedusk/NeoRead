@@ -8,6 +8,7 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useInsertionEffect,
   useMemo,
   useRef,
   useState,
@@ -136,7 +137,7 @@ export function App() {
     pdfDarkContrast: themeContrast,
     brandColors,
   } = resolvedTheme;
-  useEffect(() => {
+  useInsertionEffect(() => {
     applyDocumentTheme({
       mode: themeMode,
       pdfDarkContrast: themeContrast,

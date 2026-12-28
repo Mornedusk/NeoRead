@@ -2,9 +2,8 @@
   min-width: 0;
   color: var(--muted-foreground);
 }
-.processing-step[data-active="true"],
-.processing-step[data-done="true"] {
-  color: var(--foreground);
+.processing-step[data-tone] {
+  color: var(--tone);
 }
 .processing-step-heading {
   display: flex;
@@ -27,19 +26,20 @@
 .processing-progress [data-slot="progress-indicator"] {
   position: relative;
   border-radius: 999px;
-  background: color-mix(in oklch, var(--foreground) 65%, var(--background));
+  background: var(--tone, var(--muted-foreground));
   transition: width 240ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-.processing-step[data-active="true"] [data-slot="progress-indicator"] {
-  background: #728f85;
-  box-shadow: 0 0 8px #8cbb9f60;
 }
 .processing-step[data-active="true"] [data-slot="progress-track"]::after {
   content: "";
   position: absolute;
   inset: 0;
   width: 38%;
-  background: linear-gradient(90deg, transparent, #a1d5b680, transparent);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--tone) 24%, transparent),
+    transparent
+  );
   animation: processing-light 2.4s linear infinite;
 }
 .processing-progress[data-indeterminate] [data-slot="progress-indicator"] {
@@ -56,7 +56,7 @@
   padding: 8px 12px 10px;
   border: 1px solid color-mix(in oklch, var(--foreground) 10%, transparent);
   border-radius: 12px;
-  color: var(--foreground);
+  color: var(--tone);
   background: color-mix(in oklch, var(--popover) 94%, transparent);
   backdrop-filter: blur(12px);
   box-shadow: 0 2px 10px rgb(0 0 0 / 8%);
@@ -75,21 +75,8 @@
 .recognition-progress [data-slot="progress-track"] {
   height: 3px;
 }
-.recognition-progress [data-slot="progress-indicator"] {
-  background: color-mix(in oklch, #728f85 78%, var(--foreground));
-}
 .recognition-progress [data-indeterminate] [data-slot="progress-indicator"] {
   animation: processing-light 1.65s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .recognition-progress,
-  .recognition-progress [data-slot="progress-indicator"],
-  .processing-step[data-stage="converting"] [data-slot="progress-indicator"],
-  .processing-step[data-stage="converting"]
-    [data-slot="progress-track"]::after {
-    transition: none !important;
-    animation: none !important;
-  }
 }
 :root[data-reduced-motion="true"] .recognition-progress,
 :root[data-reduced-motion="true"]

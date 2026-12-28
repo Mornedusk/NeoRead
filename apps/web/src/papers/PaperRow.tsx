@@ -1,3 +1,4 @@
+import { readingTone, tone } from "../tone";
 import { memo } from "react";
 import { paperColors } from "./model";
 import type { PaperLibraryPreferences } from "@neoread/core";
@@ -166,7 +167,10 @@ export const PaperRow = memo(function PaperRow({
           </span>
         )}
         {doc.favorite && (
-          <Star className="mr-1 inline size-3 fill-current text-amber-500" />
+          <Star
+            {...tone("attention")}
+            className="mr-1 inline size-3 fill-current"
+          />
         )}
         {doc.title}
       </span>
@@ -189,7 +193,10 @@ export const PaperRow = memo(function PaperRow({
     </span>
   );
   const status = (
-    <span className="paper-row-status" data-status={doc.readingStatus}>
+    <span
+      className="paper-row-status tone-soft"
+      {...tone(readingTone[doc.readingStatus])}
+    >
       {doc.readingStatus === "reading" && percent > 0
         ? `${percent}%`
         : statusLabels[doc.readingStatus]}

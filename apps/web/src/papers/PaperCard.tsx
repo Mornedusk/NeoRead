@@ -1,3 +1,4 @@
+import { readingTone, tone } from "../tone";
 import type { Document, Processing } from "@neoread/core";
 
 import { BookCoverImage } from "../book-cover";
@@ -61,6 +62,7 @@ export function PaperCard({
       {authorLine}
       <div
         className="book-progress"
+        {...tone(readingTone[doc.readingStatus])}
         role="progressbar"
         aria-label="阅读进度"
         aria-valuemin={0}
@@ -70,7 +72,16 @@ export function PaperCard({
         <div style={{ width: `${percent}%` }} />
       </div>
       <p className="book-status">
-        {doc.percentage > 0 ? `已读 ${percent}%` : "还未开始阅读"}
+        <span
+          {...tone(doc.readingStatus === "done" ? readingTone.done : undefined)}
+          className="tone-ink"
+        >
+          {doc.percentage > 0
+            ? `已读 ${percent}%`
+            : doc.readingStatus === "done"
+              ? "已读"
+              : "还未开始阅读"}
+        </span>
         <span>{(doc.size / 1024 / 1024).toFixed(1)} MB</span>
       </p>
     </>

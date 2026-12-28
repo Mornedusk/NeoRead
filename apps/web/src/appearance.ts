@@ -8,13 +8,11 @@ type ThemePalette = Pick<
   "mode" | "pdfDarkContrast" | "brandColors"
 >;
 
-// Native color inputs need sRGB hex; the grays match the CSS OKLCH defaults.
-const defaultBrandColors: Record<BrandMode, string> = {
-  light: "#1e1e1e",
-  sepia: "#c2643e",
-  dark: "#e4dfda",
-  black: "#e4e4e4",
-};
+export function defaultBrandColor() {
+  return getComputedStyle(document.documentElement)
+    .getPropertyValue("--brand-default")
+    .trim();
+}
 
 function brandForeground(color: string, sepia: boolean) {
   const rgb = Number.parseInt(color.slice(1), 16);
@@ -24,7 +22,7 @@ function brandForeground(color: string, sepia: boolean) {
       ? channel / 12.92
       : ((channel + 0.055) / 1.055) ** 2.4;
   };
-  // Paper's primary is 90% opaque on its #f7f6f2 surface.
+  // Paper's primary is mixed at 90% with its #f7f6f2 surface.
   const luminance =
     0.2126 * linear(rgb >> 16, 247) +
     0.7152 * linear((rgb >> 8) & 255, 246) +
@@ -41,7 +39,6 @@ export function themeBrandColor(theme: ThemePalette) {
   const saved = theme.brandColors?.[mode];
   return {
     mode,
-    defaultColor: defaultBrandColors[mode],
     customColor: validBrandColor(saved) ? saved : undefined,
   };
 }

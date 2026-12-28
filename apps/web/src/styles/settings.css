@@ -30,6 +30,7 @@
 /* Panels scroll up under the nav into the same fading blur as the assistant
    sidebar header (::before surface + 16px blur, ::after 4px blur). */
 .settings-tabs {
+  --surface: var(--popover);
   /* Fade ends just past where content rests (60px, as before the fade). */
   --settings-header-height: 64px;
   position: relative;

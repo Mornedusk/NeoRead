@@ -1,3 +1,4 @@
+import { tone } from "../tone";
 import { NavigationTree } from "../NavigationTree";
 
 import { SearchResultText } from "../SearchResultText";
@@ -64,11 +65,11 @@ export function ReaderSidebar({
       >
         <TabsList className="panel-tabs">
           <TabsTrigger value="toc">
-            <ListTree className="size-3.5" />
+            <ListTree {...tone("library")} className="size-3.5" />
             目录
           </TabsTrigger>
           <TabsTrigger value="search">
-            <Search className="size-3.5" />
+            <Search {...tone("discovery")} className="size-3.5" />
             搜索
           </TabsTrigger>
         </TabsList>

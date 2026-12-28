@@ -1,3 +1,4 @@
+import { tone } from "../tone";
 import {
   Languages,
   Sparkles,
@@ -100,7 +101,7 @@ export function SelectionTools({
               adapter?.clearSelection();
             }}
           >
-            <StickyNote />
+            <StickyNote {...tone("attention")} />
           </IconButton>
           <IconButton
             label="提问"
@@ -113,13 +114,13 @@ export function SelectionTools({
               adapter?.clearSelection();
             }}
           >
-            <CircleHelp />
+            <CircleHelp {...tone("agent")} />
           </IconButton>
           <IconButton
             label="问 AI"
             onClick={() => void send("解释一下这段内容。", [selection])}
           >
-            <Sparkles />
+            <Sparkles {...tone("agent")} />
           </IconButton>
           <IconButton label="加入对话" onClick={addQuote}>
             <Quote />

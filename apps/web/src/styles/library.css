@@ -97,6 +97,7 @@
   padding-inline: 12px;
 }
 .nav-item.active {
+  font-weight: 600;
   background: var(--primary-10);
   color: var(--foreground);
 }
@@ -165,6 +166,9 @@
   font-size: 12px;
   background: var(--background);
 }
+:root:not([data-reduced-motion="true"]) .book-cover {
+  transition: box-shadow 240ms ease;
+}
 .book-cover {
   position: relative;
   display: flex;
@@ -188,9 +192,6 @@
   box-shadow:
     var(--cover-shadow),
     inset 5px 0 0 #ffffff23;
-  transition:
-    box-shadow 240ms ease,
-    transform 320ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 .dark .book-cover {
   --cover-shadow: 0 1px 3px rgb(0 0 0 / 30%), 0 6px 16px rgb(0 0 0 / 34%);
@@ -201,7 +202,6 @@
 }
 @media (hover: hover) and (pointer: fine) {
   .book-cover:hover {
-    transform: translateY(-6px);
     box-shadow:
       var(--cover-shadow-hover),
       inset 5px 0 0 #ffffff23;
@@ -287,7 +287,7 @@
 }
 .book-progress > div {
   height: 100%;
-  background: #798d7f;
+  background: var(--tone);
 }
 .empty-state {
   min-height: 490px;

@@ -27,10 +27,12 @@
     cursor: default;
   }
 }
-svg:is(.lucide-trash, .lucide-trash-2) {
+svg:is(.lucide-trash, .lucide-trash-2):not([data-tone]) {
   color: var(--destructive);
 }
-:is(button, [role="menuitem"]):has(> svg:is(.lucide-trash, .lucide-trash-2)) {
+:is(button, [role="menuitem"]):has(
+  > svg:is(.lucide-trash, .lucide-trash-2):not([data-tone])
+) {
   color: var(--destructive) !important;
 }
 /* Destructive buttons turn solid red on hover; their trash icon turns white. */

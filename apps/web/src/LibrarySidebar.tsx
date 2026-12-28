@@ -1,3 +1,4 @@
+import { readingTone, tone, type Tone } from "./tone";
 import { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
@@ -115,16 +116,19 @@ function categoryPlacement(
   return fraction < 0.25 ? "before" : fraction > 0.75 ? "after" : "inside";
 }
 
-const viewIcons: Record<BuiltinView, React.ComponentType<LucideProps>> = {
-  all: Library,
-  reading: BookOpen,
-  unread: Circle,
-  done: CheckCircle2,
-  starred: Star,
-  processing: Spinner,
-  questions: CircleHelp,
-  unfiled: Inbox,
-  duplicates: Copy,
+const viewIcons: Record<
+  BuiltinView,
+  { icon: React.ComponentType<LucideProps>; tone: Tone }
+> = {
+  all: { icon: Library, tone: "library" },
+  reading: { icon: BookOpen, tone: readingTone.reading },
+  unread: { icon: Circle, tone: readingTone.unread },
+  done: { icon: CheckCircle2, tone: readingTone.done },
+  starred: { icon: Star, tone: "attention" },
+  processing: { icon: Spinner, tone: "agent" },
+  questions: { icon: CircleHelp, tone: "agent" },
+  unfiled: { icon: Inbox, tone: "library" },
+  duplicates: { icon: Copy, tone: "library" },
 };
 
 /** True while ⌥ is held, to show the categories of the selected document. */
@@ -156,6 +160,7 @@ function droppedIds(e: React.DragEvent) {
 
 function SidebarRow({
   icon: Icon,
+  tone: iconTone,
   label,
   count,
   active,
@@ -168,6 +173,7 @@ function SidebarRow({
   color,
 }: {
   icon: React.ComponentType<LucideProps>;
+  tone?: Tone;
   label: string;
   count?: number;
   active?: boolean;
@@ -212,7 +218,11 @@ function SidebarRow({
           : undefined
       }
     >
-      <Icon className="size-4" style={color ? { color } : undefined} />
+      <Icon
+        {...tone(iconTone)}
+        className="size-4"
+        style={color ? { color } : undefined}
+      />
       <span className="min-w-0 flex-1 truncate text-left">{label}</span>
       {pinned && <Pin className="size-3 text-muted-foreground" />}
       {count !== undefined && <span className="nav-count">{count}</span>}
@@ -341,7 +351,7 @@ export function LibrarySidebar({
   const viewRow = (v: BuiltinView, isPinned = false) => (
     <SidebarRow
       key={`view:${v}`}
-      icon={viewIcons[v]}
+      {...viewIcons[v]}
       label={viewLabel(v)}
       count={count(v)}
       active={view === v}
@@ -881,6 +891,7 @@ export function LibrarySidebar({
         <nav>
           <SidebarRow
             icon={Trash2}
+            tone="archive"
             label="回收站"
             count={trashCount}
             active={view === "trash"}

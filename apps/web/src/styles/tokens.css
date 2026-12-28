@@ -10,7 +10,18 @@
   --card-foreground: oklch(0.205 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.205 0 0);
-  --brand: oklch(0.235 0 0);
+  --brand-default: #a04428;
+  --brand: var(--brand-default);
+  --surface: var(--background);
+  --tone-mix: 8%;
+  --icon-library: #365681;
+  --icon-reading: #14635f;
+  --icon-discovery: #315ea0;
+  --icon-positive: #376335;
+  --icon-attention: #835000;
+  --icon-agent: #6c4998;
+  --icon-archive: #834456;
+  --icon-critical: #a13542;
   --primary: var(--brand);
   --primary-5: color-mix(in srgb, var(--primary) 5%, transparent);
   --primary-10: color-mix(in srgb, var(--primary) 10%, transparent);
@@ -18,13 +29,13 @@
   --secondary: oklch(0.965 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.965 0 0);
-  --muted-foreground: oklch(0.54 0 0);
+  --muted-foreground: #595961;
   --accent: oklch(0.955 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.925 0 0);
   --input: oklch(0.9 0 0);
-  --ring: oklch(0.708 0 0);
+  --ring: var(--icon-discovery);
   --radius: 0.6rem;
 }
 /* Graphite: a warm charcoal paper. Shell #211e21, surface #2f2c2f,
@@ -37,18 +48,26 @@
   --card-foreground: #e4dfda;
   --popover: #383438;
   --popover-foreground: #e4dfda;
-  --brand: #e4dfda;
+  --brand-default: #ffb195;
+  --tone-mix: 12%;
+  --icon-library: #b1cbf7;
+  --icon-reading: #86d8c6;
+  --icon-discovery: #9bccff;
+  --icon-positive: #aed79e;
+  --icon-attention: #f3c37c;
+  --icon-agent: #ceb8fc;
+  --icon-archive: #f0b2c5;
+  --icon-critical: #ffa9a5;
   --primary: var(--brand);
   --primary-foreground: #2f2c2f;
   --secondary: #3a363a;
   --secondary-foreground: #e4dfda;
   --muted: #3a363a;
-  --muted-foreground: #a39ea1;
+  --muted-foreground: #c4bfc4;
   --accent: #423e42;
   --accent-foreground: #e4dfda;
   --border: #423e42;
   --input: #4d494d;
-  --ring: #777477;
   --destructive: #f87171;
 }
 /* Pure black keeps the neutral dark palette, without paper texture. */
@@ -59,18 +78,25 @@
   --card-foreground: oklch(0.92 0 0);
   --popover: oklch(0.22 0 0);
   --popover-foreground: oklch(0.92 0 0);
-  --brand: oklch(0.92 0 0);
+  --brand-default: #ffbc9d;
+  --icon-library: #bbd3ff;
+  --icon-reading: #8ae1d2;
+  --icon-discovery: #a0d0ff;
+  --icon-positive: #b6e2a8;
+  --icon-attention: #f9cf81;
+  --icon-agent: #d1beff;
+  --icon-archive: #f5bdd2;
+  --icon-critical: #ffb0a8;
   --primary: var(--brand);
   --primary-foreground: oklch(0.205 0 0);
   --secondary: oklch(0.25 0 0);
   --secondary-foreground: oklch(0.92 0 0);
   --muted: oklch(0.25 0 0);
-  --muted-foreground: oklch(0.65 0 0);
+  --muted-foreground: #c7c7cb;
   --accent: oklch(0.27 0 0);
   --accent-foreground: oklch(0.92 0 0);
   --border: oklch(0.29 0 0);
   --input: oklch(0.34 0 0);
-  --ring: oklch(0.55 0 0);
 }
 /* Distressed paper: fine grain, fibres and soft mottling on the shell, in one
    tile of procedural noise below the app's opaque panels. */
@@ -118,28 +144,71 @@
    #f7f6f2, secondary #eeede7, tertiary #e2e1db. */
 :root[data-theme="sepia"] {
   color-scheme: light;
-  --brand: #c2643e;
+  --brand-default: #8b391e;
+  --icon-library: #384e68;
+  --icon-reading: #195a52;
+  --icon-discovery: #375680;
+  --icon-positive: #35582e;
+  --icon-attention: #754609;
+  --icon-agent: #63457e;
+  --icon-archive: #764253;
+  --icon-critical: #972d36;
   --background: #f7f6f2;
   --foreground: #1f1e1d;
   --card: #f7f6f2;
   --card-foreground: #1f1e1d;
   --popover: #f7f6f2;
   --popover-foreground: #1f1e1d;
-  --primary: color-mix(in srgb, var(--brand) 90%, transparent);
+  --primary: color-mix(in srgb, var(--brand) 90%, var(--background));
   --primary-foreground: #ffffff;
   --secondary: #eeede7;
   --secondary-foreground: #1f1e1d;
   --muted: #eeede7;
-  --muted-foreground: #73726c;
+  --muted-foreground: #55544f;
   --accent: #e2e1db;
   --accent-foreground: #1f1e1d;
   --border: #e2e1db;
   --input: #e2e1db;
-  --ring: color-mix(in srgb, #c2643e 90%, transparent);
 }
 :root[data-theme="sepia"] .app {
   --app-chrome: #eeede7;
   background: var(--app-chrome);
+}
+[data-tone="library"] {
+  --tone: var(--icon-library);
+}
+[data-tone="reading"] {
+  --tone: var(--icon-reading);
+}
+[data-tone="discovery"] {
+  --tone: var(--icon-discovery);
+}
+[data-tone="positive"] {
+  --tone: var(--icon-positive);
+}
+[data-tone="attention"] {
+  --tone: var(--icon-attention);
+}
+[data-tone="agent"] {
+  --tone: var(--icon-agent);
+}
+[data-tone="archive"] {
+  --tone: var(--icon-archive);
+}
+[data-tone="critical"] {
+  --tone: var(--icon-critical);
+}
+svg[data-tone],
+.tone-ink[data-tone],
+.tone-soft[data-tone] {
+  color: var(--tone);
+}
+.tone-soft[data-tone] {
+  background-color: color-mix(
+    in srgb,
+    var(--tone) var(--tone-mix),
+    var(--surface)
+  );
 }
 @theme inline {
   --color-background: var(--background);

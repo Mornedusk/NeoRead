@@ -128,9 +128,10 @@ it("shows each built-in harness icon in local assistant settings", async () => {
   );
   for (const id of ids) {
     const icon = host.querySelector('[data-agent="' + id + '"] .size-5');
-    if (id === "codex")
+    if (id === "codex") {
       expect((icon as HTMLElement).style.mask).toContain("url(");
-    else
+      expect(icon?.parentElement?.dataset.tone).toBe("library");
+    } else
       expect(icon?.getAttribute("src")).toMatch(
         /^(data:image\/svg\+xml,|.+\.svg)/,
       );
@@ -151,6 +152,16 @@ it("renders arbitrary registered harnesses and probes only the requested binary"
     host.querySelector<HTMLButtonElement>('[aria-label="测试 Missing"]')
       ?.disabled,
   ).toBe(true);
+  expect(
+    host.querySelector(
+      '[data-agent="another-cli"] .tone-soft[data-tone="positive"]',
+    )?.textContent,
+  ).toBe("已安装");
+  expect(
+    host.querySelector(
+      '[data-agent="missing-cli"] .tone-soft[data-tone="attention"]',
+    )?.textContent,
+  ).toBe("未安装");
   expect(api.testAI).not.toHaveBeenCalled();
   await act(async () =>
     host
@@ -158,7 +169,18 @@ it("renders arbitrary registered harnesses and probes only the requested binary"
       .click(),
   );
   expect(api.testAI).toHaveBeenCalledExactlyOnceWith("another-cli");
-  expect(host.textContent).toContain("测试通过");
+  expect(
+    host.querySelector('[role="status"][data-tone="positive"]')?.textContent,
+  ).toBe("测试通过");
+  vi.mocked(api.testAI).mockRejectedValueOnce(new Error("offline"));
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="测试 Example"]')!
+      .click(),
+  );
+  expect(
+    host.querySelector('[role="status"][data-tone="critical"]')?.textContent,
+  ).toBe("offline");
 });
 it("loads each task's model and effort from its own harness", async () => {
   await render();

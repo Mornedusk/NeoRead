@@ -1,3 +1,4 @@
+import { tone } from "../tone";
 import { useStableHandlers } from "../translation/useStableHandlers";
 import { usePaperColumns } from "./PaperColumns";
 
@@ -5,7 +6,7 @@ import type { TableColumn } from "./columns";
 import { PaperTagFilterButton } from "./PaperTagFilter";
 
 import { Fragment, Suspense, lazy, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Merge } from "lucide-react";
+import { ArrowDown, ArrowUp, Library, Merge, Search } from "lucide-react";
 import { Spinner } from "@neoread/ui/components/spinner";
 
 import type {
@@ -146,8 +147,15 @@ export function PaperList({
     selected,
     selectedId,
   });
+  const EmptyIcon = documents.length ? Search : Library;
   const emptyState = (
     <div className="empty-state">
+      <span
+        {...tone(documents.length ? "discovery" : "library")}
+        className="tone-soft grid size-10 place-items-center rounded-xl"
+      >
+        <EmptyIcon aria-hidden className="size-5" />
+      </span>
       <h2>{documents.length ? "没有符合条件的论文" : "暂无论文"}</h2>
       {documents.length > 0 &&
         (query || view !== "all" || tagFilter.tags.length > 0) && (

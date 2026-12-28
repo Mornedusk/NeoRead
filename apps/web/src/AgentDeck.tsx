@@ -1,3 +1,5 @@
+import { CircleAlert, CircleCheck, Info } from "lucide-react";
+import { tone } from "./tone";
 import { HarnessIcon } from "./HarnessIcon";
 import { Spinner } from "@neoread/ui/components/spinner";
 import { useState } from "react";
@@ -6,39 +8,49 @@ import type { Provider } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
 
+const outcomes = {
+  success: { icon: CircleCheck, tone: "positive" },
+  reply: { icon: Info, tone: "discovery" },
+  error: { icon: CircleAlert, tone: "critical" },
+} as const;
+
 function HarnessRow({ provider: p }: { provider: Provider }) {
   const [testing, setTesting] = useState(false);
-  const [result, setResult] = useState("");
+  const [result, setResult] = useState<{
+    kind: keyof typeof outcomes;
+    text: string;
+  }>();
+  const outcome = result && outcomes[result.kind];
   async function test() {
     setTesting(true);
-    setResult("");
+    setResult(undefined);
     try {
       const reply = await api.testAI(p.id);
       setResult(
         reply.text.trim().toUpperCase() === "OK"
-          ? "测试通过"
-          : "已收到回复：" + reply.text.slice(0, 100),
+          ? { kind: "success", text: "测试通过" }
+          : { kind: "reply", text: "已收到回复：" + reply.text.slice(0, 100) },
       );
     } catch (error) {
-      setResult((error as Error).message);
+      setResult({ kind: "error", text: (error as Error).message });
     } finally {
       setTesting(false);
     }
   }
   return (
     <li data-agent={p.id} className="flex items-center gap-3 px-3 py-2.5">
-      <div className="grid size-8 shrink-0 place-items-center rounded-lg border bg-background">
-        <HarnessIcon id={p.id} className="size-5" />
-      </div>
+      <HarnessIcon id={p.id} className="size-5" framed />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 text-sm font-medium">
           <span className="truncate" title={p.name}>
             {p.name}
           </span>
           <Badge
-            className="h-4 rounded-full px-1.5 text-[10px] text-muted-foreground"
-            variant={p.available ? "secondary" : "outline"}
+            {...tone(p.available ? "positive" : "attention")}
+            className="tone-soft h-4 gap-1 rounded-full px-1.5 text-[10px]"
+            variant="secondary"
           >
+            <span aria-hidden className="size-1.5 rounded-full bg-current" />
             {p.available ? "已安装" : "未安装"}
           </Badge>
         </div>
@@ -48,12 +60,14 @@ function HarnessRow({ provider: p }: { provider: Provider }) {
         >
           {p.binary || p.detail}
         </div>
-        {result && (
+        {result && outcome && (
           <div
-            className="mt-1 text-xs wrap-anywhere text-muted-foreground"
+            {...tone(outcome.tone)}
+            className="tone-ink mt-1 flex items-start gap-1 text-xs wrap-anywhere"
             role="status"
           >
-            {result}
+            <outcome.icon aria-hidden className="mt-0.5 size-3 shrink-0" />
+            {result.text}
           </div>
         )}
       </div>
