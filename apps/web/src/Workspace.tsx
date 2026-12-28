@@ -176,12 +176,12 @@ export function Workspace({
     annotationActions,
     chatSessions,
     readerPanels,
-    adapter,
     active,
     doc,
   });
   const { blockAction } = blockActions;
   useWorkspaceLifetime({
+    draft: annotationActions.draft,
     chatSessions,
     chatComposer,
     annotationState,

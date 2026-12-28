@@ -7,7 +7,6 @@ import {
   type Document as ReaderDocument,
   type ReaderSelection,
   type ReaderAnnotationTarget,
-  type SelectionAnchor,
   type ReaderTheme,
   type PDFBlock,
 } from "@neoread/core";
@@ -44,8 +43,7 @@ export function useAnnotationState({
     () => figureImages(annotations, blocks),
     [annotations, blocks],
   );
-  const annotationSaving = useRef(false);
-  const [noteSaving, setNoteSaving] = useState(false);
+  const markSaving = useRef(false);
   const selectionClipboard = useSelectionClipboard(theme.autoCopySelection);
   const [annotationTarget, setAnnotationTarget] =
     useState<ReaderAnnotationTarget | null>(null);
@@ -60,10 +58,6 @@ export function useAnnotationState({
       });
     },
   );
-  const [note, setNote] = useState("");
-  const [noteAnchor, setNoteAnchor] = useState<SelectionAnchor | null>(null);
-  const noteOpen = !!noteAnchor;
-  const [noteKind, setNoteKind] = useState<"note" | "question">("note");
   const palette = highlightPalette(useReaderStore((s) => s.theme));
   const [savedColor, setMarkColor] = useState<string>(() => {
     try {
@@ -86,12 +80,6 @@ export function useAnnotationState({
   };
   const [answering, setAnswering] = useState<Set<string>>(new Set());
   const [exportingNotes, setExportingNotes] = useState(false);
-  const [editingAnnotation, setEditingAnnotation] = useState<Annotation | null>(
-    null,
-  );
-  const [noteSelection, setNoteSelection] = useState<ReaderSelection | null>(
-    null,
-  );
   useAnnotationUpdates(
     doc.id,
     (items) => {
@@ -113,30 +101,17 @@ export function useAnnotationState({
     annotations,
     setAnnotations,
     notedFigures,
-    annotationSaving,
-    noteSaving,
-    setNoteSaving,
+    markSaving,
     selectionClipboard,
     annotationTarget,
     setAnnotationTarget,
     deleting,
     removeAnnotation,
-    note,
-    setNote,
-    noteAnchor,
-    setNoteAnchor,
-    noteOpen,
-    noteKind,
-    setNoteKind,
     markColor,
     chooseColor,
     answering,
     setAnswering,
     exportingNotes,
     setExportingNotes,
-    editingAnnotation,
-    setEditingAnnotation,
-    noteSelection,
-    setNoteSelection,
   };
 }

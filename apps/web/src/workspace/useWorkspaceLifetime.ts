@@ -1,4 +1,9 @@
 import { registerTabCloseGuard } from "../document-tab-guards";
+import {
+  isDraftBusy,
+  isDraftDirty,
+  type AnnotationDraft,
+} from "./annotation-draft";
 
 import { useEffect, useRef } from "react";
 
@@ -19,6 +24,7 @@ export function useWorkspaceLifetime({
   chatSessions,
   chatComposer,
   annotationState,
+  draft,
   readerNavigation,
   doc,
   active,
@@ -27,6 +33,7 @@ export function useWorkspaceLifetime({
   chatSessions: ReturnType<typeof useChatSessions>;
   chatComposer: ReturnType<typeof useChatComposer>;
   annotationState: ReturnType<typeof useAnnotationState>;
+  draft: AnnotationDraft;
   readerNavigation: ReturnType<typeof useReaderNavigation>;
   doc: ReaderDocument;
   active: boolean;
@@ -35,41 +42,40 @@ export function useWorkspaceLifetime({
   const { sending } = chatSessions;
   const { prompt, quotes, images } = chatComposer;
   const {
-    noteOpen,
-    note,
-    noteSaving,
-    annotationSaving,
+    markSaving,
     setSelection,
     setTranslationSelection,
     setAnnotationTarget,
   } = annotationState;
   const { setLinkPreview } = readerNavigation;
-  const closeState = useRef({ busy: false, draft: false, saving: false });
-  closeState.current = {
-    busy: sending,
-    draft:
-      !!prompt.trim() ||
-      quotes.length > 0 ||
-      images.length > 0 ||
-      (noteOpen && !!note.trim()),
-    saving: noteSaving || annotationSaving.current,
-  };
+  const closeState = useRef({ draft, sending, prompt, quotes, images });
+  closeState.current = { draft, sending, prompt, quotes, images };
   useEffect(
     () =>
       registerTabCloseGuard(doc.id, () => {
-        if (closeState.current.saving)
+        const { draft, sending, prompt, quotes, images } = closeState.current;
+        if (isDraftBusy(draft) || markSaving.current)
           return {
             blocked: true,
-            message: "批注正在保存，请保存完成后再关闭。",
+            message:
+              draft.status === "editing" && draft.uploading
+                ? "批注图片正在上传，请上传完成后再关闭。"
+                : "批注正在保存，请保存完成后再关闭。",
           };
-        if (closeState.current.busy || closeState.current.draft)
+        if (
+          sending ||
+          prompt.trim() ||
+          quotes.length ||
+          images.length ||
+          isDraftDirty(draft)
+        )
           return {
             message:
               "关闭会丢弃未发送的内容和未保存的批注，已保存的记录不会受影响。",
           };
         return null;
       }),
-    [doc.id],
+    [doc.id, markSaving],
   );
   useEffect(() => {
     if (active) return;

@@ -41,26 +41,24 @@ import {
   type NoteAnchorElement,
 } from "./readers/note-anchors";
 
+import {
+  canSaveDraft,
+  isDraftBusy,
+  isDraftDirty,
+  type EditingDraft,
+} from "./workspace/annotation-draft";
+
 /** Adds or edits a note/question inside the annotation card. */
-export interface AnnotationNoteEditor {
-  anchor: SelectionAnchor;
-  /** Document whose attachments receive pasted images. */
+export type AnnotationNoteEditor = EditingDraft & {
   documentId: string;
-  /** The annotation being edited; its always-shown card hides meanwhile. */
-  annotationId?: string;
-  kind: "note" | "question";
-  /** Whether an existing annotation is being edited. */
-  editing: boolean;
-  /** Text when the editor opened; an emptied note may still be saved. */
-  initial: string;
-  value: string;
-  saving: boolean;
+  hidden?: boolean;
+  onUploadingChange: (uploading: boolean) => void;
   canAnswer: boolean;
   onChange: (value: string) => void;
   onSave: () => void;
   onSaveAndAnswer: () => void;
   onClose: () => void;
-}
+};
 
 /**
  * Card top-left from the end of its annotation on the PDF page, and an
@@ -671,7 +669,7 @@ export function AnnotationHoverCard({
   }, [alwaysShow, visible]);
 
   const anchor = editor?.anchor;
-  const key = anchorKey(anchor);
+  const key = editor?.draftId;
   const [placed, setPlaced] = useState(key);
   if (placed !== key) {
     setPlaced(key);
@@ -770,21 +768,13 @@ export function AnnotationHoverCard({
     </CardButton>
   );
 
-  const [uploading, setUploading] = useState(false);
-  // Saving closes the card; wait until pasted images are in the Markdown.
-  const canSave =
-    !!editor &&
-    !editor.saving &&
-    !uploading &&
-    (editor.kind === "question"
-      ? !!editor.value.trim()
-      : !!editor.value.trim() || !!editor.initial.trim());
+  const canSave = !!editor && canSaveDraft(editor);
   const title = editor
     ? editor.kind === "question"
-      ? editor.editing
+      ? editor.annotationId
         ? "编辑问题"
         : "提问"
-      : editor.initial.trim()
+      : editor.originalText.trim()
         ? "编辑批注"
         : "添加批注"
     : "批注";
@@ -853,14 +843,18 @@ export function AnnotationHoverCard({
       <Popover
         open={!!editor}
         onOpenChange={(next, details) => {
-          if (next || !editor || editor.saving) return;
-          // A stray click in the page must not discard a typed draft.
-          if (
-            editor.value !== editor.initial &&
-            editor.value.trim() &&
-            details.reason !== "escape-key"
-          )
-            return;
+          if (next || !editor || isDraftBusy(editor)) return;
+          // Moving focus to another command does not cancel the editor.
+          if (details.reason !== "escape-key") {
+            if (isDraftDirty(editor) || details.reason !== "outside-press")
+              return;
+            const target = details.event.target;
+            if (
+              target instanceof Element &&
+              target.closest('button, [role="toolbar"]')
+            )
+              return;
+          }
           editor.onClose();
         }}
       >
@@ -880,6 +874,7 @@ export function AnnotationHoverCard({
             sideOffset={CARD_GAP}
             initialFocus={false}
             finalFocus={false}
+            hidden={editor.hidden}
             style={{ translate: `${offset.x}px ${offset.y}px` }}
             className="max-h-[min(30rem,80vh)] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto transition-none"
             data-annotation-preview=""
@@ -903,8 +898,9 @@ export function AnnotationHoverCard({
               }}
             >
               <PaperNoteRichEditor
+                key={editor.draftId}
                 documentId={editor.documentId}
-                body={editor.value}
+                body={editor.text}
                 disabled={editor.saving}
                 ariaLabel={title}
                 placeholder={
@@ -914,12 +910,12 @@ export function AnnotationHoverCard({
                 className="annotation-markdown-editor"
                 diagnosticScope="annotation_note"
                 onChange={editor.onChange}
-                onUploadingChange={setUploading}
+                onUploadingChange={editor.onUploadingChange}
                 leading={grip}
                 toolbarPlacement="bottom"
                 actions={
                   <>
-                    {editor.kind === "question" && !editor.editing && (
+                    {editor.kind === "question" && !editor.annotationId && (
                       <CardButton
                         label="保存并让 AI 回答"
                         disabled={!canSave || !editor.canAnswer}

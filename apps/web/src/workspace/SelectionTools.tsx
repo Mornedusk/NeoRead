@@ -43,17 +43,13 @@ export function SelectionTools({
     deleting,
     removeAnnotation,
     chooseColor,
-    setNoteKind,
-    setEditingAnnotation,
-    setNoteSelection,
-    setNote,
-    setNoteAnchor,
     setTranslationSelection,
     setSelection,
   } = annotationState;
   const {
     selectedAnnotation,
-    editAnnotationNote,
+    startNewDraft,
+    editAnnotation,
     askAnnotationAI,
     answerQuestion,
     recolor,
@@ -71,7 +67,7 @@ export function SelectionTools({
           deleting={deleting.has(selectedAnnotation.id)}
           onDelete={(id) => void removeAnnotation(id)}
           onNote={(annotation) =>
-            editAnnotationNote(annotation, annotationTarget.anchor)
+            editAnnotation(annotation, annotationTarget.anchor)
           }
           onAskAI={askAnnotationAI}
           onAnswer={(annotation) => void answerQuestion(annotation)}
@@ -84,7 +80,7 @@ export function SelectionTools({
             action="高亮"
             onPick={(color) => {
               chooseColor(color);
-              void annotate("highlight", "", color);
+              void annotate("highlight", color);
             }}
           />
           <IconButton label="下划线" onClick={() => void annotate("underline")}>
@@ -92,27 +88,13 @@ export function SelectionTools({
           </IconButton>
           <IconButton
             label="添加批注"
-            onClick={() => {
-              setNoteKind("note");
-              setEditingAnnotation(null);
-              setNoteSelection(selection);
-              setNote("");
-              setNoteAnchor(toolbarAnchor);
-              adapter?.clearSelection();
-            }}
+            onClick={() => startNewDraft("note", selection, toolbarAnchor)}
           >
             <StickyNote {...tone("attention")} />
           </IconButton>
           <IconButton
             label="提问"
-            onClick={() => {
-              setNoteKind("question");
-              setEditingAnnotation(null);
-              setNoteSelection(selection);
-              setNote("");
-              setNoteAnchor(toolbarAnchor);
-              adapter?.clearSelection();
-            }}
+            onClick={() => startNewDraft("question", selection, toolbarAnchor)}
           >
             <CircleHelp {...tone("agent")} />
           </IconButton>

@@ -3,7 +3,6 @@ import { useEffect } from "react";
 import { blockImageURL } from "@neoread/api";
 import {
   type Document as ReaderDocument,
-  type ReaderAdapter,
   type ReaderSelection,
   type PDFBlock,
   type PDFBlockAction,
@@ -28,7 +27,6 @@ export function useBlockActions({
   annotationActions,
   chatSessions,
   readerPanels,
-  adapter,
   active,
   doc,
 }: {
@@ -37,22 +35,13 @@ export function useBlockActions({
   annotationActions: ReturnType<typeof useAnnotationActions>;
   chatSessions: ReturnType<typeof useChatSessions>;
   readerPanels: ReturnType<typeof useReaderPanels>;
-  adapter: ReaderAdapter | undefined;
   active: boolean;
   doc: ReaderDocument;
 }) {
   const { send, setPreviewImage, images, composeInput, setImages } =
     chatComposer;
-  const {
-    annotations,
-    setNoteKind,
-    setEditingAnnotation,
-    setNoteSelection,
-    setNote,
-    setNoteAnchor,
-    removeAnnotation,
-  } = annotationState;
-  const { editAnnotationNote, setHoveredAnnotation } = annotationActions;
+  const { annotations, removeAnnotation } = annotationState;
+  const { editAnnotation, startNewDraft } = annotationActions;
   const { sending } = chatSessions;
   const { setRight, setRightTab } = readerPanels; // Requests from the translation pane quote the translation after its source.
   const explainBlock = (
@@ -68,17 +57,8 @@ export function useBlockActions({
     const anchor = takeBlockActionAnchor();
     if (!anchor) return;
     const existing = annotations.find((a) => figureBlock(a, [block]));
-    if (existing) {
-      editAnnotationNote(existing, anchor);
-      return;
-    }
-    setHoveredAnnotation(null);
-    setNoteKind("note");
-    setEditingAnnotation(null);
-    setNoteSelection(figureSelection(block));
-    setNote("");
-    setNoteAnchor(anchor);
-    adapter?.clearSelection();
+    if (existing) editAnnotation(existing, anchor);
+    else startNewDraft("note", figureSelection(block), anchor);
   };
   // Toolbars of noted image blocks offer to delete the note.
   useEffect(() => {

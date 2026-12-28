@@ -50,23 +50,21 @@ export function ReaderOverlays({
     translationSelection,
     setTranslationSelection,
     selection,
-    noteOpen,
     annotations,
-    noteAnchor,
-    noteKind,
-    editingAnnotation,
-    note,
-    noteSaving,
-    setNote,
-    setNoteAnchor,
-    setNoteSelection,
-    setEditingAnnotation,
     removeAnnotation,
     exportingNotes,
     setExportingNotes,
   } = annotationState;
-  const { hoveredAnnotation, annotate, answerQuestion, editAnnotationNote } =
-    annotationActions;
+  const {
+    draft,
+    hoveredAnnotation,
+    editAnnotation,
+    saveDraft,
+    answerQuestion,
+    updateDraftText,
+    setUploading,
+    cancelDraft,
+  } = annotationActions;
   const { provider } = chatSessions;
   const { linkPreview, setLinkPreview, visitReference } = readerNavigation;
   const { previewImage, renderPreviewImage, setPreviewImage } = chatComposer;
@@ -82,35 +80,32 @@ export function ReaderOverlays({
         onClose={() => setTranslationSelection(null)}
       />
       <AnnotationHoverCard
-        target={active && !selection && !noteOpen ? hoveredAnnotation : null}
+        target={
+          active && !selection && draft.status === "closed"
+            ? hoveredAnnotation
+            : null
+        }
         annotations={annotations}
         editor={
-          active && noteAnchor
+          draft.status === "editing" && (active || draft.uploading)
             ? {
-                anchor: noteAnchor,
+                ...draft,
+                // A pending paste needs its insertion point until the upload settles.
+                hidden: !active,
                 documentId: doc.id,
-                kind: noteKind,
-                annotationId: editingAnnotation?.id,
-                editing: !!editingAnnotation,
-                initial: editingAnnotation?.note ?? "",
-                value: note,
-                saving: noteSaving,
                 canAnswer: !!provider,
-                onChange: setNote,
-                onSave: () => void annotate(noteKind, note),
+                onChange: updateDraftText,
+                onUploadingChange: setUploading,
+                onSave: () => void saveDraft(),
                 onSaveAndAnswer: () =>
-                  void annotate("question", note).then((saved) => {
+                  void saveDraft().then((saved) => {
                     if (saved) void answerQuestion(saved);
                   }),
-                onClose: () => {
-                  setNoteAnchor(null);
-                  setNoteSelection(null);
-                  setEditingAnnotation(null);
-                },
+                onClose: cancelDraft,
               }
             : null
         }
-        onEdit={editAnnotationNote}
+        onEdit={editAnnotation}
         onDelete={(annotation) => void removeAnnotation(annotation.id)}
         alwaysShow={active && theme.alwaysShowAnnotationCards !== false}
         opacity={theme.annotationCardOpacity ?? 0.8}

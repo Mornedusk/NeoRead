@@ -134,9 +134,20 @@ const editor = (value: string, initial = ""): AnnotationNoteEditor => ({
   anchor: target.anchor,
   documentId: "doc",
   kind: "note",
-  editing: !!initial,
-  initial,
-  value,
+  status: "editing",
+  draftId: "draft",
+  ...(initial
+    ? { annotationId: "a" }
+    : {
+        selection: {
+          text: "原文",
+          location: { type: "pdf" as const, page: 1 },
+        },
+      }),
+  originalText: initial,
+  text: value,
+  uploading: false,
+  onUploadingChange: vi.fn(),
   saving: false,
   canAnswer: false,
   onChange: vi.fn(),
@@ -159,7 +170,6 @@ it("edits in the same card and keeps a typed draft on Escape only", async () => 
     "[data-annotation-preview] textarea",
   )!;
   expect(input.value).toBe("新批注");
-  console.log("ACTIVE", document.activeElement?.outerHTML.slice(0, 200));
   expect(document.activeElement).toBe(input);
   await act(async () =>
     document.querySelector<HTMLButtonElement>('[aria-label="保存"]')!.click(),
@@ -177,6 +187,27 @@ it("edits in the same card and keeps a typed draft on Escape only", async () => 
     ),
   );
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("keeps a clean editor for toolbar commands and protects an emptied note from outside clicks", async () => {
+  const draft = editor("原文", "原文");
+  await render(null, annotations, draft);
+  const command = document.createElement("button");
+  document.body.append(command);
+  onTestFinished(() => command.remove());
+  const press = (target: HTMLElement) =>
+    act(async () => {
+      for (const type of ["pointerdown", "mousedown", "mouseup", "click"])
+        target.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+    });
+  await press(command);
+  expect(draft.onClose).not.toHaveBeenCalled();
+  await render(null, annotations, { ...draft, text: "" });
+  await press(document.body);
+  expect(draft.onClose).not.toHaveBeenCalled();
+  await render(null, annotations, draft);
+  await press(document.body);
+  expect(draft.onClose).toHaveBeenCalled();
 });
 
 it("cannot save an empty new note", async () => {
@@ -648,7 +679,7 @@ it("preserves unsupported annotation content in editable source and reports its 
     event: "annotation_note.editor.initialize_fallback",
     detail: "unsupported_format",
   });
-  expect(source.value).toBe(draft.value);
+  expect(source.value).toBe(draft.text);
   expect(source.disabled).toBe(false);
   expect(draft.onChange).not.toHaveBeenCalled();
 });
@@ -723,6 +754,14 @@ it("keeps saving disabled until a pasted image is in the draft", async () => {
   });
   await act(async () => input.dispatchEvent(event));
   expect(upload).toHaveBeenCalledExactlyOnceWith("doc", file);
+  expect(draft.onUploadingChange).toHaveBeenCalledWith(true);
+  await render(null, annotations, { ...draft, uploading: true });
+  await act(async () =>
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    ),
+  );
+  expect(draft.onClose).not.toHaveBeenCalled();
   const save = () =>
     document.querySelector<HTMLButtonElement>('[aria-label="保存"]')!;
   expect(save().disabled).toBe(true);
@@ -740,6 +779,8 @@ it("keeps saving disabled until a pasted image is in the draft", async () => {
   expect(draft.onChange).toHaveBeenLastCalledWith(
     `前![2026-11-18_09-05-07](${asset("1")})后`,
   );
+  expect(draft.onUploadingChange).toHaveBeenLastCalledWith(false);
+  await render(null, annotations, draft);
   expect(save().disabled).toBe(false);
   upload.mockRestore();
 });

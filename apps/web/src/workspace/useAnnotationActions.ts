@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useAnnotationDraft } from "./annotation-draft";
 
-import { api } from "@neoread/api";
+import { api, reportDiagnostic } from "@neoread/api";
 import {
   type Annotation,
   type Document as ReaderDocument,
@@ -47,25 +48,16 @@ export function useAnnotationActions({
 }) {
   const {
     markColor,
-    noteSelection,
     selection,
-    annotationSaving,
-    setNoteSaving,
-    editingAnnotation,
+    markSaving,
     setAnnotations,
-    setNoteSelection,
     setSelection,
-    setNoteAnchor,
-    setEditingAnnotation,
-    setNote,
     setAnnotationTarget,
     annotationsLoaded,
-    noteOpen,
     annotationTarget,
     annotations,
     setTranslationSelection,
     selectionClipboard,
-    setNoteKind,
     chooseColor,
     answering,
     setAnswering,
@@ -73,76 +65,107 @@ export function useAnnotationActions({
   const { location } = readerNavigation;
   const { setQuotes, composeInput, send } = chatComposer;
   const { setRight, setRightTab } = readerPanels;
+  const recordSaved = (saved: Annotation) =>
+    setAnnotations((items) => applySavedAnnotation(items, saved));
+  const prepare = async (source: ReaderSelection) =>
+    (await adapter?.prepareAnnotation?.(source)) ?? source;
+
+  // Marks own only the selection they started with. A mixed mark's retry
+  // cursor lives in that selection's parts, independently of any open note.
+  const currentSelection = useRef(selection);
+  currentSelection.current = selection;
   const annotate = async (
-    kind: Annotation["kind"],
-    noteText = "",
+    kind: "bookmark" | "highlight" | "underline",
     color = markColor,
   ) => {
-    const written = kind === "note" || kind === "question";
-    const source = written ? noteSelection : selection;
     const target =
       kind === "bookmark"
         ? (adapter?.getLocation() ?? location)
-        : source?.location;
-    if (!target || annotationSaving.current) return;
-    annotationSaving.current = true;
-    setNoteSaving(written);
+        : selection?.location;
+    if (!target || markSaving.current) return;
+    markSaving.current = true;
+    let remaining: ReaderSelection | undefined;
     let savedCount = 0;
     try {
-      const prepared =
-        source && kind !== "bookmark" && !editingAnnotation
-          ? ((await adapter?.prepareAnnotation?.(source)) ?? source)
-          : source;
-      // Notes keep their single positioned side. Highlights with
-      // mixed selections retain independent parts with partial-save recovery.
-      const selected =
-        written && prepared ? { ...prepared, parts: undefined } : prepared;
-      const a =
-        written && editingAnnotation
-          ? await api.updateAnnotationNote(
-              doc.id,
-              editingAnnotation.id,
-              noteText,
-            )
-          : await saveAnnotationParts(
-              kind === "bookmark"
-                ? { text: "", location: target }
-                : (selected ?? { text: "", location: target }),
-              (part) =>
-                api.annotate(
-                  doc.id,
-                  annotationRequests(kind, part, target, noteText, color)[0],
-                ),
-              (saved) => {
-                setAnnotations((items) => applySavedAnnotation(items, saved));
-                savedCount++;
-              },
-              (pending) => {
-                if (written) setNoteSelection(pending);
-                else setSelection(pending);
-              },
-            );
-      if (written && editingAnnotation)
-        setAnnotations((items) => applySavedAnnotation(items, a));
-      adapter?.clearSelection();
-      if (kind === "bookmark")
+      if (kind === "bookmark") {
+        const saved = await api.annotate(
+          doc.id,
+          annotationRequests(kind, null, target, "", color)[0],
+        );
+        recordSaved(saved);
         toast.success("已添加书签", { id: "neoread-annotation-save" });
-      setNoteAnchor(null);
-      setNoteSelection(null);
-      setEditingAnnotation(null);
-      setNote("");
-      return a;
+        return saved;
+      }
+      if (!selection) return;
+      const saved = await saveAnnotationParts(
+        await prepare(selection),
+        (part) =>
+          api.annotate(
+            doc.id,
+            annotationRequests(kind, part, target, "", color)[0],
+          ),
+        (part) => {
+          recordSaved(part);
+          savedCount++;
+        },
+        (pending) => {
+          remaining = pending;
+        },
+      );
+      if (currentSelection.current === selection) {
+        setSelection(null);
+        adapter?.clearSelection();
+      }
+      return saved;
     } catch (e) {
+      if (savedCount) {
+        reportDiagnostic({
+          level: "warn",
+          event: "annotation.partial_save",
+          detail: kind,
+        });
+      }
+      if (remaining && currentSelection.current === selection)
+        setSelection(remaining);
       toast.error(
         savedCount
           ? `部分高亮已保存，其余保存失败：${(e as Error).message}`
           : (e as Error).message,
       );
     } finally {
-      annotationSaving.current = false;
-      setNoteSaving(false);
+      markSaving.current = false;
     }
   };
+  const [hoveredAnnotation, setHoveredAnnotation] =
+    useState<ReaderAnnotationTarget | null>(null);
+  const editor = useAnnotationDraft(
+    () => {
+      setHoveredAnnotation(null);
+      adapter?.clearSelection();
+    },
+    async (draft) => {
+      // Notes always address a single side, even on a mixed selection.
+      const saved = draft.selection
+        ? await api.annotate(
+            doc.id,
+            annotationRequests(
+              draft.kind,
+              await prepare(draft.selection),
+              draft.selection.location,
+              draft.text,
+              markColor,
+            )[0],
+          )
+        : await api.updateAnnotationNote(
+            doc.id,
+            draft.annotationId,
+            draft.text,
+          );
+      recordSaved(saved);
+      return saved;
+    },
+  );
+
   useAnnotationUndo(
     doc.id,
     (items) => {
@@ -151,11 +174,12 @@ export function useAnnotationActions({
       adapter?.clearSelection();
       setSelection(null);
     },
-    () => !active || !annotationsLoaded || annotationSaving.current || noteOpen,
+    () =>
+      !active ||
+      !annotationsLoaded ||
+      markSaving.current ||
+      editor.draft.status === "editing",
   );
-
-  const [hoveredAnnotation, setHoveredAnnotation] =
-    useState<ReaderAnnotationTarget | null>(null);
   const selectedAnnotation = annotationTarget
     ? activeAnnotation(annotations, annotationTarget.ids)
     : undefined;
@@ -190,18 +214,6 @@ export function useAnnotationActions({
       ? contextAnchor.anchor
       : undefined
     : selection?.anchor;
-  const editAnnotationNote = (
-    annotation: Annotation,
-    anchor: SelectionAnchor,
-  ) => {
-    setHoveredAnnotation(null);
-    setNoteKind(annotation.kind === "question" ? "question" : "note");
-    setEditingAnnotation(annotation);
-    setNoteSelection({ text: annotation.quote, location: annotation.location });
-    setNote(annotation.note);
-    setNoteAnchor(anchor);
-    adapter?.clearSelection();
-  };
   const askAnnotationAI = (annotation: Annotation) => {
     const quote = { text: annotation.quote, location: annotation.location };
     setQuotes((items) =>
@@ -298,7 +310,7 @@ export function useAnnotationActions({
     contextToolbar,
     setContextAnchor,
     toolbarAnchor,
-    editAnnotationNote,
+    ...editor,
     askAnnotationAI,
     saveAnnotationText,
     recolor,
