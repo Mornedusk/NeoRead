@@ -1614,7 +1614,7 @@ it.each([
 );
 
 it("reserves only one inline gap when a TOC leader collapses", () => {
-  const css = readFileSync("apps/web/src/translation/translation.css", "utf8");
+  const css = readFileSync(`${import.meta.dirname}/translation.css`, "utf8");
   const rule = (name: string) => css.split("." + name + " {")[1].split("}")[0];
   expect(rule("toc-row")).toContain("display: flex");
   expect(rule("toc-row")).not.toContain("gap:");
