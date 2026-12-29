@@ -3,7 +3,6 @@ package neoread
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -47,7 +46,7 @@ func (s *processingQueue) wakeProcessing() {
 	}
 	rows.Close()
 	for _, p := range pending {
-		if strings.HasPrefix(p.WaitReason, ocrWaitPrefix) || (!p.Enabled && len(p.TranslationBlocks) == 0) {
+		if p.WaitReason == ocrWait || (!p.Enabled && len(p.TranslationBlocks) == 0) {
 			continue
 		}
 		p.Status = "queued"

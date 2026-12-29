@@ -69,7 +69,7 @@ func TestFailedScanRetryAndScopeIsolation(t *testing.T) {
 			if _, deferred := p.deferredOCR[want]; err != nil || !deferred || !slices.Equal(p.TranslationBlocks, []string{want}) {
 				t.Fatal(p, err)
 			}
-			if page == 1 && (p.Status != "waiting" || p.WaitReason != ocrWait(want)) {
+			if page == 1 && (p.Status != "waiting" || p.WaitReason != "ocr") {
 				t.Fatal("retry not waiting for crop", p)
 			}
 			if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "waiting" {
@@ -203,7 +203,11 @@ func TestFailedOCRStillWaitsForRemainingCrops(t *testing.T) {
 	if err = s.Store.saveProcessing(p); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "waiting" || p.WaitReason != ocrWait("p2-b1") {
+	if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "waiting" || p.WaitReason != "ocr" {
 		t.Fatal(p, err)
+	}
+	var block string
+	if err = s.Store.DB.QueryRow("SELECT block_id FROM translations WHERE ocr_required=1").Scan(&block); err != nil || block != "p2-b1" {
+		t.Fatal("wrong outstanding dependency", block, err)
 	}
 }

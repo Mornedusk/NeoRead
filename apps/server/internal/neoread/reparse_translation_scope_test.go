@@ -63,6 +63,9 @@ func TestReparsePublishesSourceThenWaitsForProviderConfiguration(t *testing.T) {
 			if p.Status != "waiting" || p.LayoutRevision == "" || !p.Retranslating {
 				t.Fatal("missing configuration was reported as completion", p)
 			}
+			if v := processingSnapshot(t, s); v.WaitReason != "configuration" {
+				t.Fatal("expected an assistant configuration wait", v)
+			}
 			var paragraphs atomic.Int32
 			defer reparseTranslationProvider(t, s, &paragraphs)()
 			p = assistanceRequest(t, s, "resume")

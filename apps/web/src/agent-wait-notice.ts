@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import type { Processing } from "@neoread/core";
+import { translationWait } from "./processing-telemetry";
 import { useReaderStore, translationAssistant } from "./store";
 
 const toastId = "agent-waiting";
@@ -60,9 +61,7 @@ export function useAgentWaitNotice(
   const shown = useRef(false);
   const open = useRef(openSettings);
   open.current = openSettings;
-  const waiting = jobs.filter(
-    (job) => job.status === "waiting" || job.translating?.status === "waiting",
-  );
+  const waiting = jobs.filter((job) => translationWait(job) === "assistant");
   const key = waiting.map((job) => job.documentId).join("\n");
   const reason = waiting.find((job) => job.waitReason)?.waitReason;
   useEffect(() => {

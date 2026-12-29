@@ -74,6 +74,19 @@ describe("useAgentWaitNotice", () => {
     expect(open).toHaveBeenCalled();
   });
 
+  it("excludes local OCR from both standalone and mixed assistant notices", async () => {
+    const local = {
+      ...job("a", true, "ocr"),
+      translating: { status: "waiting" as const, detail: "" },
+    };
+    await render([local]);
+    expect(toast.warning).not.toHaveBeenCalled();
+    await render([local, job("b", true, "billing")]);
+    expect(lastTitle()).toBe("DeepSeek Harness 额度不足");
+    expect(lastOptions().description).toContain("《Paper B》");
+    expect(lastOptions().description).not.toContain("Paper A");
+  });
+
   it("names a rejected login or exhausted quota of the connected agent", async () => {
     await render([job("a", true, "authentication")]);
     expect(lastTitle()).toBe("DeepSeek Harness 登录已失效");

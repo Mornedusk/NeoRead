@@ -139,7 +139,7 @@ func (s *processingService) finishConversion(doc string, claim conversionClaim, 
 }
 
 func wakeResolvedOCR(tx *sql.Tx, p *Processing) error {
-	if !strings.HasPrefix(p.WaitReason, ocrWaitPrefix) || p.Translating == nil || p.Translating.Status != "waiting" {
+	if p.WaitReason != ocrWait || p.Translating == nil || p.Translating.Status != "waiting" {
 		return nil
 	}
 	var waiting bool
@@ -675,7 +675,7 @@ func repairPublishedConversions(tx *sql.Tx, p *Processing, m layoutManifest) ([]
 	keys := make([][2]string, 0)
 	var positions []int
 	var dependencies []translationKey
-	waiting := strings.HasPrefix(p.WaitReason, ocrWaitPrefix)
+	waiting := p.WaitReason == ocrWait
 	selected := make(map[string]bool, len(p.TranslationBlocks))
 	for _, id := range p.TranslationBlocks {
 		selected[id] = true

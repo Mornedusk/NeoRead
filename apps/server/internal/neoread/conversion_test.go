@@ -274,8 +274,12 @@ func TestNativeOCRTranslationDependency(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "waiting" || p.WaitReason != ocrWait(b.ID) {
+		if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "waiting" || p.WaitReason != "ocr" {
 			t.Fatal(p, err)
+		}
+		s.processing.queue.wakeProcessing()
+		if v := processingSnapshot(t, s); v.Status != "waiting" || v.WaitReason != "ocr" {
+			t.Fatal("assistant change disturbed local OCR wait", v)
 		}
 		_, q, unsubscribe, err := s.translation.subscribeTranslations(doc)
 		if err != nil {
@@ -557,7 +561,7 @@ func TestBookPublishedBeforeConversionCommit(t *testing.T) {
 				t.Fatal("partial admission", rows, err)
 			}
 			if mode == "startup" {
-				p.Phase, p.Status, p.WaitReason = "translating", "waiting", ocrWait(b.ID)
+				p.Phase, p.Status, p.WaitReason = "translating", "waiting", "ocr:"+b.ID
 				p.Translating = &ProcessingStage{Status: "waiting"}
 				p.TranslationBlocks = []string{b.ID}
 				if err := s.Store.saveProcessing(p); err != nil {

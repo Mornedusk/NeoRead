@@ -91,6 +91,7 @@ func (s *processingService) controlAssistance(id, action string) (Processing, er
 		}
 	}
 	p.Enabled = action != "pause"
+	p.WaitReason = ""
 	p.deferredOCR = nil
 	p.TranslationBlocks, p.TranslationScopeKind = nil, ""
 	p.CompletedAt = ""

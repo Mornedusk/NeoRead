@@ -54,7 +54,7 @@ type Processing struct {
 	TranslationsDone  int              `json:"translationsDone"`
 	TranslationsTotal int              `json:"translationsTotal"`
 	Detail            string           `json:"detail"`
-	// WaitReason identifies a blocked agent or a pending OCR block.
+	// WaitReason is "ocr" for local dependencies or a fault kind for an assistant.
 	WaitReason string `json:"waitReason,omitempty"`
 	Warning    string `json:"warning,omitempty"`
 	UpdatedAt  string `json:"updatedAt"`
@@ -137,6 +137,10 @@ func decodeProcessing(body string, p *Processing) error {
 		return err
 	}
 	*p = record.Processing
+	// Older rows encoded one block ID here. Exact dependencies live on the crop rows.
+	if strings.HasPrefix(p.WaitReason, "ocr:") {
+		p.WaitReason = ocrWait
+	}
 	if p.ConversionsFailed == 0 {
 		p.ConversionsFailed = record.LegacyFailures
 	}

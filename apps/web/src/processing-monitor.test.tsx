@@ -248,7 +248,25 @@ it("shares engine startup wording and keeps the final measured chart in the open
   expect(line()).toBe(frozen);
   expect(panel().textContent).toContain("已用 00:02");
 });
-it("routes waiting jobs to AI settings", async () => {
+it("keeps local OCR waits out of AI settings even when translation is selected", async () => {
+  job = {
+    ...initial,
+    phase: "translating",
+    status: "waiting",
+    waitReason: "ocr",
+    translating: { status: "waiting", detail: "" },
+    converting: { status: "running", detail: "" },
+  };
+  await act(async () => root.render(<Probe />));
+  await expand();
+  await act(async () =>
+    panel().querySelectorAll<HTMLButtonElement>("ol button")[2].click(),
+  );
+  expect(panel().textContent).toContain("等待本地文字识别");
+  expect(document.querySelector('[aria-label="前往 AI 设置"]')).toBeNull();
+  expect(settings).not.toHaveBeenCalled();
+});
+it("routes assistant waits to AI settings", async () => {
   job = { ...initial, phase: "translating", status: "waiting" };
   await act(async () => root.render(<Probe />));
   await expand();

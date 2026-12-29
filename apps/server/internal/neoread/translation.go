@@ -110,7 +110,7 @@ func (s *translationService) resumeTranslation(p Processing, op processingUpdate
 			if !d.ByChapter || len(p.TranslationBlocks) > 0 || p.Retranslating {
 				plan.reserveOCR(&plan.state, m, p.Retranslating)
 				if len(plan.ocrKeys) > 0 && !runnable && !p.Retranslating {
-					plan.state.awaitOCR(plan.ocrKeys)
+					plan.state.awaitOCR()
 				}
 			}
 		}

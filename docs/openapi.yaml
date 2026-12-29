@@ -6968,7 +6968,12 @@
                     },
                   "telemetry": { "$ref": "#/components/schemas/ProcessingTelemetry" },
                   "chapter": { "type": "object", "required": ["fromPage", "toPage"], "properties": { "fromPage": { "type": "integer" }, "toPage": { "type": "integer" } } },
-                  "waitReason": { "type": "string", "enum": ["authentication", "permission", "billing"] },
+                  "waitReason":
+                    {
+                      "type": "string",
+                      "description": "While translation waits, ocr indicates a local text recognition dependency. Other reasons are assistant faults. A missing reason on older waiting jobs indicates an unconfigured assistant.",
+                      "enum": ["ocr", "configuration", "authentication", "permission", "billing", "upstream", "model", "context_limit", "content_policy", "capability", "busy", "protocol", "limit", "network", "timeout", "canceled", "save", "local_parse"],
+                    },
                   "converting": { "$ref": "#/components/schemas/ProcessingStage" },
                   "conversionsDone": { "type": "integer" },
                   "conversionsFailed": { "type": "integer", "minimum": 0, "description": "Failed recognition blocks, excluded from conversionsDone. Omitted when zero." },

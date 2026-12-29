@@ -5622,8 +5622,11 @@ export interface components {
                 fromPage: number;
                 toPage: number;
             };
-            /** @enum {string} */
-            waitReason?: "authentication" | "permission" | "billing";
+            /**
+             * @description While translation waits, ocr indicates a local text recognition dependency. Other reasons are assistant faults. A missing reason on older waiting jobs indicates an unconfigured assistant.
+             * @enum {string}
+             */
+            waitReason?: "ocr" | "configuration" | "authentication" | "permission" | "billing" | "upstream" | "model" | "context_limit" | "content_policy" | "capability" | "busy" | "protocol" | "limit" | "network" | "timeout" | "canceled" | "save" | "local_parse";
             converting?: components["schemas"]["ProcessingStage"];
             conversionsDone?: number;
             /** @description Failed recognition blocks, excluded from conversionsDone. Omitted when zero. */

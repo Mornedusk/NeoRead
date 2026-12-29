@@ -505,7 +505,7 @@ func (s *translationService) agentConfigOrWait(p *Processing, options *translati
 	if options != nil && !options.Automatic && options.Provider != "" {
 		p.Detail = "原助手不可用或已变化，请重新发起翻译"
 	}
-	p.WaitReason = ""
+	p.WaitReason = string(fault.ErrorConfiguration)
 	s.diagnosticEvent(slog.LevelWarn, "translation.agent_waiting", "documentId", p.DocumentID, "reasonCode", reason)
 	return config, true, s.Store.updateProcessing(*p, translationProgress)
 }

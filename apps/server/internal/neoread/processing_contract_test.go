@@ -36,3 +36,20 @@ func TestProcessingReadsLegacyConversionFailuresAndWritesOnlyPublicCount(t *test
 		t.Fatal(count, legacy, err)
 	}
 }
+
+func TestLegacyOCRWaitIsLocalUntilItsDependenciesResolve(t *testing.T) {
+	s, p, _ := completedTranslationFixture(t)
+	p.awaitOCR()
+	if err := s.Store.saveProcessing(p); err != nil {
+		t.Fatal(err)
+	}
+	for _, reason := range []string{"ocr:", "ocr:p1-b1"} {
+		if _, err := s.Store.DB.Exec(`UPDATE document_processing SET body=json_set(body,'$.waitReason',?)`, reason); err != nil {
+			t.Fatal(err)
+		}
+		s.processing.queue.wakeProcessing()
+		if v := processingSnapshot(t, s); v.Status != "waiting" || v.WaitReason != "ocr" {
+			t.Fatal("legacy OCR wait exposed a block ID or woke as an assistant wait", v)
+		}
+	}
+}

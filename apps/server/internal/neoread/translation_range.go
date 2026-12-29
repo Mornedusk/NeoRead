@@ -402,7 +402,7 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 	}
 	aggregateProcessing(&p)
 	if p.Status == "queued" && len(plan.retryOCR) > 0 && len(plan.ocrKeys) == len(p.TranslationBlocks) {
-		p.awaitOCR(plan.ocrKeys)
+		p.awaitOCR()
 	}
 	plan.state = p
 	return plan, nil

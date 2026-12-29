@@ -138,20 +138,11 @@ func translationProgressDetail(p Processing) string {
 	return fmt.Sprintf("正在翻译正文 · %d / %d 段", p.TranslationsDone, p.TranslationsTotal)
 }
 
-const ocrWaitPrefix = "ocr:"
+const ocrWait = "ocr"
 
-func ocrWait(blockID string) string { return ocrWaitPrefix + blockID }
-
-func ocrWaitReason(keys []translationKey) string {
-	if len(keys) == 1 {
-		return ocrWait(keys[0].block)
-	}
-	return ocrWaitPrefix
-}
-
-func (p *Processing) awaitOCR(keys []translationKey) {
+func (p *Processing) awaitOCR() {
 	p.Translating = &ProcessingStage{Status: "waiting", Detail: "等待本地文字识别"}
-	p.WaitReason = ocrWaitReason(keys)
+	p.WaitReason = ocrWait
 	aggregateProcessing(p)
 }
 
@@ -207,7 +198,7 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 			work.Status, work.Detail = "failed", err.Error()
 		case len(scope.dependencies) > 0:
 			dependencies = scope.dependencies
-			work.Status, work.Detail, work.WaitReason = "waiting", "等待本地文字识别", ocrWaitReason(dependencies)
+			work.awaitOCR()
 		case scope.pendingText:
 			work.Status, work.Detail = "queued", "等待继续翻译"
 		case scope.failedOCR:

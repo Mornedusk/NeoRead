@@ -59,21 +59,32 @@ function stage(
   const startup =
     key === "vision" && status === "queued" ? "本地引擎启动中…" : undefined;
   const value = !total || startup ? null : Math.min(100, (100 * done) / total);
+  const awaitingOCR = key === "translation" && translationWait(job) === "ocr";
   return {
     telemetry: job.telemetry?.[key],
     key,
-    status,
+    // Translation remains queued behind local OCR. Only assistant waits
+    // offer the monitor's settings action.
+    status: awaitingOCR ? "queued" : status,
     done,
     total,
     value,
     startup,
-    stateLabel: startup
-      ? "启动中"
-      : key === "vision" && status === "waiting"
-        ? "等待版面"
-        : states[status],
+    stateLabel: awaitingOCR
+      ? "等待本地文字识别"
+      : startup
+        ? "启动中"
+        : key === "vision" && status === "waiting"
+          ? "等待版面"
+          : states[status],
     detail: startup ?? detail,
   };
+}
+
+export function translationWait(job: Processing) {
+  if (job.status === "paused") return;
+  if (job.status !== "waiting" && job.translating?.status !== "waiting") return;
+  return job.waitReason === "ocr" ? "ocr" : "assistant";
 }
 
 function translationStatus(job: Processing): Stage["status"] {
