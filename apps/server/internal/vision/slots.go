@@ -3,6 +3,7 @@ package vision
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,8 +19,7 @@ type slotPlan struct {
 	device string
 }
 
-func detectSlotPlan(dir string) slotPlan {
-	plan := probeDevices(dir)
+func (plan slotPlan) withSlotOverride() slotPlan {
 	if value := os.Getenv("NEOREAD_PADDLE_VL_SLOTS"); value != "" {
 		if n, err := strconv.Atoi(value); err == nil && n >= 1 && n <= 12 && strconv.Itoa(n) == value {
 			plan.slots = n
@@ -28,12 +28,13 @@ func detectSlotPlan(dir string) slotPlan {
 	return plan
 }
 
-func probeDevices(dir string) slotPlan {
-	if dir == "" {
-		return cpuPlan()
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
+type probeResult struct {
+	plan       slotPlan
+	reasonCode string // Empty only after a normal exit, including an empty device list.
+	exitCode   int
+}
+
+func probeDevices(ctx context.Context, dir string) probeResult {
 	cmd := exec.CommandContext(ctx, filepath.Join(dir, "llama-server.exe"), "--list-devices")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "NEOREAD_TOKEN=")
@@ -41,14 +42,62 @@ func probeDevices(dir string) slotPlan {
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.WaitDelay = time.Second
 	group, err := proctree.Start(cmd)
+	if err == nil {
+		defer group.Kill()
+		err = cmd.Wait()
+	}
+	result := probeResult{plan: cpuPlan(), exitCode: -1}
+	if cmd.ProcessState != nil {
+		result.exitCode = cmd.ProcessState.ExitCode()
+	}
 	if err != nil {
-		return cpuPlan()
+		switch ctx.Err() {
+		case context.DeadlineExceeded:
+			result.reasonCode = "timeout"
+		case context.Canceled:
+			result.reasonCode = "canceled"
+		default:
+			result.reasonCode = "start_failed"
+			if group != nil {
+				result.reasonCode = "exit_error"
+			}
+		}
+		return result
 	}
-	defer group.Kill()
-	if cmd.Wait() != nil {
-		return cpuPlan()
+	result.plan = selectDevice(out.String())
+	return result
+}
+
+// Serialize discovery independently of the process lifecycle lock. Only a
+// completed device listing (or an actual launch downgrade) fixes capacity.
+func (p *paddleVL) currentPlan() slotPlan {
+	p.probeMu.Lock()
+	defer p.probeMu.Unlock()
+	if plan := p.effective.Load(); plan != nil {
+		return *plan
 	}
-	return selectDevice(out.String())
+	dir := os.Getenv("NEOREAD_PADDLE_VL")
+	if dir == "" || p.lifetime.Err() != nil || time.Now().Before(p.retryAt) {
+		return cpuPlan().withSlotOverride()
+	}
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(p.lifetime, p.probeTimeout)
+	result := probeDevices(ctx, dir)
+	cancel()
+	plan := result.plan.withSlotOverride()
+	level, outcome := slog.LevelInfo, "cpu"
+	if result.reasonCode != "" {
+		level, outcome = slog.LevelWarn, "failed"
+		p.retryAt = time.Now().Add(30 * time.Second)
+	} else {
+		p.effective.Store(&plan)
+		if plan.device != "none" {
+			outcome = "gpu"
+		}
+	}
+	p.log(level, "paddle_vl.probe", "outcome", outcome, "device", plan.device, "slots", plan.slots,
+		"durationMs", time.Since(started).Milliseconds(), "reasonCode", result.reasonCode, "exitCode", result.exitCode)
+	return plan
 }
 
 var deviceLine = regexp.MustCompile("(?mi)^\\s*(Vulkan[0-9]+):\\s*(.+?)\\s*\\(([0-9]+) MiB, ([0-9]+) MiB free\\)")

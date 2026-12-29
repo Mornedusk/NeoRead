@@ -37,18 +37,20 @@ const (
 // A nil current is stopped. Only the supervisor publishes a ready process
 // and clears current, after Wait and group cleanup have both completed.
 type paddleVL struct {
-	stateMu    sync.Mutex
-	current    *instance
-	generation uint64
-	backoff    time.Duration
-	idleDelay  time.Duration
-	plan       func() slotPlan
-	budget     func(string, bool) (int, time.Duration)
-	effective  atomic.Pointer[slotPlan]
-	resolve    func() (Weights, error)
-	lifetime   context.Context
-	cancel     context.CancelFunc
-	log        func(slog.Level, string, ...any)
+	stateMu      sync.Mutex
+	current      *instance
+	generation   uint64
+	backoff      time.Duration
+	idleDelay    time.Duration
+	probeMu      sync.Mutex
+	probeTimeout time.Duration
+	retryAt      time.Time
+	budget       func(string, bool) (int, time.Duration)
+	effective    atomic.Pointer[slotPlan]
+	resolve      func() (Weights, error)
+	lifetime     context.Context
+	cancel       context.CancelFunc
+	log          func(slog.Level, string, ...any)
 }
 
 type instance struct {
@@ -81,7 +83,7 @@ func New(resolve func() (Weights, error), log func(slog.Level, string, ...any)) 
 	p := &paddleVL{resolve: resolve, lifetime: ctx, cancel: cancel, log: log}
 	p.idleDelay = 5 * time.Minute
 	p.budget = budget
-	p.plan = sync.OnceValue(func() slotPlan { return detectSlotPlan(os.Getenv("NEOREAD_PADDLE_VL")) })
+	p.probeTimeout = 30 * time.Second
 	return &Recognizer{runtime: p}
 }
 
@@ -92,13 +94,6 @@ func (r *Recognizer) Slots() int {
 		return 1
 	}
 	return p.currentPlan().slots
-}
-
-func (p *paddleVL) currentPlan() slotPlan {
-	if plan := p.effective.Load(); plan != nil {
-		return *plan
-	}
-	return p.plan()
 }
 
 func (r *Recognizer) RefreshWeights(path string) {
@@ -117,6 +112,9 @@ func (r *Recognizer) Close() {
 		return
 	}
 	p.cancel()
+	// A capacity query can own a child even before there is a generation.
+	p.probeMu.Lock()
+	p.probeMu.Unlock()
 	p.stateMu.Lock()
 	g := p.current
 	p.stateMu.Unlock()
@@ -198,6 +196,11 @@ func (r *Recognizer) lease(ctx context.Context) (inference, func(), error) {
 			}
 			p.current = g
 			go r.supervise(g, p.backoff)
+		}
+		// A successful retry can replace a temporary CPU plan during a
+		// continuous workload. Finish existing leases before switching.
+		if plan := p.effective.Load(); g.phase == ready && plan != nil && g.slotPlan != *plan {
+			p.drainLocked(g)
 		}
 		state := g.phase
 		p.stateMu.Unlock()

@@ -3,6 +3,7 @@ package vision
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,19 +36,23 @@ func TestPlans(t *testing.T) {
 	igpu := "  Vulkan0: AMD Radeon(TM) 610M (16280 MiB, 15466 MiB free)"
 	for input, want := range map[string]int{
 		"Available devices:": 1, igpu: 2,
-		igpu + "\n Vulkan1: NVIDIA GeForce RTX 5070 Laptop GPU (7802 MiB, 7034 MiB free)": 8,
-		igpu + "\n Vulkan1: AMD Radeon RX 6500 XT (4096 MiB, 3100 MiB free)":              4,
-		"Vulkan0: Intel(R) Iris Graphics (12000 MiB, 9000 MiB free)":                      2,
-		"Vulkan0: Intel(R) Arc(TM) A770 Graphics (16000 MiB, 3000 MiB free)":              8,
-		"Vulkan0: NVIDIA GTX (2048 MiB, 1900 MiB free)":                                   2,
+		"Available devices:\r\n  Vulkan0: NVIDIA GeForce RTX 4060 (7956 MiB, 7188 MiB free)\r\n": 8,
+		igpu + "\n Vulkan1: NVIDIA GeForce RTX 5070 Laptop GPU (7802 MiB, 7034 MiB free)":        8,
+		igpu + "\n Vulkan1: AMD Radeon RX 6500 XT (4096 MiB, 3100 MiB free)":                     4,
+		"Vulkan0: Intel(R) Iris Graphics (12000 MiB, 9000 MiB free)":                             2,
+		"Vulkan0: Intel(R) Arc(TM) A770 Graphics (16000 MiB, 3000 MiB free)":                     8,
+		"Vulkan0: NVIDIA GTX (2048 MiB, 1900 MiB free)":                                          2,
 	} {
 		if n := selectDevice(input).slots; n != want {
 			t.Errorf("%q: %d", input, n)
 		}
 	}
+	t.Setenv("NEOREAD_PADDLE_VL", "")
+	r := New(nil, nil)
+	defer r.Close()
 	for value, want := range map[string]int{"0": 1, "13": 1, "-1": 1, "+4": 1, "4x": 1, "12": 12, "3": 3} {
 		t.Setenv("NEOREAD_PADDLE_VL_SLOTS", value)
-		if got := detectSlotPlan("").slots; got != want {
+		if got := r.Slots(); got != want {
 			t.Fatal(value, got)
 		}
 	}
@@ -73,14 +78,14 @@ func TestEngine(t *testing.T) {
 		t.Cleanup(r.Close)
 		return r, ctx, dir
 	}
-	waitFull := func(t *testing.T, ctx context.Context, dir string) {
+	waitFile := func(t *testing.T, ctx context.Context, dir, name string) {
 		for {
-			if _, err := os.Stat(filepath.Join(dir, "full")); err == nil {
+			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 				return
 			}
 			select {
 			case <-ctx.Done():
-				t.Fatal("HTTP concurrency barrier timed out")
+				t.Fatal("timed out waiting for", name)
 			case <-time.After(10 * time.Millisecond):
 			}
 		}
@@ -96,6 +101,151 @@ func TestEngine(t *testing.T) {
 			t.Fatal(string(data), err)
 		}
 	}
+	probeLog := func(t *testing.T, r *Recognizer) func(slog.Level, string, string, slotPlan) {
+		events := make(chan map[string]any, 4)
+		r.runtime.log = func(level slog.Level, event string, attrs ...any) {
+			if event == "paddle_vl.probe" {
+				fields := map[string]any{"level": level}
+				for i := 0; i < len(attrs); i += 2 {
+					fields[attrs[i].(string)] = attrs[i+1]
+				}
+				select {
+				case events <- fields:
+				default:
+					t.Error("too many probe events")
+				}
+			}
+		}
+		t.Cleanup(func() {
+			if len(events) != 0 {
+				t.Error("unexpected probe event", <-events)
+			}
+		})
+		return func(level slog.Level, outcome, reason string, plan slotPlan) {
+			t.Helper()
+			select {
+			case f := <-events:
+				ms, ok := f["durationMs"].(int64)
+				if !ok || ms < 0 || f["level"] != level || f["outcome"] != outcome || f["reasonCode"] != reason ||
+					f["device"] != plan.device || f["slots"] != plan.slots || reason == "exit_error" && f["exitCode"] != 17 {
+					t.Fatal(f)
+				}
+			default:
+				t.Fatal("missing probe event")
+			}
+		}
+	}
+	listings := func(t *testing.T, dir, want string) {
+		t.Helper()
+		if data, err := os.ReadFile(filepath.Join(dir, "listings")); err != nil || string(data) != want {
+			t.Fatal("listings", string(data), err)
+		}
+	}
+	gpu := slotPlan{slots: 8, device: "Vulkan1"}
+	t.Run("probe_late_configuration", func(t *testing.T) {
+		r, _, dir := setup(t, "3", "")
+		check := probeLog(t, r)
+		t.Setenv("NEOREAD_PADDLE_VL", "")
+		if plan := r.runtime.currentPlan(); plan != (slotPlan{slots: 3, device: "none"}) {
+			t.Fatal(plan)
+		}
+		t.Setenv("NEOREAD_PADDLE_VL", dir)
+		want := slotPlan{slots: 3, device: "Vulkan1"}
+		if plan := r.runtime.currentPlan(); plan != want {
+			t.Fatal(plan)
+		}
+		check(slog.LevelInfo, "gpu", "", want)
+		listings(t, dir, "x")
+	})
+	t.Run("probe_cpu", func(t *testing.T) {
+		t.Setenv("FIRST_LISTING", "cpu")
+		r, _, dir := setup(t, "", "")
+		check := probeLog(t, r)
+		for range 3 {
+			if plan := r.runtime.currentPlan(); plan != cpuPlan() {
+				t.Fatal(plan)
+			}
+		}
+		check(slog.LevelInfo, "cpu", "", cpuPlan())
+		listings(t, dir, "x")
+	})
+	t.Run("probe_shared_with_startup", func(t *testing.T) {
+		t.Setenv("FIRST_LISTING", "block")
+		r, ctx, dir := setup(t, "", "")
+		check := probeLog(t, r)
+		done := make(chan error, 1)
+		go func() { _, err := r.RecognizeText(ctx, nil, nil); done <- err }()
+		waitFile(t, ctx, dir, "listings")
+		results := make(chan int, 16)
+		for range cap(results) {
+			go func() { results <- r.Slots() }()
+		}
+		resume(t, dir)
+		for range cap(results) {
+			if got := <-results; got != gpu.slots {
+				t.Fatal(got)
+			}
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		check(slog.LevelInfo, "gpu", "", gpu)
+		listings(t, dir, "x")
+		starts(t, dir, "8")
+	})
+	for _, reason := range []string{"timeout", "exit_error", "start_failed"} {
+		t.Run("probe_"+reason, func(t *testing.T) {
+			r, ctx, dir := setup(t, "", "")
+			p := r.runtime
+			check := probeLog(t, r)
+			want := "xx"
+			switch reason {
+			case "timeout":
+				t.Setenv("FIRST_LISTING", "block")
+				p.probeTimeout = time.Second
+			case "exit_error":
+				t.Setenv("FIRST_LISTING", reason)
+			case "start_failed":
+				t.Setenv("NEOREAD_PADDLE_VL", t.TempDir())
+				want = "x"
+			}
+			if r.Slots() != 1 || !p.retryAt.After(time.Now()) {
+				t.Fatal("missing temporary fallback")
+			}
+			check(slog.LevelWarn, "failed", reason, cpuPlan())
+			t.Setenv("NEOREAD_PADDLE_VL", dir)
+			if _, err := r.RecognizeText(ctx, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			starts(t, dir, "1")
+			// Expire the cooldown with the CPU process still resident.
+			p.retryAt = time.Now().Add(-time.Second)
+			if plan := p.currentPlan(); plan != gpu {
+				t.Fatal(plan)
+			}
+			check(slog.LevelInfo, "gpu", "", gpu)
+			if _, err := r.RecognizeText(ctx, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			starts(t, dir, "1,8")
+			listings(t, dir, want)
+		})
+	}
+	t.Run("probe_close", func(t *testing.T) {
+		t.Setenv("FIRST_LISTING", "block")
+		r, ctx, dir := setup(t, "", "")
+		check := probeLog(t, r)
+		done := make(chan int, 1)
+		go func() { done <- r.Slots() }()
+		waitFile(t, ctx, dir, "listings")
+		start := time.Now()
+		r.Close()
+		if <-done != 1 || time.Since(start) > 2*time.Second {
+			t.Fatal("probe did not stop promptly")
+		}
+		check(slog.LevelWarn, "failed", "canceled", cpuPlan())
+		listings(t, dir, "x")
+	})
 	t.Run("downgrade", func(t *testing.T) {
 		t.Setenv("FAIL_MULTI", "1")
 		r, ctx, dir := setup(t, "", "")
@@ -129,7 +279,7 @@ func TestEngine(t *testing.T) {
 				results <- err
 			}()
 		}
-		waitFull(t, ctx, dir)
+		waitFile(t, ctx, dir, "full")
 		resume(t, dir)
 		for range 8 {
 			if err := <-results; err != nil {
@@ -154,7 +304,7 @@ func TestEngine(t *testing.T) {
 			}
 			special := make(chan error, 1)
 			go func() { _, err := r.RecognizeText(one, []byte(mode), nil); special <- err }()
-			waitFull(t, ctx, dir)
+			waitFile(t, ctx, dir, "full")
 			queued, stop := context.WithTimeout(ctx, 40*time.Millisecond)
 			defer stop()
 			if _, err := r.RecognizeText(queued, nil, func() { t.Error("overbooked") }); err != context.DeadlineExceeded {
@@ -234,7 +384,7 @@ func TestEngine(t *testing.T) {
 		r.runtime.idleDelay = 100 * time.Millisecond
 		done := make(chan error, 1)
 		go func() { _, err := r.RecognizeText(ctx, nil, nil); done <- err }()
-		waitFull(t, ctx, dir)
+		waitFile(t, ctx, dir, "full")
 		p := r.runtime
 		p.stateMu.Lock()
 		g := p.current

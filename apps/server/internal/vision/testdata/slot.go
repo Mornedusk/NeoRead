@@ -18,6 +18,32 @@ func main() {
 	for i, arg := range os.Args {
 		switch arg {
 		case "--list-devices":
+			f, err := os.OpenFile("listings", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+			if err != nil {
+				panic(err)
+			}
+			f.WriteString("x")
+			info, err := f.Stat()
+			f.Close()
+			if err != nil {
+				panic(err)
+			}
+			fmt.Println("Available devices:")
+			if info.Size() == 1 {
+				switch os.Getenv("FIRST_LISTING") {
+				case "cpu":
+					return
+				case "exit_error":
+					os.Exit(17)
+				case "block":
+					for {
+						if _, err := os.Stat("resume"); err == nil {
+							break
+						}
+						time.Sleep(5 * time.Millisecond)
+					}
+				}
+			}
 			fmt.Println(" Vulkan0: AMD Radeon(TM) 610M (16280 MiB, 15466 MiB free)\n Vulkan1: NVIDIA RTX (7802 MiB, 7034 MiB free)")
 			return
 		case "--device":
