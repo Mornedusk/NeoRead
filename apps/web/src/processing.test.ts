@@ -5,6 +5,7 @@ import {
   pipeline,
   stageTone,
   throughput,
+  translationWait,
 } from "./processing-telemetry";
 import type { Processing } from "@neoread/core";
 const job: Processing = {
@@ -199,7 +200,67 @@ it("treats book layout and recognition as independent lanes without exposing mai
   ).toMatchObject({ needsAttention: false, settled: false, commands: {} });
   expect(
     pipeline({ ...ready, converting: { status: "running", detail: "" } }),
-  ).toMatchObject({ active: true, settled: false, commands: {} });
+  ).toMatchObject({
+    active: true,
+    settled: false,
+    commands: { vision: "pause" },
+  });
+});
+
+it("pauses an OCR dependency without a translation action or assistant warning", () => {
+  const waiting: Processing = {
+    ...job,
+    phase: "translating",
+    status: "waiting",
+    startedAt: "2026-12-28T00:00:00Z",
+    translating: { status: "waiting", detail: "等待本地文字识别" },
+    waitReason: "ocr",
+    converting: { status: "paused", detail: "识别已暂停" },
+    conversionsPaused: true,
+  };
+  expect(translationWait(waiting)).toBe("ocr");
+  const flow = pipeline(waiting);
+  expect(flow.current).toBe(flow.vision);
+  expect(flow).toMatchObject({
+    active: false,
+    paused: true,
+    tracked: true,
+    needsAttention: false,
+    translation: { stateLabel: "识别已暂停", detail: undefined },
+  });
+  expect(flow.commands).toEqual({ vision: "resume" });
+  const resumed = pipeline({
+    ...waiting,
+    conversionsPaused: false,
+    converting: { status: "queued", detail: "" },
+  });
+  expect(resumed.active).toBe(true);
+  expect(resumed.translation.stateLabel).toBe("等待本地文字识别");
+  expect(resumed.commands).toEqual({ vision: "pause" });
+});
+
+it("controls published recognition independently of the main queue and scoped translation", () => {
+  const paused: Processing = {
+    ...job,
+    phase: "ready",
+    status: "complete",
+    converting: { status: "paused", detail: "" },
+  };
+  const flow = pipeline(paused);
+  expect(flow.current).toBe(flow.vision);
+  expect(flow.paused).toBe(true);
+  expect(flow.commands).toEqual({ vision: "resume" });
+  expect(pipeline({ ...paused, reparsing: true }).commands).toEqual({});
+  expect(pipeline(job).commands).toEqual({});
+  const parallel = pipeline({
+    ...paused,
+    phase: "translating",
+    status: "running",
+    translationScopeKind: "chapter",
+  });
+  expect(parallel.current).toBe(parallel.translation);
+  expect(parallel.active).toBe(true);
+  expect(parallel.commands).toEqual({ vision: "resume" });
 });
 
 const recognition: Processing = {
@@ -227,6 +288,7 @@ it.each(["queued", "running"] as const)(
       vision: { status, partial: false, failed: 10, remaining: 10 },
     });
     expect(flow.current).toBe(flow.vision);
+    expect(flow.commands).toEqual({ vision: "pause" });
     expect(stageTone(flow.vision)).toBe("agent");
     expect(flow.layout.failed).toBe(0);
     expect(flow.translation.failed).toBe(0);

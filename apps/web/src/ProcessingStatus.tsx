@@ -32,7 +32,8 @@ function shortLabel(s: Stage, job: Processing, reader: boolean) {
   if (s.status === "failed") return name + "失败";
   if (s.status === "waiting") return s.stateLabel;
   if (s.status === "complete") return s.partial ? s.stateLabel : name + "完成";
-  if (s.status === "paused") return "已暂停";
+  if (s.status === "paused")
+    return s.key === "vision" ? "识别已暂停" : "已暂停";
   if (s.status === "queued" && s.key !== "layout") return s.stateLabel;
   if (s.key === "vision" && reader) return "本地识别公式与表格";
   return s.status === "queued" ? "等待" + name : name + "中";
@@ -62,8 +63,8 @@ export function TaskAction({
     retry: RefreshCw,
   }[command];
   const label = {
-    pause: "暂停翻译",
-    resume: "继续翻译",
+    pause: stage.key === "vision" ? "暂停识别" : "暂停翻译",
+    resume: stage.key === "vision" ? "继续识别" : "继续翻译",
     start: "翻译",
     settings: "前往 AI 设置",
     retry: stages[stage.key].retry,
@@ -81,7 +82,10 @@ export function TaskAction({
       onClick={(e) => {
         e.stopPropagation();
         if (command === "settings") onSettings?.();
-        else void runTask(job, command).catch((e) => toast.error(e.message));
+        else
+          void runTask(job, stage.key, command).catch((e) =>
+            toast.error(e.message),
+          );
       }}
     >
       <Icon />

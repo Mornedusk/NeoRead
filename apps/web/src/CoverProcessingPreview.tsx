@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   defaultTheme,
+  type AssistanceAction,
   type Processing,
   type Document as Paper,
 } from "@neoread/core";
@@ -124,19 +125,43 @@ function mixed(): Processing[] {
       status: "waiting",
       waitReason: "authentication",
     },
-    { ...text, documentId: "4", status: "waiting", waitReason: "ocr" },
+    {
+      ...text,
+      documentId: "4",
+      status: "waiting",
+      waitReason: "ocr",
+      conversionsPaused: true,
+      converting: { status: "paused", detail: "识别已暂停" },
+      conversionsDone: 6,
+      conversionsTotal: 12,
+      telemetry: { vision: metric(6, 2) },
+    },
   ];
 }
-function simulation() {
+function simulation(stopPlayback: () => void) {
   const data = { rows: parallel(), offline: false };
-  const change = (id: string, paused = false) => {
+  const change = (id: string, command: AssistanceAction | "retry") => {
+    stopPlayback();
     const index = data.rows.findIndex((job) => job.documentId === id);
-    const job = (data.rows[index] = {
-      ...data.rows[index],
-      status: paused ? "paused" : "running",
-      enabled: !paused,
-    });
-    return job;
+    const job = data.rows[index];
+    if (command === "pause_conversion" || command === "resume_conversion") {
+      const paused = command === "pause_conversion";
+      data.rows[index] = {
+        ...job,
+        conversionsPaused: paused,
+        converting: {
+          status: paused ? "paused" : "running",
+          detail: paused ? "识别已暂停" : "",
+        },
+      };
+    } else {
+      data.rows[index] = {
+        ...job,
+        status: command === "pause" ? "paused" : "running",
+        enabled: command !== "pause",
+      };
+    }
+    return data.rows[index];
   };
   const plan = { device: "gpu", slots: 8 };
   const client: ProcessingClient = {
@@ -144,8 +169,8 @@ function simulation() {
       if (data.offline) throw new Error("模拟断联");
       return structuredClone(data.rows);
     },
-    process: async (id) => change(id),
-    setAssistance: async (id, command) => change(id, command === "pause"),
+    process: async (id) => change(id, "retry"),
+    setAssistance: async (id, command) => change(id, command),
     localEngine: async () => ({
       phase: "ready",
       active: plan,
@@ -174,10 +199,13 @@ function simulation() {
   return { data, client };
 }
 export default function CoverProcessingPreview() {
-  const { data, client } = useMemo(simulation, []);
+  const [step, setStep] = useState<number>();
+  const { data, client } = useMemo(
+    () => simulation(() => setStep(undefined)),
+    [],
+  );
   const { jobs, error } = useProcessing(documents, client);
   const jobsById = new Map(jobs.map((j) => [j.documentId, j]));
-  const [step, setStep] = useState<number>();
   const [reading, setReading] = useState<Paper>();
   const [theme, setTheme] = useState(defaultTheme);
   const resolved = useResolvedTheme(theme);

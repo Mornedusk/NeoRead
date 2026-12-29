@@ -58,6 +58,7 @@ import {
   useTelemetry,
   type TaskRound,
   type BatchCommand,
+  type BatchTarget,
 } from "./processing-center";
 
 type Actions = {
@@ -66,13 +67,13 @@ type Actions = {
 };
 
 const batchLabels = {
-  pause: "暂停可暂停翻译",
-  resume: "继续已暂停翻译",
+  pause: "暂停可暂停任务",
+  resume: "继续已暂停任务",
   retry: "重试可重试失败项",
 };
 function summarize(live: TaskRound[]) {
   const groups: TaskRound[][] = [[], [], []];
-  const commands: Record<BatchCommand, Processing[]> = {
+  const commands: Record<BatchCommand, BatchTarget[]> = {
     pause: [],
     resume: [],
     retry: [],
@@ -88,9 +89,10 @@ function summarize(live: TaskRound[]) {
     groups[flow.needsAttention ? 0 : flow.paused && !flow.active ? 2 : 1].push(
       round,
     );
-    for (const command of Object.values(flow.commands)) {
+    for (const { key } of flow.steps) {
+      const command = flow.commands[key];
       if (command === "pause" || command === "resume" || command === "retry")
-        commands[command].push(round.job);
+        commands[command].push({ job: round.job, stage: key });
     }
   }
   return { groups, commands, running, queued, failed };
@@ -105,10 +107,10 @@ function BatchMenu({
   const locks = useTaskCenter((s) => s.locks);
   const options = (Object.keys(commands) as BatchCommand[]).flatMap(
     (command) => {
-      const jobs = commands[command].filter(
-        (job) => !locks.has(job.documentId),
+      const targets = commands[command].filter(
+        ({ job }) => !locks.has(job.documentId),
       );
-      return jobs.length ? [{ command, jobs }] : [];
+      return targets.length ? [{ command, targets }] : [];
     },
   );
   if (!options.length) return null;
@@ -127,18 +129,18 @@ function BatchMenu({
         <Ellipsis />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto">
-        {options.map(({ command, jobs }) => (
+        {options.map(({ command, targets }) => (
           <DropdownMenuItem
             key={command}
             disabled={disabled}
             onClick={async () => {
-              const result = await runBatch(jobs, command);
+              const result = await runBatch(targets, command);
               const message = `成功 ${result.success} · 跳过 ${result.skipped} · 失败 ${result.failed}`;
               if (result.failed) toast.warning(message);
               else toast.success(message);
             }}
           >
-            {batchLabels[command]}（{jobs.length}）
+            {batchLabels[command]}（{targets.length}）
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>

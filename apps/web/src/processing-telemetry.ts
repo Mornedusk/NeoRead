@@ -62,8 +62,6 @@ function stage(
     key === "vision" && !job.reparsing
       ? Math.max(0, job.conversionsFailed ?? 0)
       : 0;
-  const wait = key === "translation" && translationWait(job);
-  if (wait === "ocr") status = "queued";
   // A completed recognition batch counts both successes and image fallbacks.
   if (status === "complete" && total > 0 && done === 0 && failed >= total) {
     status = "failed";
@@ -74,7 +72,6 @@ function stage(
   if (partial) stateLabel = "部分未识别";
   else if (key === "vision" && status === "failed") stateLabel = "识别失败";
   else if (key === "vision" && status === "waiting") stateLabel = "等待版面";
-  else if (wait === "ocr") stateLabel = "等待本地文字识别";
   else if (key === "translation" && status === "unused") stateLabel = "未翻译";
   return {
     telemetry: job.telemetry?.[key],
@@ -131,12 +128,21 @@ function translationStatus(job: Processing): Stage["status"] {
 
 export type TaskCommand = "pause" | "resume" | "start" | "retry" | "settings";
 
-function taskCommand(job: Processing, step: Stage): TaskCommand | undefined {
-  if (step.key === "vision") return;
+function taskCommand(
+  job: Processing,
+  step: Stage,
+  wait: ReturnType<typeof translationWait>,
+): TaskCommand | undefined {
+  if (step.key === "vision") {
+    if (job.reparsing || !job.converting) return;
+    if (step.status === "running" || step.status === "queued") return "pause";
+    if (step.status === "paused") return "resume";
+    return;
+  }
+  if (step.key === "translation" && wait)
+    return wait === "assistant" ? "settings" : undefined;
   const scoped =
     job.translationScopeKind || job.translationBlocks?.length || job.chapter;
-  if (step.key === "translation" && translationWait(job) === "assistant")
-    return "settings";
   if (scoped) return;
   if (
     step.status === "failed" &&
@@ -191,15 +197,20 @@ export function pipeline(job: Processing) {
     : stage(
         job,
         "vision",
-        job.converting?.status ?? (learning ? "queued" : "unused"),
+        job.converting && job.conversionsPaused
+          ? "paused"
+          : (job.converting?.status ?? (learning ? "queued" : "unused")),
         job.conversionsDone,
         job.conversionsTotal,
         job.converting?.detail,
       );
+  // A translation blocked on OCR follows recognition and has no independent action.
+  const wait = translationWait(job);
+  const ocrPaused = wait === "ocr" && vision.status === "paused";
   const translation = stage(
     job,
     "translation",
-    translationStatus(job),
+    wait === "ocr" ? (ocrPaused ? "paused" : "queued") : translationStatus(job),
     job.reparsing ? 0 : job.translationsDone,
     job.reparsing ? 0 : job.translationsTotal,
     job.reparsing
@@ -207,6 +218,10 @@ export function pipeline(job: Processing) {
       : job.translating?.detail ||
           (job.phase === "translating" ? job.detail : undefined),
   );
+  if (wait === "ocr") {
+    translation.stateLabel = ocrPaused ? "识别已暂停" : "等待本地文字识别";
+    translation.detail = undefined;
+  }
   const steps = [layout, vision, translation];
   const participating = steps.filter(
     (s) =>
@@ -216,16 +231,17 @@ export function pipeline(job: Processing) {
   );
   const commands: Partial<Record<StageKey, TaskCommand>> = {};
   for (const step of steps) {
-    const command = taskCommand(job, step);
+    const command = taskCommand(job, step, wait);
     if (command) commands[step.key] = command;
   }
   const running = participating.some((s) => s.status === "running");
   const active = running || participating.some((s) => s.status === "queued");
   const failed = participating.some((s) => s.status === "failed");
-  const needsAttention = failed || translationWait(job) === "assistant";
+  const needsAttention = failed || wait === "assistant";
   const paused =
-    translation.status === "paused" &&
-    (Boolean(job.startedAt) || job.reparsing === true);
+    vision.status === "paused" ||
+    (translation.status === "paused" &&
+      (Boolean(job.startedAt) || job.reparsing === true));
   const pending = participating.some((s) => s.status === "waiting");
   const settled =
     !active &&
@@ -241,7 +257,8 @@ export function pipeline(job: Processing) {
         s.status !== "complete" &&
         s.status !== "unused" &&
         s.status !== "paused",
-    ) ?? (paused ? translation : undefined);
+    ) ??
+    (vision.status === "paused" ? vision : paused ? translation : undefined);
   return {
     layout,
     vision,

@@ -8,11 +8,11 @@ import {
   type TaskCommand,
 } from "./processing-telemetry";
 
-export type TaskRound = {
-  id: string;
+export type BatchTarget = {
   job: Processing;
   stage: StageKey;
 };
+export type TaskRound = BatchTarget & { id: string };
 type Center = {
   jobs: Processing[];
   live: TaskRound[];
@@ -306,7 +306,11 @@ export function useProcessing(
 
 export type BatchCommand = "pause" | "resume" | "retry";
 type Write = Exclude<TaskCommand, "settings">;
-export async function runTask(job: Processing, command: Write) {
+export async function runTask(
+  job: Processing,
+  stage: StageKey,
+  command: Write,
+) {
   const id = job.documentId;
   const current = state();
   const latest = session ? current.jobs.find((j) => j.documentId === id) : job;
@@ -314,15 +318,19 @@ export async function runTask(job: Processing, command: Write) {
     current.error ||
     current.locks.has(id) ||
     !latest ||
-    !Object.values(pipeline(latest).commands).includes(command)
+    pipeline(latest).commands[stage] !== command
   )
     return "skipped";
   const client = processingClient();
-  await writeProcessing(id, () =>
-    command === "retry"
-      ? client.process(id)
-      : client.setAssistance(id, command),
-  );
+  await writeProcessing(id, () => {
+    if (command === "retry") return client.process(id);
+    if (stage === "vision")
+      return client.setAssistance(
+        id,
+        command === "pause" ? "pause_conversion" : "resume_conversion",
+      );
+    return client.setAssistance(id, command);
+  });
   return "success";
 }
 
@@ -341,22 +349,32 @@ export async function writeProcessing<T>(id: string, write: () => Promise<T>) {
     }
   }
 }
-export async function runBatch(jobs: Processing[], command: BatchCommand) {
+export async function runBatch(targets: BatchTarget[], command: BatchCommand) {
   const result = { success: 0, skipped: 0, failed: 0 };
-  if (state().batch) return { ...result, skipped: jobs.length };
+  if (state().batch) return { ...result, skipped: targets.length };
   update({ batch: command });
   const owner = session;
-  const queue = jobs.values();
+  // Assign each document to one worker so sibling stages share the write lock in order.
+  const documents = new Map<string, BatchTarget[]>();
+  for (const target of targets) {
+    const id = target.job.documentId;
+    const group = documents.get(id);
+    if (group) group.push(target);
+    else documents.set(id, [target]);
+  }
+  const queue = documents.values();
   async function worker() {
-    for (const job of queue) {
-      if (owner !== session) {
-        result.skipped++;
-        continue;
-      }
-      try {
-        result[await runTask(job, command)]++;
-      } catch {
-        result.failed++;
+    for (const group of queue) {
+      for (const { job, stage } of group) {
+        if (owner !== session) {
+          result.skipped++;
+          continue;
+        }
+        try {
+          result[await runTask(job, stage, command)]++;
+        } catch {
+          result.failed++;
+        }
       }
     }
   }

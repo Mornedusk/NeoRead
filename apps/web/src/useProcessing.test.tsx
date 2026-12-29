@@ -294,11 +294,19 @@ it("rechecks eligibility under shared document locks with at most two in flight"
     .mockImplementation(
       () => new Promise((resolve) => resolvers.push(resolve)),
     );
-  const targets = latest().jobs;
+  const targets = latest().jobs.map((job) => ({
+    job,
+    stage: "translation" as const,
+  }));
   const result = runBatch(targets, "pause");
   expect(write).toHaveBeenCalledTimes(2);
-  expect(await runTask(targets[0], "pause")).toBe("skipped");
-  rows[2] = completed;
+  expect(await runTask(targets[0].job, "translation", "pause")).toBe("skipped");
+  // The document is still pausable, but only on its recognition stage.
+  rows[2] = {
+    ...completed,
+    documentId: "c",
+    converting: { status: "running", detail: "" },
+  };
   write.mockRejectedValueOnce(new Error("failed"));
   await act(async () => {
     resolvers[0](completed);
