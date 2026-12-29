@@ -572,7 +572,7 @@ func budget(prompt string, number bool) (int, time.Duration) {
 	case number:
 		return 64, 10 * time.Second
 	case prompt == formulaTask:
-		return 1024, 30 * time.Second
+		return 4096, 60 * time.Second
 	case prompt == tableTask:
 		return 4096, 90 * time.Second
 	default:

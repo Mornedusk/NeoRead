@@ -3,6 +3,7 @@ package vision
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func TestRecognizeScan(t *testing.T) {
@@ -26,11 +27,17 @@ func TestRecognizeScan(t *testing.T) {
 
 func TestTaskBudgets(t *testing.T) {
 	for _, tc := range []struct {
-		prompt string
-		number bool
-		limit  int
-	}{{formulaTask, false, 1024}, {tableTask, false, 4096}, {"OCR:", false, 2048}, {"OCR:", true, 64}} {
-		if limit, timeout := budget(tc.prompt, tc.number); limit != tc.limit || timeout <= 0 {
+		prompt  string
+		number  bool
+		limit   int
+		timeout time.Duration
+	}{
+		{formulaTask, false, 4096, 60 * time.Second},
+		{tableTask, false, 4096, 90 * time.Second},
+		{"OCR:", false, 2048, 60 * time.Second},
+		{"OCR:", true, 64, 10 * time.Second},
+	} {
+		if limit, timeout := budget(tc.prompt, tc.number); limit != tc.limit || timeout != tc.timeout {
 			t.Fatal(tc, limit, timeout)
 		}
 	}
