@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -130,7 +131,7 @@ func TestRecoveryPreservesTOCLineUntilTitleIsTranslated(t *testing.T) {
 		t.Fatal(items)
 	}
 	mark := recoveredMark(t, items[0])
-	if !mark.Recovered || mark.SourceHash != translationHash("Intro") || mark.SourceText != "Intro" || !equalIndexes(mark.SentenceIndexes, []int{0, 1}) {
+	if !mark.Recovered || mark.SourceHash != translationHash("Intro") || mark.SourceText != "Intro" || !slices.Equal(mark.SentenceIndexes, []int{0, 1}) {
 		t.Fatal(mark)
 	}
 }
@@ -150,21 +151,25 @@ func TestRecoveryRequiresUniqueSamePageTOCLine(t *testing.T) {
 		translations = append(translations, row)
 	}
 	add("p2-b1", 2)
-	if _, keep, ready := recoverTranslationAnnotation(t.Context(), a, m, translations); keep || !ready {
+	if got, outcome := recoverTranslationAnnotation(a, m, translations, false); !recoveredMark(t, got).Unresolved || outcome != recoveryUnresolved {
 		t.Fatal("matched a different page after the original disappeared")
 	}
 	add("p1-b2", 1)
-	got, keep, ready := recoverTranslationAnnotation(t.Context(), a, m, translations)
-	if !keep || !ready || recoveredMark(t, got).BlockID != "p1-b2" {
+	got, outcome := recoverTranslationAnnotation(a, m, translations, false)
+	if outcome != recoveryResolved || recoveredMark(t, got).BlockID != "p1-b2" {
 		t.Fatal("failed to recover a renumbered line", got)
 	}
 	add("p1-b3", 1)
-	if got, keep, ready = recoverTranslationAnnotation(t.Context(), a, m, translations); !keep || ready || jsonText(got) != jsonText(a) {
+	filtered := indexLayout(m).selectIDs([]string{"p1-b2"})
+	if partial, _ := recoverTranslationAnnotation(a, filtered, translations, true); jsonText(partial) != jsonText(a) {
+		t.Fatal("reassigned using a filtered page", partial)
+	}
+	if got, outcome = recoverTranslationAnnotation(a, m, translations, false); outcome != recoveryUnresolved || !recoveredMark(t, got).Unresolved || recoveredMark(t, got).BlockID != old.ID {
 		t.Fatal("ambiguous line was deleted or reassigned", got)
 	}
 }
 
-func TestRecoverySplitsSourceSentenceAndFallsBackToWholeSentence(t *testing.T) {
+func TestRecoveryDoesNotExpandMissingQuote(t *testing.T) {
 	s, _, m := completedTranslationFixture(t)
 	b := m.Blocks[0]
 	insertRecoveryMark(t, s, b, "找不到的词", b.Text)
@@ -179,11 +184,11 @@ func TestRecoverySplitsSourceSentenceAndFallsBackToWholeSentence(t *testing.T) {
 		t.Fatal(items)
 	}
 	mark := recoveredMark(t, items[0])
-	if !mark.WholeSentence || !equalIndexes(mark.SentenceIndexes, []int{0, 1}) {
+	if !mark.Unresolved || mark.WholeSentence || mark.Quote != "找不到的词" || mark.TargetText != "" || !slices.Equal(mark.SentenceIndexes, []int{0}) {
 		t.Fatalf("%+v", mark)
 	}
 }
-func TestRecoveryDeletesOnlyOrphanedTranslationAndSkipsChecked(t *testing.T) {
+func TestRecoveryPreservesOrphanedTranslationAndSkipsChecked(t *testing.T) {
 	s, _, m := completedTranslationFixture(t)
 	a := insertRecoveryMark(t, s, m.Blocks[0], "旧译文", "")
 	recoveryRequest(t, s)
@@ -210,13 +215,16 @@ func TestRecoveryDeletesOnlyOrphanedTranslationAndSkipsChecked(t *testing.T) {
 		t.Fatal(out.Body.String())
 	}
 	items := recoveryRequest(t, s)
-	if len(items) != 2 {
+	if len(items) != 3 || storedAnnotationBody(t, s, source.ID) != jsonText(source) {
 		t.Fatal(items)
 	}
-	for _, item := range items {
-		if item.ID == "orphan" {
-			t.Fatal("orphan retained")
-		}
+	var saved Annotation
+	if err := json.Unmarshal([]byte(storedAnnotationBody(t, s, orphan.ID)), &saved); err != nil {
+		t.Fatal(err)
+	}
+	mark := recoveredMark(t, saved)
+	if !mark.Unresolved || len(mark.Ranges) != 1 || !mark.Ranges[0].Unresolved || mark.BlockID != "gone" || mark.SourceHash != "gone" || mark.Start != 0 || mark.End != 2 || saved.Quote != orphan.Quote || saved.Note != orphan.Note || mark.Quote != orphan.Quote {
+		t.Fatal(saved, mark)
 	}
 }
 func TestRecoveryRefusesRetranslatingOrIncompleteData(t *testing.T) {
@@ -255,7 +263,7 @@ func TestRecoveryCancelledTransactionDoesNotPartiallyMigrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	translations := m.translationItems()
-	err = s.annotation.recoverAnnotationRows(ctx, tx, "doc", m, translations)
+	_, _, err = s.annotation.recoverAnnotationRows(ctx, tx, "doc", m, translations)
 	_ = tx.Rollback()
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
@@ -283,17 +291,18 @@ func TestRecoveryCapturesOldContextBeforeRetranslation(t *testing.T) {
 		t.Fatalf("%+v", mark)
 	}
 }
-func TestRecoveryMatchesQuotesWithThresholdAndStrictShortWords(t *testing.T) {
+func TestRecoveryRequiresUniqueExactOrNormalizedQuote(t *testing.T) {
 	for _, test := range []struct{ quote, target, want string }{
-		{"重要", "这是一项重要的重要结论", "重要"},
-		{"abcd", "xxabceyy", "abce"},
-		{"abcde", "abXYe", "abXYe"},
+		{"重要", "这是一项重要的重要结论", ""},
+		{"abcd", "xxabceyy", ""},
+		{"abcde", "abXYe", ""},
 		{"abcde", "aXYZf", ""},
 		{"安全性", "安定性", ""},
 		{"12345", "12346", ""},
 		{"Ａ B", "A　B", "A　B"},
 	} {
-		if got := matchRecoveryQuote(context.Background(), test.quote, test.target); got != test.want {
+		match, _ := projectTarget(test.target).matchQuote(test.quote, "", 0, 0)
+		if got := match.text; got != test.want {
 			t.Errorf("%q in %q = %q want %q", test.quote, test.target, got, test.want)
 		}
 	}
@@ -302,7 +311,7 @@ func TestRecoveryMatchesQuotesWithThresholdAndStrictShortWords(t *testing.T) {
 func TestRecoveryReparsedBlockUsesSourceEvidenceAndKeepsSingleSides(t *testing.T) {
 	s, _, m := completedTranslationFixture(t)
 	old := m.Blocks[0]
-	insertRecoveryMark(t, s, old, "旧词", "First sentence.")
+	insertRecoveryMark(t, s, old, "表达", "First sentence.")
 	source := Annotation{ID: "source-only", DocumentID: "doc", Kind: "highlight", Quote: "First sentence.", Location: json.RawMessage(`{"type":"pdf","page":1,"quote":"First sentence."}`)}
 	_, err := s.Store.DB.Exec("INSERT INTO annotations VALUES(?,?,?)", source.ID, source.DocumentID, jsonText(source))
 	if err != nil {
@@ -325,7 +334,7 @@ func TestRecoveryReparsedBlockUsesSourceEvidenceAndKeepsSingleSides(t *testing.T
 	for _, item := range items {
 		if item.ID != source.ID {
 			mark := recoveredMark(t, item)
-			if mark.BlockID != "p1-b9" || !mark.WholeSentence || !equalIndexes(mark.SentenceIndexes, []int{0}) {
+			if mark.BlockID != "p1-b9" || mark.WholeSentence || mark.MatchedQuote != "表达" || !slices.Equal(mark.SentenceIndexes, []int{0}) {
 				t.Fatalf("%+v", mark)
 			}
 		}
@@ -369,7 +378,7 @@ func TestRecoveryLegacySourceOriginKeepsOriginalIdentity(t *testing.T) {
 		}
 	}
 }
-func TestRecoveryLeavesMissingUnparsedPagesUntouched(t *testing.T) {
+func TestRecoveryDefersMissingUnparsedPages(t *testing.T) {
 	s, _, m := completedTranslationFixture(t)
 	a := insertRecoveryMark(t, s, m.Blocks[0], "quote", "")
 	a.Location = json.RawMessage(`{"type":"pdf","page":99,"translation":{"blockId":"missing","sourceHash":"missing","sentenceIndexes":[0],"start":0,"end":2}}`)
@@ -389,6 +398,10 @@ func TestRecoveryLeavesMissingUnparsedPagesUntouched(t *testing.T) {
 	_ = s.Store.DB.QueryRow("SELECT count(*) FROM annotations").Scan(&count)
 	if count != 1 {
 		t.Fatal("unparsed page treated as orphan")
+	}
+	var pending Annotation
+	if err := json.Unmarshal([]byte(storedAnnotationBody(t, s, a.ID)), &pending); err != nil || !recoveredMark(t, pending).Unresolved || pending.Quote != a.Quote || pending.Note != a.Note {
+		t.Fatal(pending, err)
 	}
 }
 
@@ -416,7 +429,7 @@ func TestRecoveryReanchorsWhenOnlyEarlierSentenceLengthChanges(t *testing.T) {
 	}
 	items := recoveryRequest(t, s)
 	mark = recoveredMark(t, items[0])
-	if !mark.Recovered || mark.MatchedQuote != "重要" || !equalIndexes(mark.SentenceIndexes, []int{1}) {
+	if !mark.Recovered || mark.MatchedQuote != "重要" || !slices.Equal(mark.SentenceIndexes, []int{1}) {
 		t.Fatalf("old paragraph offsets survived: %+v", mark)
 	}
 }
@@ -487,5 +500,98 @@ func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 		if waited || out.Code != 409 {
 			t.Fatal("busy lock queued check", out.Code)
 		}
+	}
+}
+
+func TestRecoveryRollbackRestoresRowsCheckAndRevision(t *testing.T) {
+	s, _, m := completedTranslationFixture(t)
+	a := scopedAnnotationFixture(t, s, m)
+	body := storedAnnotationBody(t, s, a.ID)
+	if _, err := s.Store.DB.Exec(`INSERT INTO annotations(id,document_id,body) VALUES('z','doc',json_set(?,'$.id','z'));
+ INSERT INTO annotation_recovery(document_id,checked) VALUES('doc',1) ON CONFLICT DO UPDATE SET checked=1;
+ CREATE TRIGGER reject_last BEFORE UPDATE ON annotations WHEN OLD.id='z'
+ BEGIN SELECT RAISE(ABORT,'reject second update'); END`, body); err != nil {
+		t.Fatal(err)
+	}
+	// Make both ranges unlocatable, forcing UPDATE even on the first row.
+	if _, err := s.Store.DB.Exec(`UPDATE translations SET body=json_set(body,'$.sentences[0].target','已重写')`); err != nil {
+		t.Fatal(err)
+	}
+	revision := s.annotation.annotationRevision("doc")
+	second := storedAnnotationBody(t, s, "z")
+	force := func() int {
+		return request(t, s, "POST", "/api/documents/doc/annotations/recover", strings.NewReader(`{"force":true}`)).Code
+	}
+	if code := force(); code != 500 {
+		t.Fatal(code)
+	}
+	if storedAnnotationBody(t, s, a.ID) != body || storedAnnotationBody(t, s, "z") != second || s.annotation.annotationRevision("doc") != revision {
+		t.Fatal("partially committed failed recovery")
+	}
+	var checked bool
+	if err := s.Store.DB.QueryRow("SELECT checked FROM annotation_recovery WHERE document_id='doc'").Scan(&checked); err != nil || !checked {
+		t.Fatal(checked, err)
+	}
+	if _, err := s.Store.DB.Exec("DROP TRIGGER reject_last"); err != nil {
+		t.Fatal(err)
+	}
+	if code := force(); code != 200 || s.annotation.annotationRevision("doc") == revision || storedAnnotationBody(t, s, a.ID) == body {
+		t.Fatal("retry did not publish committed changes", code)
+	}
+	revision = s.annotation.annotationRevision("doc")
+	if code := force(); code != 200 || s.annotation.annotationRevision("doc") != revision {
+		t.Fatal("unchanged check rewrote the annotations", code)
+	}
+}
+
+func TestRecoveryPreservesPartialRangeAndQuestionEvidence(t *testing.T) {
+	s, _, m := completedTranslationFixture(t)
+	hash := newTranslation(m.Blocks[0]).SourceHash
+	body := `{"id":"partial","documentId":"doc","kind":"question","quote":"旧译文 原摘录","note":"为什么","color":"#aabbcc","tags":["保留"],"answerId":"answer","resolved":true,"extra":"metadata",
+ "location":{"type":"pdf","page":1,"translation":{"blockId":"p1-b1","sourceHash":"` + hash + `","sentenceIndexes":[0],"start":0,"end":3,"ranges":[
+ {"blockId":"p1-b1","sourceHash":"` + hash + `","sentenceIndexes":[0],"start":0,"end":3,"quote":"旧译文"},
+ {"blockId":"p1-b77","sourceHash":"missing","sentenceIndexes":[3],"start":2,"end":5,"quote":"原摘录","sourceText":"lost","renderedText":"😀原摘录","targetText":"😀**原摘录**","location":{"extra":9},"extra":"proof"}]}}}`
+	if _, err := s.Store.DB.Exec("INSERT INTO annotations VALUES('partial','doc',?)", body); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.saveMessage(Message{ID: "answer", DocumentID: "doc", Role: "assistant", Content: "回答"}); err != nil {
+		t.Fatal(err)
+	}
+	items := recoveryRequest(t, s)
+	if len(items) != 1 {
+		t.Fatal(items)
+	}
+	got := items[0]
+	parts := recoveredMark(t, got).Ranges
+	if len(parts) != 2 || parts[0].Unresolved || !parts[1].Unresolved || parts[1].Quote != "原摘录" || parts[1].Start != 2 || parts[1].End != 5 || parts[1].SourceHash != "missing" || parts[1].BlockID != "p1-b77" || parts[1].RenderedText != "😀原摘录" || parts[1].TargetText != "😀**原摘录**" || parts[1].SourceText != "lost" {
+		t.Fatal(parts)
+	}
+	stored := storedAnnotationBody(t, s, got.ID)
+	for _, want := range []string{`"extra":"proof"`, `"extra":"metadata"`, `"location":{"extra":9}`} {
+		if !strings.Contains(stored, want) {
+			t.Fatal(stored)
+		}
+	}
+	if got.Quote != "旧译文 原摘录" || got.Note != "为什么" || got.AnswerID != "answer" || !got.Resolved || got.Color != "#aabbcc" || !slices.Equal(got.Tags, []string{"保留"}) {
+		t.Fatal(got)
+	}
+	exported := request(t, s, "GET", "/api/documents/doc/translations/export?annotations=1", nil).Body.String()
+	for _, want := range []string{"[旧译文](#neoread-mark", "未定位的译文批注", "问题（续）** 「原摘录」", "回答"} {
+		if !strings.Contains(exported, want) {
+			t.Fatal(exported)
+		}
+	}
+}
+
+func TestRecoveryUnresolvedNeverDrawsOrMerges(t *testing.T) {
+	part := translationMarkRange{BlockID: "p1-b1", SourceHash: "same", SentenceIndexes: []int{0}, Start: 0, End: 2, TargetText: "原词", Quote: "原词", Unresolved: true}
+	targets := []string{"原词"}
+	if _, ok := markSpans(newMarkTextModel(targets), targets, part); ok {
+		t.Fatal("painted unresolved evidence")
+	}
+	loc := json.RawMessage(jsonText(map[string]any{"type": "pdf", "translation": translationMark{translationMarkRange: part, Ranges: []translationMarkRange{part}}}))
+	a := Annotation{Kind: "highlight", Location: loc}
+	if _, ok := mergeAnnotationMark(a, a); ok {
+		t.Fatal("merged unresolved ranges")
 	}
 }

@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -82,67 +83,16 @@ func reconcileRetranslatedAnnotations(tx *sql.Tx, document string, current Trans
 		if err := json.Unmarshal([]byte(body), &annotation); err != nil {
 			return 0, err
 		}
+		original := annotation.Location
 		annotation = enrichTranslationAnnotation(annotation, previous)
-		var loc map[string]json.RawMessage
-		if err := json.Unmarshal(annotation.Location, &loc); err != nil {
+		recovered, _ := recoverTranslationAnnotation(annotation, input, []TranslationBlock{current}, true)
+		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		var mark translationMark
-		if json.Unmarshal(loc["translation"], &mark) != nil || mark.BlockID == "" {
+		if bytes.Equal(recovered.Location, original) {
 			continue
 		}
-		parts := mark.Ranges
-		if len(parts) == 0 {
-			parts = []translationMarkRange{mark.translationMarkRange}
-			parts[0].Quote = annotation.Quote
-		}
-		updated := false
-		for i, part := range parts {
-			p, found := recoveryBlock(part, loc, input)
-			if !found || p.BlockID != current.BlockID || p.SourceHash != current.SourceHash {
-				continue
-			}
-			single := annotation
-			local := map[string]json.RawMessage{}
-			for k, v := range loc {
-				local[k] = v
-			}
-			local["translation"] = json.RawMessage(jsonText(translationMark{translationMarkRange: part, Ranges: []translationMarkRange{part}}))
-			single.Location = json.RawMessage(jsonText(local))
-			recovered, keep, ready := recoverTranslationAnnotation(ctx, single, input, []TranslationBlock{current})
-			if err := ctx.Err(); err != nil {
-				return 0, err
-			}
-			if !keep || !ready {
-				continue
-			} // Uncertain matching never deletes the saved note.
-			var result map[string]json.RawMessage
-			_ = json.Unmarshal(recovered.Location, &result)
-			var replacement translationMark
-			if err := json.Unmarshal(result["translation"], &replacement); err != nil {
-				return 0, err
-			}
-			parts[i] = replacement.translationMarkRange
-			if i == 0 {
-				for _, key := range []string{"page", "rects"} {
-					if value, ok := result[key]; ok {
-						loc[key] = value
-					}
-				}
-			}
-			updated = true
-		}
-		if !updated {
-			continue
-		}
-		mark.translationMarkRange, mark.Ranges = parts[0], parts
-		loc["translation"] = json.RawMessage(jsonText(mark))
-		annotation.Location = json.RawMessage(jsonText(loc))
-		encoded := jsonText(annotation)
-		if encoded == body {
-			continue
-		}
-		if _, err := tx.Exec("UPDATE annotations SET body=? WHERE id=? AND document_id=?", encoded, id, document); err != nil {
+		if _, err := tx.Exec("UPDATE annotations SET body=json_set(body,'$.location',json(?)) WHERE id=? AND document_id=?", string(recovered.Location), id, document); err != nil {
 			return 0, err
 		}
 		changed++
@@ -303,8 +253,11 @@ func migrateLegacyAnnotation(ctx context.Context, body string, source translatio
 	}
 	var replacements []Annotation
 	for _, part := range splitLegacyAnnotation(original, source) {
-		recovered, keep, ready := recoverTranslationAnnotation(ctx, part, source, translations)
-		if !keep || !ready {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		recovered, outcome := recoverTranslationAnnotation(part, source, translations, false)
+		if outcome != recoveryResolved {
 			return nil, nil
 		}
 		replacements = append(replacements, recovered)

@@ -1,0 +1,8 @@
+{"pages":2,"parsedPages":[1],"blocks":[
+  {"id":"p1-b1","label":"text","page":1,"text":"First sentence. Second sentence.","bounds":{"x":0.1,"y":0.1,"width":0.8,"height":0.08}},
+  {"id":"p1-b2","label":"text","page":1,"text":"Another paragraph.","bounds":{"x":0.1,"y":0.2,"width":0.8,"height":0.08}},
+  {"id":"p1-b3","label":"table","page":1,"text":"","caption":"Table 1. Statistics","image":"assets/p1-b3.png","bounds":{"x":0.1,"y":0.3,"width":0.8,"height":0.08}},
+  {"id":"p1-b4","label":"text","page":1,"text":"","ocr":true,"image":"assets/p1-b4.png","bounds":{"x":0.1,"y":0.4,"width":0.8,"height":0.08}},
+  {"id":"p1-b5","label":"display_formula","page":1,"text":"x","image":"assets/p1-b5.png","bounds":{"x":0.1,"y":0.5,"width":0.8,"height":0.08}},
+  {"id":"p1-b6","label":"content","page":1,"text":"Intro ...... 7","bounds":{"x":0.1,"y":0.6,"width":0.8,"height":0.08}}
+]}

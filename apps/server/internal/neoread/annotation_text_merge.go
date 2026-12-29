@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"unicode/utf16"
 )
 
 // textMarkPart records a range in a specific snapshot, in JavaScript UTF-16
@@ -22,6 +21,7 @@ type textMarkPart struct {
 	Quote           string                     `json:"quote"`
 	SentenceIndexes []int                      `json:"sentenceIndexes"`
 	SourceText      string                     `json:"sourceText"`
+	Unresolved      bool                       `json:"unresolved"`
 	Recovered       bool                       `json:"recovered"`
 	Raw             map[string]json.RawMessage `json:"-"`
 }
@@ -58,7 +58,7 @@ func textMarkParts(raw json.RawMessage) ([]textMarkPart, bool, map[string]json.R
 	seen := map[string]bool{}
 	for _, value := range values {
 		var p textMarkPart
-		if json.Unmarshal(value, &p) != nil || json.Unmarshal(value, &p.Raw) != nil || p.BlockID == "" || seen[p.BlockID] || p.Start == nil || p.End == nil || *p.Start < 0 || *p.End <= *p.Start || p.Recovered {
+		if json.Unmarshal(value, &p) != nil || json.Unmarshal(value, &p.Raw) != nil || p.BlockID == "" || seen[p.BlockID] || p.Start == nil || p.End == nil || *p.Start < 0 || *p.End <= *p.Start || p.Recovered || p.Unresolved {
 			return nil, false, nil
 		}
 		seen[p.BlockID] = true
@@ -79,16 +79,6 @@ func textMarkParts(raw json.RawMessage) ([]textMarkPart, bool, map[string]json.R
 }
 
 func putTextField(p *textMarkPart, name string, value any) { p.Raw[name], _ = json.Marshal(value) }
-
-func textMarkSlice(text string, start, end int) (string, bool) {
-	units := utf16.Encode([]rune(text))
-	if start < 0 || end > len(units) || start >= end ||
-		(start > 0 && units[start] >= 0xdc00 && units[start] <= 0xdfff) ||
-		(end < len(units) && units[end] >= 0xdc00 && units[end] <= 0xdfff) {
-		return "", false
-	}
-	return string(utf16.Decode(units[start:end])), true
-}
 
 // mergeTextParts only combines ranges whose paragraph snapshots agree and
 // actually overlap. Ambiguous old or recovered ranges stay separate.

@@ -45,8 +45,8 @@ func TestRetranslationRecoversOnlyCompletedParagraphRanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, after := recoveredMark(t, a), recoveredMark(t, updated)
-	if after.Ranges[0].TargetText != "新的译文" || !after.Ranges[0].Recovered {
-		t.Fatalf("not recovered: %+v", after)
+	if after.Ranges[0].TargetText != before.Ranges[0].TargetText || !after.Ranges[0].Unresolved || after.Ranges[0].Quote != before.Ranges[0].Quote {
+		t.Fatalf("lost original evidence: %+v", after)
 	}
 	if jsonText(before.Ranges[1]) != jsonText(after.Ranges[1]) {
 		t.Fatal("untranslated range changed")
@@ -81,7 +81,7 @@ func TestRetranslationMatchesReparsedBlockWithoutTouchingOtherRanges(t *testing.
 	m.Blocks[0].ID = "p1-b99"
 	current := newTranslation(m.Blocks[0])
 	current.Status = "complete"
-	current.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "新译文"}}
+	current.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "前言旧译文"}}
 	if err := s.translation.saveTranslation("doc", current, m); err != nil {
 		t.Fatal(err)
 	}

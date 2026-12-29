@@ -61,7 +61,7 @@ func TestAnnotationStreamUpdatesOutsideTranslationScopeAndRecoversAfterDisconnec
 	}
 	current := newTranslation(m.Blocks[1])
 	current.Status = "complete"
-	current.Sentences = []TranslationSentence{{Source: m.Blocks[1].Text, Target: "更新第二段"}}
+	current.Sentences = []TranslationSentence{{Source: m.Blocks[1].Text, Target: "更新第二段旧译文"}}
 	if err := s.translation.saveTranslation("doc", current, m); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestAnnotationStreamUpdatesOutsideTranslationScopeAndRecoversAfterDisconnec
 	}
 	var note Annotation
 	_ = json.Unmarshal([]byte(storedAnnotationBody(t, s, a.ID)), &note)
-	if recoveredMark(t, note).Ranges[1].TargetText != "更新第二段" {
+	if recoveredMark(t, note).Ranges[1].TargetText != "更新第二段旧译文" {
 		t.Fatal("notification preceded persistence")
 	}
 	closeStream()
@@ -80,7 +80,7 @@ func TestAnnotationStreamUpdatesOutsideTranslationScopeAndRecoversAfterDisconnec
 		t.Fatal("unchanged reconnect changed revision")
 	}
 	closeAgain()
-	current.Sentences[0].Target = "断线期间更新"
+	current.Sentences[0].Target = "断线期间更新旧译文"
 	if err := s.translation.saveTranslation("doc", current, m); err != nil {
 		t.Fatal(err)
 	}

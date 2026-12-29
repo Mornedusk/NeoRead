@@ -98,7 +98,7 @@ func TestMarkSpansFollowMarkdownSyntax(t *testing.T) {
 		{`a \* b`, "b", 4, `a \* [b` + link},
 	} {
 		targets := []string{c.text}
-		spans, ok := markSpans(newMarkTextModel(targets), targets, translationMarkRange{SentenceIndexes: []int{0}, Start: c.start, Quote: c.quote})
+		spans, ok := markSpans(newMarkTextModel(targets), targets, translationMarkRange{SentenceIndexes: []int{0}, Start: c.start, End: c.start + utf16Length(c.quote), TargetText: c.text, RenderedText: projectTarget(c.text).visible, Quote: c.quote})
 		got := ""
 		if ok {
 			for i := range spans {

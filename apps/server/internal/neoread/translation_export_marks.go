@@ -6,17 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
-	"unicode/utf16"
-	"unicode/utf8"
-
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/text"
 )
 
 // Marks made on the translation belong only to the translated export; the
@@ -65,8 +60,6 @@ type translationMarkSpan struct {
 	note                 *translationExportNote
 }
 
-func utf16Length(s string) int { return len(utf16.Encode([]rune(s))) }
-
 func (s *translationService) translationExportMarks(documentID string) (*translationExportMarks, error) {
 	rows, err := s.Store.DB.Query("SELECT body FROM annotations WHERE document_id=? AND json_type(body,'$.location.translation')='object' ORDER BY rowid", documentID)
 	if err != nil {
@@ -98,14 +91,7 @@ func (s *translationService) translationExportMarks(documentID string) (*transla
 		if json.Unmarshal(a.Location, &location) != nil || location.Translation == nil {
 			continue
 		}
-		parts := location.Translation.Ranges
-		if len(parts) == 0 {
-			part := location.Translation.translationMarkRange
-			if part.Quote == "" {
-				part.Quote = a.Quote
-			}
-			parts = []translationMarkRange{part}
-		}
+		parts := location.Translation.parts(a.Quote)
 		note := &translationExportNote{annotation: a, parts: parts, placed: make([]bool, len(parts)), order: len(marks.notes)}
 		if note.annotation.Note, err = s.inlineNoteImages(a.Note); err != nil {
 			return nil, err
@@ -146,7 +132,7 @@ func (m *translationExportMarks) block(id string, t TranslationBlock, targets []
 		var indexes []int
 		for i, part := range note.parts {
 			// Source hashes keep old marks off regenerated, unrelated text.
-			if part.BlockID != id || part.SourceHash != t.SourceHash || !validMarkIndexes(part.SentenceIndexes, targets) {
+			if part.Unresolved || part.BlockID != id || part.SourceHash != t.SourceHash || !validMarkIndexes(part.SentenceIndexes, targets) {
 				continue
 			}
 			indexes = append(indexes, i)
@@ -251,7 +237,7 @@ func (m *translationExportMarks) unplaced() []translationExportEntry {
 }
 
 func (n *translationExportNote) partQuote(part translationMarkRange) string {
-	if part.Recovered && part.MatchedQuote != "" {
+	if !part.Unresolved && part.Recovered && part.MatchedQuote != "" {
 		return part.MatchedQuote
 	}
 	if part.Quote != "" {
@@ -276,186 +262,14 @@ func validMarkIndexes(indexes []int, targets []string) bool {
 	return true
 }
 
-// markRune is one character of the rendered paragraph text, with its place
-// in the Markdown source. Only prose outside code, math and links is safe.
-type markRune struct {
-	r                rune
-	src, size, plain int
-	safe             bool
-}
-
-// markTextModel maps the exported paragraph Markdown to the text the reader
-// rendered, where selections and their UTF-16 offsets were recorded.
-type markTextModel struct {
-	starts []int
-	runes  []markRune
-}
-
-func newMarkTextModel(targets []string) *markTextModel {
-	source := []byte(strings.Join(targets, "\n"))
-	model := &markTextModel{}
-	offset := 0
-	for _, target := range targets {
-		model.starts = append(model.starts, offset)
-		offset += len(target) + 1
-	}
-	math := markdownMathRanges(string(source))
-	inMath := func(position int) bool {
-		for _, r := range math {
-			if position >= r[0] && position < r[1] {
-				return true
-			}
-		}
-		return false
-	}
-	unsafe, hidden, plain := 0, 0, 0
-	_ = ast.Walk(archiveMarkdownParser.Parse(text.NewReader(source)), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-		step := 1
-		if !entering {
-			step = -1
-		}
-		switch node.Kind() {
-		case ast.KindCodeSpan, ast.KindLink, ast.KindAutoLink, ast.KindRawHTML:
-			unsafe += step
-		case ast.KindImage:
-			hidden += step
-		}
-		if !entering || hidden > 0 {
-			return ast.WalkContinue, nil
-		}
-		switch node := node.(type) {
-		case *ast.Text:
-			start := node.Segment.Start
-			value := string(node.Segment.Value(source))
-			for i := 0; i < len(value); {
-				// Entities and backslash escapes render as one character. They
-				// map to their whole source and are never wrapped.
-				if decoded, size := markdownReference(value[i:]); size > 0 {
-					for _, r := range decoded {
-						model.runes = append(model.runes, markRune{r: r, src: start + i, size: size, plain: plain})
-						plain += utf16.RuneLen(r)
-					}
-					i += size
-					continue
-				}
-				r, size := utf8.DecodeRuneInString(value[i:])
-				model.runes = append(model.runes, markRune{r: r, src: start + i, size: size, plain: plain, safe: unsafe == 0 && !inMath(start+i)})
-				plain += utf16.RuneLen(r)
-				i += size
-			}
-		case *ast.AutoLink:
-			plain += utf16Length(string(node.Label(source)))
-		case *ast.String:
-			plain += utf16Length(string(node.Value))
-		}
-		return ast.WalkContinue, nil
-	})
-	return model
-}
-
-var markdownEntity = regexp.MustCompile(`^&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});`)
-
-// markdownReference decodes a backslash escape or HTML entity at the start of
-// source, returning the rendered text and the source length it occupies.
-func markdownReference(source string) (string, int) {
-	if len(source) > 1 && source[0] == '\\' && strings.IndexByte("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", source[1]) >= 0 {
-		return source[1:2], 2
-	}
-	if entity := markdownEntity.FindString(source); entity != "" {
-		if decoded := html.UnescapeString(entity); decoded != entity {
-			return decoded, len(entity)
-		}
-	}
-	return "", 0
-}
-
-// markdownMathRanges finds the delimiters the print renderer treats as math:
-// $…$, $$…$$, \(…\) and \[…\]. Goldmark itself parses them as text.
-func markdownMathRanges(source string) [][2]int {
-	var ranges [][2]int
-	for i := 0; i < len(source); {
-		open, closing := "", ""
-		switch {
-		case strings.HasPrefix(source[i:], `\(`):
-			open, closing = `\(`, `\)`
-		case strings.HasPrefix(source[i:], `\[`):
-			open, closing = `\[`, `\]`
-		case source[i] == '\\':
-			i += 2
-			continue
-		case strings.HasPrefix(source[i:], "$$"):
-			open, closing = "$$", "$$"
-		case source[i] == '$':
-			open, closing = "$", "$"
-		default:
-			i++
-			continue
-		}
-		if j := strings.Index(source[i+len(open):], closing); j >= 0 {
-			end := i + len(open) + j + len(closing)
-			ranges = append(ranges, [2]int{i, end})
-			i = end
-			continue
-		}
-		i += len(open)
-	}
-	return ranges
-}
-
-// markSpans finds the selected text inside the marked sentences. Saved
-// offsets refer to the rendered paragraph, so the quote is searched in the
-// rendered text and the occurrence nearest the saved offset wins. Every
-// selected character must be prose that can be wrapped safely.
 func markSpans(model *markTextModel, targets []string, part translationMarkRange) ([]translationMarkSpan, bool) {
-	first, last := part.SentenceIndexes[0], part.SentenceIndexes[len(part.SentenceIndexes)-1]
-	from, to := model.starts[first], model.starts[last]+len(targets[last])
-	var region []markRune
-	for _, r := range model.runes {
-		if r.src >= from && r.src < to {
-			region = append(region, r)
-		}
+	if part.Unresolved || !validMarkIndexes(part.SentenceIndexes, targets) {
+		return nil, false
 	}
-	quote := strings.TrimSpace(part.Quote)
-	if part.Recovered {
-		quote = strings.TrimSpace(part.MatchedQuote)
-	}
-	var chosen []markRune
-	if quote == "" || part.WholeSentence {
-		for _, r := range region {
-			if r.safe {
-				chosen = append(chosen, r)
-			}
-		}
-	} else {
-		needle := []rune(quote)
-		best, distance := -1, 0
-		for i := 0; i+len(needle) <= len(region); i++ {
-			match := true
-			for j, r := range needle {
-				if region[i+j].r != r {
-					match = false
-					break
-				}
-			}
-			if !match {
-				continue
-			}
-			d := region[i].plain - part.Start
-			if d < 0 {
-				d = -d
-			}
-			if best < 0 || d < distance {
-				best, distance = i, d
-			}
-		}
-		if best < 0 {
+	_, chosen := model.locate(part)
+	for _, atom := range chosen {
+		if !atom.safe || !slices.Contains(part.SentenceIndexes, model.sentence(atom.src)) {
 			return nil, false
-		}
-		chosen = region[best : best+len(needle)]
-		for _, r := range chosen {
-			if !r.safe {
-				return nil, false
-			}
 		}
 	}
 	// Characters adjacent in the source form one span; formatting syntax or a
@@ -463,11 +277,11 @@ func markSpans(model *markTextModel, targets []string, part translationMarkRange
 	var spans []translationMarkSpan
 	for i := 0; i < len(chosen); {
 		j := i + 1
-		for j < len(chosen) && chosen[j].src == chosen[j-1].src+chosen[j-1].size {
+		for j < len(chosen) && chosen[j].src == chosen[j-1].stop {
 			j++
 		}
-		start, end := chosen[i].src, chosen[j-1].src+chosen[j-1].size
-		sentence := sort.SearchInts(model.starts, start+1) - 1
+		start, end := chosen[i].src, chosen[j-1].stop
+		sentence := model.sentence(start)
 		text := targets[sentence]
 		start, end = start-model.starts[sentence], end-model.starts[sentence]
 		for start < end && (text[start] == ' ' || text[start] == '\t') {

@@ -7,19 +7,21 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"neoread.local/server/internal/fault"
 )
 
 // A missing row is unchecked, including libraries created before this feature.
 const annotationRecoveryTimeout = 5 * time.Second
-
-var errRecoveryPending = errors.New("批注定位证据不足")
 
 type translationMarkRange struct {
 	BlockID         string          `json:"blockId"`
@@ -32,6 +34,7 @@ type translationMarkRange struct {
 	SourceText      string          `json:"sourceText,omitempty"`
 	TargetText      string          `json:"targetText,omitempty"`
 	RenderedText    string          `json:"renderedText,omitempty"`
+	Unresolved      bool            `json:"unresolved,omitempty"`
 	Recovered       bool            `json:"recovered,omitempty"`
 	WholeSentence   bool            `json:"wholeSentence,omitempty"`
 	MatchedQuote    string          `json:"matchedQuote,omitempty"`
@@ -136,72 +139,73 @@ func (s *annotationService) recoverAnnotations(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
-	if req.Force {
-		if _, err = s.Store.DB.ExecContext(ctx, "UPDATE annotation_recovery SET checked=0 WHERE document_id=?", document); err != nil {
-			fail(w, 500, "无法重置检查状态")
-			return
-		}
-	}
 	tx, err := s.Store.DB.BeginTx(ctx, nil)
+	changed := 0
 	if err == nil {
 		defer tx.Rollback()
-		err = s.recoverAnnotationRows(ctx, tx, document, m, translations)
+		changed, checked, err = s.recoverAnnotationRows(ctx, tx, document, m, translations)
 		if err == nil {
-			_, err = tx.ExecContext(ctx, "INSERT INTO annotation_recovery(document_id,checked) VALUES(?,1) ON CONFLICT(document_id) DO UPDATE SET checked=1", document)
+			_, err = tx.ExecContext(ctx, "INSERT INTO annotation_recovery(document_id,checked) VALUES(?,?) ON CONFLICT(document_id) DO UPDATE SET checked=excluded.checked", document, checked)
 		}
 		if err == nil {
 			err = tx.Commit()
 		}
 	}
-	if errors.Is(err, errRecoveryPending) {
-		s.diagnosticEvent(slog.LevelInfo, "annotation.recovery.deferred", "documentId", document, "reasonCode", "anchor_pending")
-		respond(w, 200, map[string]bool{"checked": false})
-		return
-	}
 	if err != nil {
+		s.diagnosticEvent(slog.LevelWarn, "annotation.recovery.failed", "documentId", document, "errorCode", fault.KindOf(err))
 		fail(w, 500, "批注检查未完成，请稍后重试")
 		return
 	}
-	respond(w, 200, map[string]bool{"checked": true})
+	if changed > 0 {
+		s.publishAnnotationChange(document)
+	}
+	if !checked {
+		s.diagnosticEvent(slog.LevelInfo, "annotation.recovery.deferred", "documentId", document, "reasonCode", "anchor_pending")
+	}
+	respond(w, 200, map[string]bool{"checked": checked})
 }
 
-func (s *annotationService) recoverAnnotationRows(ctx context.Context, tx *sql.Tx, document string, m translationInput, translations []TranslationBlock) error {
+func (s *annotationService) recoverAnnotationRows(ctx context.Context, tx *sql.Tx, document string, m translationInput, translations []TranslationBlock) (int, bool, error) {
 	before, err := annotationSnapshot(tx, document)
 	if err != nil {
-		return err
+		return 0, false, err
 	}
 	ids := make([]string, 0, len(before))
 	for id := range before {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	changed, checked := 0, true
 	for _, key := range ids {
 		if err = ctx.Err(); err != nil {
-			return err
+			return 0, false, err
 		}
+		body := before[key]
 		var a Annotation
-		if err = json.Unmarshal([]byte(before[key]), &a); err != nil {
-			return err
+		if err = json.Unmarshal([]byte(body), &a); err != nil {
+			return 0, false, err
 		}
 		for _, item := range splitLegacyAnnotation(a, m) {
-			recovered, keep, ready := recoverTranslationAnnotation(ctx, item, m, translations)
-			if !ready {
-				return errRecoveryPending
+			recovered, outcome := recoverTranslationAnnotation(item, m, translations, false)
+			checked = checked && outcome != recoveryPending
+			if bytes.Equal(a.Location, recovered.Location) && item.ID == a.ID {
+				continue
 			}
-			if err = ctx.Err(); err != nil {
-				return err
-			}
-			if !keep {
-				_, err = tx.ExecContext(ctx, "DELETE FROM annotations WHERE id=? AND document_id=?", item.ID, document)
+			if item.ID == a.ID {
+				_, err = tx.ExecContext(ctx, "UPDATE annotations SET body=json_set(body,'$.location',json(?)) WHERE id=? AND document_id=?", string(recovered.Location), key, document)
 			} else {
-				_, err = tx.ExecContext(ctx, "INSERT INTO annotations(id,document_id,body) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", recovered.ID, document, jsonText(recovered))
+				// Only a split legacy link creates a new row. Preserve all metadata,
+				// including fields unknown to this version of Annotation.
+				_, err = tx.ExecContext(ctx, `INSERT INTO annotations(id,document_id,body)
+    VALUES(?,?,json_set(?,'$.id',?,'$.quote',?,'$.location',json(?)))`, item.ID, document, body, item.ID, item.Quote, string(recovered.Location))
 			}
 			if err != nil {
-				return err
+				return 0, false, err
 			}
+			changed++
 		}
 	}
-	return nil
+	return changed, checked, ctx.Err()
 }
 
 // sentenceLink was persisted only by the legacy cross-side creation path.
@@ -223,17 +227,21 @@ func splitLegacyAnnotation(a Annotation, m translationInput) []Annotation {
 	var mark translationMark
 	hasTranslation := json.Unmarshal(loc["translation"], &mark) == nil && mark.BlockID != ""
 	if hasTranslation {
-		if len(mark.Ranges) == 0 {
-			mark.Ranges = []translationMarkRange{mark.translationMarkRange}
-			mark.Ranges[0].Quote = a.Quote
-		}
+		mark.Ranges = mark.parts(a.Quote)
 		for i := range mark.Ranges {
 			part := &mark.Ranges[i]
+			var source, target strings.Builder
 			for _, old := range link.Parts {
-				if old.BlockID == part.BlockID {
-					part.SourceText += sentencePartAnchor(old)
-					part.TargetText += old.Target
+				if old.BlockID == part.BlockID && old.SourceHash == part.SourceHash {
+					source.WriteString(sentencePartAnchor(old))
+					target.WriteString(old.Target)
 				}
+			}
+			if part.SourceText == "" {
+				part.SourceText = source.String()
+			}
+			if part.TargetText == "" {
+				part.TargetText = target.String()
 			}
 		}
 	} else {
@@ -246,7 +254,11 @@ func splitLegacyAnnotation(a Annotation, m translationInput) []Annotation {
 			translated.Quote += part.Target
 		}
 	}
-	loc["translation"] = json.RawMessage(jsonText(mark))
+	if hasTranslation {
+		storeTranslationRanges(loc, mark.Ranges)
+	} else {
+		loc["translation"] = json.RawMessage(jsonText(mark))
+	}
 	translated.Location = json.RawMessage(jsonText(loc))
 	if link.Origin == "translation" {
 		source.ID = id()
@@ -300,45 +312,15 @@ func recoverySentenceSource(p TranslationSentence) string {
 }
 func recoveryNormalize(s string) string { return strings.Join(strings.Fields(s), "") }
 
-// Source text, not old sentence ordinals, determines the new sentence window.
-func recoverySentenceIndexes(t TranslationBlock, source string) []int {
-	source = recoveryNormalize(source)
-	if source == "" {
-		return nil
-	}
-	full := ""
-	ends := []int{}
-	for _, sentence := range t.Sentences {
-		full += recoveryNormalize(recoverySentenceSource(sentence))
-		ends = append(ends, len(full))
-	}
-	start := strings.Index(full, source)
-	if start < 0 {
-		return nil
-	}
-	out := []int{}
-	previous := 0
-	for i, end := range ends {
-		if previous < start+len(source) && end > start {
-			out = append(out, i)
-		}
-		previous = end
-	}
-	return out
-}
-
-// The layout line identifies the block. The translation input can cover a
-// smaller span (a TOC title), so sentence lookup needs a separate anchor.
 type recoveryMatch struct {
 	translationParagraph
-	anchor  string
 	pending bool
 }
 
 func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m translationInput) (recoveryMatch, bool) {
 	for _, p := range m.translationParagraphs() {
 		if p.BlockID == part.BlockID && p.SourceHash == part.SourceHash {
-			return recoveryMatch{translationParagraph: p, anchor: part.SourceText}, true
+			return recoveryMatch{translationParagraph: p}, true
 		}
 	}
 	// A layout can renumber blocks. Only exact source evidence on the original
@@ -350,10 +332,13 @@ func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m 
 		source = recoveryNormalize(q)
 	}
 	input, ok := m.(layoutManifest)
-	if !ok {
+	if !ok || input.partialBlocks {
 		return recoveryMatch{pending: true}, false
 	}
 	page := recoverySourcePage(part, loc)
+	if page <= 0 || slices.Contains(input.IncompletePages, page) || (len(input.ParsedPages) > 0 && !slices.Contains(input.ParsedPages, page)) {
+		return recoveryMatch{pending: true}, false
+	}
 	var found recoveryMatch
 	count := 0
 	unconfirmed := false
@@ -362,7 +347,7 @@ func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m 
 			continue
 		}
 		p := b.translationParagraph()
-		match := recoveryMatch{translationParagraph: p, anchor: part.SourceText}
+		match := recoveryMatch{translationParagraph: p}
 		matchesInput := p.Source != "" && (p.SourceHash == part.SourceHash ||
 			(source != "" && strings.Contains(recoveryNormalize(p.Source), source)))
 		if !matchesInput {
@@ -376,7 +361,6 @@ func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m 
 				unconfirmed = unconfirmed || verified || b.ID == part.BlockID
 				continue
 			}
-			match.anchor = p.Source
 			if b.ID == part.BlockID {
 				return match, true
 			}
@@ -387,82 +371,127 @@ func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m 
 	if count == 1 {
 		return found, true
 	}
-	return recoveryMatch{pending: unconfirmed || count > 1}, false
+	return recoveryMatch{pending: unconfirmed}, false
 }
 
-func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translationInput, translations []TranslationBlock) (Annotation, bool, bool) {
+func (mark translationMark) parts(quote string) []translationMarkRange {
+	if len(mark.Ranges) > 0 {
+		return mark.Ranges
+	}
+	part := mark.translationMarkRange
+	if part.Quote == "" {
+		part.Quote = quote
+	}
+	return []translationMarkRange{part}
+}
+
+// Apply only the changes to known fields. In particular an unresolved range
+// keeps its original snapshots, optional offsets, and any extra evidence.
+func storeTranslationRanges(loc map[string]json.RawMessage, parts []translationMarkRange) {
+	type fields = map[string]json.RawMessage
+	var top fields
+	_ = json.Unmarshal(loc["translation"], &top)
+	var ranges []fields
+	_ = json.Unmarshal(top["ranges"], &ranges)
+	var original translationMark
+	_ = json.Unmarshal(loc["translation"], &original)
+	if len(ranges) == 0 {
+		first := maps.Clone(top)
+		delete(first, "ranges")
+		ranges = []fields{first}
+	}
+	update := func(raw fields, part translationMarkRange) {
+		if raw == nil {
+			return
+		}
+		if part.Unresolved {
+			raw["unresolved"] = json.RawMessage("true")
+			// The current reader treats recovered without an exact quote as
+			// permission to paint a whole sentence. Only allow saved-range checks.
+			delete(raw, "recovered")
+			if part.Quote != "" {
+				raw["quote"] = json.RawMessage(jsonText(part.Quote))
+			}
+			return
+		}
+		for _, key := range []string{"unresolved", "recovered", "wholeSentence", "matchedQuote", "renderedText"} {
+			delete(raw, key)
+		}
+		var values fields
+		_ = json.Unmarshal([]byte(jsonText(part)), &values)
+		maps.Copy(raw, values)
+	}
+	for i, part := range parts {
+		if len(original.Ranges) == 0 || !reflect.DeepEqual(original.Ranges[i], part) {
+			update(ranges[i], part)
+		}
+	}
+	if len(original.Ranges) == 0 || !reflect.DeepEqual(original.Ranges[0], parts[0]) {
+		update(top, parts[0])
+	}
+	top["ranges"] = json.RawMessage(jsonText(ranges))
+	loc["translation"] = json.RawMessage(jsonText(top))
+}
+
+type recoveryOutcome int
+
+const (
+	recoveryResolved recoveryOutcome = iota
+	recoveryUnresolved
+	recoveryPending
+)
+
+// A successful replacement only owns its own ranges. Explicit recovery
+// examines every range, and leaves the document unchecked for missing pages.
+func recoverTranslationAnnotation(a Annotation, m translationInput, translations []TranslationBlock, scoped bool) (Annotation, recoveryOutcome) {
 	var loc map[string]json.RawMessage
 	if json.Unmarshal(a.Location, &loc) != nil {
-		return a, true, true
+		return a, recoveryResolved
 	}
 	var mark translationMark
-	if json.Unmarshal(loc["translation"], &mark) != nil || mark.BlockID == "" {
-		return a, true, true
+	if json.Unmarshal(loc["translation"], &mark) != nil || (mark.BlockID == "" && len(mark.Ranges) == 0) {
+		return a, recoveryResolved
 	}
-	parts := mark.Ranges
-	if len(parts) == 0 {
-		parts = []translationMarkRange{mark.translationMarkRange}
-		parts[0].Quote = a.Quote
-	}
-	out := []translationMarkRange{}
-	for _, part := range parts {
+	parts := mark.parts(a.Quote)
+	changed, outcome := false, recoveryResolved
+	for i, part := range parts {
 		p, found := recoveryBlock(part, loc, m)
-		if !found {
-			if p.pending {
-				return a, true, false
-			}
-			if input, ok := m.(layoutManifest); ok {
-				page := recoverySourcePage(part, loc)
-				if page <= 0 || slices.Contains(input.IncompletePages, page) ||
-					(len(input.ParsedPages) > 0 && !slices.Contains(input.ParsedPages, page)) {
-					return a, true, false
+		var current *TranslationBlock
+		if found {
+			for j := range translations {
+				t := &translations[j]
+				if t.BlockID == p.BlockID && t.SourceHash == p.SourceHash {
+					current = t
+					break
 				}
 			}
+		}
+		if current == nil && scoped {
 			continue
 		}
-		var current *TranslationBlock
-		for i := range translations {
-			if translations[i].BlockID == p.BlockID && translations[i].SourceHash == p.SourceHash {
-				current = &translations[i]
-				break
-			}
+		if p.pending {
+			outcome = recoveryPending
 		}
-		if current == nil || current.Status != "complete" || len(current.Sentences) == 0 {
-			return a, true, false
+		if found && (current == nil || current.Status != "complete" || len(current.Sentences) == 0) {
+			// An idle title is still waiting for its first translation.
+			outcome = recoveryPending
+			continue
 		}
-		indexes := recoverySentenceIndexes(*current, p.anchor)
-		// Source-side navigation quotes in historical translated marks can recover
-		// the sentence even though their old sentence ordinals cannot be trusted.
-		if len(indexes) == 0 {
-			var q string
-			_ = json.Unmarshal(loc["quote"], &q)
-			indexes = recoverySentenceIndexes(*current, q)
+		updated := part
+		updated.Unresolved = true
+		if current != nil {
+			updated = resolveTranslationRange(part, *current)
 		}
-		if len(indexes) == 0 {
-			indexes = []int{bestRecoverySentence(ctx, part.Quote, current.Sentences)}
+		if updated.Unresolved {
+			outcome = max(outcome, recoveryUnresolved)
 		}
-		source, target := "", ""
-		for _, i := range indexes {
-			source += recoverySentenceSource(current.Sentences[i])
-			target += current.Sentences[i].Target
+		if reflect.DeepEqual(part, updated) {
+			continue
 		}
-		paragraphTarget := ""
-		for _, sentence := range current.Sentences {
-			paragraphTarget += sentence.Target
-		}
-		unchanged := part.SourceText != "" && part.TargetText == paragraphTarget && part.BlockID == p.BlockID && part.SourceHash == p.SourceHash && equalIndexes(part.SentenceIndexes, indexes)
-		if !unchanged {
-			part.Recovered = true
-			part.MatchedQuote = ""
-			if !part.WholeSentence {
-				part.MatchedQuote = matchRecoveryQuote(ctx, part.Quote, target)
-			}
-			part.WholeSentence = part.WholeSentence || part.MatchedQuote == ""
-		}
-		part.BlockID, part.SourceHash, part.SentenceIndexes = p.BlockID, p.SourceHash, indexes
-		part.SourceText, part.TargetText = source, paragraphTarget
-		// Navigation to a reparsed block must use its current source geometry.
-		if input, ok := m.(layoutManifest); ok && len(out) == 0 {
+		changed = true
+		parts[i] = updated
+		moved := part.BlockID != p.BlockID || part.SourceHash != p.SourceHash
+		if input, ok := m.(layoutManifest); ok && i == 0 && moved && !updated.Unresolved && len(loc["sourceAnchors"]) == 0 {
 			for _, b := range input.Blocks {
 				if b.ID == p.BlockID {
 					loc["page"] = json.RawMessage(jsonText(b.Page))
@@ -471,27 +500,54 @@ func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translati
 				}
 			}
 		}
-		out = append(out, part)
 	}
-	if len(out) == 0 {
-		return a, false, true
+	if changed {
+		storeTranslationRanges(loc, parts)
+		a.Location = json.RawMessage(jsonText(loc))
 	}
-	mark.translationMarkRange = out[0]
-	mark.Ranges = out
-	loc["translation"] = json.RawMessage(jsonText(mark))
-	a.Location = json.RawMessage(jsonText(loc))
-	return a, true, true
+	return a, outcome
 }
-func equalIndexes(a, b []int) bool {
-	if len(a) != len(b) {
-		return false
+
+func resolveTranslationRange(part translationMarkRange, current TranslationBlock) translationMarkRange {
+	targets := make([]string, len(current.Sentences))
+	for i, sentence := range current.Sentences {
+		targets[i] = sentence.Target
 	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
+	model := newMarkTextModel(targets)
+	match, atoms := model.locate(part)
+	if len(atoms) == 0 {
+		part.Unresolved = true
+		return part
 	}
-	return true
+	first, last := model.sentence(atoms[0].src), model.sentence(atoms[len(atoms)-1].src)
+	indexes := make([]int, 0, last-first+1)
+	var source strings.Builder
+	for i := first; i <= last; i++ {
+		indexes = append(indexes, i)
+		source.WriteString(recoverySentenceSource(current.Sentences[i]))
+	}
+	target := model.target
+	sameSnapshot := part.TargetText == target && (part.RenderedText == model.visible || part.RenderedText == "" && target == model.visible)
+	sameRange := part.Start == match.start && part.End == match.end && part.Quote == match.text && slices.Equal(indexes, part.SentenceIndexes)
+	if sameSnapshot && sameRange && !part.Unresolved && !part.Recovered && part.SourceText != "" &&
+		part.BlockID == current.BlockID && part.SourceHash == current.SourceHash {
+		return part
+	}
+	part.BlockID, part.SourceHash, part.SentenceIndexes = current.BlockID, current.SourceHash, indexes
+	part.Start, part.End = match.start, match.end
+	part.SourceText, part.TargetText = source.String(), target
+	part.RenderedText = model.visible
+	part.Unresolved, part.WholeSentence = false, false
+	// The legacy recovered path searches the first occurrence in a sentence
+	// and uses raw KaTeX DOM offsets. Draw verified offsets directly for those
+	// cases, just like a selection created on this snapshot.
+	part.Recovered = !strings.Contains(model.visible, "$") && strings.Index(model.visible, match.text) == strings.LastIndex(model.visible, match.text)
+	part.MatchedQuote = match.text
+	if !part.Recovered {
+		part.Quote = match.text
+		part.MatchedQuote = ""
+	}
+	return part
 }
 
 // Capture while the old translation still exists. This also covers annotations
@@ -505,40 +561,29 @@ func enrichTranslationAnnotation(a Annotation, translations []TranslationBlock) 
 	if json.Unmarshal(loc["translation"], &mark) != nil || mark.BlockID == "" {
 		return a
 	}
-	if len(mark.Ranges) == 0 {
-		mark.Ranges = []translationMarkRange{mark.translationMarkRange}
-		mark.Ranges[0].Quote = a.Quote
-	}
+	mark.Ranges = mark.parts(a.Quote)
+	changed := false
 	for i := range mark.Ranges {
 		part := &mark.Ranges[i]
-		if part.SourceText != "" {
+		if part.Unresolved || part.SourceText != "" {
 			continue
 		}
 		for _, t := range translations {
 			if t.BlockID != part.BlockID || t.SourceHash != part.SourceHash || t.Status != "complete" {
 				continue
 			}
-			source, target := "", ""
-			for _, index := range part.SentenceIndexes {
-				if index >= 0 && index < len(t.Sentences) {
-					source += recoverySentenceSource(t.Sentences[index])
-					target += t.Sentences[index].Target
-				}
-			}
-			// Old indices are evidence only while their saved quote still
-			// occurs in that sentence. Already-stale marks use source lookup.
-			if part.Quote != "" && strings.Contains(target, part.Quote) {
-				part.SourceText = source
-				for _, sentence := range t.Sentences {
-					part.TargetText += sentence.Target
-				}
-				part.WholeSentence = recoveryNormalize(part.Quote) == recoveryNormalize(target)
+			// Capture only evidence which also identifies the selected text.
+			resolved := resolveTranslationRange(*part, t)
+			if !resolved.Unresolved && slices.Equal(part.SentenceIndexes, resolved.SentenceIndexes) && (part.TargetText == "" || part.TargetText == resolved.TargetText) {
+				changed = true
+				part.SourceText, part.TargetText = resolved.SourceText, resolved.TargetText
 			}
 		}
 	}
-	mark.translationMarkRange = mark.Ranges[0]
-	loc["translation"] = json.RawMessage(jsonText(mark))
-	a.Location = json.RawMessage(jsonText(loc))
+	if changed {
+		storeTranslationRanges(loc, mark.Ranges)
+		a.Location = json.RawMessage(jsonText(loc))
+	}
 	return a
 }
 func captureAnnotationAnchors(tx *sql.Tx, document string, translations []TranslationBlock) error {

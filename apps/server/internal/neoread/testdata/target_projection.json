@@ -1,0 +1,18 @@
+[
+  {"target":"甲😀乙","visible":"甲😀乙","start":1,"end":3,"quote":"😀","raw":"😀","safe":true},
+  {"target":"甲 $a+b$ 乙","visible":"甲 $a+b$ 乙","start":2,"end":7,"quote":"$a+b$","raw":"$a+b$","safe":false},
+  {"target":"前\\( a+b \\)😀后","visible":"前$a+b$😀后","start":1,"end":6,"quote":"$a+b$","raw":"\\( a+b \\)","safe":false},
+  {"target":"\\[a_{**b**} + c\\]","visible":"$$a_{**b**} + c$$","start":0,"end":17,"quote":"$$a_{**b**} + c$$","raw":"\\[a_{**b**} + c\\]","safe":false},
+  {"target":"$$\nx_1=x_2\n$$","visible":"$$x_1=x_2$$","start":0,"end":11,"quote":"$$x_1=x_2$$","raw":"$$\nx_1=x_2\n$$","safe":false},
+  {"target":"甲 **乙** 丙","visible":"甲 乙 丙","start":2,"end":3,"quote":"乙","raw":"乙","safe":true},
+  {"target":"读[链接](https://example.org)看","visible":"读链接看","start":1,"end":3,"quote":"链接","raw":"链接","safe":false},
+  {"target":"前 `\\(x\\) &amp;` 后","visible":"前 \\(x\\) &amp; 后","start":2,"end":13,"quote":"\\(x\\) &amp;","raw":"\\(x\\) &amp;","safe":false},
+  {"target":"```go\n$x$ + y\n```","visible":"$x$ + y","start":1,"end":2,"quote":"x","raw":"x","safe":false},
+  {"target":"甲\\*乙 &amp; 丙","visible":"甲*乙 & 丙","start":1,"end":2,"quote":"*","raw":"\\*","safe":false},
+  {"target":"前 &#x1F600; 后","visible":"前 😀 后","start":2,"end":4,"quote":"😀","raw":"&#x1F600;","safe":false},
+  {"target":"- 第一\n- 第二","visible":"第一第二","start":2,"end":4,"quote":"第二","raw":"第二","safe":true},
+  {"target":"表 1. **统计** 😀","visible":"表 1. 统计 😀","start":5,"end":7,"quote":"统计","raw":"统计","safe":true},
+  {"target":"前文\n下一行","visible":"前文\n下一行","start":3,"end":6,"quote":"下一行","raw":"下一行","safe":true},
+  {"target":"| 甲 | 乙 |\n| --- | --- |\n| 丙 | 丁 |","visible":"甲乙丙丁","start":2,"end":3,"quote":"丙","raw":"丙","safe":true},
+  {"target":"\\$5 和 \\$10","visible":"$5 和 $10","start":6,"end":8,"quote":"10","raw":"10","safe":true}
+]

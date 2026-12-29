@@ -26,7 +26,9 @@ func (m indexedLayout) selectIDs(ids []string) layoutManifest {
 			positions = append(positions, i)
 		}
 	}
-	return m.subset(positions)
+	out := m.subset(positions)
+	out.partialBlocks = len(out.Blocks) != len(m.Blocks)
+	return out
 }
 func (m indexedLayout) selectPages(span PageRange) layoutManifest {
 	var positions []int

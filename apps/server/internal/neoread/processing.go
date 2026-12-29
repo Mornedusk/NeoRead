@@ -143,7 +143,9 @@ type PDFBlock struct {
 	OCRLines []pdfOCRLine  `json:"ocrLines,omitempty"`
 }
 type layoutManifest struct {
-	Run string `json:"retranslationRun,omitempty"`
+	// An ID-filtered view cannot prove that a source is unique on its page.
+	partialBlocks bool
+	Run           string `json:"retranslationRun,omitempty"`
 	// PDF document information (Title, Author, …) as read by PDF.js.
 	Metadata        map[string]any `json:"metadata"`
 	IncompletePages []int          `json:"incompletePages"`

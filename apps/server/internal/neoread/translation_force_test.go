@@ -218,8 +218,8 @@ func TestForcedCompletedReplacementPreservesAnnotationsAndOtherUnits(t *testing.
 		t.Fatal(err)
 	}
 	before, after := recoveredMark(t, a), recoveredMark(t, updated)
-	if after.Ranges[0].TargetText != "译文。" || jsonText(before.Ranges[1]) != jsonText(after.Ranges[1]) || updated.Note != a.Note || storedAnnotationBody(t, s, "unrelated") != unrelated {
-		t.Fatal("replacement changed unrelated annotations or failed to recover selected range", updated)
+	if !after.Ranges[0].Unresolved || after.Ranges[0].TargetText != before.Ranges[0].TargetText || jsonText(before.Ranges[1]) != jsonText(after.Ranges[1]) || updated.Note != a.Note || storedAnnotationBody(t, s, "unrelated") != unrelated {
+		t.Fatal("replacement changed unrelated annotations or lost unresolved evidence", updated)
 	}
 }
 

@@ -1,156 +1,98 @@
 package neoread
 
 import (
-	"context"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
-// Offsets map normalized characters back to the original target. Ignore only
-// whitespace and full-width forms, never negations, numbers or math operators.
-func recoveryCharacters(text string) ([]rune, []int, []rune) {
-	original := []rune(text)
-	chars := []rune{}
-	offsets := []int{}
-	for i, r := range original {
+type quoteMatch struct {
+	start, end int // UTF-16 in the visible target
+	text       string
+}
+
+// Never use an old offset on a different snapshot. Only a verified old
+// selection may supply context for disambiguating repeated occurrences.
+func (p targetProjection) matchQuote(quote, saved string, start, end int) (quoteMatch, bool) {
+	quote = strings.TrimSpace(quote)
+	if quote == "" {
+		return quoteMatch{}, false
+	}
+	var left, right string
+	if old, ok := textMarkSlice(saved, start, end); ok && strings.TrimSpace(old) == quote {
+		// Selection offsets may include spaces which the reader trims from quote.
+		start += utf16Length(old[:strings.Index(old, quote)])
+		end = start + utf16Length(quote)
+		if saved == p.visible {
+			_, ok := p.selection(start, end)
+			if !ok {
+				return quoteMatch{}, false
+			}
+			return quoteMatch{start, end, quote}, true
+		}
+		before, _ := textMarkSlice(saved, 0, start)
+		after, _ := textMarkSlice(saved, end, utf16Length(saved))
+		l, r := []rune(before), []rune(after)
+		left, right = string(l[max(0, len(l)-12):]), string(r[:min(len(r), 12)])
+	}
+	target := p.visible
+	var offsets []int
+	if !strings.Contains(target, quote) {
+		if strings.Contains(quote, "$") {
+			return quoteMatch{}, false
+		}
+		target, offsets = normalizedQuote(target)
+		quote, _ = normalizedQuote(quote)
+		left, _ = normalizedQuote(left)
+		right, _ = normalizedQuote(right)
+		if quote == "" {
+			return quoteMatch{}, false
+		}
+	}
+	i := strings.Index(target, quote)
+	if i < 0 {
+		return quoteMatch{}, false
+	}
+	if i != strings.LastIndex(target, quote) {
+		context := left + quote + right
+		i = strings.Index(target, context)
+		if i < 0 || i != strings.LastIndex(target, context) {
+			return quoteMatch{}, false
+		}
+		i += len(left)
+	}
+	j := i + len(quote)
+	if offsets != nil {
+		i = offsets[i]
+		last := offsets[j-1]
+		_, size := utf8.DecodeRuneInString(p.visible[last:])
+		j = last + size
+	}
+	start = utf16Length(p.visible[:i])
+	end = start + utf16Length(p.visible[i:j])
+	if _, ok := p.selection(start, end); !ok {
+		return quoteMatch{}, false
+	}
+	return quoteMatch{start, end, p.visible[i:j]}, true
+}
+
+// Map every normalized byte back to the original rune's byte position.
+// Whitespace inside a hit survives, and full-width folding never changes
+// the returned selection, even when adjacent characters use surrogate pairs.
+func normalizedQuote(value string) (string, []int) {
+	var out strings.Builder
+	var offsets []int
+	for i, r := range value {
 		if unicode.IsSpace(r) {
 			continue
 		}
 		if r >= 0xff01 && r <= 0xff5e {
 			r -= 0xfee0
 		}
-		chars = append(chars, r)
-		offsets = append(offsets, i)
-	}
-	return chars, offsets, original
-}
-func matchRecoveryQuote(ctx context.Context, quote, target string) string {
-	if quote == "" {
-		return ""
-	}
-	if strings.Contains(target, quote) {
-		return quote
-	}
-	needle, _, _ := recoveryCharacters(quote)
-	haystack, offsets, original := recoveryCharacters(target)
-	if len(needle) == 0 || len(haystack) == 0 {
-		return ""
-	}
-	if i := strings.Index(string(haystack), string(needle)); i >= 0 {
-		start := len([]rune(string(haystack)[:i]))
-		return string(original[offsets[start] : offsets[start+len(needle)-1]+1])
-	}
-	numeric := true
-	for _, r := range needle {
-		if !unicode.IsDigit(r) && r != '.' && r != '-' && r != '%' {
-			numeric = false
+		out.WriteRune(r)
+		for len(offsets) < out.Len() {
+			offsets = append(offsets, i)
 		}
 	}
-	// Tiny words and numbers must match exactly. Large selections fall back to
-	// their source-aligned sentences instead of unbounded fuzzy computation.
-	if len(needle) < 4 || numeric || len(needle) > 512 || len(haystack) > 32768 {
-		return ""
-	}
-	previous := make([]int, len(haystack)+1)
-	starts := make([]int, len(haystack)+1)
-	for j := range starts {
-		starts[j] = j
-	}
-	for i, r := range needle {
-		if ctx.Err() != nil {
-			return ""
-		}
-		row := make([]int, len(haystack)+1)
-		nextStarts := make([]int, len(haystack)+1)
-		row[0] = i + 1
-		for j, c := range haystack {
-			cost := 0
-			if r != c {
-				cost = 1
-			}
-			value, start := previous[j]+cost, starts[j]
-			if previous[j+1]+1 < value {
-				value, start = previous[j+1]+1, starts[j+1]
-			}
-			if row[j]+1 < value {
-				value, start = row[j]+1, nextStarts[j]
-			}
-			row[j+1], nextStarts[j+1] = value, start
-		}
-		previous, starts = row, nextStarts
-	}
-	best := 0.6
-	bestStart, bestEnd := -1, -1
-	for end := 1; end <= len(haystack); end++ {
-		start := starts[end]
-		length := end - start
-		if length == 0 || length*5 < len(needle)*3 || length*3 > len(needle)*5 {
-			continue
-		}
-		score := 1 - float64(previous[end])/float64(max(len(needle), length))
-		if score > best || (score == best && (bestStart < 0 || start < bestStart || (start == bestStart && absRecovery(length-len(needle)) < absRecovery(bestEnd-bestStart-len(needle))))) {
-			best, bestStart, bestEnd = score, start, end
-		}
-	}
-	if bestStart < 0 {
-		return ""
-	}
-	return string(original[offsets[bestStart] : offsets[bestEnd-1]+1])
-}
-func bestRecoverySentence(ctx context.Context, quote string, sentences []TranslationSentence) int {
-	best, index := -1.0, 0
-	for i, sentence := range sentences {
-		if ctx.Err() != nil {
-			break
-		}
-		if quote != "" && strings.Contains(sentence.Target, quote) {
-			return i
-		}
-		score := recoverySimilarity(ctx, quote, sentence.Target)
-		if score > best {
-			best, index = score, i
-		}
-	}
-	return index
-}
-func recoverySimilarity(ctx context.Context, a, b string) float64 {
-	left, _, _ := recoveryCharacters(a)
-	right, _, _ := recoveryCharacters(b)
-	if len(left) == 0 || len(right) == 0 {
-		return 0
-	}
-	// Sentence selection is bounded even for malformed provider output.
-	if len(left) > 2048 {
-		left = left[:2048]
-	}
-	if len(right) > 2048 {
-		right = right[:2048]
-	}
-	row := make([]int, len(right)+1)
-	for j := range row {
-		row[j] = j
-	}
-	for i, r := range left {
-		if ctx.Err() != nil {
-			return 0
-		}
-		next := make([]int, len(right)+1)
-		next[0] = i + 1
-		for j, c := range right {
-			cost := 0
-			if r != c {
-				cost = 1
-			}
-			next[j+1] = min(row[j]+cost, row[j+1]+1, next[j]+1)
-		}
-		row = next
-	}
-	return 1 - float64(row[len(right)])/float64(max(len(left), len(right)))
-}
-
-func absRecovery(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
+	return out.String(), offsets
 }
