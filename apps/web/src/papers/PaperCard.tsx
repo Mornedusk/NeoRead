@@ -38,7 +38,6 @@ export function PaperCard({
           <ProcessingMonitor
             placement="cover"
             job={job}
-            title={doc.title}
             onSettings={onSettings}
           />
         )}

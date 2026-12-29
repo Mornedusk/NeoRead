@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api } from "@neoread/api";
 import { defaultTheme } from "@neoread/core";
 import { useTaskCenter } from "./processing-center";
+import { TaskSlot } from "./TaskSlot";
 import { App } from "./App";
 import { useReaderStore } from "./store";
 vi.mock("./LocalModelSettings", () => ({ LocalModelSettings: () => null }));
@@ -90,69 +91,86 @@ it.each([true, false])(
   },
 );
 
-it("opens the non-modal processing region through quick search and transfers focus after the dialog closes", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
-  vi.mocked(api.settings).mockResolvedValue({
-    ...defaultTheme,
-    primaryLanguage: "zh",
-  });
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  try {
-    await act(async () => root.render(<App />));
-    await act(async () => {
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "k",
-          ctrlKey: true,
-          bubbles: true,
-        }),
-      );
+it.each(["ctrlKey", "metaKey"])(
+  "opens processing through %s + K quick search and restores focus on Escape",
+  async (modifier) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.mocked(api.settings).mockResolvedValue({
+      ...defaultTheme,
+      primaryLanguage: "zh",
     });
-    const dialog = document.querySelector('[role="dialog"]')!;
-    const input = dialog.querySelector("input")!;
-    for (const keyword of [
-      "任务",
-      "进度",
-      "解析",
-      "识别",
-      "翻译",
-      "队列",
-      "监视",
-    ]) {
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(
-          HTMLInputElement.prototype,
-          "value",
-        )!.set!.call(input, keyword);
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-      expect(dialog.querySelector(".overflow-auto button")?.textContent).toBe(
-        "处理任务",
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () =>
+        root.render(
+          <>
+            <TaskSlot placement="library" />
+            <App />
+          </>,
+        ),
       );
+      await act(async () => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "k",
+            [modifier]: true,
+            bubbles: true,
+          }),
+        );
+      });
+      const dialog = document.querySelector('[role="dialog"]')!;
+      const input = dialog.querySelector("input")!;
+      for (const keyword of [
+        "任务",
+        "进度",
+        "解析",
+        "识别",
+        "翻译",
+        "队列",
+        "监视",
+      ]) {
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(
+            HTMLInputElement.prototype,
+            "value",
+          )!.set!.call(input, keyword);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        expect(dialog.querySelector(".overflow-auto button")?.textContent).toBe(
+          "处理任务",
+        );
+      }
+      await act(async () =>
+        dialog
+          .querySelector<HTMLButtonElement>(".overflow-auto button")!
+          .click(),
+      );
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(document.activeElement).toBe(
+        document.getElementById("task-heading"),
+      );
+      expect(
+        document.getElementById("processing-center")?.getAttribute("role"),
+      ).toBe("region");
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      });
+      expect(document.getElementById("processing-center")).toBeNull();
+      expect(document.activeElement).toBe(host.querySelector(".task-toggle"));
+    } finally {
+      await act(async () => root.unmount());
+      useTaskCenter.setState(useTaskCenter.getInitialState(), true);
+      host.remove();
     }
-    await act(async () =>
-      dialog.querySelector<HTMLButtonElement>(".overflow-auto button")!.click(),
-    );
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.activeElement).toBe(
-      document.getElementById("task-heading"),
-    );
-    expect(
-      document.getElementById("processing-center")?.getAttribute("role"),
-    ).toBe("region");
-  } finally {
-    await act(async () => root.unmount());
-    useTaskCenter.setState(useTaskCenter.getInitialState(), true);
-    host.remove();
-  }
-});
+  },
+);

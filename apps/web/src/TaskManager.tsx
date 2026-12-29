@@ -214,7 +214,6 @@ function TaskRow({
 }) {
   const { id, job } = round;
   const selected = useTaskCenter((s) => s.expanded[id]);
-  const focused = useTaskCenter((s) => s.focusedId === id);
   const telemetry = useTelemetry((s) =>
     frozen ? job.telemetry : s.get(job.documentId),
   );
@@ -229,11 +228,8 @@ function TaskRow({
   return (
     <article
       className="task-row"
-      data-round={id}
-      data-focused={focused || undefined}
       data-frozen={frozen || undefined}
       {...tone(stageTone(stage))}
-      tabIndex={-1}
       aria-label={doc.title}
     >
       <div className="task-line">
@@ -386,7 +382,6 @@ export function TaskManager({
   const completed = useTaskCenter((s) => s.completed);
   const error = useTaskCenter((s) => s.error);
   const loading = useTaskCenter((s) => s.updated === undefined);
-  const focusRequest = useTaskCenter((s) => s.focusRequest);
   const docs = useMemo(
     () => new Map(documents.map((doc) => [doc.id, doc])),
     [documents],
@@ -426,11 +421,7 @@ export function TaskManager({
   const title = useRef<HTMLHeadingElement>(null);
   function close() {
     const { trigger } = useTaskCenter.getState();
-    useTaskCenter.setState({
-      open: false,
-      trigger: undefined,
-      focusedId: undefined,
-    });
+    useTaskCenter.setState({ open: false, trigger: undefined });
     if (
       trigger?.isConnected &&
       !trigger.closest("[hidden],[inert],[data-background]")
@@ -467,20 +458,8 @@ export function TaskManager({
     };
   }, [slot, open]);
   useLayoutEffect(() => {
-    if (!open) return;
-    const { focusedId } = useTaskCenter.getState();
-    const row = panel.current?.querySelector<HTMLElement>(
-      `[data-round="${focusedId}"]`,
-    );
-    (row ?? title.current)?.focus({ preventScroll: true });
-    row?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
-    if (!focusedId) return;
-    const timer = setTimeout(
-      () => useTaskCenter.setState({ focusedId: undefined }),
-      1800,
-    );
-    return () => clearTimeout(timer);
-  }, [open, focusRequest]);
+    if (open) title.current?.focus({ preventScroll: true });
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     function escape(event: KeyboardEvent) {
@@ -528,11 +507,7 @@ export function TaskManager({
                   : undefined,
             )}
             data-active={!!active || undefined}
-            onClick={(e) =>
-              open
-                ? close()
-                : openTaskCenter(undefined, undefined, e.currentTarget)
-            }
+            onClick={(e) => (open ? close() : openTaskCenter(e.currentTarget))}
           >
             {completed && !warning ? (
               <Check aria-label="全部完成" />

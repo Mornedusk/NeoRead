@@ -6,7 +6,7 @@ import { TaskManager } from "./TaskManager";
 import type { Processing, Document as Paper } from "@neoread/core";
 import { api } from "@neoread/api";
 import { ProcessingMonitor } from "./ProcessingStatus";
-import { useProcessing } from "./processing-center";
+import { openTaskCenter, useProcessing } from "./processing-center";
 import { useReaderStore } from "./store";
 import { installMotionPreference } from "./motion";
 import { readFileSync } from "node:fs";
@@ -48,7 +48,8 @@ function metrics(done: number, rate: number, elapsedMs: number) {
     ],
   };
 }
-const openDocument = vi.fn(),
+const selectDocument = vi.fn(),
+  openDocument = vi.fn(),
   settings = vi.fn();
 let root: Root, host: HTMLDivElement;
 let job: Processing;
@@ -65,15 +66,18 @@ function Manager({ jobs }: { jobs: Processing[] }) {
     />
   );
 }
-function Probe() {
+function Probe({
+  placement = "row",
+}: {
+  placement?: "row" | "cover" | "reader";
+}) {
   const { jobs } = useProcessing();
   return (
     <>
-      <div onClick={openDocument} onDoubleClick={openDocument}>
+      <div onClick={selectDocument} onDoubleClick={openDocument}>
         <ProcessingMonitor
-          placement="row"
+          placement={placement}
           job={jobs[0]}
-          title="文献标题"
           onSettings={settings}
         />
       </div>
@@ -93,11 +97,8 @@ beforeEach(() => {
     },
   );
   job = { ...initial };
-  vi.mocked(api.processing)
-    .mockClear()
-    .mockImplementation(async () => [job]);
-  openDocument.mockClear();
-  settings.mockClear();
+  vi.clearAllMocks();
+  vi.mocked(api.processing).mockImplementation(async () => [job]);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -115,12 +116,37 @@ afterEach(async () => {
 const tick = () => act(async () => vi.advanceTimersByTimeAsync(1200));
 const panel = () => document.querySelector<HTMLElement>(".task-row")!;
 async function expand() {
-  const button = host.querySelector<HTMLButtonElement>(".monitor-trigger")!;
-  expect(button.getAttribute("aria-label")).toContain("处理任务");
-  await act(async () => button.click());
-  expect(panel()).toBeTruthy();
+  await act(async () => openTaskCenter());
+  await act(async () =>
+    panel()
+      .querySelector<HTMLButtonElement>("[aria-current=step] button")!
+      .click(),
+  );
 }
-it("shares measurements across the inline trigger and task center without opening the paper", async () => {
+function clickAndDoubleClick(target: HTMLElement) {
+  target.click();
+  target.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+}
+it.each(["row", "cover", "reader"] as const)(
+  "lets clicks on the %s progress reach its parent without opening the task center",
+  async (placement) => {
+    await act(async () => root.render(<Probe placement={placement} />));
+    const progress = host.querySelector<HTMLElement>("[role=progressbar]")!;
+    expect(progress.closest("[data-row-action]")).toBeNull();
+    expect(
+      host.querySelector(".monitor-trigger, .monitor-line > svg, button"),
+    ).toBeNull();
+    await act(async () => clickAndDoubleClick(progress));
+    expect(selectDocument).toHaveBeenCalledOnce();
+    expect(openDocument).toHaveBeenCalledOnce();
+    expect(host.querySelector("#processing-center")).toBeNull();
+  },
+);
+it("lets the reader receive pointer events underneath the floating progress except on quick actions", () => {
+  expect(css).toMatch(/\.recognition-progress\s*{[^}]*pointer-events: none;/);
+  expect(css).toMatch(/\.monitor-quick\s*{[^}]*pointer-events: auto;/);
+});
+it("shares measurements across inline progress and the task center without opening the paper", async () => {
   await act(async () => root.render(<Probe />));
   expect(host.textContent).not.toContain("页/秒");
   expect(host.querySelector(".monitor-chart")).toBeNull();
@@ -208,9 +234,7 @@ it("shares measurements across the inline trigger and task center without openin
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     ),
   );
-  expect(host.querySelector("button")?.getAttribute("aria-expanded")).toBe(
-    "false",
-  );
+  expect(panel()).toBeNull();
 });
 it("shows the live full-book reparse instead of the previous layout", async () => {
   job = {
@@ -320,14 +344,11 @@ it("reserves separate grid cells for narrow cover labels, percentages and contro
   const container = (width: number) =>
     css.split(`@container (width < ${width}px) {`)[1].split(/\n}/)[0];
   const narrow = container(172);
-  expect(narrow).toContain(
-    "grid-template-columns: minmax(0, 1fr) auto auto auto",
-  );
+  expect(narrow).toContain("grid-template-columns: minmax(0, 1fr) auto auto;");
   expect(narrow).not.toContain("margin-right: auto");
   const cells = [
     ".monitor-label",
     ".monitor-line strong",
-    ".monitor-line > svg",
     ".monitor-line > .monitor-quick",
   ];
   cells.forEach((selector, index) => {
@@ -350,12 +371,7 @@ it("uses the app motion preference and drops a completed cover immediately", asy
   const draw = () =>
     act(async () =>
       root.render(
-        <ProcessingMonitor
-          placement="cover"
-          job={job}
-          title="文献标题"
-          onSettings={settings}
-        />,
+        <ProcessingMonitor placement="cover" job={job} onSettings={settings} />,
       ),
     );
   await draw();
@@ -390,19 +406,42 @@ it("shares the retry lock between the failed stage and its task row", async () =
   await act(async () => {});
   expect(openDocument).not.toHaveBeenCalled();
 });
-it("can start translation when it is off", async () => {
-  job = {
-    ...initial,
-    phase: "translating",
-    status: "paused",
-    enabled: false,
-    manualTranslation: true,
-  };
-  await act(async () => root.render(<Probe />));
-  await act(async () => host.querySelector("button")!.click());
-  expect(api.setAssistance).toHaveBeenCalledExactlyOnceWith("doc", "start");
+async function checkIsolatedAction(selector: string) {
+  const action = host.querySelector<HTMLElement>(selector)!;
+  expect(action.hasAttribute("data-row-action")).toBe(true);
+  await act(async () => clickAndDoubleClick(action));
+  expect(selectDocument).not.toHaveBeenCalled();
   expect(openDocument).not.toHaveBeenCalled();
+  expect(host.querySelector("#processing-center")).toBeNull();
+}
+it("isolates the row retry button", async () => {
+  job = { ...initial, status: "failed" };
+  await act(async () => root.render(<Probe />));
+  await checkIsolatedAction('button[aria-label="重试解析"]');
+  expect(api.process).toHaveBeenCalledExactlyOnceWith("doc");
 });
+it("keeps the reader settings button interactive", async () => {
+  job = { ...initial, phase: "translating", status: "waiting" };
+  await act(async () => root.render(<Probe placement="reader" />));
+  await checkIsolatedAction('button[aria-label="前往 AI 设置"]');
+  expect(settings).toHaveBeenCalledOnce();
+});
+it.each(["row", "cover"] as const)(
+  "isolates manual translation on the %s",
+  async (placement) => {
+    job = {
+      ...initial,
+      phase: "translating",
+      status: "paused",
+      enabled: false,
+      manualTranslation: true,
+    };
+    await act(async () => root.render(<Probe placement={placement} />));
+    await checkIsolatedAction('button[aria-label="翻译"]');
+    if (placement === "cover") await checkIsolatedAction(".cover-analyze");
+    expect(api.setAssistance).toHaveBeenCalledExactlyOnceWith("doc", "start");
+  },
+);
 
 it("shows the configured translation instance and allows pausing only resumable translation", async () => {
   useReaderStore.setState({
@@ -616,7 +655,6 @@ it("updates only the subscribed document on a telemetry-only poll", async () => 
             <ProcessingMonitor
               placement="row"
               job={row}
-              title={row.documentId}
               onSettings={settings}
             />
           </Profiler>

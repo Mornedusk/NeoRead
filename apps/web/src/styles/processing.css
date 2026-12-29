@@ -1,5 +1,6 @@
 .recognition-progress {
   position: absolute;
+  pointer-events: none;
   z-index: 8;
   top: 12px;
   left: 50%;
@@ -50,8 +51,6 @@
 }
 
 .monitor-quick {
-  position: relative;
-  z-index: 1;
   pointer-events: auto;
   color: var(--tone);
 }
@@ -87,29 +86,11 @@
 .monitor-rate {
   color: var(--muted-foreground);
 }
-.monitor-line svg {
-  flex: none;
-}
-.monitor-trigger {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  inset: 0;
-  cursor: pointer;
-  border-radius: inherit;
-}
-.monitor-trigger:hover {
-  background: color-mix(in srgb, var(--tone) 5%, transparent);
-}
-.monitor-trigger:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
 
 @container (width < 172px) {
   .monitor-line {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     row-gap: 2px;
   }
   .monitor-label {
@@ -122,12 +103,8 @@
     grid-column: 2;
     grid-row: 1;
   }
-  .monitor-line > svg {
-    grid-column: 3;
-    grid-row: 1;
-  }
   .monitor-line > .monitor-quick {
-    grid-column: 4;
+    grid-column: 3;
     grid-row: 1;
   }
   .monitor-count {
@@ -486,16 +463,11 @@
   font-size: 11px;
 }
 .task-row {
-  outline: none;
   padding: 6px 8px 9px;
   border-radius: 10px;
 }
 .task-row + .task-row {
   box-shadow: 0 -1px color-mix(in srgb, var(--border) 60%, transparent);
-}
-.task-row[data-focused] {
-  background: color-mix(in srgb, var(--tone) 6%, var(--surface));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 20%, transparent);
 }
 .task-title {
   max-width: 100%;

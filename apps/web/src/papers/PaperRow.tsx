@@ -204,7 +204,6 @@ export const PaperRow = memo(function PaperRow({
         <ProcessingMonitor
           placement="row"
           job={job}
-          title={doc.title}
           onSettings={events.onSettings}
         />
       )}
@@ -386,7 +385,6 @@ export const PaperRow = memo(function PaperRow({
                       <ProcessingMonitor
                         placement="row"
                         job={job}
-                        title={doc.title}
                         onSettings={events.onSettings}
                       />
                     </div>

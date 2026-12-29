@@ -339,7 +339,6 @@ export function Workspace({
               <ProcessingMonitor
                 placement="reader"
                 key={doc.id}
-                title={doc.title}
                 job={processing}
                 onSettings={() =>
                   openSettings({ tab: "agent", anchor: "settings-task-models" })

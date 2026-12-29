@@ -26,12 +26,7 @@ let root: Root, host: HTMLDivElement;
 const render = (job: Processing) =>
   act(() =>
     root.render(
-      <ProcessingMonitor
-        placement="cover"
-        title="示例文档"
-        job={job}
-        onSettings={() => {}}
-      />,
+      <ProcessingMonitor placement="cover" job={job} onSettings={() => {}} />,
     ),
   );
 beforeEach(() => {
@@ -92,13 +87,11 @@ it("shows local recognition from warmup through completion while translation is 
         <>
           <ProcessingMonitor
             placement="reader"
-            title="示例文档"
             onSettings={() => {}}
             job={job}
           />
           <ProcessingMonitor
             placement="cover"
-            title="示例文档"
             job={job}
             onSettings={() => {}}
           />
@@ -134,7 +127,6 @@ it("does not flash completed recognition when opening a document", () => {
     root.render(
       <ProcessingMonitor
         placement="reader"
-        title="示例文档"
         onSettings={() => {}}
         job={{
           ...book(),

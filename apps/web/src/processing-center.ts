@@ -22,9 +22,7 @@ type Center = {
   completed: boolean;
   open: boolean;
   expanded: Record<string, StageKey | "current">;
-  focusedId?: string;
   trigger?: HTMLElement;
-  focusRequest: number;
   locks: ReadonlySet<string>;
   batch?: BatchCommand;
 };
@@ -37,7 +35,6 @@ const initial: Center = {
   completed: false,
   open: false,
   expanded: {},
-  focusRequest: 0,
   locks: new Set(),
 };
 export const useTaskCenter = create<Center>(() => initial);
@@ -46,25 +43,10 @@ export const useTelemetry = create<ReadonlyMap<string, ProcessingTelemetry>>(
 );
 const { getState: state, setState: update } = useTaskCenter;
 
-export function openTaskCenter(
-  documentId?: string,
-  stage?: StageKey,
-  trigger?: HTMLElement,
-) {
-  const { live, history, expanded, focusRequest, open } = state();
-  const target =
-    documentId &&
-    [...live, ...history].find((r) => r.job.documentId === documentId);
-  update({
-    open: true,
-    trigger,
-    focusedId: target ? target.id : undefined,
-    focusRequest: focusRequest + 1,
-    expanded: target
-      ? { ...expanded, [target.id]: stage ?? "current" }
-      : expanded,
-  });
-  if (!open) void refreshProcessing();
+export function openTaskCenter(trigger?: HTMLElement) {
+  if (state().open) return;
+  update({ open: true, trigger });
+  void refreshProcessing();
 }
 export function expandTask(id: string, stage?: StageKey | "current") {
   const expanded = { ...state().expanded };

@@ -113,7 +113,6 @@ function Window({
             key={j.documentId}
             placement={view === "library" ? "cover" : "reader"}
             job={j}
-            title={"文献" + j.documentId}
             onSettings={openSettings}
           />
         ))}
@@ -184,11 +183,13 @@ it("counts documents once, compares two charts and moves only the button between
   expect(toggle().title).toContain("运行 2 篇，排队 1 篇");
   expect(toggle().getAttribute("aria-expanded")).toBe("false");
   expect(api.localEngine).not.toHaveBeenCalled();
-  await click('main [aria-label*="文献A"]');
+  await click(".task-toggle");
   const region = panel();
   expect(region.id).toBe(toggle().getAttribute("aria-controls"));
   expect(toggle().getAttribute("aria-expanded")).toBe("true");
-  expect(document.activeElement).toBe(query(".task-row[data-focused]"));
+  expect(document.activeElement).toBe(query("#task-heading"));
+  expect(region.querySelector(".task-details")).toBeNull();
+  await click('[aria-label="展开文献A"]');
   expect(region.textContent).toContain("2 运行 · 1 排队");
   expect(region.textContent).toContain("本地识别 · RTX 4060 · 6/8 槽");
   expect(query(".task-title").disabled).toBe(true);
@@ -221,30 +222,43 @@ it("counts documents once, compares two charts and moves only the button between
   expect(panel()).toBe(region);
   await escape();
   expect(panel()).toBeNull();
+  expect(document.activeElement).toBe(toggle());
   expect(vi.mocked(api.localEngine).mock.calls[0][0]?.aborted).toBe(true);
+});
+
+it("returns focus to the pulse button when it toggles the panel closed", async () => {
+  await render();
+  await click(".task-toggle");
+  expect(document.activeElement).toBe(query("#task-heading"));
+  await click(".task-toggle");
+  expect(panel()).toBeNull();
+  expect(toggle().getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(toggle());
 });
 
 it.each([
   ["library", 750],
   ["reader", 420],
-] as const)("locates the frozen round during %s exit", async (view, delay) => {
-  rows = [layout];
-  await render(view);
-  rows = [{ ...done, telemetry: { layout: metric(3) } }];
-  await tick(1200);
-  const button = query("[data-leaving=true] .monitor-trigger");
-  expect(button.disabled).toBe(false);
-  await tick(delay - 1);
-  await click(".monitor-trigger");
-  expect(
-    query(".task-row[data-frozen][data-focused] .monitor-chart"),
-  ).toBeTruthy();
-  expect(panel().textContent).toContain("峰值 3.0 页/秒");
-  await tick(1);
-  expect(query(".monitor-trigger")).toBeNull();
-  await escape();
-  expect(document.activeElement).toBe(toggle());
-});
+] as const)(
+  "keeps the %s exit passive and the frozen round accessible from the pulse button",
+  async (view, delay) => {
+    rows = [layout];
+    await render(view);
+    rows = [{ ...done, telemetry: { layout: metric(3) } }];
+    await tick(1200);
+    await tick(delay - 1);
+    await click("[data-leaving=true] [role=progressbar]");
+    expect(panel()).toBeNull();
+    await tick(1);
+    expect(query("main .monitor-summary")).toBeNull();
+    await click(".task-toggle");
+    await click('[data-frozen] [aria-label="展开文献A"]');
+    expect(query("[data-frozen] .monitor-chart")).toBeTruthy();
+    expect(panel().textContent).toContain("峰值 3.0 页/秒");
+    await escape();
+    expect(document.activeElement).toBe(toggle());
+  },
+);
 
 it("waits for independent recognition, flashes for three seconds, reopens and clears locally", async () => {
   rows = [parallel, done];
@@ -357,8 +371,10 @@ it("keeps an expanded round when it moves groups and separates subsequent retran
   expect(toggle().textContent).toBe("1");
   rows = [{ ...text, telemetry: { translation: metric(3) } }, layout];
   await tick(1200);
-  await click('main [aria-label*="文献B"]');
-  expect(query("[data-focused]").textContent).toContain("峰值 3.0 块/秒");
+  await click('[aria-label="展开文献B"]');
+  expect(
+    query('.task-row:not([data-frozen])[aria-label="文献B"]').textContent,
+  ).toContain("峰值 3.0 块/秒");
   rows = [{ ...finish, telemetry: { translation: metric(4) } }, done];
   await tick(1200);
   expect(row.textContent).toContain("峰值 2.0 块/秒");
@@ -394,7 +410,8 @@ it("counts only pending blocks and archives image fallbacks without a success fl
   await render();
   expect(query(".cover-processing").dataset.tone).toBe("agent");
   expect(toggle().title).toContain("运行 1 篇");
-  await click(".monitor-trigger");
+  await click(".task-toggle");
+  await click('[aria-label="展开文献A"]');
   expect(query(".task-group h3").textContent).toBe("进行中（1）");
   expect(query(".task-details").textContent).toContain("剩余 20 块");
   expect(query(".task-details").textContent).toContain("未识别 10 块");

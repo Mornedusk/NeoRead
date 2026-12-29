@@ -1,18 +1,6 @@
 import { useEffect, useState } from "react";
-import {
-  ChevronDown,
-  Languages,
-  RefreshCw,
-  Settings2,
-  Pause,
-  Play,
-} from "lucide-react";
-import {
-  useTaskCenter,
-  useTelemetry,
-  runTask,
-  openTaskCenter,
-} from "./processing-center";
+import { Languages, RefreshCw, Settings2, Pause, Play } from "lucide-react";
+import { useTaskCenter, useTelemetry, runTask } from "./processing-center";
 import type { Processing } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { toast } from "sonner";
@@ -31,7 +19,6 @@ import {
 type MonitorProps = {
   job?: Processing;
   placement: "reader" | "row" | "cover";
-  title: string;
   onSettings: () => void;
 };
 function shortLabel(s: Stage, job: Processing, reader: boolean) {
@@ -88,9 +75,10 @@ export function TaskAction({
       variant={compact ? "ghost" : "secondary"}
       aria-label={label}
       title={label}
-      className={compact ? "monitor-quick" : undefined}
+      className={compact ? "monitor-quick" : "disabled:pointer-events-auto"}
       data-row-action
       disabled={command !== "settings" && disabled}
+      onDoubleClick={(e) => e.stopPropagation()}
       onClick={(e) => {
         e.stopPropagation();
         if (command === "settings") onSettings();
@@ -106,7 +94,6 @@ export function TaskAction({
 export function ProcessingMonitor({
   job,
   placement,
-  title,
   onSettings,
 }: MonitorProps) {
   const flow = job && pipeline(job);
@@ -134,17 +121,28 @@ export function ProcessingMonitor({
   const key = leaving ? last : current;
   const stage = key && flow?.[key];
   if (!job || !flow) return null;
-  const manual =
+  const translate =
     !reader && !current && flow.commands.translation === "start" ? (
-      <span className={cover ? "cover-analyze" : undefined} data-row-action>
-        <TaskAction
-          job={job}
-          stage={flow.translation}
-          onSettings={onSettings}
-          compact={false}
-        />
-      </span>
+      <TaskAction
+        job={job}
+        stage={flow.translation}
+        onSettings={onSettings}
+        compact={false}
+      />
     ) : null;
+  const manual =
+    cover && translate ? (
+      <span
+        className="cover-analyze"
+        data-row-action
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        {translate}
+      </span>
+    ) : (
+      translate
+    );
   if (!stage)
     return (
       manual ??
@@ -165,14 +163,10 @@ export function ProcessingMonitor({
       }
       {...tone(stageTone(stage))}
       data-leaving={leaving}
-      data-row-action
-      onClick={(e) => e.stopPropagation()}
-      onDoubleClick={(e) => e.stopPropagation()}
     >
       {manual}
       <MonitorContent
         job={job}
-        title={title}
         stage={stage}
         reader={reader}
         leaving={leaving}
@@ -184,14 +178,12 @@ export function ProcessingMonitor({
 
 function MonitorContent({
   job,
-  title,
   stage,
   reader,
   leaving,
   onSettings,
 }: {
   job: Processing;
-  title: string;
   stage: Stage;
   reader: boolean;
   leaving: boolean;
@@ -199,14 +191,6 @@ function MonitorContent({
 }) {
   const telemetry = useTelemetry((state) => state.get(job.documentId));
   const data = telemetry?.[stage.key] ?? stage.telemetry;
-  const expanded = useTaskCenter((s) => {
-    if (!s.open) return false;
-    const match = (t: (typeof s.live)[number]) =>
-      t.job.documentId === job.documentId;
-    const round =
-      s.live.find(match) ?? (leaving ? s.history.find(match) : undefined);
-    return !!round && !!s.expanded[round.id];
-  });
   const chart = throughput({ ...stage, telemetry: data });
   const label = shortLabel(stage, job, reader);
   const { key, done, total, value } = stage;
@@ -216,49 +200,29 @@ function MonitorContent({
       ? undefined
       : formatRate(key, data.currentRate);
   return (
-    <>
-      <button
-        type="button"
-        className="monitor-trigger"
-        aria-controls="processing-center"
-        aria-expanded={expanded}
-        onClick={(e) => openTaskCenter(job.documentId, key, e.currentTarget)}
-        aria-label={[
-          "查看处理任务",
-          title,
-          label,
-          total ? done + "/" + total : undefined,
-          percent,
-          rate,
-        ]
-          .filter(Boolean)
-          .join("，")}
-      />
-      <div
-        className="monitor-summary"
-        key={key}
-        data-active={!leaving && stage.status === "running"}
-      >
-        <div className="monitor-line">
-          <span className="monitor-label">{label}</span>
-          {total > 0 && (
-            <span className="monitor-count">
-              {reader || job.bookLayout
-                ? done + " / " + total
-                : done + "/" + total}
-              {job.bookLayout && key === "layout" ? " 页" : ""}
-            </span>
+    <div
+      className="monitor-summary"
+      key={key}
+      data-active={!leaving && stage.status === "running"}
+    >
+      <div className="monitor-line">
+        <span className="monitor-label">{label}</span>
+        {total > 0 && (
+          <span className="monitor-count">
+            {reader || job.bookLayout
+              ? done + " / " + total
+              : done + "/" + total}
+            {job.bookLayout && key === "layout" ? " 页" : ""}
+          </span>
+        )}
+        {rate && <span className="monitor-rate">{rate}</span>}
+        <strong>{percent}</strong>
+        {!leaving &&
+          (stage.status === "failed" || stage.status === "waiting") && (
+            <TaskAction job={job} stage={stage} onSettings={onSettings} />
           )}
-          {rate && <span className="monitor-rate">{rate}</span>}
-          <strong>{percent}</strong>
-          <ChevronDown aria-hidden size={13} />
-          {!leaving &&
-            (stage.status === "failed" || stage.status === "waiting") && (
-              <TaskAction job={job} stage={stage} onSettings={onSettings} />
-            )}
-        </div>
-        <MiniProgress label={label} stage={stage} chart={chart} />
       </div>
-    </>
+      <MiniProgress label={label} stage={stage} chart={chart} />
+    </div>
   );
 }
