@@ -109,8 +109,26 @@
 @container (width < 172px) {
   .monitor-line {
     display: grid;
-    grid-template-columns: auto 1fr auto auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
     row-gap: 2px;
+  }
+  .monitor-label {
+    grid-column: 1;
+    grid-row: 1;
+    margin-right: 0;
+    max-width: 100%;
+  }
+  .monitor-line strong {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .monitor-line > svg {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .monitor-line > .monitor-quick {
+    grid-column: 4;
+    grid-row: 1;
   }
   .monitor-count {
     grid-column: 1 / 3;
@@ -121,11 +139,11 @@
     grid-row: 2;
     text-align: right;
   }
-  .monitor-line strong {
-    grid-column: 3;
-  }
 }
 @container (width < 117px) {
+  .monitor-count {
+    grid-column: 1 / -1;
+  }
   .monitor-rate {
     grid-row: 3;
     grid-column: 1 / -1;

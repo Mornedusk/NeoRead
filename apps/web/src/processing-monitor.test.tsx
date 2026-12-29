@@ -316,6 +316,34 @@ it("routes assistant waits to AI settings", async () => {
   expect(settings).toHaveBeenCalledOnce();
   expect(openDocument).not.toHaveBeenCalled();
 });
+it("reserves separate grid cells for narrow cover labels, percentages and controls", () => {
+  const container = (width: number) =>
+    css.split(`@container (width < ${width}px) {`)[1].split(/\n}/)[0];
+  const narrow = container(172);
+  expect(narrow).toContain(
+    "grid-template-columns: minmax(0, 1fr) auto auto auto",
+  );
+  expect(narrow).not.toContain("margin-right: auto");
+  const cells = [
+    ".monitor-label",
+    ".monitor-line strong",
+    ".monitor-line > svg",
+    ".monitor-line > .monitor-quick",
+  ];
+  cells.forEach((selector, index) => {
+    const rule = narrow.split(selector + " {")[1].split("}")[0];
+    expect(rule).toContain(`grid-column: ${index + 1};`);
+    expect(rule).toContain("grid-row: 1;");
+  });
+  expect(narrow).toMatch(/\.monitor-label\s*{[^}]*margin-right: 0;/);
+  expect(narrow).toMatch(/\.monitor-label\s*{[^}]*max-width: 100%;/);
+  expect(narrow).toMatch(/\.monitor-count\s*{[^}]*grid-column: 1 \/ 3;/);
+  expect(narrow).toMatch(/\.monitor-rate\s*{[^}]*grid-column: 3 \/ -1;/);
+  const tiny = container(117);
+  expect(tiny).toMatch(/\.monitor-count\s*{[^}]*grid-column: 1 \/ -1;/);
+  expect(tiny).toMatch(/\.monitor-rate\s*{[^}]*grid-row: 3;/);
+});
+
 it("uses the app motion preference and drops a completed cover immediately", async () => {
   useReaderStore.getState().setTheme({ reducedMotion: true });
   expect(document.documentElement.dataset.reducedMotion).toBe("true");
