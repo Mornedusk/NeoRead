@@ -2,33 +2,11 @@ package neoread
 
 import (
 	"context"
-	"strings"
 	"testing"
 )
 
-func TestPaperParsingCannotBePaused(t *testing.T) {
-	for _, status := range []string{"queued", "running", "failed"} {
-		t.Run(status, func(t *testing.T) {
-			s, p := processingFixture(t)
-			s.Token = "test-secret"
-			p.Status = status
-			if err := s.Store.saveProcessing(p); err != nil {
-				t.Fatal(err)
-			}
-			w := request(t, s, "POST", "/api/documents/doc/assistance", strings.NewReader(`{"action":"pause"}`))
-			if w.Code != 409 {
-				t.Fatalf("mandatory parsing accepted pause: %d %s", w.Code, w.Body.String())
-			}
-			got, err := s.Store.processing("doc")
-			if err != nil || !got.Enabled || got.Status != status || got.Phase != "learning" {
-				t.Fatalf("pause changed parsing: %+v %v", got, err)
-			}
-		})
-	}
-}
-
 func TestPaperParsingRetryPreservesManualTranslation(t *testing.T) {
-	for _, action := range []string{"start", "resume"} {
+	for _, action := range []string{"start", "retry"} {
 		t.Run(action, func(t *testing.T) {
 			s, _ := processingFixture(t)
 			p := importedProcessing("doc", false, `{"autoTranslateMaxPages":0}`)
@@ -36,7 +14,11 @@ func TestPaperParsingRetryPreservesManualTranslation(t *testing.T) {
 			if err := s.Store.saveProcessing(p); err != nil {
 				t.Fatal(err)
 			}
-			p = assistanceRequest(t, s, action)
+			if action == "retry" {
+				p = controlRequest(t, s, stageLayout, action).Processing
+			} else {
+				p = assistanceRequest(t, s, action)
+			}
 			if !p.Enabled || p.Phase != "learning" || p.Status != "queued" || p.AutoTranslateMaxPages == nil || *p.AutoTranslateMaxPages != 0 {
 				t.Fatalf("retry changed translation preference: %+v", p)
 			}
@@ -66,7 +48,7 @@ func TestPaperParsingRetryReturnsSavedProcessing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	returned := assistanceRequest(t, s, "resume")
+	returned := controlRequest(t, s, stageLayout, "retry").Processing
 	saved, err := s.Store.processing("doc")
 	if err != nil {
 		t.Fatal(err)
@@ -76,15 +58,15 @@ func TestPaperParsingRetryReturnsSavedProcessing(t *testing.T) {
 	}
 }
 
-func TestStartupRecoversPausedPaperParsingOnly(t *testing.T) {
+func TestStartupRespectsPausedParsing(t *testing.T) {
 	for _, tc := range []struct {
-		name, library, phase   string
-		retranslating, recover bool
+		name, library, phase string
+		retranslating        bool
 	}{
-		{"paper parsing", "papers", "learning", false, true},
-		{"paper translation", "papers", "translating", false, false},
-		{"book parsing", "books", "learning", false, false},
-		{"retranslation", "papers", "learning", true, false},
+		{"paper parsing", "papers", "learning", false},
+		{"paper translation", "papers", "translating", false},
+		{"book parsing", "books", "learning", false},
+		{"retranslation", "papers", "learning", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, p := processingFixture(t)
@@ -99,20 +81,10 @@ func TestStartupRecoversPausedPaperParsingOnly(t *testing.T) {
 			cancel()
 			s.StartProcessing(ctx)()
 			got, err := s.Store.processing("doc")
-			if err != nil || got.Enabled != tc.recover {
+			if err != nil || got.Enabled {
 				t.Fatalf("wrong recovery: %+v %v", got, err)
 			}
-			if tc.recover {
-				if got.Status != "queued" || got.AutoTranslateMaxPages == nil || *got.AutoTranslateMaxPages != 0 {
-					t.Fatalf("recovery must queue parsing without translation: %+v", got)
-				}
-				if err := s.processing.learnPDF(context.Background(), &got); err != nil {
-					t.Fatal(err)
-				}
-				if got.PagesDone != 2 || !got.ManualTranslation || got.Enabled {
-					t.Fatalf("recovery started translation: %+v", got)
-				}
-			} else if got.Status != "paused" {
+			if got.Status != "paused" {
 				t.Fatalf("unrelated pause changed: %+v", got)
 			}
 		})

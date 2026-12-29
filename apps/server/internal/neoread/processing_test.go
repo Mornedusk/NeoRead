@@ -12,6 +12,18 @@ import (
 	"testing"
 )
 
+// Simulate both queue claims in synchronous translation tests.
+func (s *processingService) processTranslation(ctx context.Context, p *Processing) error {
+	reparse := p.Reparsing
+	if err := s.processTranslationStage(ctx, p); err != nil {
+		return err
+	}
+	if reparse && !p.Reparsing && p.Status == "queued" {
+		return s.processTranslationStage(ctx, p)
+	}
+	return nil
+}
+
 func processingFixture(t *testing.T) (*Server, Processing) {
 	t.Helper()
 	store, e := OpenStore(t.TempDir())

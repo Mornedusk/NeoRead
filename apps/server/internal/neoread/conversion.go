@@ -48,6 +48,10 @@ func conversionItem(b PDFBlock) (TranslationBlock, bool) {
 	return TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "idle", Conversion: kind, Sentences: []TranslationSentence{}}, true
 }
 
+func retryConversion(tx *sql.Tx, doc string, row TranslationBlock) (sql.Result, error) {
+	return tx.Exec("UPDATE translations SET status='pending',body=?,priority=0 WHERE document_id=? AND block_id=? AND source_hash=? AND status='failed'", jsonText(row), doc, row.BlockID, row.SourceHash)
+}
+
 func admitConversion(tx *sql.Tx, documentID string, item TranslationBlock, page, pos int, reparse bool) (sql.Result, error) {
 	return tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body,priority,conversion_page,layout_order)
  VALUES(?,?,?,'pending',?,?,?,?)
@@ -191,7 +195,7 @@ func conversionSideEffects(tx *sql.Tx, documentID string, t TranslationBlock) er
 	return nil
 }
 
-const conversionEligible = `(t.priority=1 OR COALESCE(json_extract(p.body,'$.conversionsPaused'),0)=0)`
+const conversionEligible = `(t.priority=1 OR (COALESCE(json_extract(p.body,'$.paused.vision'),0)=0 AND COALESCE(json_extract(p.body,'$.conversionsPaused'),0)=0))`
 const conversionCandidates = `SELECT t.document_id,t.block_id,t.source_hash FROM translations t INDEXED BY conversion_queue
  CROSS JOIN documents d ON d.id=t.document_id CROSS JOIN document_processing p ON p.document_id=t.document_id
  WHERE t.status='pending' AND t.conversion_page IS NOT NULL AND d.deleted_at='' AND t.priority=? AND ` + conversionEligible
@@ -258,7 +262,7 @@ type conversionClaim struct {
 }
 
 func (c *conversionClaim) paused(p *Processing) bool {
-	return c.Priority == 0 && p.ConversionsPaused
+	return c.Priority == 0 && p.isPaused(stageVision)
 }
 
 // A reparse changes the manifest run even when the crop has the same key.
@@ -305,7 +309,10 @@ func (s *processingService) claimCandidate(ctx context.Context, doc string, key 
 	}
 	row.Status = "running"
 	if row.Priority == 0 {
-		ctx, release = s.registerBatchClaim(doc, token, ctx, release)
+		finish := release
+		var unregister func()
+		ctx, unregister = s.queue.stages.register(doc, stageVision, ctx)
+		release = func() { unregister(); finish() }
 	}
 	if v, ok := s.counts.Load(doc); ok {
 		c := v.(conversionTotals)
@@ -314,27 +321,6 @@ func (s *processingService) claimCandidate(ctx context.Context, doc string, key 
 	}
 	s.translation.publishChanges(doc, []TranslationBlock{row})
 	return block, conversionClaim{TranslationBlock: row, generation: m.Run, token: token, ctx: ctx, release: release}, nil
-}
-
-// Register before dropping the claim lock. Pause detaches this entire batch
-// under the same lock, so a concurrent resume can only start a fresh batch.
-func (s *processingService) registerBatchClaim(doc, token string, parent context.Context, release func()) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(parent)
-	v, _ := s.batchCancels.LoadOrStore(doc, make(map[string]context.CancelFunc))
-	v.(map[string]context.CancelFunc)[token] = cancel
-	return ctx, func() {
-		cancel()
-		unlock := s.Store.processingLocks.lock(doc)
-		if v, ok := s.batchCancels.Load(doc); ok {
-			batch := v.(map[string]context.CancelFunc)
-			delete(batch, token)
-			if len(batch) == 0 {
-				s.batchCancels.Delete(doc)
-			}
-		}
-		unlock()
-		release()
-	}
 }
 
 var errStaleConversion = errors.New("superseded conversion")
@@ -366,7 +352,7 @@ func (s *processingService) conversionReady(doc string, claim conversionClaim) e
 		if err != nil {
 			return err
 		}
-		if p.Reparsing || claim.paused(&p) || p.Converting != nil && p.Converting.Status == "running" {
+		if p.Reparsing || p.isPaused(stageVision) || p.Converting != nil && p.Converting.Status == "running" {
 			return nil
 		}
 		p.Converting = &ProcessingStage{Status: "running", Detail: "本地识别文字、公式与表格"}
@@ -690,12 +676,12 @@ func (c conversionTotals) project(db conversionReader, p *Processing) error {
 	p.ConversionsDone, p.ConversionsTotal = done, total
 	p.ConversionsFailed = failed
 	if done+failed >= total {
-		p.ConversionsPaused = false
+		p.setPaused(stageVision, false)
 	}
 	switch {
 	case total == 0:
 		p.Converting = nil
-	case p.ConversionsPaused:
+	case p.isPaused(stageVision):
 		p.Converting = &ProcessingStage{Status: "paused", Detail: "识别已暂停"}
 	case done+failed < total:
 		if c.running == 0 || p.Converting == nil || p.Converting.Status != "running" {

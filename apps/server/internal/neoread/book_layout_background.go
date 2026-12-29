@@ -30,7 +30,6 @@ type bookLayoutProgress struct {
 type bookLayoutState struct {
 	mu      sync.Mutex
 	locks   map[string]*sync.Mutex
-	runs    map[string]context.CancelFunc
 	outline map[string][]int
 }
 
@@ -48,16 +47,6 @@ func (s *processingService) bookLayoutLock(id string) *sync.Mutex {
 	return s.bookLayout.locks[id]
 }
 
-// interruptBookLayout stops a background batch so a requested chapter parses
-// first. The batch stays queued and resumes after the chapter.
-func (s *processingService) interruptBookLayout(id string) {
-	s.bookLayout.mu.Lock()
-	defer s.bookLayout.mu.Unlock()
-	if cancel := s.bookLayout.runs[id]; cancel != nil {
-		cancel()
-	}
-}
-
 // queueBookLayout schedules chapter-based PDFs that do not yet have a job.
 func (s *Store) queueBookLayout() error {
 	_, err := s.DB.Exec(`INSERT OR IGNORE INTO book_layout_jobs(document_id,status)
@@ -71,14 +60,14 @@ func (s *processingService) prioritizeBookLayout(doc string) error {
 	defer s.Store.processingLocks.lock(doc)()
 	var status string
 	err := s.Store.DB.QueryRow("SELECT status FROM book_layout_jobs WHERE document_id=?", doc).Scan(&status)
-	if errors.Is(err, sql.ErrNoRows) || status == "complete" {
+	if errors.Is(err, sql.ErrNoRows) || status == "complete" || status == "paused" {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 	if status == "failed" {
-		return s.transitionBookLayoutLocked(doc, status, "queued", bookLayoutProgress{})
+		return s.transitionBookLayoutLocked(doc, status, "queued", bookLayoutProgress{}, nil)
 	}
 	_, err = s.Store.DB.Exec("UPDATE book_layout_jobs SET priority=? WHERE document_id=?", now(), doc)
 	return err
@@ -103,7 +92,7 @@ func (s *processingService) bookLayoutWorker(ctx context.Context) {
 		// A requested chapter owns the layout lane until its pages are parsed.
 		err := s.Store.DB.QueryRowContext(ctx, `SELECT j.document_id FROM book_layout_jobs j
  JOIN documents d ON d.id=j.document_id LEFT JOIN document_processing p ON p.document_id=d.id
- WHERE j.status IN ('queued','running') AND d.type='pdf' AND d.by_chapter=1 AND d.deleted_at=''
+ WHERE j.status='queued' AND COALESCE(json_extract(p.body,'$.paused.layout'),0)=0 AND d.type='pdf' AND d.by_chapter=1 AND d.deleted_at=''
  AND COALESCE(json_extract(p.body,'$.retranslating'),0)=0 AND NOT
  (COALESCE(p.phase,'')='learning' AND p.status IN ('queued','running'))
  ORDER BY (j.document_id=?) DESC,j.priority DESC, j.rowid LIMIT 1`, s.focus.load().DocumentID).Scan(&documentID)
@@ -120,23 +109,26 @@ func (s *processingService) bookLayoutWorker(ctx context.Context) {
 }
 
 func (s *processingService) runBookLayoutBatch(ctx context.Context, documentID string) {
-	run, cancel := context.WithCancel(ctx)
-	s.bookLayout.mu.Lock()
-	if s.bookLayout.runs == nil {
-		s.bookLayout.runs = map[string]context.CancelFunc{}
-	}
-	s.bookLayout.runs[documentID] = cancel
-	s.bookLayout.mu.Unlock()
-	defer func() {
-		s.bookLayout.mu.Lock()
-		delete(s.bookLayout.runs, documentID)
-		s.bookLayout.mu.Unlock()
-		cancel()
-	}()
 	lock := s.bookLayoutLock(documentID)
 	lock.Lock()
 	defer lock.Unlock()
-	_, _ = s.Store.DB.Exec("UPDATE book_layout_jobs SET status='running' WHERE document_id=?", documentID)
+	// Recheck eligibility under the same lock as pause and foreground claims.
+	unlock := s.Store.processingLocks.lock(documentID)
+	result, err := s.Store.DB.Exec(`UPDATE book_layout_jobs SET status='running' WHERE document_id=? AND status='queued'
+ AND NOT EXISTS(SELECT 1 FROM document_processing p WHERE p.document_id=book_layout_jobs.document_id AND
+ (json_extract(p.body,'$.paused.layout')=1 OR json_extract(p.body,'$.retranslating')=1 OR (p.phase='learning' AND p.status IN ('queued','running'))))`, documentID)
+	if err != nil {
+		unlock()
+		s.diagnosticEvent(slog.LevelError, "book.layout.progress_failed", "documentId", documentID)
+		return
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		unlock()
+		return
+	}
+	run, unregister := s.queue.stages.register(documentID, stageLayout, ctx)
+	unlock()
+	defer unregister()
 	started := time.Now()
 	batch := bookLayoutBatch{}
 	progress, err := s.parseBookBatch(run, documentID, &batch)
@@ -147,7 +139,7 @@ func (s *processingService) runBookLayoutBatch(ctx context.Context, documentID s
 		// Search already extracts unparsed pages; refresh it once with the
 		// parsed geometry rather than after every batch.
 		_ = s.Store.queueDocumentCorpus(documentID)
-	case err != nil && run.Err() == nil:
+	case err != nil && run.Err() == nil && !errors.Is(err, context.Canceled):
 		status = "failed"
 	}
 	// One terminal event per batch names the book, the chapter and its pages,
@@ -177,14 +169,19 @@ func (s *processingService) runBookLayoutBatch(ctx context.Context, documentID s
 
 func (s *processingService) finishBookLayout(documentID, status string, progress bookLayoutProgress) {
 	defer s.Store.processingLocks.lock(documentID)()
-	if err := s.transitionBookLayoutLocked(documentID, "running", status, progress); err != nil {
+	var previous string
+	err := s.Store.DB.QueryRow("SELECT status FROM book_layout_jobs WHERE document_id=?", documentID).Scan(&previous)
+	if err == nil && bookLayoutActive(previous) {
+		err = s.transitionBookLayoutLocked(documentID, previous, status, progress, nil)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		s.diagnosticEvent(slog.LevelError, "book.layout.progress_failed", "documentId", documentID)
 	}
 }
 
 // Only a queued or running producer can supply more blocks. Commit a change
 // of that boundary and the consumer's derived state in the same transaction.
-func (s *processingService) transitionBookLayoutLocked(doc, previous, status string, progress bookLayoutProgress) error {
+func (s *processingService) transitionBookLayoutLocked(doc, previous, status string, progress bookLayoutProgress, controlled *Processing) error {
 	const query = `UPDATE book_layout_jobs SET status=?,pages_done=max(pages_done,?),pages_total=max(pages_total,?),
  priority=CASE WHEN status='failed' AND ?='queued' THEN ? ELSE priority END WHERE document_id=?`
 	update := func(db processingWriter) error {
@@ -204,7 +201,13 @@ func (s *processingService) transitionBookLayoutLocked(doc, previous, status str
 		// for the next successful publication.
 		m = layoutManifest{}
 	}
-	if err = s.reconcileConversionsLocked(doc, m, func(tx *sql.Tx, _ *Processing) error { return update(tx) }); err != nil {
+	if err = s.reconcileConversionsLocked(doc, m, func(tx *sql.Tx, p *Processing) error {
+		if controlled != nil {
+			*p = *controlled
+			p.setPaused(stageLayout, status == "paused")
+		}
+		return update(tx)
+	}); err != nil {
 		return err
 	}
 	if status == "complete" {

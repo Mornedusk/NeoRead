@@ -44,7 +44,7 @@ func (plan *translationPlan) write(tx *sql.Tx, m layoutManifest) error {
 		return translationRejection{404, "文档不存在"}
 	}
 	for _, row := range plan.retryOCR {
-		result, err := tx.Exec("UPDATE translations SET status='pending',body=?,priority=0 WHERE document_id=? AND block_id=? AND source_hash=? AND status='failed'", jsonText(row), id, row.BlockID, row.SourceHash)
+		result, err := retryConversion(tx, id, row)
 		if err != nil {
 			return err
 		}

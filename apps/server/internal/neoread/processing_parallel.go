@@ -26,6 +26,9 @@ const (
 // The translation lane owns its counters and state. Serialize read/merge/write in
 // Store so lane progress and queue requests never overwrite each other.
 func mergeProcessing(current, update Processing, op processingUpdate) Processing {
+	if op != controlProgress && op != conversionProgress && (current.isPaused(current.queueStage()) || current.Status == "paused") {
+		return current
+	}
 	switch op {
 	case learningFailure:
 		// A chapter already handed off to translation owns its own terminal state.
@@ -37,7 +40,7 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 		// Queue and assistance commands own the text policy, never the concurrent
 		// conversion counters or the published layout revision.
 		update.Converting = current.Converting
-		update.ConversionsPaused = current.ConversionsPaused
+		update.Paused = current.Paused
 		update.ConversionsFailed = current.ConversionsFailed
 		update.ConversionsDone, update.ConversionsTotal = current.ConversionsDone, current.ConversionsTotal
 		update.LayoutRevision = current.LayoutRevision
@@ -49,8 +52,10 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 		current.PagesDone, current.PagesTotal, current.Detail = update.PagesDone, update.PagesTotal, update.Detail
 		return current
 	case conversionProgress:
+		if current.isPaused(stageVision) {
+			return current
+		}
 		current.Converting = update.Converting
-		current.ConversionsPaused = update.ConversionsPaused
 		current.ConversionsFailed = update.ConversionsFailed
 		current.ConversionsDone, current.ConversionsTotal = update.ConversionsDone, update.ConversionsTotal
 		return current
@@ -82,6 +87,11 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 				current.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译指定段落"}
 			} else {
 				current.TranslationScopeKind = ""
+				// The explicit scope is exhausted. It never authorizes the remaining document.
+				if !current.Enabled {
+					current.Phase = "ready"
+					current.Status, current.Detail = "paused", "等待手动翻译"
+				}
 			}
 		}
 	case retryFailed, wakeWaiting, recoverRunning, restoreInterrupted:
@@ -105,8 +115,10 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 }
 func aggregateProcessing(p *Processing) {
 	normalizeNoTextProcessing(p)
-	if !p.Enabled && len(p.TranslationBlocks) == 0 {
+	if p.isPaused(stageTranslation) {
 		p.Status, p.Detail = "paused", "翻译已暂停"
+	}
+	if p.Status == "paused" {
 		return
 	}
 	if stage := p.Translating; stage != nil && stage.Status != "complete" {
@@ -152,7 +164,10 @@ func (p *Processing) awaitOCR() {
 }
 
 // Translation starts after the PDF manifest is published.
-func (s *processingService) processTranslation(ctx context.Context, p *Processing) error {
+func (s *processingService) processTranslationStage(ctx context.Context, p *Processing) error {
+	if p.Status == "paused" || p.isPaused(p.queueStage()) {
+		return nil
+	}
 	if stage := p.Translating; stage != nil && stage.Status != "queued" && stage.Status != "running" {
 		if stage.Status == "failed" {
 			return errors.New(stage.Detail)
@@ -169,7 +184,8 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 	} else {
 		runErr = s.Store.updateProcessing(work, translationProgress)
 	}
-	if runErr == nil && !work.Enabled && len(work.TranslationBlocks) == 0 {
+	// Release the layout lease before the queued translation can be claimed.
+	if runErr == nil && p.Reparsing {
 		latest, err := s.Store.processing(p.DocumentID)
 		if err == nil {
 			*p = latest
@@ -185,7 +201,7 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 		}
 		runErr = s.translateContent(ctx, &work, m)
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || errors.Is(runErr, context.Canceled) {
 		work.Status, work.Detail = "queued", "已暂停，将在下次启动时继续"
 	} else if runErr != nil {
 		work.Status, work.Detail = "failed", runErr.Error()

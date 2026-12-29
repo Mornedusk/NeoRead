@@ -85,6 +85,13 @@ func (s *translationService) resumeTranslation(p Processing, op processingUpdate
 		return err
 	}
 	p = mergeProcessing(current, p, op)
+	if op == controlProgress {
+		p.setPaused(stageTranslation, false)
+	}
+	return s.resumeTranslationLocked(p, op)
+}
+
+func (s *translationService) resumeTranslationLocked(p Processing, op processingUpdate) error {
 	plan := translationPlan{state: p}
 	if p.Reparsing {
 		// A retry must not admit work from the superseded manifest.

@@ -83,7 +83,7 @@ func TestRetranslationPreservesTextFormulasAndSnapshotAcrossRestart(t *testing.T
 		t.Fatal("duplicate restart accepted", out.Code)
 	}
 	p = assistanceRequest(t, s, "pause")
-	if p.Enabled || !p.Retranslating {
+	if !p.isPaused(stageLayout) || !p.Retranslating {
 		t.Fatal(p)
 	}
 	store, err := OpenStore(s.Store.Root)

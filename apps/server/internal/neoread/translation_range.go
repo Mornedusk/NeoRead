@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"log/slog"
@@ -175,6 +176,9 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 	} else if err != nil {
 		return plan, err
 	}
+	if afterLayout && p.isPaused(stageLayout) {
+		return plan, context.Canceled
+	}
 	if p.Retranslating {
 		return plan, translationRejection{409, "正文正在重新解析，请稍后再试"}
 	}
@@ -283,6 +287,10 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 		p.Translating = nil
 	}
 	if plan.result.Parsing {
+		if p.isPaused(stageLayout) {
+			return plan, translationRejection{409, "请先继续版面解析"}
+		}
+		p.setPaused(stageTranslation, false)
 		p.Enabled, p.Chapter = true, req.chapter
 		p.TranslationScopeKind = "chapter"
 		p.Phase, p.Status, p.Detail = "learning", "queued", "等待解析本章"
@@ -368,6 +376,8 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 		return translationPlan{}, nil
 	}
 	p.Chapter = nil
+	p.setPaused(stageTranslation, false)
+	p.Status = "queued"
 	if req.chapter != nil {
 		p.Enabled = true
 		p.TranslationScopeKind = "chapter"

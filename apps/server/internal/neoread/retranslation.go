@@ -192,7 +192,7 @@ func (p *Processing) beginReparse() {
 	p.PagesDone = 0
 	p.WaitReason = ""
 	p.Translating, p.Converting = nil, nil
-	p.ConversionsPaused = false
+	p.Paused = nil
 	p.TranslationsDone, p.TranslationsTotal = 0, 0
 	p.ConversionsDone, p.ConversionsFailed, p.ConversionsTotal = 0, 0, 0
 }

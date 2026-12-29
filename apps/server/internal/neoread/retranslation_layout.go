@@ -61,8 +61,8 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 			if phase == "materializing" {
 				code = "save"
 			}
-			if ctx.Err() != nil {
-				level, outcome, code = slog.LevelInfo, "canceled", string(fault.KindOf(ctx.Err()))
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+				level, outcome, code = slog.LevelInfo, "canceled", string(fault.ErrorCanceled)
 			}
 		}
 		s.diagnosticEvent(level, "document.reparse.finish", "documentId", d.ID, "type", d.Type, "runId", options.LayoutRun, "durationMs", time.Since(started).Milliseconds(), "outcome", outcome, "count", units, "phase", phase, "errorCode", code)
@@ -81,9 +81,8 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 			return fingerprintErr
 		}
 		work := filepath.Join(filepath.Dir(dir), "retranslation-layout-work")
-		p.beginReparse()
 		p.Status, p.Detail = "running", "正在重新解析全文版面"
-		if err = s.Store.saveProcessing(*p); err != nil {
+		if err = s.Store.updateProcessing(*p, reparseLayoutProgress); err != nil {
 			return err
 		}
 		finish, stageErr := s.startUsageStage(d.ID, "learning")
@@ -123,7 +122,7 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 	prepared.Reparsing = false
 	prepared.LayoutRevision = options.LayoutRun
 	prepared.PagesDone, prepared.PagesTotal = m.Pages, m.Pages
-	prepared.Detail = "等待翻译正文"
+	prepared.Status, prepared.Detail = "queued", "等待翻译正文"
 	prepared.Translating = &ProcessingStage{Status: "queued", Detail: prepared.Detail}
 	if limit := p.AutoTranslateMaxPages; options.Automatic && !chapterOnly && limit != nil {
 		manual = *limit == 0 || m.Pages > *limit
@@ -186,7 +185,7 @@ ON CONFLICT(document_id) DO UPDATE SET status='queued'`, p.DocumentID); err != n
 		prepared.CompletedAt = ""
 		prepared.Phase, prepared.Status = "translating", "paused"
 		prepared.Enabled = false
-		prepared.ManualTranslation = manual
+		prepared.ManualTranslation = true
 		prepared.Detail = "解析完成，等待手动翻译"
 		if chapterOnly {
 			prepared.Detail = "解析完成，可按章节翻译"

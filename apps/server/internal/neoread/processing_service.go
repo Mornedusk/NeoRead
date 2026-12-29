@@ -18,7 +18,6 @@ type cropRecognizer interface {
 type processingService struct {
 	focus                      focusState
 	counts                     sync.Map // document ID -> conversionTotals, serialized by processingLocks
-	batchCancels               sync.Map // document ID -> map[claim token]context.CancelFunc, serialized by processingLocks
 	conversionWake, layoutWake chan struct{}
 
 	*documentAccess
@@ -37,6 +36,7 @@ func (s *processingService) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/reading-focus", s.setReadingFocus)
 	mux.HandleFunc("DELETE /api/reading-focus", s.setReadingFocus)
 	mux.HandleFunc("GET /api/processing", s.processingList)
+	mux.HandleFunc("POST /api/documents/{id}/processing/control", s.processingControl)
 	mux.HandleFunc("POST /api/documents/{id}/processing", s.retryProcessing)
 	mux.HandleFunc("GET /api/documents/{id}/assistance", s.getAssistance)
 	mux.HandleFunc("POST /api/documents/{id}/assistance", s.setAssistance)

@@ -7,7 +7,7 @@ import (
 )
 
 // Writers hold the document lock. Published clocks and sample slices are immutable.
-// Only the list endpoint projects these process-local clocks onto the wire.
+// Processing views project these process-local clocks onto the wire.
 type processingTelemetry struct {
 	Layout      *stageTelemetry `json:"layout,omitempty"`
 	Vision      *stageTelemetry `json:"vision,omitempty"`

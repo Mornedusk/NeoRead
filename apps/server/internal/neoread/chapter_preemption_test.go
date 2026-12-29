@@ -410,7 +410,7 @@ func TestParagraphCannotExpandOrDowngradeChapterScope(t *testing.T) {
 	}
 }
 
-func TestPausingScopedTranslationClearsScopeKind(t *testing.T) {
+func TestPausingScopedTranslationRetainsScopeKind(t *testing.T) {
 	for _, kind := range []string{"paragraph", "chapter"} {
 		t.Run(kind, func(t *testing.T) {
 			s, _, chapter, _ := chapterPreemptionFixture(t)
@@ -423,8 +423,8 @@ func TestPausingScopedTranslationClearsScopeKind(t *testing.T) {
 				t.Fatal(err)
 			}
 			p = assistanceRequest(t, s, "pause")
-			if p.Enabled || len(p.TranslationBlocks) != 0 || p.TranslationScopeKind != "" {
-				t.Fatal("pause left an executable scope", p)
+			if !p.isPaused(stageTranslation) || len(p.TranslationBlocks) == 0 || p.TranslationScopeKind != kind {
+				t.Fatal("pause lost the scope", p)
 			}
 		})
 	}

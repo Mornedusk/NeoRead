@@ -115,7 +115,9 @@ func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work 
 	defer func() {
 		level := slog.LevelInfo
 		outcome := "complete"
-		if result != nil {
+		if ctx.Err() != nil || errors.Is(result, context.Canceled) {
+			outcome = "canceled"
+		} else if result != nil {
 			level = slog.LevelError
 			outcome = "failed"
 		}
@@ -211,10 +213,8 @@ func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work 
 		}
 		if p.Retranslating {
 			saveErr = s.Store.updateProcessing(*p, reparseLayoutProgress)
-		} else if p.Chapter != nil {
-			saveErr = s.Store.updateProcessing(*p, chapterLayoutProgress)
 		} else {
-			saveErr = s.Store.updateProcessing(*p, controlProgress)
+			saveErr = s.Store.updateProcessing(*p, chapterLayoutProgress)
 		}
 		return saveErr
 	})
@@ -353,8 +353,6 @@ func (s *processingService) learnBookChapter(ctx context.Context, d Document, p 
 		return err
 	}
 	if start, end, ok := chapterWindow(known, items, p.Chapter.From, p.Chapter.To); ok {
-		// The requested chapter goes ahead of background book parsing.
-		s.interruptBookLayout(d.ID)
 		lock := s.bookLayoutLock(d.ID)
 		lock.Lock()
 		defer lock.Unlock()

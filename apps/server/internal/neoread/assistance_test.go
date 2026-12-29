@@ -54,7 +54,7 @@ func TestAssistancePauseSurvivesRestart(t *testing.T) {
 	p = assistanceRequest(t, s, "pause")
 	s.StartProcessing(ctx)()
 	got, _ = s.Store.processing("doc")
-	if got.Enabled || got.Status != "paused" {
+	if !got.isPaused(stageTranslation) || got.Status != "paused" {
 		t.Fatalf("pause lost on restart: %+v", got)
 	}
 	if r := request(t, s, "POST", "/api/documents/doc/processing", nil); r.Code != 409 {
@@ -66,7 +66,7 @@ func TestAssistanceJoinsProcessingWithoutCancellingChat(t *testing.T) {
 	s.Token = "test-secret"
 	p.Phase = "translating"
 	_ = s.Store.saveProcessing(p)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := s.processing.queue.stages.register("doc", stageTranslation, t.Context())
 	task := &documentTask{cancel: cancel, done: make(chan struct{})}
 	s.processing.queue.active = map[string]*documentTask{"doc": task}
 	chat, finish, e := s.beginDocumentTask(context.Background(), "doc")
@@ -78,11 +78,11 @@ func TestAssistanceJoinsProcessingWithoutCancellingChat(t *testing.T) {
 		<-ctx.Done()
 		p.Status = "failed"
 		p.Enabled = true
-		_ = s.Store.saveProcessing(p)
+		_ = s.Store.updateProcessing(p, translationProgress)
 		s.processing.queue.finish("doc", task)
 	}()
 	got := assistanceRequest(t, s, "pause")
-	if got.Enabled || got.Status != "paused" {
+	if !got.isPaused(stageTranslation) || got.Status != "paused" {
 		t.Fatalf("stale worker overwrote pause: %+v", got)
 	}
 	if chat.Err() != nil {

@@ -82,7 +82,7 @@ func TestConversionPauseReleasesSlotsAndResumesRemainingCrops(t *testing.T) {
 	}
 	saved := conversionStatus(t, s, first)
 	p := assistanceRequest(t, s, "pause_conversion")
-	if !p.ConversionsPaused || p.Converting == nil || p.Converting.Status != "paused" || p.Converting.Detail != "识别已暂停" || p.ConversionsDone != 1 {
+	if !p.isPaused(stageVision) || p.Converting == nil || p.Converting.Status != "paused" || p.Converting.Detail != "识别已暂停" || p.ConversionsDone != 1 {
 		t.Fatal(p, p.Converting)
 	}
 	waitFor := func(doc, status string) Processing {
@@ -107,7 +107,7 @@ func TestConversionPauseReleasesSlotsAndResumesRemainingCrops(t *testing.T) {
 		t.Fatal(other)
 	}
 	p = waitFor("doc", "paused")
-	if !p.ConversionsPaused || p.Status != "running" || p.Translating == nil || p.Translating.Status != "running" || chat.Err() != nil {
+	if !p.isPaused(stageVision) || p.Status != "running" || p.Translating == nil || p.Translating.Status != "running" || chat.Err() != nil {
 		t.Fatal(p, p.Translating, chat.Err())
 	}
 	for _, b := range m.Blocks[1:] {
@@ -117,14 +117,14 @@ func TestConversionPauseReleasesSlotsAndResumesRemainingCrops(t *testing.T) {
 	}
 	close(resume)
 	p = assistanceRequest(t, s, "resume_conversion")
-	if p.ConversionsPaused || p.Converting == nil || p.Converting.Status != "queued" || p.Converting.Detail != "等待本地识别" {
+	if p.isPaused(stageVision) || p.Converting == nil || p.Converting.Status != "queued" || p.Converting.Detail != "等待本地识别" {
 		t.Fatal(p, p.Converting)
 	}
 	p = waitFor("doc", "complete")
-	if p.ConversionsPaused || p.ConversionsDone != 3 || p.ConversionsFailed != 0 || firstCalls.Load() != 1 || saved.Status != "complete" || jsonText(saved) != jsonText(conversionStatus(t, s, first)) {
+	if p.isPaused(stageVision) || p.ConversionsDone != 3 || p.ConversionsFailed != 0 || firstCalls.Load() != 1 || saved.Status != "complete" || jsonText(saved) != jsonText(conversionStatus(t, s, first)) {
 		t.Fatal(p, saved, firstCalls.Load())
 	}
-	if p = assistanceRequest(t, s, "pause_conversion"); p.ConversionsPaused || p.Converting == nil || p.Converting.Status != "complete" {
+	if p = assistanceRequest(t, s, "pause_conversion"); p.isPaused(stageVision) || p.Converting == nil || p.Converting.Status != "complete" {
 		t.Fatal(p)
 	}
 }
@@ -153,7 +153,7 @@ func TestConversionPauseRecoveryAndExplicitRetry(t *testing.T) {
 	defer restarted.Close()
 	restarted.processing.recoverConversions()
 	p, err := store.processing("doc")
-	if err != nil || !p.ConversionsPaused || p.Converting == nil || p.Converting.Status != "paused" || conversionStatus(t, restarted, m.Blocks[0]).Status != "pending" {
+	if err != nil || !p.isPaused(stageVision) || p.Converting == nil || p.Converting.Status != "paused" || conversionStatus(t, restarted, m.Blocks[0]).Status != "pending" {
 		t.Fatal(p, err)
 	}
 	for _, q := range []struct {
@@ -192,7 +192,7 @@ func TestConversionPauseRecoveryAndExplicitRetry(t *testing.T) {
 			t.Fatal("wrong manual crop", c)
 		}
 		p, err = store.processing(doc)
-		if err != nil || p.ConversionsDone != i+1 || p.ConversionsPaused != (want == "paused") || p.Converting == nil || p.Converting.Status != want {
+		if err != nil || p.ConversionsDone != i+1 || p.isPaused(stageVision) != (want == "paused") || p.Converting == nil || p.Converting.Status != want {
 			t.Fatal(p, p.Converting, err)
 		}
 	}
@@ -253,7 +253,7 @@ func TestConversionPauseBetweenSelectionAndClaim(t *testing.T) {
 	prepareReparseDocument(t, s)
 	w := request(t, s, "POST", "/api/documents/doc/reparse", nil)
 	p, err := s.Store.processing(doc)
-	if w.Code != 202 || err != nil || !p.Reparsing || p.ConversionsPaused || p.Converting != nil {
+	if w.Code != 202 || err != nil || !p.Reparsing || p.isPaused(stageVision) || p.Converting != nil {
 		t.Fatal(w.Code, w.Body.String(), p, err)
 	}
 }

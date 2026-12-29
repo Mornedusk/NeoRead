@@ -23,13 +23,66 @@ type ProcessingStage struct {
 	Detail  string `json:"detail"`
 	Warning string `json:"warning,omitempty"`
 }
+type ProcessingPause struct {
+	Layout      bool `json:"layout,omitempty"`
+	Vision      bool `json:"vision,omitempty"`
+	Translation bool `json:"translation,omitempty"`
+}
+
+func (p Processing) isPaused(stage string) bool {
+	if p.Paused == nil {
+		return false
+	}
+	switch stage {
+	case stageLayout:
+		return p.Paused.Layout
+	case stageVision:
+		return p.Paused.Vision
+	case stageTranslation:
+		return p.Paused.Translation
+	}
+	return false
+}
+
+// Processing snapshots share pointers. Replace the flags instead of mutating a prior snapshot.
+func (p *Processing) setPaused(stage string, paused bool) {
+	var flags ProcessingPause
+	if p.Paused != nil {
+		flags = *p.Paused
+	}
+	switch stage {
+	case stageLayout:
+		flags.Layout = paused
+	case stageVision:
+		flags.Vision = paused
+	case stageTranslation:
+		flags.Translation = paused
+	}
+	p.Paused = nil
+	if flags != (ProcessingPause{}) {
+		p.Paused = &flags
+	}
+}
+
+func (p Processing) queueStage() string {
+	if p.Reparsing || p.Phase == "learning" {
+		return stageLayout
+	}
+	return stageTranslation
+}
+
+func (p Processing) runnable() bool {
+	return p.Status != "paused" && !p.isPaused(p.queueStage()) && (p.Enabled || len(p.TranslationBlocks) > 0)
+}
+
 type Processing struct {
-	AutoTranslateMaxPages *int   `json:"autoTranslateMaxPages,omitempty"`
-	ManualTranslation     bool   `json:"manualTranslation,omitempty"`
-	Enabled               bool   `json:"enabled"`
-	Retranslating         bool   `json:"retranslating,omitempty"`
-	Reparsing             bool   `json:"reparsing,omitempty"`
-	LayoutRevision        string `json:"layoutRevision,omitempty"`
+	Paused                *ProcessingPause `json:"paused,omitempty"`
+	AutoTranslateMaxPages *int             `json:"autoTranslateMaxPages,omitempty"`
+	ManualTranslation     bool             `json:"manualTranslation,omitempty"`
+	Enabled               bool             `json:"enabled"`
+	Retranslating         bool             `json:"retranslating,omitempty"`
+	Reparsing             bool             `json:"reparsing,omitempty"`
+	LayoutRevision        string           `json:"layoutRevision,omitempty"`
 	retiredSuccesses      int
 	deferredOCR           map[string]bool // block ID -> replace a completed translation
 	// TranslationBlocks isolates explicit units from inactive full-document work.
@@ -40,7 +93,6 @@ type Processing struct {
 	Translating *ProcessingStage `json:"translating,omitempty"`
 	// OCR can supply text to the translation lane. Formula and table jobs are independent.
 	Converting        *ProcessingStage `json:"converting,omitempty"`
-	ConversionsPaused bool             `json:"conversionsPaused,omitempty"`
 	ConversionsDone   int              `json:"conversionsDone,omitempty"`
 	ConversionsFailed int              `json:"conversionsFailed,omitempty"`
 	ConversionsTotal  int              `json:"conversionsTotal,omitempty"`
@@ -133,12 +185,22 @@ type processingRecord struct {
 func decodeProcessing(body string, p *Processing) error {
 	var record struct {
 		processingRecord
-		LegacyFailures int `json:"conversionFailures"`
+		LegacyVision   bool `json:"conversionsPaused"`
+		LegacyFailures int  `json:"conversionFailures"`
 	}
 	if err := json.Unmarshal([]byte(body), &record); err != nil {
 		return err
 	}
 	*p = record.Processing
+	if p.Paused != nil && *p.Paused == (ProcessingPause{}) {
+		p.Paused = nil
+	}
+	if record.LegacyVision {
+		p.setPaused(stageVision, true)
+	}
+	if !p.Enabled && p.Phase == "translating" && !p.ManualTranslation && p.Status == "paused" {
+		p.setPaused(stageTranslation, true)
+	}
 	// Older rows encoded one block ID here. Exact dependencies live on the crop rows.
 	if strings.HasPrefix(p.WaitReason, "ocr:") {
 		p.WaitReason = ocrWait
@@ -190,6 +252,9 @@ type processingWriter interface {
 
 func writeProcessing(db processingWriter, p Processing) error {
 	normalizeNoTextProcessing(&p)
+	if p.Paused != nil && *p.Paused == (ProcessingPause{}) {
+		p.Paused = nil
+	}
 	p.UpdatedAt = now()
 	record := processingRecord{Processing: p, DeferredOCR: p.deferredOCR}
 	if len(p.TranslationBlocks) > 0 {
@@ -213,18 +278,6 @@ func (s *Store) enableLegacyProcessing() error {
 	return err
 }
 
-// Older translation pause controls could also stop initial paper parsing.
-// Resume only that local stage and retain the user's decision not to translate.
-func (s *Store) recoverPausedPaperParsing() error {
-	_, err := s.DB.Exec(`UPDATE document_processing
- SET status='queued',body=json_set(body,'$.enabled',json('true'),'$.status','queued',
- '$.detail','等待解析 PDF','$.autoTranslateMaxPages',0,'$.updatedAt',?)
- WHERE phase='learning' AND status='paused' AND json_extract(body,'$.enabled')=0
- AND COALESCE(json_extract(body,'$.retranslating'),0)=0
- AND document_id IN (SELECT id FROM documents WHERE type='pdf' AND by_chapter=0)`, now())
-	return err
-}
-
 // Imports and explicit reparses capture this preference; settings never wake a job.
 // PDF books wait for an explicit chapter request before layout or translation.
 func importedProcessing(id string, byChapter bool, value string) Processing {
@@ -234,7 +287,7 @@ func importedProcessing(id string, byChapter bool, value string) Processing {
 	}
 	if byChapter {
 		// Book chapters are parsed and translated when the reader asks.
-		p.Enabled = true
+		p.Enabled, p.Status = true, "queued"
 		p.Translating = &ProcessingStage{Status: "complete", Detail: "可按章节翻译"}
 		aggregateProcessing(&p)
 		return p
@@ -278,10 +331,12 @@ type processingView struct {
 	Telemetry  *processingTelemetry `json:"telemetry,omitempty"`
 }
 
-func (s *processingService) processingViews() ([]processingView, error) {
-	rows, e := s.Store.DB.Query(`SELECT p.body,d.by_chapter,coalesce(j.status,''),coalesce(j.pages_done,0),coalesce(j.pages_total,0)
+const processingViewSQL = `SELECT p.body,d.by_chapter,coalesce(j.status,''),coalesce(j.pages_done,0),coalesce(j.pages_total,0)
  FROM document_processing p JOIN documents d ON d.id=p.document_id
- LEFT JOIN book_layout_jobs j ON j.document_id=d.id WHERE d.type='pdf' ORDER BY p.rowid DESC`)
+ LEFT JOIN book_layout_jobs j ON j.document_id=d.id WHERE d.type='pdf'`
+
+func (s *processingService) processingViews() ([]processingView, error) {
+	rows, e := s.Store.DB.Query(processingViewSQL + " ORDER BY p.rowid DESC")
 	if e != nil {
 		return nil, e
 	}
@@ -289,25 +344,36 @@ func (s *processingService) processingViews() ([]processingView, error) {
 
 	out := []processingView{}
 	for rows.Next() {
-		var b string
-		var p Processing
-		var book bool
-		var job bookLayoutProgress
-		if rows.Scan(&b, &book, &job.Status, &job.PagesDone, &job.PagesTotal) != nil || decodeProcessing(b, &p) != nil {
-			return nil, errors.New("解析进度损坏")
-		}
-		view := processingView{Processing: p}
-		if job.Status != "" {
-			view.BookLayout = &job
-		}
-		if t := s.Store.publishedTelemetry(p.DocumentID); t != nil {
-			snapshot := t.snapshot(time.Now(), !book || !bookLayoutActive(job.Status))
-			view.Telemetry = &snapshot
+		view, err := s.scanProcessingView(rows)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, view)
 	}
 	return out, rows.Err()
 }
+func (s *processingService) scanProcessingView(row interface{ Scan(...any) error }) (processingView, error) {
+	var b string
+	var p Processing
+	var book bool
+	var job bookLayoutProgress
+	if err := row.Scan(&b, &book, &job.Status, &job.PagesDone, &job.PagesTotal); err != nil {
+		return processingView{}, err
+	}
+	if decodeProcessing(b, &p) != nil {
+		return processingView{}, errors.New("解析进度损坏")
+	}
+	view := processingView{Processing: p}
+	if job.Status != "" {
+		view.BookLayout = &job
+	}
+	if t := s.Store.publishedTelemetry(p.DocumentID); t != nil {
+		snapshot := t.snapshot(time.Now(), !book || !bookLayoutActive(job.Status))
+		view.Telemetry = &snapshot
+	}
+	return view, nil
+}
+
 func (s *processingService) retryProcessing(w http.ResponseWriter, r *http.Request) {
 	p, err := s.retryDocument(r.PathValue("id"))
 	respondProcessing(w, p, err)
@@ -328,7 +394,7 @@ func (s *processingService) retryDocument(id string) (Processing, error) {
 	if e != nil {
 		return p, e
 	}
-	if !p.Enabled {
+	if !p.runnable() {
 		return p, translationRejection{409, "请先开始翻译"}
 	}
 	if p.Status == "complete" || p.Status == "running" && !hasFailedStage(p) {
@@ -419,9 +485,6 @@ func (s *processingService) start(parent context.Context, background ...func(con
 	if err := s.Store.enableLegacyProcessing(); err != nil {
 		log.Printf("cannot migrate processing state: %v", err)
 	}
-	if err := s.Store.recoverPausedPaperParsing(); err != nil {
-		log.Printf("cannot recover paper parsing: %v", err)
-	}
 	if _, err := s.Store.DB.Exec("UPDATE book_layout_jobs SET status='queued' WHERE status IN ('running','failed')"); err != nil {
 		s.diagnosticEvent(slog.LevelWarn, "book.layout.recover_failed", "errorCode", fault.KindOf(err))
 	}
@@ -452,7 +515,7 @@ func (s *processingService) start(parent context.Context, background ...func(con
 		}
 		rows.Close()
 		for _, p := range pending {
-			if !p.Enabled && len(p.TranslationBlocks) == 0 {
+			if !p.runnable() {
 				continue
 			}
 			p.Status = "queued"
@@ -481,7 +544,7 @@ func (s *processingService) start(parent context.Context, background ...func(con
 					// Leave a task that could not register runnable for the next poll.
 					p.Status = "queued"
 					p.Detail = "等待继续处理"
-					_ = s.Store.updateProcessing(p, controlProgress)
+					_ = s.Store.updateProcessing(p, recoverRunning)
 					s.queue.finish(p.DocumentID, task)
 					continue
 				}
@@ -499,10 +562,11 @@ func (s *processingService) start(parent context.Context, background ...func(con
 						}
 					}
 				} else {
-					e = s.processTranslation(work, &p)
+					e = s.processTranslationStage(work, &p)
 				}
+				canceled := work.Err() != nil || errors.Is(e, context.Canceled)
 				if e != nil && phase == "learning" {
-					if ctx.Err() != nil {
+					if canceled {
 						p.Status = "queued"
 						p.Detail = "已暂停，将在下次启动时继续"
 					} else {
@@ -513,11 +577,11 @@ func (s *processingService) start(parent context.Context, background ...func(con
 				}
 				level := slog.LevelInfo
 				kind := fault.Kind("")
-				if e != nil {
+				if e != nil && !canceled {
 					level = slog.LevelError
 					kind = fault.KindOf(e)
 				}
-				s.diagnosticEvent(level, "processing.finish", "taskId", taskID, "durationMs", time.Since(taskStarted).Milliseconds(), "documentId", p.DocumentID, "phase", phase, "errorCode", kind)
+				s.diagnosticEvent(level, "processing.finish", "taskId", taskID, "durationMs", time.Since(taskStarted).Milliseconds(), "documentId", p.DocumentID, "phase", phase, "canceled", canceled, "errorCode", kind)
 				finish()
 				s.queue.finish(p.DocumentID, task)
 			}
@@ -588,6 +652,9 @@ func (s *processingService) finishLearning(d Document, p *Processing) error {
 		return e
 	}
 	*p = latest
+	if p.isPaused(stageLayout) && p.Phase == "learning" {
+		return context.Canceled
+	}
 	m, e := s.readLayout(d.ID)
 	if errors.Is(e, os.ErrNotExist) && d.ByChapter && p.Chapter == nil {
 		p.Translating = &ProcessingStage{Status: "complete", Detail: "可按章节翻译"}

@@ -364,8 +364,8 @@ func TestBookRangeRequestResumesPausedProcessing(t *testing.T) {
 	if err := s.processing.learnPDF(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
-	if got := assistanceRequest(t, s, "pause"); got.Enabled {
-		t.Fatal("pause did not disable processing")
+	if got := assistanceRequest(t, s, "pause"); got.Status!=p.Status || got.Paused!=nil {
+		t.Fatal("pause started an inactive book")
 	}
 	if code, result := requestRange(t, s, 1, 1); code != 202 || result.Queued != 1 {
 		t.Fatalf("range request: %d %+v", code, result)
@@ -374,7 +374,7 @@ func TestBookRangeRequestResumesPausedProcessing(t *testing.T) {
 	if !p.Enabled || p.Status != "queued" {
 		t.Fatalf("explicit chapter request stayed paused: %+v", p)
 	}
-	if got := assistanceRequest(t, s, "pause"); got.Enabled {
+	if got := assistanceRequest(t, s, "pause"); got.runnable() || !got.isPaused(stageTranslation) {
 		t.Fatal("pause did not disable queued work")
 	}
 	if code, result := requestRange(t, s, 1, 1); code != 202 || result.Queued != 0 {

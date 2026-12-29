@@ -17,6 +17,7 @@ type processingQueue struct {
 	active  map[string]*documentTask
 	wakes   atomic.Uint64
 	control documentLocks
+	stages  stageRegistry
 }
 
 func (s *processingQueue) finish(id string, t *documentTask) {
@@ -46,7 +47,7 @@ func (s *processingQueue) wakeProcessing() {
 	}
 	rows.Close()
 	for _, p := range pending {
-		if p.WaitReason == ocrWait || (!p.Enabled && len(p.TranslationBlocks) == 0) {
+		if p.WaitReason == ocrWait || !p.runnable() {
 			continue
 		}
 		p.Status = "queued"
@@ -74,6 +75,7 @@ func (s *processingQueue) join(id string) {
 // Documents in the trash keep their queue position until restored.
 const claimProcessingSQL = `SELECT p.rowid,p.document_id FROM document_processing p JOIN documents d ON d.id=p.document_id
  WHERE d.type='pdf' AND p.phase=? AND p.status='queued' AND (json_extract(p.body,'$.enabled')=1 OR json_array_length(json_extract(p.body,'$.translationBlocks'))>0)
+ AND COALESCE(json_extract(p.body, CASE WHEN p.phase='learning' OR json_extract(p.body,'$.reparsing')=1 THEN '$.paused.layout' ELSE '$.paused.translation' END),0)=0
  AND d.deleted_at='' AND p.rowid>? ORDER BY p.rowid LIMIT 1`
 
 func (s *processingQueue) claim(ctx context.Context, phase string) (Processing, context.Context, *documentTask, error) {
@@ -110,7 +112,7 @@ func (s *processingQueue) claim(ctx context.Context, phase string) (Processing, 
 	if err != nil {
 		return p, nil, nil, err
 	}
-	if p.Phase != phase || p.Status != "queued" || (!p.Enabled && len(p.TranslationBlocks) == 0) {
+	if p.Phase != phase || p.Status != "queued" || !p.runnable() {
 		return p, nil, nil, errors.New("processing scope changed")
 	}
 	p.Status = "running"
@@ -121,7 +123,12 @@ func (s *processingQueue) claim(ctx context.Context, phase string) (Processing, 
 	if err := s.Store.updateProcessingLocked(p, replaceProcessing); err != nil {
 		return p, nil, nil, err
 	}
-	work, cancel := context.WithCancel(ctx)
+	stage := p.queueStage()
+	if stage == stageLayout {
+		// A foreground chapter takes precedence over the background book batch.
+		s.stages.cancel(doc, stageLayout)
+	}
+	work, cancel := s.stages.register(doc, stage, ctx)
 	task := &documentTask{cancel: cancel, done: make(chan struct{})}
 	s.mu.Lock()
 	s.active[p.DocumentID] = task
