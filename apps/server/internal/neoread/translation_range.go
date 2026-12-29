@@ -371,6 +371,10 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 	} else {
 		p.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译正文"}
 		p.WaitReason = ""
+		if afterLayout && len(p.TranslationBlocks) == 0 {
+			p.TranslationScopeKind = ""
+			p.Translating = &ProcessingStage{Status: "complete", Detail: "已完成"}
+		}
 	}
 	aggregateProcessing(&p)
 	plan.state = p

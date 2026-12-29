@@ -7,10 +7,58 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestChapterExtensionDuringLearningFinalization(t *testing.T) {
+	s, _, _, _ := chapterPreemptionFixture(t)
+	d, err := s.Store.ActiveDocument("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Store.processing(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Chapter, p.Phase, p.Status, p.Translating = &PageRange{2, 2}, "learning", "running", nil
+	if err := s.Store.saveProcessing(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.processing.learnBookChapter(t.Context(), d, &p); err != nil {
+		t.Fatal(err)
+	}
+	// Capture A immediately before the unlocked corpus build. Admit B while
+	// the build is preparing, then finish with the original worker snapshot.
+	a, err := s.Store.processing(d.ID)
+	if err != nil || !slices.Equal(a.TranslationBlocks, []string{"p2-b1"}) {
+		t.Fatal(a, err)
+	}
+	if _, err = s.processing.documentCorpus(t.Context(), d.ID, func() error {
+		if code, result := requestRange(t, s, 3, 3); code != 202 || result.Queued != 1 {
+			t.Fatal(code, result)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.processing.finishLearning(d, &a); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Store.updateProcessing(p, learningFailure); err != nil {
+		t.Fatal(err)
+	}
+	claimed, _, task, err := s.processing.queue.claim(t.Context(), "translating")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.processing.queue.finish(d.ID, task)
+	if claimed.Chapter != nil || claimed.TranslationsTotal != 2 || !slices.Equal(claimed.TranslationBlocks, []string{"p2-b1", "p3-b1"}) {
+		t.Fatal("lost accepted chapter", claimed)
+	}
+}
 
 func TestRunningChapterExtensionKeepsCumulativeProgress(t *testing.T) {
 	checkChapterExtension(t, false)

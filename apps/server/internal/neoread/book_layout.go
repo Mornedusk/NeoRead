@@ -389,12 +389,5 @@ func (s *processingService) learnBookChapter(ctx context.Context, d Document, p 
 		}
 	}
 	_, err := s.translation.enqueueTranslationLocked(translationRequest{document: d.ID, chapter: p.Chapter}, true)
-	if err == nil {
-		*p, err = s.Store.processing(d.ID)
-	}
-	if err != nil {
-		return err
-	}
-	p.Chapter = nil
-	return nil
+	return err
 }

@@ -489,7 +489,7 @@ func (s *processingService) start(parent context.Context, background ...func(con
 						p.Status = "failed"
 						p.Detail = e.Error()
 					}
-					_ = s.Store.updateProcessing(p, controlProgress)
+					_ = s.Store.updateProcessing(p, learningFailure)
 				}
 				level := slog.LevelInfo
 				kind := fault.Kind("")
@@ -528,7 +528,7 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 			return e
 		}
 	}
-	m, e := s.readLayout(d.ID)
+	_, e = s.cachedLayout(d.ID)
 	if errors.Is(e, os.ErrNotExist) && !d.ByChapter {
 		work := filepath.Join(s.Store.Root, "cache", d.ID, "analysis-work")
 		if e = s.runLayout(ctx, d, work, 0, 0, p); e != nil {
@@ -537,13 +537,10 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 		if e = s.publishLayout(ctx, d.ID, work, layoutTarget{pages: p.PagesTotal}); e != nil {
 			return e
 		}
-		m, e = s.readLayout(d.ID)
+		_, e = s.cachedLayout(d.ID)
 	}
 	if errors.Is(e, os.ErrNotExist) && d.ByChapter {
-		// No chapter has been parsed yet; nothing waits for translation.
-		p.Translating = &ProcessingStage{Status: "complete", Detail: "可按章节翻译"}
-		aggregateProcessing(p)
-		return s.Store.updateProcessing(*p, controlProgress)
+		return s.finishLearning(d, p)
 	}
 	if e != nil {
 		return e
@@ -556,19 +553,30 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 		}
 		_ = s.Store.queueDocumentCorpus(d.ID)
 	}
-	// Corpus preparation may overlap publication and OCR. Commit the counts
-	// and revision from one queue generation.
+	return s.finishLearning(d, p)
+}
+
+// Chapter admission owns the translation scope. Corpus preparation can overlap
+// further admissions and OCR, so derive the final projection under one lock.
+func (s *processingService) finishLearning(d Document, p *Processing) error {
+	// The paper's automatic translation limit is an input to the parse job.
+	// Changing settings while it runs must not change its authorization.
+	limit := p.AutoTranslateMaxPages
 	defer s.Store.processingLocks.lock(d.ID)()
-	m, e = s.readLayout(d.ID)
-	if e != nil {
-		return e
-	}
 	latest, e := s.Store.processing(d.ID)
 	if e != nil {
 		return e
 	}
-	p.LayoutRevision, p.Converting = latest.LayoutRevision, latest.Converting
-	p.deferredOCR = latest.deferredOCR
+	*p = latest
+	m, e := s.readLayout(d.ID)
+	if errors.Is(e, os.ErrNotExist) && d.ByChapter && p.Chapter == nil {
+		p.Translating = &ProcessingStage{Status: "complete", Detail: "可按章节翻译"}
+		aggregateProcessing(p)
+		return s.Store.updateProcessingLocked(*p, replaceProcessing)
+	}
+	if e != nil {
+		return e
+	}
 	p.PagesDone = m.Pages
 	p.PagesTotal = m.Pages
 	p.Warning = strings.Join(m.Warnings, " ")
@@ -584,16 +592,20 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 	if e != nil {
 		return e
 	}
-	p.TranslationsDone, p.TranslationsTotal = translationCounts(items)
-
+	if e = s.translation.countTranslationScope(p, items); e != nil {
+		return e
+	}
 	if e = s.conversionProgress(p, m); e != nil {
 		return e
+	}
+	if p.Phase != "learning" && p.Translating != nil {
+		return s.Store.updateProcessingLocked(*p, replaceProcessing)
 	}
 	// A paper in the reader's first language needs no automatic translation;
 	// only an explicit request translates it, and a requested reparse is explicit.
 	inFirstLanguage := !p.Retranslating && !d.ByChapter &&
 		s.sameLanguagePDF(d.Metadata.Language, m)
-	if limit := p.AutoTranslateMaxPages; inFirstLanguage || (limit != nil && (*limit == 0 || m.Pages > *limit)) {
+	if inFirstLanguage || (limit != nil && (*limit == 0 || m.Pages > *limit)) {
 		detail := "解析完成，等待手动翻译"
 		if inFirstLanguage {
 			detail = "解析完成，原文与首语言相同，未自动翻译"

@@ -13,6 +13,7 @@ type processingUpdate uint8
 const (
 	replaceProcessing processingUpdate = iota
 	controlProgress
+	learningFailure
 	chapterLayoutProgress
 	reparseLayoutProgress
 	translationProgress
@@ -27,6 +28,12 @@ const (
 // Store so lane progress and queue requests never overwrite each other.
 func mergeProcessing(current, update Processing, op processingUpdate) Processing {
 	switch op {
+	case learningFailure:
+		// A chapter already handed off to translation owns its own terminal state.
+		if current.Phase == "learning" {
+			current.Status, current.Detail = update.Status, update.Detail
+		}
+		return current
 	case controlProgress:
 		// Queue and assistance commands own the text policy, never the concurrent
 		// conversion counters or the published layout revision.
