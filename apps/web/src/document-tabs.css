@@ -73,6 +73,9 @@
 }
 .document-tab[data-active] {
   min-width: 96px;
+}
+.document-tab[data-active],
+.document-library-tab[data-active] {
   background: var(--background);
   box-shadow:
     0 0 0 0.5px rgb(0 0 0 / 6%),
@@ -133,12 +136,50 @@
 .document-library-tab {
   flex: none;
   justify-content: center;
-  width: 30px;
+  width: auto;
+  min-width: 30px;
   height: 30px;
-  padding-inline: 0;
+  padding-inline: 10px;
+  gap: 6px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+  transition:
+    background-color 120ms ease,
+    padding-inline 120ms ease,
+    gap 120ms ease;
 }
-.document-library-tab[data-active] {
-  background: var(--background);
+.document-library-tab:not([data-active], :focus-visible) {
+  border-color: color-mix(in oklab, var(--border) 85%, transparent);
+}
+.document-library-tab:not([data-active]):hover {
+  background: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+.document-library-label {
+  overflow: hidden;
+  max-width: 4em;
+  transition:
+    max-width 120ms ease,
+    opacity 120ms ease;
+}
+@media (width < 560px) {
+  .document-library-tab {
+    padding-inline: 0;
+    gap: 0;
+  }
+  .document-library-label {
+    max-width: 0;
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .document-library-tab,
+  .document-library-label {
+    transition: none;
+  }
 }
 .document-tab-close {
   flex: none;
@@ -181,10 +222,17 @@
 .document-tabbar-nav {
   display: flex;
   flex: none;
-  -webkit-app-region: no-drag;
+  align-items: center;
 }
 .document-tabbar-nav:empty {
   display: none;
+}
+.document-tabbar-nav:not(:empty)::before {
+  content: "";
+  width: 1px;
+  height: 16px;
+  margin-inline: 2px 6px;
+  background: var(--border);
 }
 .document-tabbar-nav button[data-slot="button"] {
   width: 30px;

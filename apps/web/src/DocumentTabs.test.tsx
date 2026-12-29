@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { defaultTheme, type Document } from "@neoread/core";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import { paper } from "./papers/fixtures";
 import { useReaderStore } from "./store";
+import { useReaderPanels } from "./workspace/useReaderPanels";
 import { DocumentTabs, ReadingWorkspaces } from "./DocumentTabs";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { flushProgress } from "./progress";
@@ -21,7 +24,18 @@ vi.mock("@neoread/api", () => ({
 vi.mock("./progress", () => ({ flushProgress: vi.fn(async () => {}) }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 vi.mock("./Workspace", () => ({
-  Workspace: ({ document: doc }: { document: Document }) => {
+  Workspace: ({
+    document: doc,
+    active,
+  }: {
+    document: Document;
+    active: boolean;
+  }) => {
+    const { tabHosts } = useReaderPanels({
+      active,
+      theme: defaultTheme,
+      adapter: undefined,
+    });
     const [draft, setDraft] = useState("");
     const current = useRef(draft);
     current.current = draft;
@@ -36,11 +50,15 @@ vi.mock("./Workspace", () => ({
       };
     }, []);
     return (
-      <input
-        aria-label={`问题 ${doc.id}`}
-        value={draft}
-        onInput={(event) => setDraft(event.currentTarget.value)}
-      />
+      <>
+        {tabHosts &&
+          createPortal(<button aria-label="目录与搜索" />, tabHosts.nav)}
+        <input
+          aria-label={`问题 ${doc.id}`}
+          value={draft}
+          onInput={(event) => setDraft(event.currentTarget.value)}
+        />
+      </>
     );
   },
 }));
@@ -125,11 +143,43 @@ it("loads restored tabs lazily and keeps drafts/readers alive when switching or 
   expect(fixture.unmounts).toEqual([]);
 });
 
-it("shows a single library icon on the library tab", async () => {
-  const tab = () => host.querySelector<HTMLElement>("#reader-library-tab")!;
-  expect(tab().textContent).toBe("");
-  expect(tab().getAttribute("aria-label")).toBe("返回文献库");
-  expect(tab().querySelector("svg.lucide-library")).not.toBeNull();
+it("labels the library tab and selects it when returning from a document", async () => {
+  const tab = host.querySelector<HTMLButtonElement>("#reader-library-tab")!;
+  expect(tab.getAttribute("role")).toBe("tab");
+  expect(tab.getAttribute("aria-label")).toBe("返回文献库");
+  expect(tab.title).toBe("返回文献库");
+  expect(tab.getAttribute("aria-controls")).toBe("reader-library-panel");
+  expect(tab.querySelector(".document-library-label")?.textContent).toBe(
+    "文献库",
+  );
+  expect(
+    tab.querySelector(
+      'svg.lucide-library[data-tone="library"][aria-hidden="true"]',
+    ),
+  ).not.toBeNull();
+  expect(tab.hasAttribute("data-active")).toBe(false);
+  expect(tab.getAttribute("aria-selected")).toBe("false");
+
+  await click("文献库");
+  expect(useReaderStore.getState().active).toBeNull();
+  expect(tab.hasAttribute("data-active")).toBe(true);
+  expect(tab.getAttribute("aria-selected")).toBe("true");
+  expect(tab.tabIndex).toBe(0);
+});
+it("separates the library tab from the reader toggle only while it is mounted", async () => {
+  const nav = host.querySelector("#document-tabbar-nav")!;
+  expect(nav.previousElementSibling?.id).toBe("reader-library-tab");
+  const tabStyles = readFileSync(
+    `${import.meta.dirname}/document-tabs.css`,
+    "utf8",
+  );
+  const separator = ".document-tabbar-nav:not(:empty)";
+  expect(tabStyles).toContain(`${separator}::before`);
+  expect(nav.matches(separator)).toBe(true);
+  await click("返回文献库");
+  expect(nav.matches(separator)).toBe(false);
+  await click("Beta");
+  expect(nav.matches(separator)).toBe(true);
 });
 it("lists open documents with a document icon and a destructive close-all item", async () => {
   await click("标签页列表");

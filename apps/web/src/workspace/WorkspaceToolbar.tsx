@@ -146,7 +146,7 @@ export function WorkspaceToolbar({
             expanded={left}
             onClick={() => setLeft(!left)}
           >
-            <PanelLeft {...tone("library")} />
+            <PanelLeft />
           </IconButton>,
           tabHosts.nav,
         )}

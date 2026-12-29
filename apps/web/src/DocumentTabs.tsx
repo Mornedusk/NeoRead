@@ -1,6 +1,14 @@
 import { reducedMotion } from "./motion";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Plus, RotateCcw, X, Check, ChevronDown } from "lucide-react";
+import {
+  Plus,
+  RotateCcw,
+  X,
+  Check,
+  ChevronDown,
+  Library,
+  FileText,
+} from "lucide-react";
 import { documentTabCommand, type Document } from "@neoread/core";
 import type { Processing, ReaderTheme } from "@neoread/core";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
@@ -33,7 +41,7 @@ import { useReaderStore, refreshLibrary, documentTabsShown } from "./store";
 import { flushProgress } from "./progress";
 import { tabCloseWarning } from "./document-tab-guards";
 import { useTabReorder } from "./useTabReorder";
-import { Library, FileText } from "lucide-react";
+import { tone } from "./tone";
 import "./document-tabs.css";
 
 const closeDuration = 150;
@@ -256,10 +264,15 @@ export function DocumentTabs({
             value="library"
             aria-controls="reader-library-panel"
             className="document-library-tab"
-            aria-label={`返回文献库`}
-            title={`返回文献库`}
+            aria-label="返回文献库"
+            title="返回文献库"
           >
-            <Library className="size-3.5" />
+            <Library
+              className="size-4 shrink-0"
+              {...tone("library")}
+              aria-hidden="true"
+            />
+            <span className="document-library-label">文献库</span>
           </TabsTrigger>
           {/* The active reader portals its contents toggle here. */}
           <div id="document-tabbar-nav" className="document-tabbar-nav" />
