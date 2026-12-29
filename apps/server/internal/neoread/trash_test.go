@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -93,6 +94,93 @@ func TestTrashStopsAndRequeuesRunningWork(t *testing.T) {
 		t.Fatal("trashed document is still eligible for processing")
 	}
 }
+func TestTrashDuringClaimDoesNotBlockOtherDocuments(t *testing.T) {
+	s := testServer(t)
+	q := s.processing.queue
+	other := paperDoc(t, s, testPDF(1))
+	_, _, otherTask, err := q.claim(t.Context(), "learning")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := paperDoc(t, s, testPDF(2))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	// recordProcessing publishes telemetry after the running write but before
+	// claim registers active. Hold that barrier until trash is waiting too.
+	s.Store.telemetryMu.Lock()
+	resume := sync.OnceFunc(s.Store.telemetryMu.Unlock)
+	defer resume()
+	claimed := make(chan error, 1)
+	go func() {
+		p, work, task, err := q.claim(ctx, "learning")
+		if err == nil {
+			<-work.Done()
+			q.finish(p.DocumentID, task)
+		}
+		claimed <- err
+	}()
+	waitFor := func(reason string, ready func() bool) {
+		t.Helper()
+		for !ready() {
+			select {
+			case <-ctx.Done():
+				t.Fatal(reason)
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}
+	waitFor("claim did not write running", func() bool {
+		p, err := s.Store.processing(d.ID)
+		return err == nil && p.Status == "running"
+	})
+	trashed := make(chan int, 1)
+	go func() {
+		_, code, _ := s.library.moveToTrash(ctx, d.ID)
+		trashed <- code
+	}()
+	waitFor("trash did not serialize with claim", func() bool {
+		q.control.mu.Lock()
+		defer q.control.mu.Unlock()
+		entry := q.control.entries[d.ID]
+		return entry != nil && entry.users == 2
+	})
+	otherDone := make(chan bool, 1)
+	go func() {
+		found := q.activeTask(other.ID) == otherTask
+		q.finish(other.ID, otherTask)
+		otherDone <- found && q.activeTask(other.ID) == nil
+	}()
+	select {
+	case ok := <-otherDone:
+		if !ok {
+			t.Fatal("other document lost its active task")
+		}
+	case <-ctx.Done():
+		t.Fatal("trash blocked the global processing queue")
+	}
+	resume()
+	select {
+	case err := <-claimed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("claim was not cancelled and joined")
+	}
+	select {
+	case code := <-trashed:
+		if code != 0 {
+			t.Fatal(code)
+		}
+	case <-ctx.Done():
+		t.Fatal("trash failed to finish")
+	}
+	if p, err := s.Store.processing(d.ID); err != nil || p.Status != "queued" {
+		t.Fatal(p, err)
+	}
+}
+
 func TestReimportRestoresFromTrash(t *testing.T) {
 	s := testServer(t)
 	d := organizationDoc(t, s)

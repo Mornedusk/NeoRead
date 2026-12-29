@@ -11,7 +11,8 @@ import (
 
 // Control commands and claims serialize per document. Workers never take
 // control, so a command may cancel and join without blocking other documents.
-// mu protects only active task references, never I/O or worker completion.
+// Lock order: control -> Store.processingLocks -> mu. The last protects only
+// active references. Never acquire a document lock, do I/O or wait under mu.
 type processingQueue struct {
 	*serviceContext
 	mu      sync.Mutex
