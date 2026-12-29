@@ -54,9 +54,12 @@ type translationParagraph struct {
 	Protected     []protectedPiece `json:"protected,omitempty"`
 	ReasonCode    string           `json:"reasonCode,omitempty"`
 	prefix, plain string
+	preferred     []glossaryTerm
 }
 
 type translationBatch struct {
+	terms      *glossaryIndex
+	Glossary   []glossaryTerm         `json:"glossary,omitempty"`
 	Before     []translationParagraph `json:"contextBefore"`
 	Paragraphs []translationParagraph `json:"paragraphs"`
 	After      []translationParagraph `json:"contextAfter"`
@@ -93,6 +96,7 @@ func translationBatches(m layoutManifest, items []TranslationBlock, target int) 
 	return batches
 }
 func translationPrompt(doc Document, m layoutManifest, batch translationBatch, instructions string) string {
+	batch.Glossary = batchTerms(batch.Paragraphs)
 	frontMatter := m.translationFrontMatter()
 	data, _ := json.Marshal(struct {
 		Title       string           `json:"title"`
@@ -102,8 +106,8 @@ func translationPrompt(doc Document, m layoutManifest, batch translationBatch, i
 	}{doc.Title, doc.Author, frontMatter, batch})
 	return `只翻译 batch.paragraphs。只输出 JSONL，按输入顺序每个 blockId 恰好一行 {"blockId":"原ID","target":"完整中文段落"}。只含这两个字符串字段。禁止复述 source、数组、围栏、前言或点评。每完成一段立即换行，段内换行、双引号和反斜杠按 JSON 转义。
 先通读标题、节标题和相邻上下文，确认术语、指代、论证和语域。title、author、frontMatter、contextBefore、contextAfter 仅供消歧，不翻译、不移入本段。每段独立覆盖全部内容。段内可以合句、拆句、调整主从次序，让中文自然衔接，避免欧化长定语和机械重复。不概括、扩写或略去括注、举例、条件和反例。标题和图题简洁，目录只译标题，图题不描述图表内容。
-严格区分充分与必要、相关与因果、上下界、否定范围、比较基线及可能性。保留数值、正负号、单位、置信区间、显著性、变量大小写、图表式编号和引文归属。保持人名、机构名、模型名与缩写一致，不擅自扩展缩写。遵守适用的术语表，同义表达统一，不同语义不强套专名。中文原文忠实保留。
-protected 中的 token 仅在所属段中原样使用一次，可随短语调序，不得展开为 value、改写、拆分、复制或遗漏。保留已有公式和代码。仅在确定时把打散的数学符号还原为 KaTeX 行内公式，不猜下标，不把引文、作者单位或脚注当指数。相邻公式间保留空格，不要输出 $$ 独立公式块。普通美元写为 \$，JSON 内写成 \\$，数学命令 \ll 写成 \\ll。保留列表和代码内部换行，不新增标题、链接、图片或 HTML。
+严格区分充分与必要、相关与因果、上下界、否定范围、比较基线及可能性。保留数值、正负号、单位、置信区间、显著性、变量大小写、图表式编号和引文归属。保持人名、机构名、模型名与缩写一致，不擅自扩展缩写。优先使用 batch.glossary 中适用的译名，同义表达统一，不同语义不强套专名。中文原文忠实保留。
+protected 中的 token 仅在所属段中原样使用一次，可随短语调序，不得展开、改写、拆分、复制或遗漏。protected 中的 value 和 target 仅供语义参考，标记由本地程序还原。保留已有公式和代码。仅在确定时把打散的数学符号还原为 KaTeX 行内公式，不猜下标，不把引文、作者单位或脚注当指数。相邻公式间保留空格，不要输出 $$ 独立公式块。普通美元写为 \$，JSON 内写成 \\$，数学命令 \ll 写成 \\ll。保留列表和代码内部换行，不新增标题、链接、图片或 HTML。
 用户偏好只影响措辞和术语。补译时按 reasonCode 修正格式、标记或遗漏。逐段自查限定语、否定、变量、数量、单位、引用、术语和标记，禁止输出自查过程。
 ` + translationStyle(instructions) + "输入资料：\n" + string(data) + "\n仅按请求 ID 输出 blockId 和 target，每段一行。"
 }
@@ -333,6 +337,8 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 	if err != nil {
 		return err
 	}
+	var terms *glossaryIndex
+	var preference *string
 	for {
 		if err = ctx.Err(); err != nil {
 			return err
@@ -350,9 +356,16 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 		if len(batches) == 0 {
 			return nil
 		}
-		_, waiting, err := s.translationAgentConfig(p, options)
+		config, waiting, err := s.translationAgentConfig(p, options)
 		if err != nil || waiting {
 			return err
+		}
+		if terms == nil {
+			preference = config.TranslationPrompt
+			terms, err = s.prepareGlossary(ctx, doc, m, config, len(batches), len(p.TranslationBlocks) > 0)
+			if err != nil {
+				return err
+			}
 		}
 		var progressMu sync.Mutex
 		progress := func() {
@@ -388,6 +401,7 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 					}
 					if startErr == nil {
 						config := options.apply(s.aiConfig())
+						config.TranslationPrompt = preference
 						service := s.taskGenerationService(config, taskTranslation)
 						startErr = s.translateBatch(work, doc, m, batch, service, progress)
 					}
@@ -401,6 +415,7 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 		}
 	send:
 		for _, batch := range batches {
+			batch.terms = terms
 			select {
 			case jobs <- batch:
 			case <-work.Done():

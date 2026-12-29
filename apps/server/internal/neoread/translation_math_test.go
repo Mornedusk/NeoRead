@@ -34,7 +34,7 @@ func TestParagraphProtocol(t *testing.T) {
 }
 func TestProtectedLiterals(t *testing.T) {
 	source := "See $x_1$ and \\(x_1\\) or `a+b` at https://x.com/3. $x_1$"
-	p := prepareBlock(translationParagraph{Source: source}, "⟦NRtest:", 2)
+	p := prepareBlock(translationParagraph{Source: source}, "⟦NRtest:", 2, nil)
 	if len(p.Protected) != 5 {
 		t.Fatal(p)
 	}
@@ -62,7 +62,7 @@ func TestTargetQuality(t *testing.T) {
 		{garbled, garbled, "incomplete_target"}, {garbled, "过短", "incomplete_target"},
 		{garbled, strings.Repeat("这是一段为了验证输出出现整段异常重复而专门构造的测试文本。", 3), "repeated_target"},
 	} {
-		p := prepareBlock(translationParagraph{Source: c.src}, "⟦NRtest:", 0)
+		p := prepareBlock(translationParagraph{Source: c.src}, "⟦NRtest:", 0, nil)
 		if _, issue := validateTarget(p, c.dst); issue.code != c.code {
 			t.Errorf("%s: %+v", c.dst, issue)
 		}

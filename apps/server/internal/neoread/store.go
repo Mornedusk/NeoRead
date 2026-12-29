@@ -75,6 +75,7 @@ type Message struct {
 }
 type Store struct {
 	processingLocks documentLocks
+	glossaryFlights sync.Map // document and policy -> completion channel
 	telemetryMu     sync.RWMutex
 	telemetry       map[string]*processingTelemetry
 	DB              *storeDB
@@ -132,6 +133,15 @@ func openStore(root string, progress func(int)) (*Store, error) {
  CREATE TABLE IF NOT EXISTS annotations(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,body TEXT NOT NULL,created_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS document_processing(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,phase TEXT NOT NULL,status TEXT NOT NULL,body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS translation_glossaries(
+   document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+   locale TEXT NOT NULL,
+   policy_key TEXT NOT NULL,
+   revision INTEGER NOT NULL,
+   body TEXT NOT NULL,
+   updated_at TEXT NOT NULL,
+   PRIMARY KEY(document_id,locale,policy_key)
+ );
  CREATE TABLE IF NOT EXISTS translations(document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,block_id TEXT NOT NULL,source_hash TEXT NOT NULL,status TEXT NOT NULL,body TEXT NOT NULL,priority INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(document_id,block_id,source_hash));
  CREATE TABLE IF NOT EXISTS translation_previous(document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,block_id TEXT NOT NULL,source_hash TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(document_id,block_id,source_hash));
  CREATE TABLE IF NOT EXISTS annotation_recovery(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,checked INTEGER NOT NULL DEFAULT 0);

@@ -12,8 +12,9 @@ import (
 )
 
 type protectedPiece struct {
-	Token string `json:"token"`
-	Value string `json:"value"`
+	Token  string `json:"token"`
+	Value  string `json:"value"`
+	Target string `json:"target,omitempty"`
 }
 
 // Positive sizes denote complete formulas, zero denotes literal text and
@@ -85,39 +86,70 @@ func prepareBatch(doc Document, m layoutManifest, batch translationBatch, prefer
 	}
 	batch.Paragraphs = slices.Clone(batch.Paragraphs)
 	for i, p := range batch.Paragraphs {
-		batch.Paragraphs[i] = prepareBlock(p, prefix, i)
+		batch.Paragraphs[i] = prepareBlock(p, prefix, i, batch.terms)
 	}
 	return batch
 }
 
-func prepareBlock(p translationParagraph, prefix string, index int) translationParagraph {
-	p.prefix = prefix
-	data := []byte(p.Source)
-	var out, plain strings.Builder
+// Both sampling and translation observe the same literal and formula boundaries.
+func translationSpans(source string, visit func(string, bool)) {
+	data := []byte(source)
+	start := 0
 	for i := 0; i < len(data); {
 		n := literalSpan(data[i:])
-		if p.Kind == "code" {
-			n = len(data)
-		}
 		if n == 0 {
 			n, _ = mathSpan(data[i:])
 		}
 		if n <= 0 {
-			out.WriteByte(data[i])
-			plain.WriteByte(data[i])
 			if data[i] == '\\' && i+1 < len(data) {
 				i++
-				out.WriteByte(data[i])
-				plain.WriteByte(data[i])
 			}
 			i++
 			continue
 		}
+		if i > start {
+			visit(source[start:i], false)
+		}
+		visit(source[i:i+n], true)
+		i += n
+		start = i
+	}
+	if start < len(data) {
+		visit(source[start:], false)
+	}
+}
+
+func prepareBlock(p translationParagraph, prefix string, index int, terms *glossaryIndex) translationParagraph {
+	p.prefix = prefix
+	var out, plain strings.Builder
+	protect := func(value, target string) {
 		token := fmt.Sprintf("%s%d:%d⟧", prefix, index, len(p.Protected))
-		p.Protected = append(p.Protected, protectedPiece{token, string(data[i : i+n])})
+		p.Protected = append(p.Protected, protectedPiece{token, value, target})
 		out.WriteString(token)
 		plain.WriteByte(' ')
-		i += n
+	}
+	if p.Kind == "code" {
+		protect(p.Source, "")
+	} else {
+		translationSpans(p.Source, func(text string, literal bool) {
+			if literal {
+				protect(text, "")
+				return
+			}
+			pos := 0
+			terms.match(text, func(start, end int, term glossaryEntry) {
+				if term.Mode == "prefer" {
+					p.preferred = append(p.preferred, glossaryTerm{text[start:end], term.Target})
+					return
+				}
+				out.WriteString(text[pos:start])
+				plain.WriteString(text[pos:start])
+				protect(text[start:end], term.Target)
+				pos = end
+			})
+			out.WriteString(text[pos:])
+			plain.WriteString(text[pos:])
+		})
 	}
 	p.Source, p.plain = out.String(), plain.String()
 	return p
@@ -208,7 +240,11 @@ func validateTarget(p translationParagraph, target string) (string, translationI
 	if p.prefix != "" {
 		pieces := map[string]string{}
 		for _, piece := range p.Protected {
-			pieces[piece.Token] = piece.Value
+			value := piece.Value
+			if piece.Target != "" {
+				value = piece.Target
+			}
+			pieces[piece.Token] = value
 		}
 		var restored, plain strings.Builder
 		for rest := target; ; {

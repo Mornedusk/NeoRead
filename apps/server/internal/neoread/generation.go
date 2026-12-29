@@ -49,9 +49,15 @@ func (s *serviceContext) taskGenerationService(c AIConfig, task modelTask) *Gene
 	g.effort = efforts[p][g.model]
 	return g
 }
-func (g *GenerationService) ValidateInput(_ AIInput, _ bool) error {
+func (g *GenerationService) validateBinding() error {
 	if g.bindingCurrent != nil && !g.bindingCurrent() {
 		return fault.New(fault.ErrorConfiguration, "原助手已移除或路径已变化，请重新选择")
+	}
+	return nil
+}
+func (g *GenerationService) ValidateInput(_ AIInput, _ bool) error {
+	if err := g.validateBinding(); err != nil {
+		return err
 	}
 	if g.harness == nil {
 		return fault.New(fault.ErrorConfiguration, "请在设置中选择助手")
