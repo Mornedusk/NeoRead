@@ -1,7 +1,7 @@
-import { horizontalOverlap, type Box } from "@neoread/core/pdf";
+import type { Box } from "@neoread/core/pdf";
 
-// Only a sibling in the same column can limit vertical growth. Never
-// contract the detector's original box when overlapping labels are nested.
+// Limit growth toward neighbours in the same row or column. Overlapping
+// detections (including nested labels) must not shrink the original box.
 export function constrainCrop(
   anchor: Box,
   proposed: Box,
@@ -10,14 +10,23 @@ export function constrainCrop(
   // Page coordinates are normalized to [0, 1]. Allow one rounding
   // unit when comparing an edge reconstructed from origin + extent.
   const tolerance = Number.EPSILON;
-  let top = proposed.y,
+  let left = proposed.x,
+    right = left + proposed.width,
+    top = proposed.y,
     bottom = top + proposed.height;
   for (const { bounds: b } of siblings) {
-    if (!horizontalOverlap(anchor, b)) continue;
-    if (b.y + b.height <= anchor.y + tolerance)
-      top = Math.max(top, b.y + b.height);
-    if (b.y >= anchor.y + anchor.height - tolerance)
-      bottom = Math.min(bottom, b.y);
+    const above = b.y + b.height <= anchor.y + tolerance;
+    const below = b.y >= anchor.y + anchor.height - tolerance;
+    const before = b.x + b.width <= anchor.x + tolerance;
+    const after = b.x >= anchor.x + anchor.width - tolerance;
+    if (!before && !after) {
+      if (above) top = Math.max(top, b.y + b.height);
+      if (below) bottom = Math.min(bottom, b.y);
+    }
+    if (!above && !below) {
+      if (before) left = Math.max(left, b.x + b.width);
+      if (after) right = Math.min(right, b.x);
+    }
   }
-  return { ...proposed, y: top, height: bottom - top };
+  return { x: left, y: top, width: right - left, height: bottom - top };
 }

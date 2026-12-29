@@ -5,7 +5,8 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import type { ReadingRegion } from "./layout";
+import { isAsset, type ReadingRegion } from "./layout";
+import { isVisualMathText } from "./layout-regions";
 
 const entry = fileURLToPath(new URL("../dist/main.mjs", import.meta.url));
 const paper = fileURLToPath(
@@ -21,7 +22,7 @@ const book =
     /Fortney.*Visual Introduction.*\.pdf$/i.test(name),
   );
 
-async function paragraphs(input: string, first: number) {
+async function parseBlocks(input: string, first?: number) {
   const dir = await mkdtemp(join(tmpdir(), "neoread-math-"));
   try {
     execFileSync(
@@ -30,10 +31,9 @@ async function paragraphs(input: string, first: number) {
         entry,
         "--input",
         input,
-        "--from-page",
-        String(first),
-        "--to-page",
-        String(first + 1),
+        ...(first
+          ? ["--from-page", String(first), "--to-page", String(first + 1)]
+          : []),
         "--output",
         dir,
       ],
@@ -41,17 +41,17 @@ async function paragraphs(input: string, first: number) {
     );
     const { blocks }: { blocks: (ReadingRegion & { image?: string })[] } =
       JSON.parse(await readFile(join(dir, "manifest.json"), "utf8"));
-    const text = blocks.filter((b) => b.label === "text");
-    for (const block of text) {
+    for (const block of blocks) {
       expect(block).not.toHaveProperty("cropBounds");
       if (block.ocr) {
+        expect(isVisualMathText(block.label)).toBe(true);
         expect(block.text).toBeTruthy();
         expect(
           (await readFile(join(dir, block.image!))).subarray(1, 4).toString(),
         ).toBe("PNG");
-      } else expect(block.image).toBeUndefined();
+      } else if (!isAsset(block.label)) expect(block.image).toBeUndefined();
     }
-    return text;
+    return blocks;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -60,7 +60,28 @@ async function paragraphs(input: string, first: number) {
 it.skipIf(!existsSync(entry))(
   "keeps Attention authors, references and ordinary prose native",
   async () => {
-    const blocks = await paragraphs(paper, 1);
+    const blocks = await parseBlocks(paper);
+    for (const label of [
+      "doc_title",
+      "paragraph_title",
+      "abstract",
+      "aside_text",
+      "reference_content",
+      "figure_title",
+    ]) {
+      const native = blocks.filter((b) => b.label === label);
+      expect(native.length, label).toBeGreaterThan(0);
+      for (const block of native) expect(block.ocr, block.text).toBeUndefined();
+    }
+    expect(blocks.find((b) => b.text.startsWith("arXiv:"))?.label).toBe(
+      "aside_text",
+    );
+    expect(blocks.find((b) => b.text.startsWith("Figure 5:"))?.label).toBe(
+      "figure_title",
+    );
+    expect(
+      blocks.find((b) => b.text.includes("To illustrate why the dot products")),
+    ).toMatchObject({ label: "footnote", ocr: true });
     const authors = blocks.filter((b) => b.text.includes("@"));
     expect(authors).toHaveLength(8);
     for (const author of authors) expect(author.ocr).toBeUndefined();
@@ -81,7 +102,7 @@ it.skipIf(!book || !existsSync(entry))(
   "crops Fortney exercises while retaining the native text",
   async () => {
     if (!book) return;
-    const blocks = await paragraphs(join(desktop, book), 77);
+    const blocks = await parseBlocks(join(desktop, book), 77);
     for (let i = 18; i <= 25; i++)
       expect(
         blocks.find((b) => b.text.includes("Question 2." + i)),

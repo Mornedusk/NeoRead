@@ -5,6 +5,7 @@ import { attachFormulaNumbers } from "./formula-numbers";
 import { groupFigures } from "./layout-figures";
 import {
   bibliographies,
+  isVisualMathText,
   minimumConfidence,
   spanCoverage,
   partitionText,
@@ -156,7 +157,7 @@ export function readingRegions(raw: Region[], input: TextSpan[]) {
     let best = -1,
       score = 0;
     composed.forEach((r, i) => {
-      if (r.label !== "text") return;
+      if (!isVisualMathText(r.label)) return;
       const coverage = spanCoverage(r.bounds, item.bounds);
       if (coverage > score) {
         score = coverage;
@@ -167,7 +168,7 @@ export function readingRegions(raw: Region[], input: TextSpan[]) {
       evidence[best].push(item.bounds);
   }
   const routed = composed.map((region, i) => {
-    if (region.label !== "text") return region;
+    if (!isVisualMathText(region.label)) return region;
     const group = final.groups[i];
     if (!evidence[i].length && !hasVisualMath(group)) return region;
     const cropBounds = constrainCrop(

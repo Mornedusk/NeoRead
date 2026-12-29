@@ -17,7 +17,7 @@ function cropRect(
   padding: number,
   context?: Neighbors,
 ) {
-  const x = Math.max(0, floorPixel(b.x * pageWidth) - padding);
+  const left = Math.max(0, floorPixel(b.x * pageWidth) - padding);
   const right = Math.min(
     pageWidth,
     ceilPixel((b.x + b.width) * pageWidth) + padding,
@@ -28,7 +28,8 @@ function cropRect(
     ceilPixel((b.y + b.height) * pageHeight) + padding,
   );
   const padded = {
-    ...b,
+    x: left / pageWidth,
+    width: (right - left) / pageWidth,
     y: top / pageHeight,
     height: (bottom - top) / pageHeight,
   };
@@ -36,8 +37,9 @@ function cropRect(
     ? constrainCrop(context.anchor, padded, context.siblings)
     : padded;
   // Round inward at sibling edges.
-  const y = Math.max(top, ceilPixel(safe.y * pageHeight));
-  const width = right - x,
+  const x = Math.max(left, ceilPixel(safe.x * pageWidth)),
+    y = Math.max(top, ceilPixel(safe.y * pageHeight));
+  const width = Math.max(1, floorPixel((safe.x + safe.width) * pageWidth) - x),
     height = Math.max(1, floorPixel((safe.y + safe.height) * pageHeight) - y);
   return { x, y, width, height };
 }

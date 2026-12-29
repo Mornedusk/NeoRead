@@ -1,7 +1,7 @@
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { cropPNG } from "./crop";
 import { expect, it } from "vitest";
-import { readingRegions, type TextSpan } from "./layout";
+import { labels, readingRegions, type TextSpan } from "./layout";
 import { hasVisualMath } from "./visual-math-gate";
 
 function span(
@@ -76,6 +76,82 @@ const region = {
   confidence: 1,
   bounds: { x: 0, y: 2, width: 40, height: 10 },
 };
+
+it.each(labels)(
+  "routes visual evidence only in readable math text (%s)",
+  (label) => {
+    const eligible = [
+      "text",
+      "vertical_text",
+      "abstract",
+      "paragraph_title",
+      "doc_title",
+      "figure_title",
+      "footnote",
+      "vision_footnote",
+      "aside_text",
+    ].includes(label);
+    const owner = { ...region, label };
+    const inline = { ...region, label: "inline_formula" as const };
+    const routes = (items: TextSpan[], detections = [owner]) =>
+      readingRegions(detections, items)
+        .blocks.filter((b) => b.ocr)
+        .map((b) => b.label);
+    const expected = eligible ? [label] : [];
+    expect(routes([span("n"), span("e", 10, 13, 7)])).toEqual(expected);
+    expect(routes([span("Body")], [owner, inline])).toEqual(expected);
+    for (const glyph of ["⎛", "\u0002"])
+      expect(routes([span("Body"), span(glyph, 10)])).toEqual(expected);
+    for (const mark of ["*", "†", "1"])
+      expect(routes([span("FIG. 1. Results"), span(mark, 10, 6, 7)])).toEqual(
+        [],
+      );
+    expect(routes([span("FIG. 1. Plain caption.")])).toEqual([]);
+  },
+);
+
+it("preserves caption glyphs between panels without taking pixels from either side", async () => {
+  const canvas = createCanvas(100, 100);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "red";
+  ctx.fillRect(0, 0, 100, 100);
+  ctx.fillStyle = "blue";
+  ctx.fillRect(30, 20, 40, 80);
+  const caption = {
+    ...region,
+    label: "figure_title",
+    bounds: { x: 0.31, y: 0.21, width: 0.38, height: 0.2 },
+  };
+  const panels = [
+    { x: 0, y: 0, width: 0.3, height: 1 },
+    { x: 0.7, y: 0, width: 0.3, height: 1 },
+    { x: 0.3, y: 0, width: 0.4, height: 0.2 },
+  ].map((bounds) => ({ ...region, label: "chart", bounds }));
+  const { blocks } = readingRegions(
+    [caption, ...panels],
+    [
+      { text: "FIG. 9. Profile", bounds: caption.bounds },
+      { text: "⎛", bounds: { x: 0.28, y: 0.18, width: 0.44, height: 0.2 } },
+    ],
+  );
+  const block = blocks.find((b) => b.label === "figure_title")!;
+  expect(block.cropBounds?.x).toBeCloseTo(0.3);
+  expect(block.cropBounds?.width).toBeCloseTo(0.4);
+  expect(block.cropBounds?.y).toBeCloseTo(0.2);
+  const image = await loadImage(
+    cropPNG(canvas, block.cropBounds!, {
+      anchor: block.bounds,
+      siblings: blocks,
+    }),
+  );
+  expect(image.width).toBe(40);
+  const pixels = createCanvas(image.width, image.height).getContext("2d");
+  pixels.drawImage(image, 0, 0);
+  const data = pixels.getImageData(0, 0, image.width, image.height).data;
+  expect(
+    data.every((value, i) => (i % 4 < 2 ? value === 0 : value === 255)),
+  ).toBe(true);
+});
 
 it.each([
   {

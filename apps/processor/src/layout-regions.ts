@@ -1,6 +1,7 @@
 import {
   intersection,
   isPDFDelimiterAssembly,
+  isProse,
   relation,
   type Box,
 } from "@neoread/core/pdf";
@@ -59,6 +60,13 @@ export const isAsset = (label: string) =>
     "display_formula",
     "inline_formula",
   ].includes(label);
+
+// Keep page furniture, contents, citations and equation numbers native even
+// when the model detects an inline formula over their raised numbering.
+export const isVisualMathText = (label: string) =>
+  isProse(label) ||
+  ["figure_title", "footnote", "vision_footnote", "aside_text"].includes(label);
+
 export interface ReadingRegion extends Region {
   ocr?: true;
   cropBounds?: Box;
