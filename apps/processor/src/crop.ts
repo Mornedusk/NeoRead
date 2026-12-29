@@ -1,10 +1,15 @@
 import { createCanvas, ImageData, type Canvas } from "@napi-rs/canvas";
 import { constrainCrop } from "./crop-bounds";
 import type { Box, ReadingRegion } from "./layout";
-import { recognitionRaster } from "./render-page";
+import { maxCropPixels, recognitionRaster } from "./render-page";
 
 type Size = Pick<Box, "width" | "height">;
 type Neighbors = { anchor: Box; siblings: { bounds: Box }[] };
+
+// Reconstructing a normalized edge can put an integral pixel just above
+// or below its grid line (e.g. (0.05 + 0.5) * 1600).
+const floorPixel = (value: number) => Math.floor(value + 1e-9);
+const ceilPixel = (value: number) => Math.ceil(value - 1e-9);
 
 function cropRect(
   { width: pageWidth, height: pageHeight }: Size,
@@ -12,15 +17,15 @@ function cropRect(
   padding: number,
   context?: Neighbors,
 ) {
-  const x = Math.max(0, Math.floor(b.x * pageWidth) - padding);
+  const x = Math.max(0, floorPixel(b.x * pageWidth) - padding);
   const right = Math.min(
     pageWidth,
-    Math.ceil((b.x + b.width) * pageWidth) + padding,
+    ceilPixel((b.x + b.width) * pageWidth) + padding,
   );
-  const top = Math.max(0, Math.floor(b.y * pageHeight) - padding);
+  const top = Math.max(0, floorPixel(b.y * pageHeight) - padding);
   const bottom = Math.min(
     pageHeight,
-    Math.ceil((b.y + b.height) * pageHeight) + padding,
+    ceilPixel((b.y + b.height) * pageHeight) + padding,
   );
   const padded = {
     ...b,
@@ -30,35 +35,43 @@ function cropRect(
   const safe = context
     ? constrainCrop(context.anchor, padded, context.siblings)
     : padded;
-  // Round inward at sibling edges. Keep integral pixel edges stable across
-  // the conversion between normalized page units and raster coordinates.
-  const y = Math.max(top, Math.ceil(safe.y * pageHeight - 1e-9));
+  // Round inward at sibling edges.
+  const y = Math.max(top, ceilPixel(safe.y * pageHeight));
   const width = right - x,
-    height = Math.max(
-      1,
-      Math.floor((safe.y + safe.height) * pageHeight + 1e-9) - y,
-    );
+    height = Math.max(1, floorPixel((safe.y + safe.height) * pageHeight) - y);
   return { x, y, width, height };
 }
 
 function encode(
   { x, y, width, height }: Box,
   source: Canvas | Uint8ClampedArray,
+  scale = 1,
 ) {
-  const crop = createCanvas(width, height);
+  const crop = createCanvas(
+    Math.floor(width * scale),
+    Math.floor(height * scale),
+  );
   try {
     const ctx = crop.getContext("2d");
     if (source instanceof Uint8ClampedArray)
       ctx.putImageData(new ImageData(source, width, height), 0, 0);
-    else ctx.drawImage(source, x, y, width, height, 0, 0, width, height);
+    else
+      ctx.drawImage(source, x, y, width, height, 0, 0, crop.width, crop.height);
     return crop.toBuffer("image/png");
   } finally {
     crop.width = crop.height = 1;
   }
 }
 
-export function cropPNG(canvas: Canvas, bounds: Box, context?: Neighbors) {
-  return encode(cropRect(canvas, bounds, 3, context), canvas);
+export function cropPNG(
+  canvas: Canvas,
+  bounds: Box,
+  context?: Neighbors,
+  maxPixels = Infinity,
+) {
+  const clip = cropRect(canvas, bounds, 3, context);
+  const scale = Math.min(1, Math.sqrt(maxPixels / (clip.width * clip.height)));
+  return encode(clip, canvas, scale);
 }
 
 export function blockPNG(
@@ -80,15 +93,13 @@ export function blockPNG(
     block.ocr ||
     ["display_formula", "inline_formula", "table"].includes(block.label)
   ) {
-    const page = recognitionRaster(original);
-    const clip = cropRect(page, bounds, page.padding, context);
-    // Bound extra raster memory and image tokens. For already-large crops,
-    // keep the layout pixels instead of downsampling or rendering again.
-    if (
-      clip.width * clip.height <= 1_000_000 &&
-      (page.width > canvas.width || page.height > canvas.height)
-    )
+    const page = recognitionRaster(original, bounds);
+    if (page.width > canvas.width || page.height > canvas.height) {
+      const clip = cropRect(page, bounds, page.padding, context);
       return encode(clip, render(page.width, page.height, clip));
+    }
+    // Full-page scans may already exceed the recognition budget at layout DPI.
+    return cropPNG(canvas, bounds, context, maxCropPixels);
   }
   return cropPNG(canvas, bounds, context);
 }

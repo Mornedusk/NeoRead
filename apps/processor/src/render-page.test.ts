@@ -81,8 +81,8 @@ it.skipIf(!pdfiumLibrary).each([
     ])
       expect(pixel(x, y), `outside ${x},${y}`).toEqual(white);
 
-    // Use the rectangle itself as an OCR crop. At 180 dpi its
-    // first red pixel must be exactly four pixels from each padded edge.
+    // Use the rectangle itself as an OCR crop. At 288 dpi its
+    // first red pixel must be exactly six pixels from each padded edge.
     const [x, y] = rendered.original.convertToViewportPoint(120, 620);
     const [right, bottom] = rendered.original.convertToViewportPoint(320, 680);
     const bounds = {
@@ -106,13 +106,13 @@ it.skipIf(!pdfiumLibrary).each([
       ...pixels.getImageData(x, y, 1, 1).data,
     ];
     expect([image.width, image.height]).toEqual(
-      page.rotate ? [158, 508] : [1008, 308],
+      page.rotate ? [252, 812] : [1612, 492],
     );
-    expect(at(3, 4)).toEqual(white);
-    expect(at(4, 3)).toEqual(white);
-    expect(at(4, 4)).toEqual(red);
-    expect(at(image.width - 5, image.height - 5)).toEqual(red);
-    expect(at(image.width - 4, image.height - 4)).toEqual(white);
+    expect(at(5, 6)).toEqual(white);
+    expect(at(6, 5)).toEqual(white);
+    expect(at(6, 6)).toEqual(red);
+    expect(at(image.width - 7, image.height - 7)).toEqual(red);
+    expect(at(image.width - 6, image.height - 6)).toEqual(white);
   } finally {
     rendered?.dispose();
     pdfium.close();

@@ -2,6 +2,7 @@ import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { expect, it, vi } from "vitest";
 import { blockPNG } from "./crop";
 import type { Box, ReadingRegion } from "./layout";
+import { maxCropPixels } from "./render-page";
 
 const block: ReadingRegion = {
   label: "text",
@@ -36,49 +37,78 @@ it("expands to visual math evidence and clips to siblings on the recognition gri
       { ...block, bounds: { ...block.bounds, y: 0.5128 } },
     ]),
   );
-  expect(page.render).toHaveBeenCalledWith(1000, 1000, {
-    x: 86,
-    y: 286,
-    width: 438,
-    height: 226,
+  expect(page.render).toHaveBeenCalledWith(1600, 1600, {
+    x: 138,
+    y: 457,
+    width: 700,
+    height: 363,
   });
-  expect([image.width, image.height]).toEqual([438, 226]);
+  expect([image.width, image.height]).toEqual([700, 363]);
 });
 
 it.each(["display_formula", "inline_formula", "table"])(
-  "renders only the %s window at 180 dpi",
+  "renders only the %s window at 288 dpi",
   async (label) => {
     const page = source();
     const image = await loadImage(blockPNG(page, { ...block, label }, []));
-    expect(page.render).toHaveBeenCalledWith(1000, 1000, {
-      x: 96,
-      y: 296,
-      width: 408,
-      height: 208,
+    expect(page.render).toHaveBeenCalledWith(1600, 1600, {
+      x: 154,
+      y: 474,
+      width: 652,
+      height: 332,
     });
-    expect([image.width, image.height]).toEqual([408, 208]);
+    expect([image.width, image.height]).toEqual([652, 332]);
   },
 );
 
-it("keeps panels and crops exceeding the padded pixel budget on the layout canvas", async () => {
-  const page = source(401, 401);
+it("keeps 4x above one megapixel and fits larger padded crops smoothly", async () => {
+  const page = source();
+  for (const extent of [0.7, 0.75, 0.9, 1]) {
+    const inset = (1 - extent) / 2;
+    const table = await loadImage(
+      blockPNG(
+        page,
+        {
+          ...block,
+          label: "table",
+          bounds: { x: inset, y: inset, width: extent, height: extent },
+        },
+        [],
+      ),
+    );
+    const [width, height, clip] = page.render.mock.calls.at(-1)!;
+    expect(width).toBe(height);
+    // Allow six pixels of padding and one rounded edge on either side.
+    const target = Math.min(1600, Math.sqrt(maxCropPixels) / extent);
+    expect(width).toBeGreaterThanOrEqual(target - 14 / extent);
+    expect(width).toBeLessThanOrEqual(target);
+    expect(clip.width * clip.height).toBeLessThanOrEqual(maxCropPixels);
+    expect([table.width, table.height]).toEqual([clip.width, clip.height]);
+  }
+  expect(page.render.mock.calls[0][0]).toBe(1600);
+  expect(page.render).toHaveBeenCalledTimes(4);
+});
+
+it("reuses the layout canvas for panels and downscales oversized scans within budget", async () => {
+  const page = { ...source(800, 800), canvas: createCanvas(1600, 1600) };
   const panel = await loadImage(
     blockPNG(page, { ...block, label: "chart" }, []),
   );
-  const table = await loadImage(
+  const scan = await loadImage(
     blockPNG(
       page,
       {
         ...block,
-        label: "table",
-        bounds: { x: 0.002, y: 0.002, width: 0.996, height: 0.996 },
+        ocr: true,
+        bounds: { x: 0, y: 0, width: 1, height: 1 },
       },
       [],
     ),
   );
   expect(page.render).not.toHaveBeenCalled();
-  expect([panel.width, panel.height]).toEqual([326, 166]);
-  expect([table.width, table.height]).toEqual([800, 800]);
+  expect([panel.width, panel.height]).toEqual([646, 326]);
+  expect(scan.width).toBe(Math.floor(Math.sqrt(maxCropPixels)));
+  expect(scan.width * scan.height).toBeLessThanOrEqual(maxCropPixels);
 });
 
 it("caps the virtual page axis even for a tiny crop on an oversized page", () => {
