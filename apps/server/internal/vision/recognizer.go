@@ -1,6 +1,7 @@
 package vision
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"strings"
@@ -69,6 +70,33 @@ func (r *Recognizer) RecognizeFormula(ctx context.Context, crop []byte, source s
 		return "", err
 	}
 	text, err := normalizeFormula(raw, source)
+	// A margin can also distort a delimiter. Retry once on the same lease
+	// with only the edge rules removed, keeping the successful raw for tags.
+	if err == unbalanced && original != nil && ctx.Err() == nil {
+		plain := formulaPNG(original)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if plain == nil || bytes.Equal(plain, crop) {
+			return "", err
+		}
+		if r.runtime != nil {
+			stats, _ := ctx.Value(metricsKey{}).(*Metrics)
+			if stats == nil {
+				stats = &Metrics{}
+			}
+			r.runtime.log(slog.LevelWarn, "paddle_vl.formula_retry", "documentId", stats.DocumentID, "blockId", stats.BlockID,
+				"attempt", stats.Attempt, "substage", "unpadded", "reasonCode", ErrorCode(err), "usage", stats.Usage())
+		}
+		raw, err = infer(ctx, formulaTask, plain, func() {})
+		if err != nil {
+			return "", err
+		}
+		text, err = normalizeFormula(raw, source)
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	if err != nil || !display || strings.Contains(text, `\tag*{`) {
 		return text, err
 	}

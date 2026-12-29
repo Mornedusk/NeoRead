@@ -508,11 +508,18 @@ func formulaCrop(data []byte) ([]byte, image.Image) {
 	padded := image.NewRGBA(b.Inset(-4))
 	draw.Draw(padded, padded.Bounds(), image.White, image.Point{}, draw.Src)
 	draw.Draw(padded, b, img, b.Min, draw.Over)
-	var out bytes.Buffer
-	if png.Encode(&out, padded) != nil {
-		return data, img
+	if encoded := formulaPNG(padded); encoded != nil {
+		return encoded, img
 	}
-	return out.Bytes(), img
+	return data, nil
+}
+
+func formulaPNG(img image.Image) []byte {
+	var out bytes.Buffer
+	if png.Encode(&out, img) != nil {
+		return nil
+	}
+	return out.Bytes()
 }
 
 // When a scan has no text layer the model may omit an isolated label.
@@ -556,11 +563,7 @@ func equationNumberCrop(img image.Image) []byte {
 				if !ok {
 					return nil
 				}
-				var out bytes.Buffer
-				if png.Encode(&out, sub.SubImage(bounds)) == nil {
-					return out.Bytes()
-				}
-				return nil
+				return formulaPNG(sub.SubImage(bounds))
 			}
 		}
 	}

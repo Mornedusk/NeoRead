@@ -158,7 +158,7 @@ func (p *paddleVL) release(g *instance) {
 
 type inference = func(context.Context, string, []byte, func()) (string, error)
 
-// Bind both formula passes to the same lease, even during a weight change.
+// Bind all formula passes to the same lease, even during a weight change.
 func (r *Recognizer) lease(ctx context.Context) (inference, func(), error) {
 	if r.infer != nil {
 		return r.infer, func() {}, nil
