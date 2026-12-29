@@ -43,7 +43,8 @@ func TestPlans(t *testing.T) {
 		"Vulkan0: Intel(R) Arc(TM) A770 Graphics (16000 MiB, 3000 MiB free)":                     8,
 		"Vulkan0: NVIDIA GTX (2048 MiB, 1900 MiB free)":                                          2,
 	} {
-		if n := selectDevice(input).slots; n != want {
+		devices, ok := parseDevices(input)
+		if n := resolvePlan(devices, EnginePreference{Device: "auto"}, "").plan.slots; !ok || n != want {
 			t.Errorf("%q: %d", input, n)
 		}
 	}
@@ -141,17 +142,148 @@ func TestEngine(t *testing.T) {
 			t.Fatal("listings", string(data), err)
 		}
 	}
-	gpu := slotPlan{slots: 8, device: "Vulkan1"}
+	currentPlan := func(r *Recognizer) slotPlan {
+		r.Slots()
+		p := r.runtime
+		p.stateMu.Lock()
+		defer p.stateMu.Unlock()
+		return p.effective
+	}
+	listed, _ := parseDevices("Vulkan1: NVIDIA RTX (7802 MiB, 7034 MiB free)")
+	gpu := slotPlan{slots: 8, device: "Vulkan1", id: listed[0].ID}
+	t.Run("settings_and_demand_share_detection", func(t *testing.T) {
+		t.Setenv("FIRST_LISTING", "block")
+		r, ctx, dir := setup(t, "", "")
+		one, cancel := context.WithCancel(ctx)
+		defer cancel()
+		first := make(chan error, 1)
+		go func() { first <- r.EnsureDetected(one) }()
+		waitFile(t, ctx, dir, "listings")
+		cancel()
+		if err := <-first; err != context.Canceled || !r.Status().Probing {
+			t.Fatal(err, r.Status())
+		}
+		joined, results := make(chan struct{}, 16), make(chan error, 16)
+		for range cap(results) {
+			go func() { results <- r.Reprobe(waitingContext{ctx, joined}) }()
+		}
+		for range cap(results) {
+			select {
+			case <-joined:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
+		r.Configure(EnginePreference{Device: "cpu", Slots: 3})
+		resume(t, dir)
+		for range cap(results) {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+		s := r.Status()
+		if s.Phase != "stopped" || s.Active != nil || s.Probe != "ok" || s.Effective != (EnginePlan{"cpu", 3}) || len(s.Devices) != 2 || s.DetectedAt == nil {
+			t.Fatal(s)
+		}
+		listings(t, dir, "x")
+		s.Devices[0].Name = "mutated"
+		*s.DetectedAt = time.Time{}
+		t.Setenv("NEOREAD_PADDLE_VL", t.TempDir())
+		if err := r.Reprobe(ctx); err != nil {
+			t.Fatal(err)
+		}
+		s = r.Status()
+		if s.Probe != "start_failed" || s.DetectedAt.IsZero() || s.Devices[0].Name == "mutated" || r.Slots() != 3 {
+			t.Fatal(s)
+		}
+		t.Setenv("NEOREAD_PADDLE_VL", dir)
+		if err := r.EnsureDetected(ctx); err != nil || r.Status().Probe != "start_failed" {
+			t.Fatal(err)
+		}
+		if err := r.Reprobe(ctx); err != nil || r.Status().Probe != "ok" {
+			t.Fatal(err)
+		}
+		listings(t, dir, "xx")
+	})
+	t.Run("missing_device_recovers", func(t *testing.T) {
+		t.Setenv("FIRST_LISTING", "cpu")
+		r, ctx, _ := setup(t, "04", "")
+		r.Configure(EnginePreference{Device: gpu.id})
+		if r.Slots() != 1 || strings.Join(r.Status().Warnings, ",") != "device_missing,invalid_env_slots" {
+			t.Fatal(r.Status())
+		}
+		if err := r.Reprobe(ctx); err != nil || r.Slots() != 8 || strings.Join(r.Status().Warnings, ",") != "invalid_env_slots" {
+			t.Fatal(err, r.Status())
+		}
+	})
+	t.Run("stale_failure_during_reap", func(t *testing.T) {
+		t.Setenv("FAIL_MULTI", "1")
+		r, ctx, dir := setup(t, "", "")
+		r.runtime.log = func(_ slog.Level, event string, attrs ...any) {
+			if event == "paddle_vl.stopped" {
+				r.Configure(EnginePreference{Device: "cpu", Slots: 1})
+			}
+		}
+		if _, err := r.RecognizeText(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if s := r.Status(); s.Effective != cpuPlan().public() || len(s.Warnings) > 0 || s.Active == nil || *s.Active != s.Effective {
+			t.Fatal(s)
+		}
+		starts(t, dir, "8,1")
+	})
+	t.Run("one_gpu_slot_falls_back", func(t *testing.T) {
+		t.Setenv("FAIL_GPU", "1")
+		r, ctx, dir := setup(t, "1", "")
+		if _, err := r.RecognizeText(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		s := r.Status()
+		if s.Requested.Device != gpu.id || s.Effective.Device != "cpu" || strings.Join(s.Warnings, ",") != "launch_downgrade" {
+			t.Fatal(s)
+		}
+		r.Configure(EnginePreference{Device: "auto", Slots: 3})
+		if r.Status().Phase != "ready" || r.Status().Effective != s.Effective {
+			t.Fatal(r.Status())
+		}
+		if err := r.Reprobe(ctx); err != nil || r.Status().Effective != s.Requested {
+			t.Fatal(err, r.Status())
+		}
+		starts(t, dir, "1,1")
+	})
+	t.Run("switch_during_lease", func(t *testing.T) {
+		r, ctx, dir := setup(t, "", "")
+		_, release, err := r.lease(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Configure(EnginePreference{Device: gpu.id, Slots: 8})
+		if err := r.Reprobe(ctx); err != nil || r.Status().Phase != "ready" {
+			t.Fatal(err, r.Status())
+		}
+		r.Configure(EnginePreference{Device: "cpu"})
+		r.RefreshWeights("other")
+		r.Configure(EnginePreference{Device: "cpu", Slots: 3})
+		if s := r.Status(); s.Phase != "draining" || s.Active == nil || s.Active.Device != gpu.id || s.InFlight != 1 || s.Effective != (EnginePlan{"cpu", 3}) {
+			t.Fatal(s)
+		}
+		starts(t, dir, "8")
+		release()
+		if _, err := r.RecognizeText(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		starts(t, dir, "8,3")
+	})
 	t.Run("probe_late_configuration", func(t *testing.T) {
 		r, _, dir := setup(t, "3", "")
 		check := probeLog(t, r)
 		t.Setenv("NEOREAD_PADDLE_VL", "")
-		if plan := r.runtime.currentPlan(); plan != (slotPlan{slots: 3, device: "none"}) {
+		if plan := currentPlan(r); plan != (slotPlan{slots: 3, device: "none", id: "cpu"}) {
 			t.Fatal(plan)
 		}
 		t.Setenv("NEOREAD_PADDLE_VL", dir)
-		want := slotPlan{slots: 3, device: "Vulkan1"}
-		if plan := r.runtime.currentPlan(); plan != want {
+		want := slotPlan{slots: 3, device: "Vulkan1", id: gpu.id}
+		if plan := currentPlan(r); plan != want {
 			t.Fatal(plan)
 		}
 		check(slog.LevelInfo, "gpu", "", want)
@@ -162,7 +294,7 @@ func TestEngine(t *testing.T) {
 		r, _, dir := setup(t, "", "")
 		check := probeLog(t, r)
 		for range 3 {
-			if plan := r.runtime.currentPlan(); plan != cpuPlan() {
+			if plan := currentPlan(r); plan != cpuPlan() {
 				t.Fatal(plan)
 			}
 		}
@@ -193,7 +325,7 @@ func TestEngine(t *testing.T) {
 		listings(t, dir, "x")
 		starts(t, dir, "8")
 	})
-	for _, reason := range []string{"timeout", "exit_error", "start_failed"} {
+	for _, reason := range []string{"timeout", "exit_error", "start_failed", "invalid_output"} {
 		t.Run("probe_"+reason, func(t *testing.T) {
 			r, ctx, dir := setup(t, "", "")
 			p := r.runtime
@@ -203,7 +335,7 @@ func TestEngine(t *testing.T) {
 			case "timeout":
 				t.Setenv("FIRST_LISTING", "block")
 				p.probeTimeout = time.Second
-			case "exit_error":
+			case "exit_error", "invalid_output":
 				t.Setenv("FIRST_LISTING", reason)
 			case "start_failed":
 				t.Setenv("NEOREAD_PADDLE_VL", t.TempDir())
@@ -220,7 +352,7 @@ func TestEngine(t *testing.T) {
 			starts(t, dir, "1")
 			// Expire the cooldown with the CPU process still resident.
 			p.retryAt = time.Now().Add(-time.Second)
-			if plan := p.currentPlan(); plan != gpu {
+			if plan := currentPlan(r); plan != gpu {
 				t.Fatal(plan)
 			}
 			check(slog.LevelInfo, "gpu", "", gpu)
@@ -248,14 +380,14 @@ func TestEngine(t *testing.T) {
 	})
 	t.Run("downgrade", func(t *testing.T) {
 		t.Setenv("FAIL_MULTI", "1")
-		r, ctx, dir := setup(t, "", "")
-		if r.Slots() != 8 {
+		r, ctx, dir := setup(t, "12", "")
+		if r.Slots() != 12 {
 			t.Fatal(r.Slots())
 		}
 		if _, err := r.RecognizeText(ctx, nil, nil); err != nil {
 			t.Fatal(err)
 		}
-		starts(t, dir, "8,4,2,1")
+		starts(t, dir, "12,8,4,2,1")
 		for n, want := range map[string]string{"8": "Vulkan1 99", "4": "Vulkan1 99", "2": "Vulkan1 99", "1": "none 0"} {
 			got, err := os.ReadFile(filepath.Join(dir, "device-"+n))
 			if err != nil || string(got) != want {
@@ -280,6 +412,10 @@ func TestEngine(t *testing.T) {
 			}()
 		}
 		waitFile(t, ctx, dir, "full")
+		r.Configure(EnginePreference{Device: "cpu"})
+		if s := r.Status(); s.Phase != "draining" || s.InFlight != 8 {
+			t.Fatal(s)
+		}
 		resume(t, dir)
 		for range 8 {
 			if err := <-results; err != nil {

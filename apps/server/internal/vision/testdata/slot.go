@@ -31,6 +31,9 @@ func main() {
 			fmt.Println("Available devices:")
 			if info.Size() == 1 {
 				switch os.Getenv("FIRST_LISTING") {
+				case "invalid_output":
+					fmt.Println("Vulkan0: bad")
+					return
 				case "cpu":
 					return
 				case "exit_error":
@@ -72,7 +75,7 @@ func main() {
 	if err := os.WriteFile(fmt.Sprintf("device-%d", slots), []byte(device+" "+layers), 0600); err != nil {
 		panic(err)
 	}
-	if os.Getenv("FAIL_MULTI") != "" && slots > 1 {
+	if os.Getenv("FAIL_MULTI") != "" && slots > 1 || os.Getenv("FAIL_GPU") != "" && device != "none" {
 		os.Exit(1)
 	}
 	var active atomic.Int32

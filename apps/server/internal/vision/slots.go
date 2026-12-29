@@ -1,44 +1,189 @@
 package vision
 
 import (
-	"bytes"
 	"context"
-	"log/slog"
+	"crypto/sha256"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"neoread.local/server/internal/proctree"
 )
 
-type slotPlan struct {
-	slots  int
-	device string
+const MaxSlots = 12
+
+type DeviceInfo struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Dedicated bool   `json:"dedicated"`
+	TotalMiB  int64  `json:"totalMiB"`
+	FreeMiB   int64  `json:"freeMiB"`
+	selector  string
 }
 
-func (plan slotPlan) withSlotOverride() slotPlan {
-	if value := os.Getenv("NEOREAD_PADDLE_VL_SLOTS"); value != "" {
-		if n, err := strconv.Atoi(value); err == nil && n >= 1 && n <= 12 && strconv.Itoa(n) == value {
-			plan.slots = n
+type EnginePreference struct {
+	Device string `json:"device"`
+	Slots  int    `json:"slots"`
+}
+
+var gpuID = regexp.MustCompile("^gpu-[0-9a-f]{16}$")
+
+func (pref EnginePreference) Validate() error {
+	if pref.Slots < 0 || pref.Slots > MaxSlots || (pref.Device != "auto" && pref.Device != "cpu" && !gpuID.MatchString(pref.Device)) {
+		return errors.New("请选择有效的计算设备和并发槽数")
+	}
+	return nil
+}
+
+type EnginePlan struct {
+	Device string `json:"device"`
+	Slots  int    `json:"slots"`
+}
+
+type slotPlan struct {
+	slots      int
+	device, id string
+}
+
+func (plan slotPlan) public() EnginePlan { return EnginePlan{Device: plan.id, Slots: plan.slots} }
+func cpuPlan() slotPlan                  { return slotPlan{slots: 1, device: "none", id: "cpu"} }
+
+type resolution struct {
+	plan                slotPlan
+	slotSource          string
+	missing, invalidEnv bool
+}
+
+// Shared system memory is not a VRAM budget.
+func (d DeviceInfo) autoSlots() int {
+	if d.Dedicated {
+		switch {
+		case d.FreeMiB >= 6000 || d.TotalMiB >= 7500:
+			return 8
+		case d.FreeMiB >= 3500 || d.TotalMiB >= 4000:
+			return 4
 		}
 	}
-	return plan
+	return 2
+}
+
+func resolvePlan(devices []DeviceInfo, pref EnginePreference, envSlots string) resolution {
+	r := resolution{plan: cpuPlan(), slotSource: "auto"}
+	if pref.Device != "cpu" {
+		r.missing = pref.Device != "auto"
+		var best *DeviceInfo
+		for i := range devices {
+			d := &devices[i]
+			if d.ID == pref.Device {
+				best = d
+				r.missing = false
+				break
+			}
+			if best == nil || d.Dedicated && !best.Dedicated || d.Dedicated == best.Dedicated && d.autoSlots() > best.autoSlots() {
+				best = d
+			}
+		}
+		if best != nil {
+			r.plan = slotPlan{slots: best.autoSlots(), device: best.selector, id: best.ID}
+		}
+	}
+	if pref.Slots != 0 {
+		r.plan.slots, r.slotSource = pref.Slots, "manual"
+	}
+	if envSlots != "" {
+		n, err := strconv.Atoi(envSlots)
+		if err == nil && n >= 1 && n <= MaxSlots && strconv.Itoa(n) == envSlots {
+			r.plan.slots, r.slotSource = n, "environment"
+		} else {
+			r.invalidEnv = true
+		}
+	}
+	return r
+}
+
+func (plan slotPlan) lower() slotPlan {
+	for _, n := range []int{8, 4, 2} {
+		if n < plan.slots {
+			plan.slots = n
+			return plan
+		}
+	}
+	return cpuPlan()
+}
+
+var (
+	deviceLine   = regexp.MustCompile(`^(Vulkan(?:0|[1-9][0-9]*)):[ \t]*(.+?)[ \t]*\(([0-9]+) MiB, ([0-9]+) MiB free\)$`)
+	devicePrefix = regexp.MustCompile(`(?i)^Vulkan(?:[ \t]*[0-9:+-]|[^ ]*:)`)
+	dedicated    = regexp.MustCompile(`(?i)NVIDIA|GeForce|Quadro|Radeon(?:\(TM\))?\s+(?:RX|PRO|VII|R[579]\b)|Instinct|Arc(?:\(TM\))?\s+(?:Pro\s+)?[AB][0-9]{3}`)
+	safeName     = regexp.MustCompile(`^[\pL\pN ()+.,™®_-]+$`)
+	privateText  = regexp.MustCompile(`(?i)token|secret|password|credential|api[ _-]?key|bearer|sk-|[a-z0-9_-]{24,}|[a-z]\.[a-z]`)
+)
+
+func parseDevices(output string) ([]DeviceInfo, bool) {
+	var devices []DeviceInfo
+	seen := map[string]bool{}
+	for line := range strings.SplitSeq(output, "\n") {
+		line = strings.TrimSpace(line)
+		if !devicePrefix.MatchString(line) {
+			continue
+		}
+		m := deviceLine.FindStringSubmatch(line)
+		if m == nil || seen[m[1]] {
+			return nil, false
+		}
+		selector := m[1]
+		seen[selector] = true
+		_, indexErr := strconv.ParseUint(strings.TrimPrefix(selector, "Vulkan"), 10, 32)
+		total, e1 := strconv.ParseUint(m[3], 10, 32)
+		free, e2 := strconv.ParseUint(m[4], 10, 32)
+		name := strings.Join(strings.Fields(m[2]), " ")
+		if indexErr != nil || e1 != nil || e2 != nil || name == "" {
+			return nil, false
+		}
+		hash := sha256.Sum256([]byte(selector + "\x00" + strings.ToLower(name)))
+		d := DeviceInfo{selector: selector, ID: fmt.Sprintf("gpu-%x", hash[:8]), Name: name, Dedicated: dedicated.MatchString(name), TotalMiB: int64(total), FreeMiB: int64(free)}
+		if utf8.RuneCountInString(name) > 96 || !safeName.MatchString(name) || privateText.MatchString(name) {
+			d.Name = fmt.Sprintf("GPU %d", len(devices)+1)
+		}
+		devices = append(devices, d)
+	}
+	return devices, true
 }
 
 type probeResult struct {
-	plan       slotPlan
-	reasonCode string // Empty only after a normal exit, including an empty device list.
+	devices    []DeviceInfo
+	reasonCode string
 	exitCode   int
+}
+
+// Drain the child even on overflow so malformed output cannot block Wait.
+type listingBuffer struct {
+	buf      strings.Builder
+	overflow bool
+}
+
+func (b *listingBuffer) Write(data []byte) (int, error) {
+	if b.buf.Len()+len(data) > 64<<10 {
+		b.overflow = true
+	}
+	if !b.overflow {
+		b.buf.Write(data)
+	}
+	return len(data), nil
 }
 
 func probeDevices(ctx context.Context, dir string) probeResult {
 	cmd := exec.CommandContext(ctx, filepath.Join(dir, "llama-server.exe"), "--list-devices")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "NEOREAD_TOKEN=")
-	var out bytes.Buffer
+	var out listingBuffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.WaitDelay = time.Second
 	group, err := proctree.Start(cmd)
@@ -46,7 +191,7 @@ func probeDevices(ctx context.Context, dir string) probeResult {
 		defer group.Kill()
 		err = cmd.Wait()
 	}
-	result := probeResult{plan: cpuPlan(), exitCode: -1}
+	result := probeResult{exitCode: -1}
 	if cmd.ProcessState != nil {
 		result.exitCode = cmd.ProcessState.ExitCode()
 	}
@@ -64,83 +209,11 @@ func probeDevices(ctx context.Context, dir string) probeResult {
 		}
 		return result
 	}
-	result.plan = selectDevice(out.String())
-	return result
-}
-
-// Serialize discovery independently of the process lifecycle lock. Only a
-// completed device listing (or an actual launch downgrade) fixes capacity.
-func (p *paddleVL) currentPlan() slotPlan {
-	p.probeMu.Lock()
-	defer p.probeMu.Unlock()
-	if plan := p.effective.Load(); plan != nil {
-		return *plan
-	}
-	dir := os.Getenv("NEOREAD_PADDLE_VL")
-	if dir == "" || p.lifetime.Err() != nil || time.Now().Before(p.retryAt) {
-		return cpuPlan().withSlotOverride()
-	}
-	started := time.Now()
-	ctx, cancel := context.WithTimeout(p.lifetime, p.probeTimeout)
-	result := probeDevices(ctx, dir)
-	cancel()
-	plan := result.plan.withSlotOverride()
-	level, outcome := slog.LevelInfo, "cpu"
-	if result.reasonCode != "" {
-		level, outcome = slog.LevelWarn, "failed"
-		p.retryAt = time.Now().Add(30 * time.Second)
+	devices, ok := parseDevices(out.buf.String())
+	if !ok || out.overflow {
+		result.reasonCode = "invalid_output"
 	} else {
-		p.effective.Store(&plan)
-		if plan.device != "none" {
-			outcome = "gpu"
-		}
+		result.devices = devices
 	}
-	p.log(level, "paddle_vl.probe", "outcome", outcome, "device", plan.device, "slots", plan.slots,
-		"durationMs", time.Since(started).Milliseconds(), "reasonCode", result.reasonCode, "exitCode", result.exitCode)
-	return plan
-}
-
-var deviceLine = regexp.MustCompile("(?mi)^\\s*(Vulkan[0-9]+):\\s*(.+?)\\s*\\(([0-9]+) MiB, ([0-9]+) MiB free\\)")
-
-// Shared system memory is not a VRAM budget. Prefer positive identification
-// of dedicated boards; an unrecognized Vulkan adapter gets the small plan.
-var dedicated = regexp.MustCompile("(?i)NVIDIA|GeForce|Quadro|Radeon(?:\\(TM\\))?\\s+(?:RX|PRO|VII|R[579]\\b)|Instinct|Arc(?:\\(TM\\))?\\s+(?:Pro\\s+)?[AB][0-9]{3}")
-
-func cpuPlan() slotPlan { return slotPlan{slots: 1, device: "none"} }
-
-func selectDevice(output string) slotPlan {
-	best := cpuPlan()
-	discrete := false
-	for _, m := range deviceLine.FindAllStringSubmatch(output, -1) {
-		candidate := slotPlan{slots: 2, device: m[1]}
-		if !dedicated.MatchString(m[2]) {
-			if best.slots == 1 {
-				best = candidate
-			}
-			continue
-		}
-		total, _ := strconv.Atoi(m[3])
-		free, _ := strconv.Atoi(m[4])
-		switch {
-		case free >= 6000 || total >= 7500:
-			candidate.slots = 8
-		case free >= 3500 || total >= 4000:
-			candidate.slots = 4
-		}
-		if !discrete || candidate.slots > best.slots {
-			best = candidate
-			discrete = true
-		}
-	}
-	return best
-}
-
-func (plan slotPlan) lower() slotPlan {
-	for _, n := range []int{8, 4, 2} {
-		if n < plan.slots {
-			plan.slots = n
-			return plan
-		}
-	}
-	return cpuPlan()
+	return result
 }

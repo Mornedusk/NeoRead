@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"neoread.local/server/internal/proctree"
@@ -37,23 +36,23 @@ const (
 // A nil current is stopped. Only the supervisor publishes a ready process
 // and clears current, after Wait and group cleanup have both completed.
 type paddleVL struct {
-	stateMu      sync.Mutex
-	current      *instance
-	generation   uint64
-	backoff      time.Duration
-	idleDelay    time.Duration
-	probeMu      sync.Mutex
-	probeTimeout time.Duration
-	retryAt      time.Time
-	budget       func(string, bool) (int, time.Duration)
-	effective    atomic.Pointer[slotPlan]
-	resolve      func() (Weights, error)
-	lifetime     context.Context
-	cancel       context.CancelFunc
-	log          func(slog.Level, string, ...any)
+	stateMu    sync.Mutex
+	current    *instance
+	generation uint64
+	backoff    time.Duration
+	idleDelay  time.Duration
+	engineState
+	budget   func(string, bool) (int, time.Duration)
+	resolve  func() (Weights, error)
+	lifetime context.Context
+	cancel   context.CancelFunc
+	log      func(slog.Level, string, ...any)
 }
 
 type instance struct {
+	planEpoch                       uint64
+	published                       bool
+	retireReason                    string
 	generation                      uint64
 	phase                           phase
 	started, retired, drained, done chan struct{}
@@ -84,26 +83,10 @@ func New(resolve func() (Weights, error), log func(slog.Level, string, ...any)) 
 	p.idleDelay = 5 * time.Minute
 	p.budget = budget
 	p.probeTimeout = 30 * time.Second
-	return &Recognizer{runtime: p}
-}
-
-// Slots reports the detected capacity, reduced after failed launches.
-func (r *Recognizer) Slots() int {
-	p := r.runtime
-	if p == nil || r.infer != nil {
-		return 1
-	}
-	return p.currentPlan().slots
-}
-
-func (r *Recognizer) RefreshWeights(path string) {
-	if p := r.runtime; p != nil {
-		p.stateMu.Lock()
-		defer p.stateMu.Unlock()
-		if g := p.current; g != nil && (g.phase == starting || g.phase == ready && g.weights != path) {
-			p.drainLocked(g)
-		}
-	}
+	p.probe = "unconfigured"
+	r := &Recognizer{runtime: p}
+	r.Configure(EnginePreference{Device: "auto"})
+	return r
 }
 
 func (r *Recognizer) Close() {
@@ -177,6 +160,9 @@ func (r *Recognizer) lease(ctx context.Context) (inference, func(), error) {
 	}
 	p := r.runtime
 	for {
+		if err := r.ensureDevices(ctx, demand); err != nil {
+			return nil, nil, err
+		}
 		p.stateMu.Lock()
 		if err := p.lifetime.Err(); err != nil {
 			p.stateMu.Unlock()
@@ -190,17 +176,12 @@ func (r *Recognizer) lease(ctx context.Context) (inference, func(), error) {
 		if g == nil {
 			p.generation++
 			g = &instance{
-				generation: p.generation, phase: starting,
+				generation: p.generation, phase: starting, slotPlan: p.effective, planEpoch: p.planEpoch,
 				started: make(chan struct{}), retired: make(chan struct{}),
 				drained: make(chan struct{}), done: make(chan struct{}),
 			}
 			p.current = g
-			go r.supervise(g, p.backoff)
-		}
-		// A successful retry can replace a temporary CPU plan during a
-		// continuous workload. Finish existing leases before switching.
-		if plan := p.effective.Load(); g.phase == ready && plan != nil && g.slotPlan != *plan {
-			p.drainLocked(g)
+			go p.supervise(g, p.backoff)
 		}
 		state := g.phase
 		p.stateMu.Unlock()
@@ -259,22 +240,32 @@ func (r *Recognizer) lease(ctx context.Context) (inference, func(), error) {
 	}
 }
 
-func (r *Recognizer) supervise(g *instance, delay time.Duration) {
-	p := r.runtime
+func (p *paddleVL) currentLocked(g *instance) bool {
+	return p.current == g && p.planEpoch == g.planEpoch && p.lifetime.Err() == nil
+}
+
+func (p *paddleVL) supervise(g *instance, delay time.Duration) {
 	if delay > 0 {
 		select {
 		case <-time.After(delay):
 		case <-p.lifetime.Done():
+		case <-g.retired:
 		}
 	}
 	started := time.Now()
-	ctx, cancel := context.WithTimeout(p.lifetime, 90*time.Second)
-	err := p.start(ctx, g, p.currentPlan())
-	cancel()
 	p.stateMu.Lock()
-	published := err == nil && g.phase == starting && p.lifetime.Err() == nil
-	if published {
+	valid := p.currentLocked(g) && g.phase == starting
+	p.stateMu.Unlock()
+	var err error
+	if valid {
+		ctx, cancel := context.WithTimeout(p.lifetime, 90*time.Second)
+		err = p.start(ctx, g)
+		cancel()
+	}
+	p.stateMu.Lock()
+	if valid && err == nil && p.currentLocked(g) && g.phase == starting {
 		g.phase = ready
+		g.published = true
 		p.idleLocked(g)
 		close(g.started)
 		p.stateMu.Unlock()
@@ -282,35 +273,43 @@ func (r *Recognizer) supervise(g *instance, delay time.Duration) {
 		p.awaitDrain(g)
 		p.stateMu.Lock()
 	}
-	stale := g.phase == draining
 	p.drainLocked(g)
 	g.phase = stopping
 	p.stateMu.Unlock()
+	if g.retireReason != "" {
+		p.log(slog.LevelInfo, "paddle_vl.retire", "generation", g.generation, "reasonCode", g.retireReason)
+	}
 	p.reap(g)
-	if err != nil && !stale && p.lifetime.Err() == nil {
+
+	// A save or weight change can supersede a failed start even during Wait.
+	p.stateMu.Lock()
+	failed := err != nil && p.currentLocked(g)
+	if failed {
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = &Failure{Code: "timeout", Message: "本地识别引擎启动超时"}
 		}
-		p.log(slog.LevelError, "paddle_vl.start_failed", "generation", g.generation, "slots", g.slots, "durationMs", time.Since(started).Milliseconds())
-		if g.cmd != nil && g.slots > 1 {
-			next := g.lower()
-			p.effective.Store(&next)
-			p.log(slog.LevelWarn, "paddle_vl.downgrade", "generation", g.generation, "slots", g.slots, "nextSlots", next.slots, "device", next.device)
-		} else {
+		if g.cmd != nil && !errors.Is(err, context.Canceled) {
+			p.penalizeLocked()
+			p.reconcileLocked(launchFailed)
+		}
+		if p.effective == g.slotPlan {
 			g.startErr = err
 		}
 	}
-	p.stateMu.Lock()
-	defer p.stateMu.Unlock()
-	if !published {
-		if g.cmd != nil && !stale {
-			p.penalizeLocked()
-		}
+	next := p.effective
+	if !g.published {
 		close(g.started)
 	}
 	g.phase = closed
 	p.current = nil
 	close(g.done)
+	p.stateMu.Unlock()
+	if failed {
+		p.log(slog.LevelError, "paddle_vl.start_failed", "generation", g.generation, "slots", g.slots, "durationMs", time.Since(started).Milliseconds())
+		if next != g.slotPlan {
+			p.log(slog.LevelWarn, "paddle_vl.downgrade", "generation", g.generation, "slots", g.slots, "nextSlots", next.slots, "device", next.device)
+		}
+	}
 }
 
 func (p *paddleVL) crashLocked(g *instance) {
@@ -374,8 +373,8 @@ func paddleCommand(dir string, weights Weights, port, token string, plan slotPla
 	return cmd
 }
 
-func (p *paddleVL) start(ctx context.Context, g *instance, plan slotPlan) error {
-	g.slotPlan = plan
+func (p *paddleVL) start(ctx context.Context, g *instance) error {
+	plan := g.slotPlan
 	slots := plan.slots
 	g.slotCtx = slotContext(slots)
 	g.sem = make(chan struct{}, slots)
