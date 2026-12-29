@@ -28,13 +28,15 @@ func ValidFormulaNumber(n string) bool {
 // boundaries are indivisible, including when they occur inside text macros.
 var texToken = regexp.MustCompile(`(?s)^(?:\\(?:begin|end)\{[A-Za-z*]+\}|\\[A-Za-z]+\*?|\\.|[\pL]+|[0-9]+|\s+|.)`)
 var exercisePrefix = regexp.MustCompile(`^(?:[0-9]{1,4}[.)]|\([0-9]{1,4}\))$`)
+var shortIdentifier = regexp.MustCompile(`^[\p{Latin}\p{Greek}0-9]{1,3}$`)
 var unbalanced = &Failure{Code: "unbalanced_delimiter", Message: "公式定界符未闭合"}
 var prose = &Failure{Code: "prose_output", Message: "识别结果包含非公式文本"}
 
 type texAtom struct {
-	raw     string
-	depth   int
-	command string // opaque, balanced text or tag argument
+	raw      string
+	depth    int
+	command  string // opaque, balanced macro argument
+	mathFont bool
 }
 type texScanner struct{ rest string }
 
@@ -71,7 +73,11 @@ func (s *texScanner) scope(close string, depth int, atoms *[]texAtom) error {
 			end = `\)`
 		case "}", `\]`, `\)`, `\begin`, `\end`, `\`:
 			return unbalanced
-		case `\text`, `\textrm`, `\textnormal`, `\textbf`, `\textit`, `\mbox`, `\operatorname`, `\tag`, `\tag*`:
+		case `\mathrm`, `\mathbf`, `\mathsf`, `\mathtt`, `\mathit`:
+			a.mathFont = true
+			fallthrough
+		case `\text`, `\textrm`, `\textnormal`, `\textbf`, `\textit`, `\textsf`, `\texttt`, `\textup`, `\textsl`, `\textsc`,
+			`\mbox`, `\hbox`, `\operatorname`, `\tag`, `\tag*`:
 			s.rest = strings.TrimLeft(s.rest, " \t\r\n")
 			if !strings.HasPrefix(s.rest, "{") {
 				return unbalanced
@@ -120,9 +126,13 @@ type equation struct {
 	standaloneLabel bool
 }
 
-func (a texAtom) tag() string {
+func (a texAtom) argument() string {
 	_, arg, _ := strings.Cut(a.raw, "{")
-	arg = strings.TrimSpace(strings.TrimSuffix(arg, "}"))
+	return strings.TrimSpace(strings.TrimSuffix(arg, "}"))
+}
+
+func (a texAtom) tag() string {
+	arg := a.argument()
 	if strings.HasPrefix(arg, `\text{`) && strings.HasSuffix(arg, "}") {
 		arg = strings.TrimSpace(arg[6 : len(arg)-1])
 	}
@@ -192,6 +202,10 @@ func hasRelation(atoms []texAtom) bool {
 	return false
 }
 
+func shortFactor(t string) bool {
+	return len(t) == 2 && 'a' <= t[0] && t[0] <= 'z' && 'a' <= t[1] && t[1] <= 'z'
+}
+
 func parseEquation(atoms []texAtom, outside bool) (equation, error) {
 	var e equation
 	body := atoms[:0]
@@ -226,35 +240,49 @@ func parseEquation(atoms []texAtom, outside bool) (equation, error) {
 	}
 	e.body = atomText(body)
 	// A word may form a math identifier in an argument or an expression.
-	// Only adjacent words in the same scope form a phrase. A word followed
-	// by a colon introduces prose before any sign on the following value.
-	var word, hasWord, math, content, textMacro bool
+	// Adjacent words form a phrase unless both can be short factors.
+	// Explicit TeX spacing between such factors is math evidence (dx\,dy).
+	var word string
+	var texSpace, hasWord, math, content, textMacro bool
 	for _, a := range body {
 		if a.spacing() {
+			texSpace = texSpace || strings.HasPrefix(a.raw, `\`)
 			continue
 		}
 		t := a.raw
-		previousWord := word
-		word = false
+		previousWord, spaced := word, texSpace
+		word, texSpace = "", false
 		if a.command != "" {
-			textMacro = true
+			if a.mathFont && shortIdentifier.MatchString(a.argument()) {
+				content, math = true, true
+			} else {
+				textMacro = true
+			}
 			continue
 		}
-		if strings.HasPrefix(t, `\begin{`) || strings.HasPrefix(t, `\end{`) || strings.Contains("{}&$", t) {
+		if t == `\boxed` || strings.HasPrefix(t, `\begin{`) || strings.HasPrefix(t, `\end{`) || strings.Contains("{}&$", t) {
 			continue
 		}
 		r, size := utf8.DecodeRuneInString(t)
 		switch {
-		case previousWord && (r == ':' || r == '：'):
+		case previousWord != "" && (r == ':' || r == '：'):
 			return e, prose
 		case unicode.IsLetter(r):
-			word = size < len(t)
-			hasWord = hasWord || word
-			if unicode.Is(unicode.Han, r) || word && previousWord {
+			if strings.ContainsFunc(t, func(ch rune) bool { return unicode.Is(unicode.Han, ch) }) {
 				return e, prose
 			}
+			if size < len(t) {
+				word, hasWord = t, true
+				if previousWord != "" {
+					if !shortFactor(previousWord) || !shortFactor(word) {
+						return e, prose
+					}
+					math = math || spaced
+				}
+			} else {
+				math = true
+			}
 			content = true
-			math = math || !word
 		case unicode.IsDigit(r):
 			content = true
 		case strings.HasPrefix(t, `\`):

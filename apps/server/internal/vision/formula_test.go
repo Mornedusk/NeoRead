@@ -206,6 +206,49 @@ func TestArgumentAndPhraseBoundaries(t *testing.T) {
 	}
 }
 
+func TestFormulaTextAndFontArguments(t *testing.T) {
+	for _, macro := range []string{
+		`\text`, `\textrm`, `\textnormal`, `\textbf`, `\textit`, `\textsf`, `\texttt`, `\textup`, `\textsl`, `\textsc`,
+		`\mbox`, `\hbox`, `\operatorname`, `\mathrm`, `\mathbf`, `\mathsf`, `\mathtt`, `\mathit`,
+	} {
+		title := macro + `{Lie~Derivative~of~Function:}`
+		body := `\boxed{` + title + `\qquad(\mathscr{L}_{v}f)_{p}=v_{p}[f].}`
+		if got, err := normalizeFormula(`\[`+body+`\]`, ""); err != nil || got != "$$\n"+body+"\n$$\n" {
+			t.Errorf("%s => %q %v", body, got, err)
+		}
+		for _, raw := range []string{title, `\boxed{` + title + `}`, macro + `{Here is prose}`, macro + `{标题}`} {
+			if _, err := normalizeFormula("$"+raw+"$", ""); ErrorCode(err) != "prose_output" {
+				t.Errorf("%s => %v", raw, err)
+			}
+		}
+		if _, err := normalizeFormula(macro+`{x={y}`, ""); ErrorCode(err) != "unbalanced_delimiter" {
+			t.Errorf("%s => %v", macro, err)
+		}
+	}
+	for _, raw := range []string{`\mathbf{v}`, `\mathrm{d}`, `\mathsf{xy}`, `\mathtt{A}`, `\mathit{α}`} {
+		if got, err := normalizeFormula("$"+raw+"$", ""); err != nil || got != "$$\n"+raw+"\n$$\n" {
+			t.Errorf("%s => %q %v", raw, got, err)
+		}
+	}
+}
+
+func TestFormulaShortFactorsRequireMathEvidence(t *testing.T) {
+	for _, raw := range []string{`2xy\,dx`, `dx\,dy\,dz`, `du\,dv`, `f(x,y)\,dx\,dy`, `x=xy dx`} {
+		if got, err := normalizeFormula(raw, ""); err != nil || got != "$$\n"+raw+"\n$$\n" {
+			t.Errorf("%s => %q %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{
+		"Here is x=2", "The formula is below", "for all x=2", "is the full equation x=2",
+		`x=dx\,XYZ`, `x=AB\,cd`, "ab汉=2", "dx dy", "hello", `$\text{hello world}$`, `$\text{v}$`,
+		`$\mathrm{Hello}$`, `$\mathbf{Hi:}$`, `$\mathrm{a~b}$`,
+	} {
+		if _, err := normalizeFormula(raw, ""); ErrorCode(err) != "prose_output" {
+			t.Errorf("%s => %v", raw, err)
+		}
+	}
+}
+
 func TestConsecutiveExercisePrefixes(t *testing.T) {
 	got, err := normalizeFormula("(1) $x=1$ (2) $y=2$", "")
 	if err != nil || got != "$$\n(1) x=1\n$$\n\n$$\n(2) y=2\n$$\n" {
