@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +18,8 @@ import (
 
 // A missing row is unchecked, including libraries created before this feature.
 const annotationRecoveryTimeout = 5 * time.Second
+
+var errRecoveryPending = errors.New("批注定位证据不足")
 
 type translationMarkRange struct {
 	BlockID         string          `json:"blockId"`
@@ -149,6 +153,11 @@ func (s *annotationService) recoverAnnotations(w http.ResponseWriter, r *http.Re
 			err = tx.Commit()
 		}
 	}
+	if errors.Is(err, errRecoveryPending) {
+		s.diagnosticEvent(slog.LevelInfo, "annotation.recovery.deferred", "documentId", document, "reasonCode", "anchor_pending")
+		respond(w, 200, map[string]bool{"checked": false})
+		return
+	}
 	if err != nil {
 		fail(w, 500, "批注检查未完成，请稍后重试")
 		return
@@ -177,7 +186,7 @@ func (s *annotationService) recoverAnnotationRows(ctx context.Context, tx *sql.T
 		for _, item := range splitLegacyAnnotation(a, m) {
 			recovered, keep, ready := recoverTranslationAnnotation(ctx, item, m, translations)
 			if !ready {
-				return errors.New("译文尚未完成，不能删除批注")
+				return errRecoveryPending
 			}
 			if err = ctx.Err(); err != nil {
 				return err
@@ -318,11 +327,18 @@ func recoverySentenceIndexes(t TranslationBlock, source string) []int {
 	return out
 }
 
-func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m translationInput) (translationParagraph, bool) {
-	paragraphs := m.translationParagraphs()
-	for _, p := range paragraphs {
+// The layout line identifies the block. The translation input can cover a
+// smaller span (a TOC title), so sentence lookup needs a separate anchor.
+type recoveryMatch struct {
+	translationParagraph
+	anchor  string
+	pending bool
+}
+
+func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m translationInput) (recoveryMatch, bool) {
+	for _, p := range m.translationParagraphs() {
 		if p.BlockID == part.BlockID && p.SourceHash == part.SourceHash {
-			return p, true
+			return recoveryMatch{translationParagraph: p, anchor: part.SourceText}, true
 		}
 	}
 	// A layout can renumber blocks. Only exact source evidence on the original
@@ -333,25 +349,45 @@ func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m 
 		_ = json.Unmarshal(loc["quote"], &q)
 		source = recoveryNormalize(q)
 	}
+	input, ok := m.(layoutManifest)
+	if !ok {
+		return recoveryMatch{pending: true}, false
+	}
 	page := recoverySourcePage(part, loc)
-	candidates := map[string]bool{}
-	switch input := m.(type) {
-	case layoutManifest:
-		for _, b := range input.Blocks {
-			if b.Page == page {
-				candidates[b.ID] = true
+	var found recoveryMatch
+	count := 0
+	unconfirmed := false
+	for _, b := range input.Blocks {
+		if b.Page != page {
+			continue
+		}
+		p := b.translationParagraph()
+		match := recoveryMatch{translationParagraph: p, anchor: part.SourceText}
+		matchesInput := p.Source != "" && (p.SourceHash == part.SourceHash ||
+			(source != "" && strings.Contains(recoveryNormalize(p.Source), source)))
+		if !matchesInput {
+			line := b.prose()
+			if line == p.Source || b.tocEntry() == nil {
+				continue
+			}
+			// Only a verified original line may project onto the entire title.
+			verified := translationHash(line) == part.SourceHash || recoveryNormalize(line) == source
+			if !verified || p.Source == "" {
+				unconfirmed = unconfirmed || verified || b.ID == part.BlockID
+				continue
+			}
+			match.anchor = p.Source
+			if b.ID == part.BlockID {
+				return match, true
 			}
 		}
+		found = match
+		count++
 	}
-	var found translationParagraph
-	count := 0
-	for _, p := range paragraphs {
-		if candidates[p.BlockID] && (p.SourceHash == part.SourceHash || (source != "" && strings.Contains(recoveryNormalize(p.Source), source))) {
-			found = p
-			count++
-		}
+	if count == 1 {
+		return found, true
 	}
-	return found, count == 1
+	return recoveryMatch{pending: unconfirmed || count > 1}, false
 }
 
 func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translationInput, translations []TranslationBlock) (Annotation, bool, bool) {
@@ -372,23 +408,13 @@ func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translati
 	for _, part := range parts {
 		p, found := recoveryBlock(part, loc, m)
 		if !found {
+			if p.pending {
+				return a, true, false
+			}
 			if input, ok := m.(layoutManifest); ok {
 				page := recoverySourcePage(part, loc)
-				for _, incomplete := range input.IncompletePages {
-					if incomplete == page {
-						return a, true, false
-					}
-				}
-			}
-			if input, ok := m.(layoutManifest); ok && len(input.ParsedPages) > 0 {
-				page := recoverySourcePage(part, loc)
-				parsed := false
-				for _, p := range input.ParsedPages {
-					if p == page {
-						parsed = true
-					}
-				}
-				if !parsed {
+				if page <= 0 || slices.Contains(input.IncompletePages, page) ||
+					(len(input.ParsedPages) > 0 && !slices.Contains(input.ParsedPages, page)) {
 					return a, true, false
 				}
 			}
@@ -404,7 +430,7 @@ func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translati
 		if current == nil || current.Status != "complete" || len(current.Sentences) == 0 {
 			return a, true, false
 		}
-		indexes := recoverySentenceIndexes(*current, part.SourceText)
+		indexes := recoverySentenceIndexes(*current, p.anchor)
 		// Source-side navigation quotes in historical translated marks can recover
 		// the sentence even though their old sentence ordinals cannot be trusted.
 		if len(indexes) == 0 {

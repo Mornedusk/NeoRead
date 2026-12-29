@@ -93,6 +93,77 @@ func recoveredMark(t *testing.T, a Annotation) translationMark {
 	}
 	return loc.Mark
 }
+
+func TestRecoveryPreservesTOCLineUntilTitleIsTranslated(t *testing.T) {
+	s, _, m := completedTranslationFixture(t)
+	b := m.Blocks[0]
+	b.Label, b.Text = "content", "Intro ...... 1"
+	m.Blocks, m.ParsedPages = []PDFBlock{b}, []int{1}
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1 WHERE id='doc'"); err != nil {
+		t.Fatal(err)
+	}
+	old := TranslationBlock{BlockID: b.ID, SourceHash: translationHash(b.Text), Status: "complete",
+		Sentences: []TranslationSentence{{Source: b.Text, Target: "简介 ...... 1"}}}
+	if err := s.translation.saveTranslation("doc", old); err != nil {
+		t.Fatal(err)
+	}
+	a := insertRecoveryMark(t, s, b, "简介", b.Text)
+	out := request(t, s, "POST", "/api/documents/doc/annotations/recover", strings.NewReader(`{"force":true}`))
+	if out.Code != 200 || !strings.Contains(out.Body.String(), `"checked":false`) {
+		t.Fatal(out.Code, out.Body.String())
+	}
+	var body string
+	if err := s.Store.DB.QueryRow("SELECT body FROM annotations WHERE id=?", a.ID).Scan(&body); err != nil || body != jsonText(a) {
+		t.Fatal("idle title lost the original annotation or note", body, err)
+	}
+	current := newTranslation(b)
+	current.Status = "complete"
+	current.Sentences = []TranslationSentence{{Source: "In", Target: "简"}, {Source: "tro", Target: "介"}}
+	if err := s.translation.saveTranslation("doc", current); err != nil {
+		t.Fatal(err)
+	}
+	items := recoveryRequest(t, s)
+	if len(items) != 1 || items[0].ID != a.ID || items[0].Note != a.Note || items[0].Quote != a.Quote || items[0].CreatedAt != a.CreatedAt {
+		t.Fatal(items)
+	}
+	mark := recoveredMark(t, items[0])
+	if !mark.Recovered || mark.SourceHash != translationHash("Intro") || mark.SourceText != "Intro" || !equalIndexes(mark.SentenceIndexes, []int{0, 1}) {
+		t.Fatal(mark)
+	}
+}
+
+func TestRecoveryRequiresUniqueSamePageTOCLine(t *testing.T) {
+	s, _, _ := completedTranslationFixture(t)
+	old := PDFBlock{ID: "p1-b1", Label: "content", Page: 1, Text: "Intro ...... 1"}
+	a := insertRecoveryMark(t, s, old, "简介", old.Text)
+	m := layoutManifest{ParsedPages: []int{1, 2}}
+	var translations []TranslationBlock
+	add := func(id string, page int) {
+		b := old
+		b.ID, b.Page = id, page
+		m.Blocks = append(m.Blocks, b)
+		row := newTranslation(b)
+		row.Status, row.Sentences = "complete", []TranslationSentence{{Source: "Intro", Target: "简介"}}
+		translations = append(translations, row)
+	}
+	add("p2-b1", 2)
+	if _, keep, ready := recoverTranslationAnnotation(t.Context(), a, m, translations); keep || !ready {
+		t.Fatal("matched a different page after the original disappeared")
+	}
+	add("p1-b2", 1)
+	got, keep, ready := recoverTranslationAnnotation(t.Context(), a, m, translations)
+	if !keep || !ready || recoveredMark(t, got).BlockID != "p1-b2" {
+		t.Fatal("failed to recover a renumbered line", got)
+	}
+	add("p1-b3", 1)
+	if got, keep, ready = recoverTranslationAnnotation(t.Context(), a, m, translations); !keep || ready || jsonText(got) != jsonText(a) {
+		t.Fatal("ambiguous line was deleted or reassigned", got)
+	}
+}
+
 func TestRecoverySplitsSourceSentenceAndFallsBackToWholeSentence(t *testing.T) {
 	s, _, m := completedTranslationFixture(t)
 	b := m.Blocks[0]
@@ -311,7 +382,7 @@ func TestRecoveryLeavesMissingUnparsedPagesUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := request(t, s, "POST", "/api/documents/doc/annotations/recover", strings.NewReader(`{}`))
-	if out.Code != 500 {
+	if out.Code != 200 || !strings.Contains(out.Body.String(), `"checked":false`) {
 		t.Fatal(out.Code, out.Body.String())
 	}
 	var count int
