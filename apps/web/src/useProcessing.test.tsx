@@ -2,8 +2,16 @@
 import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api } from "@neoread/api";
 import type { Processing } from "@neoread/core";
-import { useProcessing } from "./ProcessingStatus";
+import {
+  useProcessing,
+  refreshProcessing,
+  useTaskCenter,
+  clearCompleted,
+  runBatch,
+  runTask,
+} from "./processing-center";
 
 const completed: Processing = {
   documentId: "one",
@@ -222,4 +230,81 @@ it("tracks local image progress independently of paused translation", async () =
   ];
   await tick(1200);
   expect(latest().jobs).toEqual(rows);
+});
+
+it("keeps immutable window rounds through an independent lane and clears without replay", async () => {
+  const center = useTaskCenter.getState;
+  await mount();
+  expect(center().history).toHaveLength(0);
+  const vision = {
+    runId: "one",
+    startedAt: new Date().toISOString(),
+    elapsedMs: 8000,
+    currentRate: 1,
+    averageRate: 2,
+    peakRate: 3,
+    totalFinalized: true,
+    samples: [{ done: 1, rate: 2, elapsedMs: 8000 }],
+  };
+  rows = [
+    {
+      ...completed,
+      converting: { status: "running", detail: "" },
+      telemetry: { vision },
+    },
+  ];
+  await act(async () => {
+    await Promise.all([refreshProcessing(), refreshProcessing()]);
+  });
+  expect(fetchProcessing).toHaveBeenCalledTimes(2);
+  expect(center().completed).toBe(false);
+  rows = [{ ...rows[0], converting: { status: "complete", detail: "" } }];
+  await tick(1200);
+  expect(center().history[0].job.telemetry?.vision).toEqual(vision);
+  expect(center().completed).toBe(true);
+  await tick(3000);
+  expect(center().completed).toBe(false);
+  rows = [
+    {
+      ...rows[0],
+      telemetry: { vision: { ...vision, runId: "two", elapsedMs: 250 } },
+    },
+  ];
+  await tick(7000);
+  expect(
+    center().history.map((t) => t.job.telemetry?.vision?.elapsedMs),
+  ).toEqual([250, 8000]);
+  expect(center().completed).toBe(false);
+  clearCompleted();
+  await tick(10000);
+  expect(center().history).toHaveLength(0);
+});
+
+it("rechecks eligibility under shared document locks with at most two in flight", async () => {
+  rows = ["a", "b", "c", "d"].map((documentId) => ({
+    ...completed,
+    documentId,
+    phase: "translating",
+    status: "running",
+  }));
+  await mount();
+  const resolvers: ((job: Processing) => void)[] = [];
+  const write = vi
+    .spyOn(api, "setAssistance")
+    .mockImplementation(
+      () => new Promise((resolve) => resolvers.push(resolve)),
+    );
+  const targets = latest().jobs;
+  const result = runBatch(targets, "pause");
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(await runTask(targets[0], "pause")).toBe("skipped");
+  rows[2] = completed;
+  write.mockRejectedValueOnce(new Error("failed"));
+  await act(async () => {
+    resolvers[0](completed);
+    resolvers[1](completed);
+    expect(await result).toEqual({ success: 2, failed: 1, skipped: 1 });
+  });
+  expect(write.mock.calls.map(([id]) => id)).toEqual(["a", "b", "d"]);
+  expect(useTaskCenter.getState().locks.size).toBe(0);
 });

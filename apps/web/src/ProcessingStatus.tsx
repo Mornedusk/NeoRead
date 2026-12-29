@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ChevronDown,
   Languages,
@@ -7,9 +7,8 @@ import {
   Pause,
   Play,
 } from "lucide-react";
-import { create } from "zustand";
-import type { Processing, ProcessingTelemetry } from "@neoread/core";
-import { api } from "@neoread/api";
+import { useTaskCenter, useTelemetry, runTask } from "./processing-center";
+import type { Processing } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import {
   Popover,
@@ -23,95 +22,12 @@ import { ProcessingDetails, MiniProgress } from "./ProcessingDetails";
 import {
   formatRate,
   pipeline,
-  processingActive,
   stageTone,
   stages,
   throughput,
   type Stage,
   type StageKey,
 } from "./processing-telemetry";
-
-const activePollMs = 1200;
-const idlePollMs = 10_000;
-const useTelemetry = create<ReadonlyMap<string, ProcessingTelemetry>>(
-  () => new Map(),
-);
-
-function publishSnapshot(rows: Processing[]) {
-  const previous = useTelemetry.getState();
-  const next = new Map<string, ProcessingTelemetry>();
-  const jobs = rows.map(({ telemetry, ...job }) => {
-    if (telemetry) {
-      const old = previous.get(job.documentId);
-      next.set(
-        job.documentId,
-        old && JSON.stringify(old) === JSON.stringify(telemetry)
-          ? old
-          : telemetry,
-      );
-    }
-    return job;
-  });
-  useTelemetry.setState(next, true);
-  return jobs;
-}
-
-export function useProcessing() {
-  const [jobs, setJobs] = useState<Processing[]>([]);
-  const [error, setError] = useState("");
-  const snapshot = useRef("[]");
-  const lastError = useRef("");
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let controller: AbortController | undefined;
-    let interval = idlePollMs;
-    const reportError = (message: string) => {
-      if (message === lastError.current) return;
-      lastError.current = message;
-      setError(message);
-    };
-    const poll = async (signal: AbortSignal) => {
-      try {
-        const rows = await api.processing(signal);
-        if (signal.aborted) return;
-        // The server returns ordered JSON records, including independent book layout progress.
-        const next = publishSnapshot(rows);
-        const encoded = JSON.stringify(next);
-        if (encoded !== snapshot.current) {
-          snapshot.current = encoded;
-          setJobs(next);
-        }
-        interval = next.some(processingActive) ? activePollMs : idlePollMs;
-        reportError("");
-      } catch (e) {
-        if (signal.aborted) return;
-        reportError((e as Error).message);
-      }
-      timer = setTimeout(() => void poll(signal), interval);
-    };
-    const stop = () => {
-      controller?.abort();
-      controller = undefined;
-      clearTimeout(timer);
-    };
-    const syncVisibility = () => {
-      if (document.visibilityState === "hidden") {
-        stop();
-      } else if (!controller) {
-        controller = new AbortController();
-        void poll(controller.signal);
-      }
-    };
-    syncVisibility();
-    document.addEventListener("visibilitychange", syncVisibility);
-    return () => {
-      document.removeEventListener("visibilitychange", syncVisibility);
-      stop();
-      useTelemetry.setState(new Map(), true);
-    };
-  }, []);
-  return { jobs, error };
-}
 
 type MonitorProps = {
   job?: Processing;
@@ -138,73 +54,55 @@ function shortLabel(s: Stage, job: Processing, reader: boolean) {
   return s.status === "queued" ? "等待" + name : name + "中";
 }
 
-function taskCommand(job: Processing, stage: Stage, onSettings: () => void) {
-  const id = job.documentId;
+export function TaskAction({
+  job,
+  stage,
+  onSettings,
+  compact = true,
+}: {
+  job: Processing;
+  stage: Stage;
+  onSettings: () => void;
+  compact?: boolean;
+}) {
   const command = pipeline(job).commands[stage.key];
-  if (!command) return;
-  if (command === "settings")
-    return { icon: Settings2, label: "前往 AI 设置", run: onSettings };
-  if (command === "retry")
-    return {
-      icon: RefreshCw,
-      label: stages[stage.key].retry,
-      run: () => api.process(id),
-    };
-  return {
-    icon: { pause: Pause, resume: Play, start: Languages }[command],
-    label: { pause: "暂停翻译", resume: "继续翻译", start: "翻译" }[command],
-    run: () => api.setAssistance(id, command),
-  };
-}
-
-function useTaskAction(job: Processing | undefined, onSettings: () => void) {
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
-  useEffect(() => {
-    lock.current = false;
-    setBusy(false);
-  }, [
-    job?.documentId,
-    job?.updatedAt,
-    job?.status,
-    job?.converting?.status,
-    job?.translating?.status,
-    job?.bookLayout?.status,
-  ]);
-  return (stage: Stage, compact = false) => {
-    if (!job) return;
-    const command = taskCommand(job, stage, onSettings);
-    if (!command) return;
-    const { icon: Icon, label, run } = command;
-    return (
-      <Button
-        size={compact ? "icon-xs" : "xs"}
-        variant={compact ? "ghost" : "secondary"}
-        aria-label={label}
-        title={label}
-        className={compact ? "monitor-quick" : undefined}
-        data-row-action
-        disabled={busy}
-        onClick={async (event) => {
-          event.stopPropagation();
-          if (lock.current) return;
-          lock.current = true;
-          setBusy(true);
-          try {
-            await run();
-            if (stage.status !== "waiting") return; // Wait for the next task revision before allowing another write.
-          } catch (e) {
-            toast.error((e as Error).message);
-          }
-          lock.current = false;
-          setBusy(false);
-        }}
-      >
-        <Icon />
-        {!compact && label}
-      </Button>
-    );
-  };
+  const disabled = useTaskCenter(
+    (s) => !!s.error || s.locks.has(job.documentId),
+  );
+  if (!command) return null;
+  const Icon = {
+    pause: Pause,
+    resume: Play,
+    start: Languages,
+    settings: Settings2,
+    retry: RefreshCw,
+  }[command];
+  const label = {
+    pause: "暂停翻译",
+    resume: "继续翻译",
+    start: "翻译",
+    settings: "前往 AI 设置",
+    retry: stages[stage.key].retry,
+  }[command];
+  return (
+    <Button
+      size={compact ? "icon-xs" : "xs"}
+      variant={compact ? "ghost" : "secondary"}
+      aria-label={label}
+      title={label}
+      className={compact ? "monitor-quick" : undefined}
+      data-row-action
+      disabled={command !== "settings" && disabled}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (command === "settings") onSettings();
+        else void runTask(job, command).catch((e) => toast.error(e.message));
+      }}
+    >
+      <Icon />
+      {!compact && label}
+    </Button>
+  );
 }
 
 export function ProcessingMonitor({
@@ -241,8 +139,15 @@ export function ProcessingMonitor({
   }, [current, open, leaving, reader]);
   const key = leaving ? last : (current ?? (open ? last : undefined));
   const stage = key && flow?.[key];
-  const action = useTaskAction(job, onSettings);
   if (!job || !flow) return null;
+  const action = (stage: Stage, compact = false) => (
+    <TaskAction
+      job={job}
+      stage={stage}
+      compact={compact}
+      onSettings={onSettings}
+    />
+  );
   const manual =
     !reader && !current && !open && flow.commands.translation === "start";
   if (!stage && !manual)
@@ -317,7 +222,7 @@ function MonitorContent({
   flow: ReturnType<typeof pipeline>;
   details: Stage;
   onSelect: (key: StageKey) => void;
-  action: ReturnType<typeof useTaskAction>;
+  action: (stage: Stage, compact?: boolean) => React.ReactNode;
 }) {
   const telemetry = useTelemetry((state) => state.get(job.documentId));
   const data = telemetry?.[stage.key] ?? stage.telemetry;

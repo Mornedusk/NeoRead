@@ -1,3 +1,4 @@
+import { refreshProcessing } from "../processing-center";
 import { isEmptyReference } from "./blocks/presentation";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { TranslationStore, useTranslations } from "./useTranslations";
@@ -123,6 +124,7 @@ export function useTranslationContent({
     try {
       if (convert) await api.convert(doc.id, blockId);
       else await api.translate(doc.id, blockId, true);
+      void refreshProcessing();
     } catch (e) {
       toast.error((e as Error).message);
     }

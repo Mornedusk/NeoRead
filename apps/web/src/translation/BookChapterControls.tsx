@@ -1,3 +1,4 @@
+import { writeProcessing, useTaskCenter } from "../processing-center";
 import { useEffect, useRef, useState } from "react";
 import { Languages, Pause, RotateCcw } from "lucide-react";
 import type { Processing } from "@neoread/core";
@@ -39,12 +40,12 @@ export function BookChapterControls({
   onChange: () => void;
 }) {
   const [saved, setSaved] = useState<Processing>();
-  const [busy, setBusy] = useState(false);
+  const busy = useTaskCenter((s) => s.locks.has(documentId) || !!s.error);
   const [confirming, setConfirming] = useState(false);
   const serial = useRef(0);
   useEffect(() => {
     setSaved(undefined);
-    setBusy(false);
+
     setConfirming(false);
     return () => {
       serial.current++;
@@ -62,15 +63,16 @@ export function BookChapterControls({
   useEffect(() => setConfirming(false), [status?.key]);
   const act = async (run: () => Promise<unknown>) => {
     const operation = ++serial.current;
-    setBusy(true);
+
     try {
-      await run();
-      const next = await api.assistance(documentId);
+      const next = await writeProcessing(documentId, async () => {
+        await run();
+        return api.assistance(documentId);
+      });
       if (operation === serial.current) setSaved(next);
     } catch (e) {
       if (operation === serial.current) toast.error((e as Error).message);
     } finally {
-      if (operation === serial.current) setBusy(false);
       onChange();
     }
   };

@@ -1,3 +1,4 @@
+import { writeProcessing, useTaskCenter } from "../processing-center";
 import { useEffect, useRef, useState } from "react";
 import { FileSearch, Pause, RotateCcw, Languages } from "lucide-react";
 import type { Document, Processing } from "@neoread/core";
@@ -32,7 +33,7 @@ export function AssistanceControls({
 }) {
   const documentId = doc.id;
   const [saved, setSaved] = useState<Processing>();
-  const [busy, setBusy] = useState(false);
+  const busy = useTaskCenter((s) => s.locks.has(documentId) || !!s.error);
   const [confirming, setConfirming] = useState(false);
   const serial = useRef(0);
   const job =
@@ -44,7 +45,7 @@ export function AssistanceControls({
   useEffect(() => {
     let alive = true;
     setSaved(undefined);
-    setBusy(false);
+
     setConfirming(false);
     void api
       .assistance(documentId)
@@ -84,7 +85,8 @@ export function AssistanceControls({
         ? "暂停重译"
         : "继续重译"
       : label;
-  const run = () => api.setAssistance(documentId, action);
+  const run = () =>
+    writeProcessing(documentId, () => api.setAssistance(documentId, action));
   return (
     <div className="assistance-controls">
       {!finished && (
@@ -92,19 +94,23 @@ export function AssistanceControls({
           variant="ghost"
           size="sm"
           aria-label={actionLabel}
-          disabled={busy || !job || parsingPending}
+          disabled={
+            busy ||
+            !job ||
+            parsingPending ||
+            (action === "pause" &&
+              (job.reparsing || !!job.translationBlocks?.length))
+          }
           title={job?.enabled ? job.detail : "翻译正文"}
           onClick={async () => {
             const operation = ++serial.current;
-            setBusy(true);
+
             try {
               const next = await run();
               if (next && operation === serial.current) setSaved(next);
             } catch (e) {
               if (operation === serial.current)
                 toast.error((e as Error).message);
-            } finally {
-              if (operation === serial.current) setBusy(false);
             }
           }}
         >
@@ -147,14 +153,17 @@ export function AssistanceControls({
                 disabled={busy}
                 onClick={async () => {
                   const operation = ++serial.current;
-                  setBusy(true);
+
                   try {
-                    const next = await api.setAssistance(
-                      documentId,
-                      "retranslate",
-                    );
+                    const next = await writeProcessing(documentId, async () => {
+                      const started = await api.setAssistance(
+                        documentId,
+                        "retranslate",
+                      );
+                      trackReparsePublication(doc, started);
+                      return started;
+                    });
                     if (operation === serial.current) {
-                      trackReparsePublication(doc, next);
                       setConfirming(false);
                       setSaved(next);
                       toast.success("已开始重新识别并翻译全文");
@@ -162,8 +171,6 @@ export function AssistanceControls({
                   } catch (e) {
                     if (operation === serial.current)
                       toast.error((e as Error).message);
-                  } finally {
-                    if (operation === serial.current) setBusy(false);
                   }
                 }}
               >

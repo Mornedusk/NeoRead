@@ -1,10 +1,10 @@
+import { writeProcessing, useTaskCenter } from "./processing-center";
 import { api } from "@neoread/api";
 import type { Document, Processing } from "@neoread/core";
 import { toast } from "sonner";
 import { refreshLibrary } from "./store";
 import { refreshDocumentCover } from "./book-cover";
 
-const submitting = new Set<string>();
 const accepted = new Map<
   string,
   {
@@ -24,19 +24,17 @@ export function trackReparsePublication(doc: Document, job: Processing) {
   });
 }
 export async function reparseDocument(doc: Document) {
-  if (submitting.has(doc.id)) return;
-  submitting.add(doc.id);
+  if (useTaskCenter.getState().locks.has(doc.id)) return;
   const message = toast.loading(`正在提交《${doc.title}》的重新解析…`);
   try {
-    const job = await api.reparseDocument(doc.id);
-    trackReparsePublication(doc, job);
+    await writeProcessing(doc.id, async () =>
+      trackReparsePublication(doc, await api.reparseDocument(doc.id)),
+    );
     toast.success(`已开始重新解析《${doc.title}》，进度见处理状态。`, {
       id: message,
     });
   } catch (error) {
     toast.error((error as Error).message, { id: message });
-  } finally {
-    submitting.delete(doc.id);
   }
 }
 

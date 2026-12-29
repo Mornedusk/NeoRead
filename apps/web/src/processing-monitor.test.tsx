@@ -4,7 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Processing } from "@neoread/core";
 import { api } from "@neoread/api";
-import { ProcessingMonitor, useProcessing } from "./ProcessingStatus";
+import { ProcessingMonitor } from "./ProcessingStatus";
+import { useProcessing } from "./processing-center";
 import { useReaderStore } from "./store";
 import { installMotionPreference } from "./motion";
 import { readFileSync } from "node:fs";
@@ -327,12 +328,13 @@ it("shares the retry lock between the failed stage and its popover", async () =>
   await act(async () => root.render(<Probe />));
   await expand();
   expect(panel().dataset.tone).toBe("critical");
-  await act(async () => panel().querySelector("button")!.click());
+  act(() => panel().querySelector("button")!.click());
   expect(api.process).toHaveBeenCalledExactlyOnceWith("doc");
   expect(panel().querySelector("button")!.disabled).toBe(true);
   expect(
     host.querySelector<HTMLButtonElement>('[aria-label="重试解析"]')!.disabled,
   ).toBe(true);
+  await act(async () => {});
   expect(openDocument).not.toHaveBeenCalled();
 });
 it("can start translation when it is off", async () => {
@@ -595,8 +597,9 @@ it.each(["waiting", "running"] as const)(
     await act(async () =>
       panel().querySelectorAll<HTMLButtonElement>("ol button")[2].click(),
     );
-    await act(async () => pause()!.click());
+    act(() => pause()!.click());
     expect(api.setAssistance).toHaveBeenCalledWith("doc", "pause");
     expect(pause()!.disabled).toBe(true);
+    await act(async () => {});
   },
 );

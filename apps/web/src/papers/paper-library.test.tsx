@@ -1056,12 +1056,14 @@ it.each(["card", "table"] as const)(
       ).not.toBeNull();
       expect(frame.querySelector('[aria-label$="的更多操作"]')).toBeNull();
     }
-    await act(async () => {
+    act(() => {
       retry.click();
       retry.click();
     });
     expect(api.process).toHaveBeenCalledExactlyOnceWith("a");
     expect(retry.disabled).toBe(true);
+    await act(async () => {});
+    expect(retry.disabled).toBe(false);
     expect(usePaperUI.getState().selectedId).toBeNull();
     expect(open).not.toHaveBeenCalled();
   },
@@ -1100,12 +1102,14 @@ it.each(["card", "table"] as const)(
     )!;
     expect(retry.textContent).toBe("");
     expect(retry.parentElement?.textContent).toContain("解析失败");
-    await act(async () => {
+    act(() => {
       retry.click();
       retry.click();
     });
     expect(api.process).toHaveBeenCalledExactlyOnceWith("a");
     expect(retry.disabled).toBe(true);
+    await act(async () => {});
+    expect(retry.disabled).toBe(false);
     expect(open).not.toHaveBeenCalled();
   },
 );
@@ -1434,10 +1438,12 @@ it.each(["card", "table"] as const)(
       row("Attention Is All You Need").querySelectorAll("button"),
     ).find((button) => button.textContent === "翻译")!;
     expect(button).toBeDefined();
-    await act(async () => button.click());
+    act(() => button.click());
     expect(api.setAssistance).toHaveBeenCalledWith("a", "start");
     expect(open).not.toHaveBeenCalled();
     expect(button.disabled).toBe(true);
+    await act(async () => {});
+    expect(button.disabled).toBe(false);
   },
 );
 

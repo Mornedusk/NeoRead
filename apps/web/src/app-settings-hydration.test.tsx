@@ -23,7 +23,10 @@ vi.mock("./shortcuts/shortcuts", () => ({
   useShortcut: vi.fn(),
   loadBindings: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("./ProcessingStatus", () => ({ useProcessing: () => ({ jobs: [] }) }));
+vi.mock("./processing-center", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./processing-center")>()),
+  useProcessing: () => ({ jobs: [] }),
+}));
 vi.mock("./appearance", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./appearance")>()),
   useResolvedTheme: () => defaultTheme,

@@ -64,7 +64,7 @@ import {
 } from "./settings-destinations";
 import { DocumentTabs, ReadingWorkspaces } from "./DocumentTabs";
 import { flushProgress } from "./progress";
-import { useProcessing } from "./ProcessingStatus";
+import { useProcessing, refreshProcessing } from "./processing-center";
 import { observeReparsedLayouts } from "./reparse-document";
 import { applyDocumentTheme, useResolvedTheme } from "./appearance";
 import { filterPapers } from "./papers/model";
@@ -86,7 +86,7 @@ export function App() {
     trash,
   } = useReaderStore();
   const resolvedTheme = useResolvedTheme(theme);
-  const { jobs } = useProcessing();
+  const { jobs } = useProcessing(documents);
   useEffect(() => observeReparsedLayouts(jobs), [jobs]);
   const jobsById = useMemo(
     () => new Map(jobs.map((job) => [job.documentId, job])),
@@ -228,6 +228,7 @@ export function App() {
   useEffect(
     () =>
       window.neoreadDesktop?.onLibraryChanged(() => {
+        void refreshProcessing();
         void refreshLibrary().catch((e) => toast.error(e.message));
       }),
     [],
@@ -241,6 +242,7 @@ export function App() {
     try {
       for (const file of accepted) await api.import(file, folder);
       await refreshLibrary();
+      void refreshProcessing();
       toast.success("已导入 " + accepted.length + " 个文件");
     } catch (e) {
       toast.error((e as Error).message);
