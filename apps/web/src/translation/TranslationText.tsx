@@ -5,6 +5,7 @@ import { BlockActions } from "../BlockActions";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { paragraphTools } from "./paragraph-tools";
 import { BlockImage } from "./blocks/BlockImage";
+import type { PreviewImage } from "./blocks/ImageLightbox";
 import {
   defaultPolicy,
   resolveBlockPresentation,
@@ -23,6 +24,7 @@ type TranslationTextProps = Omit<
   retry: () => void;
   convertAsset?: () => void;
   renderImage?: ImageRenderer;
+  onPreview?: (image: PreviewImage) => void;
   pageRatio?: number;
   imageTheme?: string;
   /** Reading panes use their shared hover capsule instead. */
@@ -34,6 +36,7 @@ export const TranslationText = memo(function TranslationText({
   policy = defaultPolicy,
   documentId,
   renderImage,
+  onPreview,
   pageRatio,
   imageTheme,
   retry,
@@ -57,6 +60,9 @@ export const TranslationText = memo(function TranslationText({
         src={blockImageURL(documentId, block.id, view.image)}
         alt={view.caption || block.text || block.label}
         render={renderImage}
+        onPreview={
+          view.kind === "figure" && !view.placeholder ? onPreview : undefined
+        }
         id={block.id}
         style={imageStyle}
       />

@@ -55,7 +55,7 @@ vi.mock("@neoread/api", () => ({
     ),
     translate: vi.fn(async () => ({ queued: true })),
   },
-  blockImageURL: () => "",
+  blockImageURL: (_doc: string, _id: string, path: string) => path,
 }));
 vi.mock("../chat/clipboard", () => ({
   copyText: vi.fn(async () => true),
@@ -939,7 +939,36 @@ it("does not treat drags, native selections or interactive controls as block nav
   expect(pane.scrollTop).toBe(0);
 });
 
-it("replaces an unfinished click with an image focus and does not re-highlight on scroll", async () => {
+it.each(["译文", "重排"])(
+  "opens a loaded chart in %s without focusing its paragraph",
+  async (mode) => {
+    await renderView(defaultTheme, [
+      {
+        id: "p1-image",
+        page: 1,
+        label: "chart",
+        text: "",
+        image: "figure.png",
+        bounds: { x: 0.1, y: 0.2, width: 0.4, height: 0.2 },
+      },
+    ]);
+    await click(mode);
+    const row = host.querySelector('[data-reader-row="p1-image"]')!;
+    const image = row.querySelector("img")!;
+    const button = image.closest("button")!;
+    expect(button.disabled).toBe(true);
+    await act(async () => {
+      image.dispatchEvent(new Event("load"));
+    });
+    await act(async () => image.click());
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector("img")!.src).toBe(image.src);
+    expect(row.hasAttribute("data-focused")).toBe(false);
+    expect(adapter.focusBlock).not.toHaveBeenCalled();
+  },
+);
+
+it("replaces an unfinished click with image row focus and does not re-highlight on scroll", async () => {
   await renderView(defaultTheme, [
     {
       id: "p1-image",
@@ -964,7 +993,7 @@ it("replaces an unfinished click with an image focus and does not re-highlight o
       await vi.advanceTimersByTimeAsync(96);
     });
     const before = pane.scrollTop;
-    await act(async () => image.querySelector("img")!.click());
+    await act(async () => image.click());
     expect(pane.scrollTop).toBe(before);
     expect(block.hasAttribute("data-focused")).toBe(false);
     expect(image.hasAttribute("data-focused")).toBe(true);

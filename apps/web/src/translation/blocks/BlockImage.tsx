@@ -4,6 +4,7 @@ import {
   type BlockImageStyle,
   type ImageRenderer,
 } from "../block-images";
+import type { PreviewImage } from "./ImageLightbox";
 
 export function BlockImage({
   src,
@@ -11,15 +12,18 @@ export function BlockImage({
   render,
   id,
   style,
+  onPreview,
 }: {
   src: string;
   alt: string;
   render?: ImageRenderer;
   id: string;
   style: BlockImageStyle;
+  onPreview?: (image: PreviewImage) => void;
 }) {
   const ref = useRef<HTMLImageElement>(null);
   const [sharp, setSharp] = useState<string>();
+  const [loaded, setLoaded] = useState(false);
   useLayoutEffect(() => {
     const image = ref.current;
     if (!render || !image) return;
@@ -59,17 +63,46 @@ export function BlockImage({
       resize?.disconnect();
     };
   }, [id, render, src]);
-  return (
+  const shown = render ? sharp : src;
+  const layout = {
+    ...style,
+    visibility: !shown ? ("hidden" as const) : undefined,
+  };
+  const image = (
     <img
-      className="translation-image"
+      className={onPreview ? undefined : "translation-image"}
       ref={ref}
-      src={render ? sharp : src}
-      style={{
-        ...style,
-        visibility: render && !sharp ? "hidden" : undefined,
-      }}
+      src={shown}
+      style={onPreview ? undefined : layout}
       alt={alt}
       decoding="async"
+      onLoad={onPreview ? () => setLoaded(true) : undefined}
+      onError={onPreview ? () => setLoaded(false) : undefined}
     />
+  );
+  if (!onPreview) return image;
+  return (
+    <button
+      type="button"
+      className="translation-image"
+      style={layout}
+      disabled={!loaded}
+      aria-haspopup="dialog"
+      aria-label={`放大查看 ${alt}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (shown)
+          onPreview({
+            id,
+            src: shown,
+            alt,
+            render,
+            ratio: style.aspectRatio,
+            trigger: event.currentTarget,
+          });
+      }}
+    >
+      {image}
+    </button>
   );
 }

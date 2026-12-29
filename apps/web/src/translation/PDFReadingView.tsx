@@ -43,6 +43,7 @@ import { ReaderView } from "../ReaderView";
 import { TranslationPanes } from "./TranslationPanes";
 
 import { TranslationText } from "./TranslationText";
+import { ImageLightbox, type PreviewImage } from "./blocks/ImageLightbox";
 import { useSourceEvents } from "./useSourceEvents";
 import { useSentenceMarks } from "./useSentenceMarks";
 
@@ -104,6 +105,7 @@ export function PDFReadingView({
   const paneMode = reflow ? "translation" : mode;
 
   const [popup, setPopup] = useState<{ block: PDFBlock; rect: DOMRect }>();
+  const [preview, setPreview] = useState<PreviewImage>();
   const [engine, setEngine] = useState<ReaderAdapter>();
 
   const translationContent = useTranslationContent({
@@ -129,6 +131,13 @@ export function PDFReadingView({
     figures,
     translate,
   } = translationContent;
+  if (
+    preview &&
+    (!active ||
+      paneMode === "source" ||
+      preview.render !== blockImages?.subscribe)
+  )
+    setPreview(undefined);
   const readingSession = useReadingSession({
     translationContent,
     reflow,
@@ -354,8 +363,13 @@ export function PDFReadingView({
               onPointerLeave={rowEvents.leave}
               onWheelCapture={() => input("translation")}
               onPointerDownCapture={(event) => {
-                // The paragraph toolbar handles its own presses.
-                if ((event.target as Element).closest(".block-actions")) return;
+                // Row controls handle their own presses.
+                if (
+                  (event.target as Element).closest(
+                    ".block-actions, button.translation-image",
+                  )
+                )
+                  return;
                 const section = (event.target as Element).closest<HTMLElement>(
                   "section[data-reader-row]",
                 );
@@ -458,6 +472,7 @@ export function PDFReadingView({
                       documentId={doc.id}
                       pageRatio={engine?.pageAspectRatio?.(block.page)}
                       renderImage={blockImages?.subscribe}
+                      onPreview={setPreview}
                       imageTheme={imageKey}
                       events={rowEvents}
                     />
@@ -468,6 +483,9 @@ export function PDFReadingView({
           )
         }
       />
+      {preview && (
+        <ImageLightbox image={preview} onClose={() => setPreview(undefined)} />
+      )}
       <Popover
         open={!reflow && !!popup}
         onOpenChange={(open) => {

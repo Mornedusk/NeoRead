@@ -258,6 +258,89 @@
   margin: 12px auto;
   border-radius: 3px;
 }
+button.translation-image {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+}
+button.translation-image:enabled {
+  cursor: zoom-in;
+}
+button.translation-image:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+button.translation-image img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+[data-slot="dialog-content"].image-lightbox {
+  display: block;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: 0;
+  border-radius: 0;
+  background: rgb(0 0 0 / 68%);
+  overflow: hidden;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+  animation: block-hover-in 100ms ease-out;
+}
+.image-lightbox-stage {
+  position: absolute;
+  inset: 56px 20px 68px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  touch-action: none;
+}
+.image-lightbox-stage img {
+  max-width: none;
+  cursor: zoom-in;
+  border-radius: 3px;
+}
+.image-lightbox-stage img[data-zoomed] {
+  cursor: grab;
+}
+.image-lightbox-stage img[data-zoomed]:active {
+  cursor: grabbing;
+}
+.image-lightbox > button,
+.image-lightbox-tools {
+  position: absolute;
+  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  background: color-mix(in srgb, var(--popover) 94%, transparent);
+  color: var(--popover-foreground);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 2px 12px #0002;
+  border-radius: 999px;
+}
+.image-lightbox > button {
+  top: 14px;
+  right: 16px;
+}
+.image-lightbox > button:hover {
+  background: var(--muted);
+}
+.image-lightbox-tools {
+  bottom: 14px;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  gap: 2px;
+}
+.image-lightbox-tools button {
+  border-radius: 999px;
+}
 .translation-pending {
   min-height: 5em;
   display: flex;

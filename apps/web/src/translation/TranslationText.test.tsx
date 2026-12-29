@@ -198,6 +198,24 @@ it("renders only the translated caption alongside the table image", async () => 
   expect(host.textContent).toContain("表 5. 结果。");
   expect(host.textContent).not.toContain("INTERNAL");
 });
+
+it.each(["text", "display_formula", "table"])(
+  "keeps the %s fallback crop read-only",
+  async (label) => {
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={{ ...base, text: "", label, ocr: label === "text" }}
+          documentId="doc"
+          retry={() => {}}
+          onPreview={vi.fn()}
+        />,
+      ),
+    );
+    expect(host.querySelector("img")).toBeTruthy();
+    expect(host.querySelector("img")!.closest("button")).toBeNull();
+  },
+);
 it("inserts the formula-only Markdown at the formula block", async () => {
   await render(
     { ...base, label: "display_formula" },

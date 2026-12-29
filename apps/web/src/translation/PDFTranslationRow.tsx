@@ -47,6 +47,7 @@ export const PDFTranslationRow = memo(function PDFTranslationRow({
   formulaNumber,
   documentId,
   renderImage,
+  onPreview,
   pageRatio,
   imageTheme,
   events,
@@ -63,6 +64,7 @@ export const PDFTranslationRow = memo(function PDFTranslationRow({
   documentId: string;
   pageRatio?: number;
   renderImage: ComponentProps<typeof TranslationText>["renderImage"];
+  onPreview?: ComponentProps<typeof TranslationText>["onPreview"];
   imageTheme: string;
   events: PDFRowEvents;
 }) {
@@ -106,6 +108,7 @@ export const PDFTranslationRow = memo(function PDFTranslationRow({
           translation={translation}
           documentId={documentId}
           renderImage={renderImage}
+          onPreview={onPreview}
           pageRatio={pageRatio}
           imageTheme={imageTheme}
           retry={retry}
