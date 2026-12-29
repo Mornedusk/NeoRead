@@ -2616,6 +2616,62 @@
           }
         }
       },
+      "/api/local-engine": {
+        "get": {
+          "responses": {
+            "200": {
+              "$ref": "#/components/responses/LocalEngineSnapshot"
+            },
+            "default": {
+              "$ref": "#/components/responses/LocalEngineError"
+            }
+          }
+        },
+        "put": {
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnginePreference"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "$ref": "#/components/responses/LocalEngineSnapshot"
+            },
+            "400": {
+              "$ref": "#/components/responses/LocalEngineError"
+            },
+            "500": {
+              "$ref": "#/components/responses/LocalEngineError"
+            },
+            "503": {
+              "$ref": "#/components/responses/LocalEngineError"
+            },
+            "default": {
+              "$ref": "#/components/responses/LocalEngineError"
+            }
+          }
+        }
+      },
+      "/api/local-engine/reprobe": {
+        "post": {
+          "responses": {
+            "200": {
+              "$ref": "#/components/responses/LocalEngineSnapshot"
+            },
+            "400": {
+              "$ref": "#/components/responses/LocalEngineError"
+            },
+            "default": {
+              "$ref": "#/components/responses/LocalEngineError"
+            }
+          }
+        }
+      },
       "/api/local-models": {
         "get": {
           "responses": {
@@ -5480,8 +5536,213 @@
   "components":
     {
       "securitySchemes": { "session": { "type": "http", "scheme": "bearer" } },
+      "responses": {
+        "LocalEngineSnapshot": {
+          "description": "Current local engine snapshot, including any probe failure",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngineStatus"
+              }
+            }
+          }
+        },
+        "LocalEngineError": {
+          "description": "Safe error message",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Error"
+              }
+            }
+          }
+        }
+      },
       "schemas":
         {
+          "DeviceInfo": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "dedicated",
+              "totalMiB",
+              "freeMiB"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^gpu-[0-9a-f]{16}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96
+              },
+              "dedicated": {
+                "type": "boolean"
+              },
+              "totalMiB": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "freeMiB": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              }
+            }
+          },
+          "EnginePreference": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "device",
+              "slots"
+            ],
+            "properties": {
+              "device": {
+                "type": "string",
+                "pattern": "^(auto|cpu|gpu-[0-9a-f]{16})$"
+              },
+              "slots": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 12
+              }
+            }
+          },
+          "EnginePlan": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "device",
+              "slots"
+            ],
+            "properties": {
+              "device": {
+                "type": "string",
+                "pattern": "^(cpu|gpu-[0-9a-f]{16})$"
+              },
+              "slots": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 12
+              }
+            }
+          },
+          "EngineStatus": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "preference",
+              "preferenceState",
+              "devices",
+              "probe",
+              "detectedAt",
+              "probing",
+              "requested",
+              "slotSource",
+              "effective",
+              "phase",
+              "active",
+              "inFlight",
+              "warnings"
+            ],
+            "properties": {
+              "preference": {
+                "$ref": "#/components/schemas/EnginePreference"
+              },
+              "preferenceState": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "invalid",
+                  "unavailable"
+                ]
+              },
+              "devices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DeviceInfo"
+                }
+              },
+              "probe": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "unconfigured",
+                  "timeout",
+                  "start_failed",
+                  "exit_error",
+                  "invalid_output"
+                ]
+              },
+              "detectedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "probing": {
+                "type": "boolean"
+              },
+              "requested": {
+                "$ref": "#/components/schemas/EnginePlan"
+              },
+              "slotSource": {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "manual",
+                  "environment"
+                ]
+              },
+              "effective": {
+                "$ref": "#/components/schemas/EnginePlan"
+              },
+              "phase": {
+                "type": "string",
+                "enum": [
+                  "stopped",
+                  "starting",
+                  "ready",
+                  "draining",
+                  "stopping"
+                ]
+              },
+              "active": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EnginePlan"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "inFlight": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 12
+              },
+              "warnings": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "device_missing",
+                    "invalid_env_slots",
+                    "launch_downgrade"
+                  ]
+                }
+              }
+            }
+          },
           "ReadingFocusLease":
             {
               "type": "object",

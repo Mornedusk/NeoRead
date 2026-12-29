@@ -45,6 +45,10 @@ export { setDiagnosticReporter, reportDiagnostic } from "./diagnostics";
 export { ChatStreamError, type ChatStreamEvent } from "./chat-stream";
 let sessionToken = "";
 export type CustomPrompt = { id: string; description: string; prompt: string };
+export type DeviceInfo = components["schemas"]["DeviceInfo"];
+export type EnginePreference = components["schemas"]["EnginePreference"];
+export type EnginePlan = components["schemas"]["EnginePlan"];
+export type EngineStatus = components["schemas"]["EngineStatus"];
 export type SkillSummary = components["schemas"]["SkillSummary"];
 export type SkillDraft = components["schemas"]["SkillDraft"];
 export function configureAPI(token: string) {
@@ -893,6 +897,12 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(preferences),
     }),
+  localEngine: (signal?: AbortSignal) =>
+    json("get", "/api/local-engine", { signal }),
+  configureLocalEngine: (body: EnginePreference, signal?: AbortSignal) =>
+    json("put", "/api/local-engine", { body, signal }),
+  reprobeLocalEngine: (signal?: AbortSignal) =>
+    json("post", "/api/local-engine/reprobe", { signal }),
   localModels: (signal?: AbortSignal) =>
     request<LocalModels>("/api/local-models", { signal }),
   updateLocalModels: (payload: LocalModelUpdate) =>

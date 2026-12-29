@@ -158,6 +158,8 @@ export function diagnosticRoute(path: string): string {
     "stream",
     "ai",
     "config",
+    "local-engine",
+    "reprobe",
     "models",
     "test",
     "preferences",
