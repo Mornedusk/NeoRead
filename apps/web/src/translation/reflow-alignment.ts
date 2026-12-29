@@ -46,10 +46,61 @@ function foldedKeys(text: string) {
   }
   return keys;
 }
-// Literals are compared in document order. An undefined token is one
-// indivisible formula, regardless of the length of its TeX or rendered DOM.
-type Token = string | undefined;
+// Keep the same atomic evidence before rendering and in the DOM, including
+// while the math worker is pending. KaTeX's textContent duplicates glyphs.
+export type Token = string | { tex: string };
 type Span = { from: number; to: number };
+
+const mathSymbols = new Map(
+  (
+    "alpha:α beta:β gamma:γ delta:δ epsilon:ε zeta:ζ eta:η theta:θ iota:ι kappa:κ lambda:λ mu:μ " +
+    "nu:ν xi:ξ omicron:ο pi:π rho:ρ sigma:σ tau:τ upsilon:υ phi:φ chi:χ psi:ψ omega:ω " +
+    "perp:⊥ tilde:~ times:× cdot:· pm:± leq:≤ geq:≥ neq:≠ infty:∞ partial:∂ nabla:∇ sum:∑ int:∫ sqrt:√"
+  )
+    .split(" ")
+    .map((pair) => {
+      const [name, glyph] = pair.split(":");
+      return [name, glyph];
+    }),
+);
+
+// Markdown has already identified the math spans. Strip only the paired
+// delimiters so native OCR-only paragraphs can match their literal TeX too.
+export function formulaBody(text: string) {
+  const delimiter = text.match(/^\$+/)?.[0];
+  if (delimiter && text.endsWith(delimiter))
+    return text.slice(delimiter.length, -delimiter.length);
+  if (
+    (text.startsWith("\\(") && text.endsWith("\\)")) ||
+    (text.startsWith("\\[") && text.endsWith("\\]"))
+  )
+    return text.slice(2, -2);
+  return text;
+}
+
+// Compare the glyphs, never the spelling of TeX commands. Extraction may
+// lose scripts or move them elsewhere in the paragraph, but every native
+// character claimed by the atom must occur in order in the formula.
+function formulaMatches(gap: string, tex: string) {
+  if (formulaBody(gap) === tex.replace(/\s/g, "")) return true;
+  const glyphs = tex
+    .replace(
+      /\\([a-zA-Z]+)/g,
+      (_, name: string) =>
+        mathSymbols.get(name.toLowerCase().replace(/^var/, "")) ?? "",
+    )
+    .replace(/[{}^_]/g, "");
+  const comparable = (text: string) =>
+    foldedKeys(text.replace(/−/g, "-")).map(({ key }) => key);
+  const expected = comparable(glyphs);
+  let at = 0;
+  for (const key of comparable(gap)) {
+    const next = expected.indexOf(key, at);
+    if (next < 0) return false;
+    at = next + 1;
+  }
+  return at > 0;
+}
 
 // Find both extremal placements. Most OCR prose is a subsequence with the
 // PDF's math glyphs omitted. Only edits require a bounded LCS comparison.
@@ -76,7 +127,7 @@ export function projectUnits(source: string, tokens: Token[]) {
   const keys: string[] = [],
     owners: number[] = [];
   tokens.forEach((token, i) => {
-    if (token)
+    if (typeof token === "string")
       for (const { key } of foldedKeys(token)) {
         keys.push(key);
         owners.push(i);
@@ -106,25 +157,25 @@ export function projectUnits(source: string, tokens: Token[]) {
     }
     const first = i;
     const from = spans[i - 1]?.to ?? 0;
-    let atom: number | undefined,
+    let atom: { index: number; tex: string } | undefined,
       ambiguous = false;
     while (i < tokens.length && !spans[i]) {
       const token = tokens[i];
-      if (token === undefined) {
+      if (typeof token !== "string") {
         if (atom !== undefined) ambiguous = true;
-        atom = i;
+        atom = { index: i, tex: token.tex };
       } else if (!/^\p{P}$/u.test(token)) ambiguous = true;
       i++;
     }
     const to = spans[i]?.from ?? dense.length;
     if (ambiguous || from >= to) continue;
-    if (atom !== undefined) {
-      spans[atom] = { from, to };
+    const gap = dense.slice(from, to);
+    if (atom) {
+      if (formulaMatches(gap, atom.tex)) spans[atom.index] = { from, to };
       continue;
     }
     // Punctuation substitutions are bounded by the same two literal
     // neighbours. Never project across omitted prose or guess a split.
-    const gap = dense.slice(from, to);
     if (!/^\p{P}+$/u.test(gap)) continue;
     const marks = Array.from(gap);
     if (marks.length !== i - first) continue;
@@ -146,7 +197,7 @@ function sentenceUnits(sentence: HTMLElement): Unit[] {
     const span = node.parentElement?.closest<HTMLElement>("[data-tex]");
     if (span) {
       if (units.at(-1)?.atomic === span) continue;
-      tokens.push(undefined);
+      tokens.push({ tex: span.dataset.tex ?? "" });
       units.push({ node: span, offset: 0, length: 0, atomic: span });
       continue;
     }
@@ -201,7 +252,12 @@ function restoredRanges(sentence: HTMLElement, s: number, e: number) {
 export function restoredSelection(sentence: HTMLElement, range: Range) {
   let s: number | undefined, e: number | undefined;
   for (const unit of sentenceUnits(sentence)) {
-    if (!unit.span) continue;
+    // A mixed selection must not bridge an unverified formula via its
+    // neighbouring literal spans. Keep the existing paragraph fallback.
+    if (!unit.span) {
+      if (unit.atomic && range.intersectsNode(unit.atomic)) return;
+      continue;
+    }
     const touched = unit.atomic
       ? range.intersectsNode(unit.atomic)
       : range.comparePoint(unit.node, unit.offset) === 0 &&

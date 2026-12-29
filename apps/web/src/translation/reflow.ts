@@ -1,5 +1,5 @@
 import { recognizedText } from "../block-content";
-import { projectUnits } from "./reflow-alignment";
+import { formulaBody, projectUnits, type Token } from "./reflow-alignment";
 import { sentenceDOM } from "./sentence-dom";
 import type {
   PDFBlock,
@@ -87,7 +87,7 @@ function splitAtAnchors(text: string, parts: string[]) {
 // selections. Convert dense positions to native UTF-16 only after alignment.
 function projectSentences(native: string, shown: string[]) {
   if (native === shown.join("")) return shown;
-  const tokens: (string | undefined)[] = [],
+  const tokens: Token[] = [],
     starts: number[] = [];
   for (const part of shown) {
     starts.push(tokens.length);
@@ -98,7 +98,8 @@ function projectSentences(native: string, shown: string[]) {
     if (markdownSource.test(part))
       for (const span of protectedSpans(part, true)) {
         literal(span.start);
-        tokens.push(undefined);
+        const math = part.slice(span.start, span.end).trim();
+        tokens.push({ tex: formulaBody(math) });
         at = span.end;
       }
     literal(part.length);
@@ -121,7 +122,7 @@ function projectSentences(native: string, shown: string[]) {
       const span = spans[j];
       if (!span) {
         const token = tokens[j];
-        if (token === undefined || !/^\p{P}$/u.test(token)) return;
+        if (typeof token !== "string" || !/^\p{P}$/u.test(token)) return;
         continue;
       }
       if (
@@ -164,8 +165,6 @@ export function reflowSourceParts(
       ) ??
         splitAtAnchors(ocr, sentences.map(sentenceAnchor)));
     const shown = display ?? segmentSentences(ocr).map((s) => s.source);
-    if (!sentences && shown.length === 1)
-      return [{ text: native, display: ocr }];
     const original = anchors && splitAtAnchors(native, anchors);
     if (
       !sentences ||

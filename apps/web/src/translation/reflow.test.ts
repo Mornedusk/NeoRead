@@ -421,6 +421,71 @@ it("does not assign an omitted native sentence to its preceding OCR sentence", (
   expect(nativeTranslation(native, single)).toBeUndefined();
 });
 
+function formulaSelection(native: string, tex: string) {
+  const first = `We use $${tex}$.`;
+  const row = {
+    ...translated([
+      { source: first, target: "A" },
+      { source: "Next.", target: "B" },
+    ]),
+    ocrText: first + " Next.",
+  };
+  const text = `We use ${native}. Next.`;
+  const parts = reflowSourceParts(text, row);
+  const host = document.createElement("div");
+  host.innerHTML =
+    '<div data-reflow-source="b"><span data-source-sentence="0">We use <span data-tex>math</span>.</span></div>';
+  const sentence = host.querySelector<HTMLElement>("[data-source-sentence]")!;
+  sentence.dataset.anchor = parts[0].text;
+  const math = host.querySelector<HTMLElement>("[data-tex]")!;
+  math.dataset.tex = tex;
+  if (parts[0].blockOnly) sentence.append(" Next.");
+  const range = document.createRange();
+  range.selectNode(math);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  const block = { id: "b", text, page: 1 } as PDFBlock;
+  const select = () => reflowSourceSelection(host, range, [block])!;
+  return { host, text, row, parts, range, sentence, select };
+}
+
+it.each(["x2 for ions only", "x2 if", "y2"])(
+  "does not let a formula verify the native gap %s",
+  (native) => {
+    const { host, text, row, parts, range, sentence, select } =
+      formulaSelection(native, "x^2");
+    expect(parts).toEqual([{ text, display: row.ocrText, blockOnly: true }]);
+    expect(nativeTranslation(text, row)).toBeUndefined();
+    expect(select().text).toBe("$x^2$");
+    expect(select().location.sourceAnchors?.[0].start).toBeUndefined();
+    expect(
+      reflowQuoteRanges(host, "b", native.slice(2).trim() || native),
+    ).toEqual([]);
+    range.selectNodeContents(sentence);
+    expect(select().location.sourceAnchors?.[0].end).toBeUndefined();
+    expect(reflowQuoteRanges(host, "b", "Next").map(String)).toEqual(["Next"]);
+  },
+);
+
+it.each([
+  ["𝑥²", "x^2"],
+  [String.raw`\(x^2\)`, "x^2"],
+  ["f RMF", "f_{RMF}"],
+  ["𝑎₁ − 2 × β", String.raw`a_1 - 2 \times \beta`],
+  ["α₁ + β² = γ", String.raw`\alpha_1 + \beta^2 = \gamma`],
+  ["~ b ⊥", String.raw`\tilde{b}_\perp`],
+])("keeps precise native formula offsets for %s", (native, tex) => {
+  const { host, text, row, select } = formulaSelection(native, tex);
+  expect(nativeTranslation(text, row)?.sentences[0].anchor).toBe(
+    `We use ${native}. `,
+  );
+  expect(select().location.sourceAnchors?.[0]).toMatchObject({
+    source: native,
+    start: 7,
+    end: 7 + native.length,
+  });
+  expect(reflowQuoteRanges(host, "b", native).map(String)).toEqual(["math"]);
+});
+
 it("copies TOC titles and page numbers without leaders", () => {
   const block = {
     text: "Index......465",
