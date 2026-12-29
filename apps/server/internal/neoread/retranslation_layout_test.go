@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Exercise the subprocess boundary on every platform without a model download.
@@ -45,6 +46,19 @@ func init() {
 		_ = os.WriteFile(filepath.Join(out, "manifest.json"), data, 0600)
 		var m layoutManifest
 		_ = json.Unmarshal(data, &m)
+		if mode == "progress" {
+			fmt.Printf("{\"event\":\"page\",\"page\":87,\"total\":%d}\n", m.Pages)
+			deadline := time.Now().Add(15 * time.Second)
+			for {
+				if _, err := os.Stat(os.Getenv("NEOREAD_REPARSE_CALLS") + ".continue"); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					os.Exit(4)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
 		image, _, _ := testPNG()
 		for _, b := range m.Blocks {
 			if b.Image != "" {
@@ -167,6 +181,9 @@ func TestRetranslationResumesPublishedLayoutWithoutParsingAgain(t *testing.T) {
 	if err := s.processing.refreshRetranslationLayout(t.Context(), &p); err == nil {
 		t.Fatal("checkpoint failure was lost")
 	}
+	if v := processingSnapshot(t, s); !v.Reparsing || v.LayoutRevision != "" || v.Translating != nil {
+		t.Fatal("failed checkpoint exposed the new generation", v)
+	}
 	_, _ = s.Store.DB.Exec("DROP TRIGGER reject_layout_ready")
 	if err := s.processing.refreshRetranslationLayout(t.Context(), &p); err != nil {
 		t.Fatal(err)
@@ -177,5 +194,8 @@ func TestRetranslationResumesPublishedLayoutWithoutParsingAgain(t *testing.T) {
 	data, _ := os.ReadFile(calls)
 	if strings.Count(string(data), "parse\n") != 1 {
 		t.Fatal("resume repeated layout inference", string(data))
+	}
+	if v := processingSnapshot(t, s); v.Reparsing || !v.Retranslating || v.LayoutRevision == "" || v.Translating.Status != "queued" {
+		t.Fatal("translation did not take over after publication", v)
 	}
 }

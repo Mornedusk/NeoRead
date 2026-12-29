@@ -28,6 +28,7 @@ type Processing struct {
 	ManualTranslation     bool   `json:"manualTranslation,omitempty"`
 	Enabled               bool   `json:"enabled"`
 	Retranslating         bool   `json:"retranslating,omitempty"`
+	Reparsing             bool   `json:"reparsing,omitempty"`
 	LayoutRevision        string `json:"layoutRevision,omitempty"`
 	retiredSuccesses      int
 	deferredOCR           map[string]bool // block ID -> replace a completed translation

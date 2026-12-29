@@ -50,19 +50,6 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 	if err != nil {
 		return err
 	}
-	// Parsing itself runs unlocked. On all exits, clear the transition before
-	// allowing a ready callback for the newly published generation.
-	unlock := s.Store.processingLocks.lock(d.ID)
-	s.Store.editTelemetry(d.ID, func(t *processingTelemetry) { t.reparsing = true })
-	unlock()
-	unlock = nil
-	defer func() {
-		if unlock == nil {
-			unlock = s.Store.processingLocks.lock(d.ID)
-		}
-		defer unlock()
-		s.Store.editTelemetry(d.ID, func(t *processingTelemetry) { t.reparsing = false })
-	}()
 	started := time.Now()
 	units := 0
 	phase := "parsing"
@@ -94,8 +81,9 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 			return fingerprintErr
 		}
 		work := filepath.Join(filepath.Dir(dir), "retranslation-layout-work")
-		p.Detail = "正在重新解析全文版面"
-		if err = s.Store.updateProcessing(*p, reparseLayoutProgress); err != nil {
+		p.beginReparse()
+		p.Status, p.Detail = "running", "正在重新解析全文版面"
+		if err = s.Store.saveProcessing(*p); err != nil {
 			return err
 		}
 		finish, stageErr := s.startUsageStage(d.ID, "learning")
@@ -113,13 +101,13 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 			return err
 		}
 		phase = "publishing"
-		unlock = s.Store.processingLocks.lock(d.ID)
+		defer s.Store.processingLocks.lock(d.ID)()
 		if err = s.publishLayoutLocked(ctx, d.ID, work, layoutTarget{run: options.LayoutRun, pages: p.PagesTotal}); err != nil {
 			return err
 		}
 		m, err = s.readLayout(p.DocumentID)
 	} else {
-		unlock = s.Store.processingLocks.lock(d.ID)
+		defer s.Store.processingLocks.lock(d.ID)()
 	}
 	if err != nil {
 		return err
@@ -131,22 +119,27 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 	items := m.translationItems()
 	chapterOnly := options.Automatic && d.ByChapter
 	manual := false
-	p.PagesDone, p.PagesTotal = m.Pages, m.Pages
+	prepared := *p
+	prepared.Reparsing = false
+	prepared.LayoutRevision = options.LayoutRun
+	prepared.PagesDone, prepared.PagesTotal = m.Pages, m.Pages
+	prepared.Detail = "等待翻译正文"
+	prepared.Translating = &ProcessingStage{Status: "queued", Detail: prepared.Detail}
 	if limit := p.AutoTranslateMaxPages; options.Automatic && !chapterOnly && limit != nil {
 		manual = *limit == 0 || m.Pages > *limit
 	}
-	p.Converting = nil
-	p.ConversionsDone, p.ConversionsFailed, p.ConversionsTotal = 0, 0, 0
+	prepared.Converting = nil
+	prepared.ConversionsDone, prepared.ConversionsFailed, prepared.ConversionsTotal = 0, 0, 0
 	for i := range items {
 		if items[i].Conversion != "" {
 			items[i].Status = "pending"
-			p.ConversionsTotal++
+			prepared.ConversionsTotal++
 		} else if chapterOnly {
 			items[i].Status = "idle"
 		}
 	}
-	if p.ConversionsTotal > 0 {
-		p.Converting = &ProcessingStage{Status: "queued", Detail: "等待本地识别"}
+	if prepared.ConversionsTotal > 0 {
+		prepared.Converting = &ProcessingStage{Status: "queued", Detail: "等待本地识别"}
 	}
 	tx, err := s.Store.DB.Begin()
 	if err != nil {
@@ -154,7 +147,7 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 	}
 	defer tx.Rollback()
 	idx := indexLayout(m).index()
-	counts := conversionTotals{total: p.ConversionsTotal}
+	counts := conversionTotals{total: prepared.ConversionsTotal}
 	if err = markOCRDependencies(tx, d.ID, nil, true); err != nil {
 		return err
 	}
@@ -187,8 +180,6 @@ SELECT document_id,block_id,source_hash,body FROM translations WHERE document_id
 ON CONFLICT(document_id) DO UPDATE SET status='queued'`, p.DocumentID); err != nil {
 		return err
 	}
-	prepared := *p
-	prepared.LayoutRevision = options.LayoutRun
 	prepared.TranslationsDone, prepared.TranslationsTotal = translationCounts(items)
 	if chapterOnly || manual {
 		prepared.Retranslating = false

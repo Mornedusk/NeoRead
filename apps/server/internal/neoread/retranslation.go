@@ -153,7 +153,7 @@ func (s *translationService) submitRestart(id string, requireProvider bool) (Pro
 	}
 }
 
-func (s *translationService) queueRetranslation(p Processing, m translationInput, options translationRunOptions) error {
+func (s *translationService) queueRetranslation(p Processing, m layoutManifest, options translationRunOptions) error {
 	options.LayoutRun, options.LayoutReady = id(), false
 	defer s.Store.processingLocks.lock(p.DocumentID)()
 	current, err := s.Store.processing(p.DocumentID)
@@ -162,7 +162,7 @@ func (s *translationService) queueRetranslation(p Processing, m translationInput
 	}
 	p = mergeProcessing(current, p, controlProgress)
 	var previousItems []TranslationBlock
-	if m != nil {
+	if len(m.Blocks) > 0 {
 		previousItems, err = s.translations(p.DocumentID, m)
 		if err != nil {
 			return err
@@ -177,8 +177,21 @@ func (s *translationService) queueRetranslation(p Processing, m translationInput
 	}
 	p.ManualTranslation, p.Chapter = false, nil
 	p.Phase, p.Status, p.Detail = "translating", "queued", "等待重新解析版面"
-	p.CompletedAt, p.Warning = "", ""
-	p.TranslationsDone, p.TranslationsTotal = translationCounts(previousItems)
-	p.Translating = &ProcessingStage{Status: "queued", Detail: "等待重新解析版面"}
+	p.StartedAt, p.CompletedAt, p.Warning = "", "", ""
+	if m.Pages > 0 {
+		p.PagesTotal = m.Pages
+	}
+	p.beginReparse()
 	return s.commitTranslationPlan(translationPlan{state: p, restart: &options, previous: previousItems})
+}
+
+// The restart keeps its translation queue slot, but only layout has work
+// until the replacement manifest and its work rows are published together.
+func (p *Processing) beginReparse() {
+	p.Reparsing = true
+	p.PagesDone = 0
+	p.WaitReason = ""
+	p.Translating, p.Converting = nil, nil
+	p.TranslationsDone, p.TranslationsTotal = 0, 0
+	p.ConversionsDone, p.ConversionsFailed, p.ConversionsTotal = 0, 0, 0
 }

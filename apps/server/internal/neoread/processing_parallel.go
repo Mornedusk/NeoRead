@@ -41,6 +41,9 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 		update.ConversionsDone, update.ConversionsTotal = current.ConversionsDone, current.ConversionsTotal
 		update.LayoutRevision = current.LayoutRevision
 		return update
+	case reparseLayoutProgress:
+		current.Status = update.Status
+		fallthrough
 	case chapterLayoutProgress:
 		current.PagesDone, current.PagesTotal, current.Detail = update.PagesDone, update.PagesTotal, update.Detail
 		return current
@@ -49,7 +52,7 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 		current.ConversionsFailed = update.ConversionsFailed
 		current.ConversionsDone, current.ConversionsTotal = update.ConversionsDone, update.ConversionsTotal
 		return current
-	case translationProgress, reparseLayoutProgress:
+	case translationProgress:
 		current.Translating = &ProcessingStage{Status: update.Status, Detail: update.Detail, Warning: update.Warning}
 		current.WaitReason = update.WaitReason
 		// Admission owns the total for an explicit scope. A worker may still be
@@ -58,7 +61,7 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 		if len(current.TranslationBlocks) == 0 {
 			current.TranslationsTotal = update.TranslationsTotal
 		}
-		if update.Status == "running" && current.TranslationsTotal > 0 && op == translationProgress {
+		if update.Status == "running" && current.TranslationsTotal > 0 {
 			current.Translating.Detail = translationProgressDetail(current)
 		}
 		if update.Retranslating {
@@ -238,7 +241,9 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 	var saveErr error
 	// Capability waits are already published under configMu. Do not overwrite a
 	// configuration wake that requeued this lane between return and finalization.
-	if len(dependencies) > 0 {
+	if work.Reparsing {
+		saveErr = s.Store.updateProcessingLocked(work, reparseLayoutProgress)
+	} else if len(dependencies) > 0 {
 		saveErr = s.waitForOCR(work, dependencies)
 	} else if !agentWaiting {
 		saveErr = s.Store.updateProcessingLocked(work, translationProgress)

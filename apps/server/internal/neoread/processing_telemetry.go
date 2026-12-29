@@ -222,9 +222,7 @@ func (t *stageTelemetry) sample(p rateSample) {
 }
 
 func (t *processingTelemetry) record(p Processing, now time.Time) {
-	if t.reparsing {
-		return
-	}
+	t.reparsing = p.Reparsing && p.Status == "running"
 	t.waiting = p.Converting != nil && p.Converting.Status == "waiting"
 	if c := p.Converting; c != nil || t.Vision != nil {
 		finished := c == nil || c.Status == "complete"

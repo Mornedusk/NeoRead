@@ -330,7 +330,7 @@ func (s *processingService) conversionReady(doc string, claim conversionClaim) e
 		if err != nil {
 			return err
 		}
-		if p.Converting != nil && p.Converting.Status == "running" {
+		if p.Reparsing || p.Converting != nil && p.Converting.Status == "running" {
 			return nil
 		}
 		p.Converting = &ProcessingStage{Status: "running", Detail: "本地识别文字、公式与表格"}
@@ -641,6 +641,10 @@ func readConversionCounts(db conversionReader, doc string, m layoutManifest) (co
 }
 
 func (c conversionTotals) project(db conversionReader, p *Processing) error {
+	// Late results still belong to the published crops, not the next run.
+	if p.Reparsing {
+		return nil
+	}
 	done, failed, total := c.done, c.failed, c.total
 	p.ConversionsDone, p.ConversionsTotal = done, total
 	p.ConversionsFailed = failed

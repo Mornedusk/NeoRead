@@ -86,6 +86,10 @@ func (s *translationService) resumeTranslation(p Processing, op processingUpdate
 	}
 	p = mergeProcessing(current, p, op)
 	plan := translationPlan{state: p}
+	if p.Reparsing {
+		// A retry must not admit work from the superseded manifest.
+		return s.commitTranslationPlan(plan)
+	}
 	m, err := s.readTranslationBlocks(p.DocumentID, p.TranslationBlocks)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

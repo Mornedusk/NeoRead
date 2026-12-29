@@ -6938,6 +6938,12 @@
                   "enabled": { "type": "boolean" },
                   "manualTranslation": { "type": "boolean", "readOnly": true },
                   "retranslating": { "type": "boolean", "readOnly": true },
+                  "reparsing":
+                    {
+                      "type": "boolean",
+                      "readOnly": true,
+                      "description": "The restart is awaiting full layout publication. Status and page counts describe layout even though phase remains translating for scheduling. Recognition and translation have no work yet.",
+                    },
                   "translationScopeKind":
                     {
                       "type": "string",

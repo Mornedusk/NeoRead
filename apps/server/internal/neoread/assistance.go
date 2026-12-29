@@ -117,7 +117,9 @@ func (s *processingService) controlAssistance(id, action string) (Processing, er
 			}
 			direct = layoutErr == nil
 		}
-		if direct {
+		if p.Reparsing {
+			p.Detail = "等待重新解析版面"
+		} else if direct {
 			p.Phase = "translating"
 			p.Translating = &ProcessingStage{Status: "queued", Detail: "等待继续翻译"}
 		} else {

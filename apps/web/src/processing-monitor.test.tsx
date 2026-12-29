@@ -188,6 +188,26 @@ it("shares measurements across the inline trigger and live portal without openin
     "false",
   );
 });
+it("shows the live full-book reparse instead of the previous layout", async () => {
+  job = {
+    ...initial,
+    phase: "translating",
+    retranslating: true,
+    reparsing: true,
+    bookLayout: { status: "complete", pagesDone: 470, pagesTotal: 470 },
+    pagesTotal: 470,
+    pagesDone: 87,
+    telemetry: { layout: metrics(87, 3, 29000) },
+  };
+  await act(async () => root.render(<Probe />));
+  await expand();
+  expect(panel().textContent).toContain("版面解析");
+  expect(panel().textContent).toContain("87 / 470 页");
+  expect(panel().textContent).toContain("3.0 页/秒");
+  expect(panel().querySelector("svg polyline")).toBeTruthy();
+  expect(panel().textContent).toContain("公式等待版面");
+  expect(panel().textContent).not.toContain("翻译处理中");
+});
 it("shares engine startup wording and keeps the final measured chart in the open monitor", async () => {
   job = {
     ...initial,

@@ -61,6 +61,39 @@ it("distinguishes measured stages, parallel vision and independent book layout",
   expect(stageTone(vision.layout)).toBe("positive");
   expect(stageTone({ ...book.layout, status: "failed" })).toBe("critical");
 });
+it("tracks full layout publication separately from the translation queue and book layout", () => {
+  const restart: Processing = {
+    ...job,
+    phase: "translating",
+    retranslating: true,
+    reparsing: true,
+    pagesTotal: 470,
+    bookLayout: { status: "complete", pagesDone: 470, pagesTotal: 470 },
+  };
+  for (const status of ["queued", "running", "failed"] as const) {
+    const pagesDone = status === "queued" ? 0 : 87;
+    const flow = pipeline({ ...restart, status, pagesDone });
+    expect(flow.current).toBe(flow.layout);
+    expect(flow.layout).toMatchObject({ status, done: pagesDone, total: 470 });
+    expect(flow.vision).toMatchObject({
+      status: "waiting",
+      stateLabel: "等待版面",
+    });
+    expect(flow.translation.status).toBe("queued");
+  }
+  const ready = pipeline({
+    ...restart,
+    reparsing: false,
+    pagesDone: 470,
+    converting: { status: "queued", detail: "" },
+  });
+  expect(ready.current).toBe(ready.vision);
+  expect(ready.layout.status).toBe("complete");
+  const paused = pipeline({ ...restart, status: "paused", enabled: false });
+  expect(paused.current).toBe(paused.translation);
+  expect(paused.translation.status).toBe("paused");
+});
+
 it("formats time and per-stage speed", () => {
   expect(formatTime(129.4)).toBe("2 分 10 秒");
   expect(formatRate("vision", 3.8)).toBe("3.8 块/秒");

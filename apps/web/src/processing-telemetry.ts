@@ -82,7 +82,7 @@ function stage(
 }
 
 export function translationWait(job: Processing) {
-  if (job.status === "paused") return;
+  if (job.reparsing || job.status === "paused") return;
   if (job.status !== "waiting" && job.translating?.status !== "waiting") return;
   return job.waitReason === "ocr" ? "ocr" : "assistant";
 }
@@ -103,7 +103,7 @@ function translationStatus(job: Processing): Stage["status"] {
 // Recognition has its own queue. It can run alongside translation or while
 // translation is off. Book layout can also outlive the main job.
 export function pipeline(job: Processing) {
-  const learning = job.phase === "learning";
+  const learning = job.phase === "learning" || job.reparsing;
   const book = job.bookLayout;
   const layout =
     book && !learning
@@ -125,6 +125,23 @@ export function pipeline(job: Processing) {
           job.pagesTotal,
           learning ? job.detail : job.warning,
         );
+  if (job.reparsing) {
+    const paused = job.status === "paused";
+    const translation = stage(
+      job,
+      "translation",
+      paused ? "paused" : "queued",
+      0,
+      0,
+      "等待版面",
+    );
+    return {
+      layout,
+      vision: stage(job, "vision", "waiting"),
+      translation,
+      current: paused ? translation : layout,
+    };
+  }
   const vision = stage(
     job,
     "vision",
