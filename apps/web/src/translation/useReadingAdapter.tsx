@@ -199,9 +199,11 @@ export function useReadingAdapter({
 
   const outlineChange = (items: TOCItem[]) => {
     outline.current = items;
+    readingPosition.setLoadedOutline(items);
     onOutlineChange(items);
   };
   const ready = (target: ReaderAdapter) => {
+    readingPosition.setLoadedOutline(undefined);
     setEngine(target);
     const textPane = () =>
       state.current.mode === "translation" || state.current.reflow;

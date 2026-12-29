@@ -22,7 +22,7 @@ import { toast } from "sonner";
 import { AssistanceControls } from "./AssistanceControls";
 import { BookChapterControls } from "./BookChapterControls";
 import { chapterRange, headingPages } from "./chapters";
-import { useChapterTranslation } from "./chapterTranslation";
+import { chapterQueryKey, useChapterTranslation } from "./chapterTranslation";
 
 import type { ReadingMode } from "./reading-mode";
 
@@ -61,9 +61,9 @@ export function useReadingToolbar({
   nativeLanguage: boolean;
   readingMode: ReadingMode;
 }) {
-  const { syncEnabled, outline } = readingSession;
+  const { syncEnabled } = readingSession;
   const { toggleSync, changeMode } = readingSync;
-  const { chapterPage } = readingPosition;
+  const { chapterPage, chapterOutline } = readingPosition;
   const { store } = translationContent;
   const autoCenterButton = (
     <Tooltip>
@@ -98,11 +98,10 @@ export function useReadingToolbar({
   );
   const bookChapter = useMemo(
     () =>
-      book
-        ? chapterRange(outline.current, chapterPage, pageCount, headings)
+      book && chapterOutline
+        ? chapterRange(chapterOutline, chapterPage, pageCount, headings)
         : undefined,
-    // The outline ref is filled when the engine becomes ready.
-    [book, chapterPage, pageCount, headings, engine],
+    [book, chapterOutline, chapterPage, pageCount, headings],
   );
   const chapterRevision = Object.entries(store.counts).sort().join();
   const {
@@ -120,12 +119,13 @@ export function useReadingToolbar({
       {autoCenterHost === undefined && autoCenterButton}
       {book && !sourceOnly && !nativeLanguage && (
         <BookChapterControls
+          key={chapterQueryKey(bookChapter)}
           documentId={doc.id}
           processing={processing}
           status={chapterStatus}
           stale={chapterStale}
           onRequest={async (retranslate = false) => {
-            if (!bookChapter) return;
+            if (!bookChapter || chapterStale) return;
             const result = await api.translateRange(
               doc.id,
               bookChapter.fromPage,

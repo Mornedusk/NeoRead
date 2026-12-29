@@ -7,6 +7,7 @@ import { useReaderStore } from "../store";
 import { act, useEffect, useMemo, useState, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api } from "@neoread/api";
 import {
   defaultTheme,
   type Document,
@@ -39,6 +40,14 @@ const fixture = vi.hoisted(() => ({
 vi.mock("@neoread/api", () => ({
   api: {
     assistance: vi.fn(async () => undefined),
+    chapterTranslationStatus: vi.fn(async () => ({
+      key: "chapter",
+      pending: 0,
+      running: 0,
+      idle: 0,
+      unparsed: 0,
+    })),
+    translateRange: vi.fn(async () => ({ parsing: false })),
     translationStream: vi.fn(
       async (
         _id: string,
@@ -261,6 +270,93 @@ async function renderView(
   if (requestedMode)
     await act(async () => fixture.setReadingMode!(requestedMode));
 }
+
+function textPage(page: number): PDFBlock {
+  return {
+    id: "p" + page,
+    page,
+    label: "text",
+    text: "Page " + page,
+    bounds: { x: 0, y: 0, width: 1, height: 0.1 },
+  };
+}
+
+it("waits for the book outline and invalidates confirmation when the chapter changes without a page turn", async () => {
+  vi.useFakeTimers();
+  try {
+    await act(async () =>
+      root.render(
+        <ControlledPDFReadingView
+          key="book"
+          document={
+            {
+              id: "book",
+              type: "pdf",
+              byChapter: true,
+              progress: { type: "pdf", page: 25 },
+            } as Document
+          }
+          theme={defaultTheme}
+          annotations={[]}
+          blocks={Array.from({ length: 100 }, (_, i) => textPage(i + 1))}
+          events={events}
+          onOutlineChange={() => {}}
+          onReady={() => {}}
+        />,
+      ),
+    );
+    const settle = async () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+    await settle();
+    await click("翻译本章");
+    expect(api.chapterTranslationStatus).not.toHaveBeenCalled();
+    expect(api.translateRange).not.toHaveBeenCalled();
+
+    const deliver = async (starts: number[]) =>
+      act(async () =>
+        fixture.outline!(
+          starts.map((page) => ({
+            id: "chapter-" + page,
+            label: String(page),
+            children: [],
+            location: { type: "pdf", page },
+          })),
+        ),
+      );
+    await deliver([]);
+    await settle();
+    expect(api.chapterTranslationStatus).toHaveBeenLastCalledWith(
+      "book",
+      { fromPage: 24, toPage: 26 },
+      expect.any(AbortSignal),
+    );
+    await click("重新翻译本章");
+    expect(document.querySelector('[role="alertdialog"]')).toBeTruthy();
+    await deliver([1, 20, 41]);
+    await settle();
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(api.chapterTranslationStatus).toHaveBeenLastCalledWith(
+      "book",
+      { fromPage: 20, toPage: 40 },
+      expect.any(AbortSignal),
+    );
+    await click("重新翻译本章");
+    const confirm = Array.from(document.querySelectorAll("button")).find(
+      (button) => button.textContent === "开始重新翻译",
+    )!;
+    await act(async () => confirm.click());
+    expect(api.translateRange).toHaveBeenCalledExactlyOnceWith(
+      "book",
+      20,
+      40,
+      true,
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("uses repaired text for search and focuses the matching block", async () => {
   const results = await fixture.ready!.search("第二句");

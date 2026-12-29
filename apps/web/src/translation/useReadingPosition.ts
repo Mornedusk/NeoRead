@@ -28,6 +28,7 @@ export function useReadingPosition({
   const {
     state,
     reading,
+    outline,
     progressSeeded,
     pane,
 
@@ -36,6 +37,9 @@ export function useReadingPosition({
   const [chapterPage, setChapterPage] = useState(
     doc.progress?.type === "pdf" ? doc.progress.page : 1,
   );
+  // The session owns a fresh outline ref for each document. An empty result
+  // is ready for heading inference, unlike the initial, unresolved outline.
+  const [loadedOutline, setLoadedOutline] = useState<typeof outline.current>();
 
   // The PDF can stop on a page with no text counterpart.
   const nativeLocation = useRef<DocumentLocation | undefined>(undefined);
@@ -95,6 +99,9 @@ export function useReadingPosition({
     };
   }, [mode, doc.id, active, reflow]);
   return {
+    chapterOutline:
+      loadedOutline === outline.current ? loadedOutline : undefined,
+    setLoadedOutline,
     parsedPages,
     nativeLocation,
     chapterPage,

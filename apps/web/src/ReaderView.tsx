@@ -10,6 +10,8 @@ import type {
 } from "@neoread/core";
 import { Spinner } from "@neoread/ui/components/spinner";
 import { toast } from "sonner";
+import { diagnosticError } from "@neoread/core/diagnostics";
+import { reportDiagnostic } from "./diagnostics";
 export function ReaderView({
   document: doc,
   active = true,
@@ -134,7 +136,13 @@ export function ReaderView({
           if (current()) latest.current.onOutlineChange(toc);
         })
         .catch((e) => {
-          if (current()) toast.error(e.message);
+          if (!current()) return;
+          reportDiagnostic({
+            level: "warn",
+            event: "pdf.outline.failed",
+            ...diagnosticError(e),
+          });
+          toast.error(e.message);
         });
     };
     const pending = setup().catch((e) => {
