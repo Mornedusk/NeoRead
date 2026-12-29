@@ -145,17 +145,26 @@ function RateChart({ stage, chart }: { stage: Stage; chart: Chart }) {
   );
 }
 
-export function stageEta({ status, telemetry: data, total, done }: Stage) {
+export function stageEta({ status, telemetry: data, remaining }: Stage) {
   return status === "running" &&
     data?.totalFinalized &&
     data.currentRate > 0 &&
-    total > done
-    ? "约 " + formatTime((total - done) / data.currentRate)
+    remaining > 0
+    ? "约 " + formatTime(remaining / data.currentRate)
     : undefined;
 }
 
 export function ProcessingDetails({ stage }: { stage: Stage }) {
-  const { key, status, done, total, telemetry: data } = stage;
+  const {
+    key,
+    status,
+    done,
+    total,
+    remaining,
+    failed,
+    partial,
+    telemetry: data,
+  } = stage;
   const { unit } = stages[key];
   return (
     <div className="task-details">
@@ -165,9 +174,14 @@ export function ProcessingDetails({ stage }: { stage: Stage }) {
           <dt>已完成 / 总量</dt>
           <dd>
             {done} / {total || "—"} {unit}
-            <small>
-              剩余 {total ? Math.max(0, total - done) + " " + unit : "—"}
-            </small>
+            {!partial && (
+              <small>剩余 {total ? remaining + " " + unit : "—"}</small>
+            )}
+            {failed > 0 && (
+              <small>
+                未识别 {failed} 块{partial && "（已保留原图）"}
+              </small>
+            )}
           </dd>
         </div>
         <div>
@@ -196,7 +210,7 @@ export function ProcessingDetails({ stage }: { stage: Stage }) {
         {key === "translation" ? "当前翻译配置" : "执行引擎"} ·{" "}
         <Engine stage={stage} />
       </div>
-      {stage.detail && status !== "running" && (
+      {stage.detail && !partial && status !== "running" && (
         <p className="text-xs wrap-anywhere text-muted-foreground">
           {stage.detail}
         </p>
@@ -224,16 +238,18 @@ export function StageSelector({
         >
           <button
             type="button"
-            title={stages[step.key].label + " · " + step.stateLabel}
+            title={
+              stages[step.key].label +
+              " · " +
+              (step.partial ? step.detail : step.stateLabel)
+            }
             aria-pressed={key === step.key}
             onClick={() => onSelect(step.key)}
           >
             {stages[step.key].short}
             {step.status === "complete" && !step.partial ? (
               <Check size={13} aria-label="已完成" />
-            ) : !step.partial &&
-              step.status === "running" &&
-              step.value !== null ? (
+            ) : step.status === "running" && step.value !== null ? (
               Math.floor(step.value) + "%"
             ) : (
               step.stateLabel

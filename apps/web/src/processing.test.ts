@@ -200,17 +200,86 @@ it("treats book layout and recognition as independent lanes without exposing mai
   expect(
     pipeline({ ...ready, converting: { status: "running", detail: "" } }),
   ).toMatchObject({ active: true, settled: false, commands: {} });
-  expect(
-    pipeline({
-      ...ready,
-      converting: { status: "complete", detail: "ok" },
-      conversionsFailed: 1,
-    }),
-  ).toMatchObject({
-    vision: { stateLabel: "识别未全部成功" },
+});
+
+const recognition: Processing = {
+  ...job,
+  phase: "ready",
+  status: "complete",
+  converting: { status: "complete", detail: "部分内容识别失败" },
+  conversionsTotal: 4401,
+  conversionsDone: 4391,
+  conversionsFailed: 10,
+};
+
+it.each(["queued", "running"] as const)(
+  "keeps %s recognition active while counting terminal blocks separately",
+  (status) => {
+    const flow = pipeline({
+      ...recognition,
+      converting: { status, detail: "" },
+      conversionsDone: 4381,
+    });
+    expect(flow).toMatchObject({
+      active: true,
+      failed: false,
+      needsAttention: false,
+      vision: { status, partial: false, failed: 10, remaining: 10 },
+    });
+    expect(flow.current).toBe(flow.vision);
+    expect(stageTone(flow.vision)).toBe("agent");
+    expect(flow.layout.failed).toBe(0);
+    expect(flow.translation.failed).toBe(0);
+  },
+);
+
+it("settles completed image fallbacks without tracking them as faults", () => {
+  const flow = pipeline(recognition);
+  expect(flow).toMatchObject({
+    vision: {
+      status: "complete",
+      partial: true,
+      failed: 10,
+      remaining: 0,
+      stateLabel: "部分未识别",
+      detail: "10 块未识别，已保留原图",
+    },
+    active: false,
+    failed: false,
+    needsAttention: false,
+    settled: true,
+    tracked: false,
+    current: undefined,
+  });
+  expect(stageTone(flow.vision)).toBe("attention");
+  const restart = pipeline({
+    ...recognition,
+    reparsing: true,
+    status: "running",
+  });
+  expect(restart.vision).toMatchObject({ failed: 0, partial: false });
+});
+
+it("flags recognition when every block failed without exposing a main retry", () => {
+  const flow = pipeline({
+    ...recognition,
+    conversionsTotal: 10,
+    conversionsDone: 0,
+  });
+  expect(flow).toMatchObject({
+    vision: {
+      status: "failed",
+      stateLabel: "识别失败",
+      partial: false,
+      failed: 10,
+      remaining: 0,
+    },
     failed: true,
     needsAttention: true,
     settled: false,
+    tracked: true,
     commands: {},
   });
+  expect(flow.current).toBe(flow.vision);
+  expect(stageTone(flow.vision)).toBe("critical");
 });

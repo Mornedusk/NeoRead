@@ -23,6 +23,9 @@ import {
 } from "./processing-center";
 
 // DEV only. All reads and writes, including engine polling, stay in memory.
+const preview = new URLSearchParams(location.search);
+const conversionsFailed = preview.has("fallback") ? 10 : 0;
+const coverWidth = Number(preview.get("width"));
 const documents = [
   "图像与版面分析",
   "城市空间与交通网络",
@@ -85,8 +88,9 @@ function parallel(step = 0): Processing[] {
         status: conversionsDone === 40 ? "complete" : "running",
         detail: "",
       },
-      conversionsTotal: 40,
+      conversionsTotal: 40 + conversionsFailed,
       conversionsDone,
+      conversionsFailed,
       translationsDone,
       translationsTotal: 100,
       telemetry: {
@@ -250,7 +254,10 @@ export default function CoverProcessingPreview() {
         <div
           className="grid gap-6"
           style={{
-            gridTemplateColumns: "repeat(auto-fit,minmax(220px,260px))",
+            gridTemplateColumns:
+              coverWidth > 0
+                ? `repeat(auto-fit, ${coverWidth}px)`
+                : "repeat(auto-fit,minmax(220px,260px))",
           }}
         >
           {documents

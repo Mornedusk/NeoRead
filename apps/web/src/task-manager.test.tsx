@@ -75,6 +75,13 @@ const done: Processing = {
   phase: "ready",
   pagesDone: 36,
 };
+const fallback: Processing = {
+  ...done,
+  converting: { status: "complete", detail: "部分内容识别失败" },
+  conversionsDone: 4391,
+  conversionsTotal: 4401,
+  conversionsFailed: 10,
+};
 const openDocument = vi.fn(),
   openSettings = vi.fn();
 let rows: Processing[], host: HTMLDivElement, root: Root;
@@ -359,7 +366,62 @@ it("keeps an expanded round when it moves groups and separates subsequent retran
   expect(panel().querySelectorAll(".monitor-chart")).toHaveLength(2);
 });
 
-it("never flashes on pause, partial failure or a disconnected transition", async () => {
+it("keeps historical image fallbacks off covers and out of the task center", async () => {
+  rows = [fallback];
+  await render();
+  expect(query(".cover-processing")).toBeNull();
+  expect(toggle().title).toContain("空闲");
+  expect(query(".task-alert")).toBeNull();
+  await click(".task-toggle");
+  expect(panel().textContent).toContain("当前没有处理任务");
+  rows = [fallback, text];
+  await refresh();
+  rows = [fallback, { ...done, documentId: "B" }];
+  await tick(1200);
+  expect(toggle().title).toContain("全部完成");
+  expect(titles()).toEqual(["文献B"]);
+});
+
+it("counts only pending blocks and archives image fallbacks without a success flash", async () => {
+  rows = [
+    {
+      ...fallback,
+      converting: { status: "running", detail: "" },
+      conversionsDone: 4371,
+      telemetry: { vision: metric(2) },
+    },
+  ];
+  await render();
+  expect(query(".cover-processing").dataset.tone).toBe("agent");
+  expect(toggle().title).toContain("运行 1 篇");
+  await click(".monitor-trigger");
+  expect(query(".task-group h3").textContent).toBe("进行中（1）");
+  expect(query(".task-details").textContent).toContain("剩余 20 块");
+  expect(query(".task-details").textContent).toContain("未识别 10 块");
+  expect(query(".task-measure").textContent).toContain("约 10 秒");
+  rows = [fallback];
+  await tick(1200);
+  expect(query(".cover-processing[data-leaving=true]").dataset.tone).toBe(
+    "attention",
+  );
+  expect(toggle().title).toContain("本次完成 1 篇");
+  expect(query(".task-alert")).toBeNull();
+  expect(query(".task-group h3").textContent).toBe("本次已完成（1）");
+  expect(query(".task-measure").textContent).toContain("4391/4401 块");
+  expect(query(".task-measure").textContent).toContain("已保留原图 10 块");
+  expect(query(".task-details").textContent).toContain(
+    "未识别 10 块（已保留原图）",
+  );
+  expect(panel().textContent).not.toContain("剩余 10 块");
+  await tick(750);
+  expect(query(".cover-processing")).toBeNull();
+  expect(query(".task-group button").textContent).toBe("清空本次已完成");
+  await click(".task-group button");
+  await refresh();
+  expect(panel().textContent).toContain("当前没有处理任务");
+});
+
+it("never flashes on pause, total recognition failure or a disconnected transition", async () => {
   rows = [text];
   await render();
   rows = [{ ...text, status: "paused", enabled: false }];
@@ -368,17 +430,13 @@ it("never flashes on pause, partial failure or a disconnected transition", async
   rows = [parallel];
   await refresh();
   rows = [
-    {
-      ...done,
-      documentId: "B",
-      converting: { status: "complete", detail: "ok" },
-      conversionsFailed: 1,
-    },
+    { ...fallback, documentId: "B", conversionsDone: 0, conversionsTotal: 10 },
   ];
   await tick(1200);
   expect(toggle().dataset.tone).toBe("critical");
   await click(".task-toggle");
-  expect(panel().textContent).toContain("识别未全部成功");
+  expect(query(".task-group h3").textContent).toBe("待处理（1）");
+  expect(panel().textContent).toContain("识别失败");
   expect(query('[aria-label="批量操作"]')).toBeNull();
   rows = [text];
   await refresh();

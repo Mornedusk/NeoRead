@@ -279,6 +279,7 @@ function TaskRow({
         </span>
         {speed !== undefined && <span>{formatRate(key, speed)}</span>}
         {eta && <span>{eta}</span>}
+        {stage.partial && <span>已保留原图 {stage.failed} 块</span>}
         {frozen && job.manualTranslation && <span>解析完成 · 未翻译</span>}
       </div>
       <MiniProgress label={label} stage={stage} chart={throughput(stage)} />

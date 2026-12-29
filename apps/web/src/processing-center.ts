@@ -140,6 +140,7 @@ function createSession(client: ProcessingClient) {
     const seen = new Map<string, Processing>();
     const jobs: Processing[] = [];
     let active = false;
+    let finishedWithFallbacks = false;
     for (const raw of rows) {
       const { telemetry, ...job } = raw;
       const id = job.documentId;
@@ -182,12 +183,14 @@ function createSession(client: ProcessingClient) {
       } else if (flow.settled && baseline) {
         const stage =
           prior?.stage ?? newRun(raw, before, previous.updated!, flow);
-        if (stage)
+        if (stage) {
+          finishedWithFallbacks ||= flow.vision.partial;
           finished.push({
             id: prior?.id ?? String(++sequence),
             job: structuredClone(measured),
             stage,
           });
+        }
       }
     }
     baseline = seen;
@@ -196,10 +199,11 @@ function createSession(client: ProcessingClient) {
       (t) => !library || library.has(t.job.documentId),
     );
     const finishedIds = new Set(finished.map((t) => t.id));
+    const canFlash = !live.length && !finishedWithFallbacks;
     const allFinished =
       fresh &&
+      canFlash &&
       previous.live.some((t) => pipeline(t.job).active) &&
-      !live.length &&
       previous.live.every((t) => finishedIds.has(t.id)) &&
       !previous.error;
     if (allFinished) {
@@ -217,7 +221,7 @@ function createSession(client: ProcessingClient) {
         finished.length || history.length !== previous.history.length
           ? [...finished, ...history]
           : previous.history,
-      completed: allFinished || (previous.completed && !live.length),
+      completed: canFlash && (allFinished || previous.completed),
       error: fresh ? "" : previous.error,
       updated: fresh ? Date.now() : previous.updated,
     });

@@ -43,10 +43,9 @@ function shortLabel(s: Stage, job: Processing, reader: boolean) {
       : s.key === "vision"
         ? "识别"
         : "翻译";
-  if (s.partial) return s.stateLabel;
   if (s.status === "failed") return name + "失败";
   if (s.status === "waiting") return s.stateLabel;
-  if (s.status === "complete") return name + "完成";
+  if (s.status === "complete") return s.partial ? s.stateLabel : name + "完成";
   if (s.status === "paused") return "已暂停";
   if (s.status === "queued" && s.key !== "layout") return s.stateLabel;
   if (s.key === "vision" && reader) return "本地识别公式与表格";

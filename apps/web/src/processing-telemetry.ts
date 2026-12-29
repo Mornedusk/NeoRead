@@ -41,6 +41,8 @@ export type Stage = {
   stateLabel: string;
   partial: boolean;
   done: number;
+  failed: number;
+  remaining: number;
   total: number;
   value: number | null;
   detail?: string;
@@ -56,30 +58,37 @@ function stage(
 ): Stage {
   const total = Number.isFinite(count) ? Math.max(0, count) : 0;
   const done = Number.isFinite(completed) ? Math.max(0, completed) : 0;
-  const partial =
-    key === "vision" && !job.reparsing && (job.conversionsFailed ?? 0) > 0;
+  const failed =
+    key === "vision" && !job.reparsing
+      ? Math.max(0, job.conversionsFailed ?? 0)
+      : 0;
   const wait = key === "translation" && translationWait(job);
   if (wait === "ocr") status = "queued";
-  const stateLabel = partial
-    ? "识别未全部成功"
-    : wait === "ocr"
-      ? "等待本地文字识别"
-      : key === "vision" && status === "waiting"
-        ? "等待版面"
-        : key === "translation" && status === "unused"
-          ? "未翻译"
-          : states[status];
+  // A completed recognition batch counts both successes and image fallbacks.
+  if (status === "complete" && total > 0 && done === 0 && failed >= total) {
+    status = "failed";
+    detail = "所有块均未识别，已保留原图";
+  }
+  const partial = status === "complete" && failed > 0;
+  let stateLabel = states[status];
+  if (partial) stateLabel = "部分未识别";
+  else if (key === "vision" && status === "failed") stateLabel = "识别失败";
+  else if (key === "vision" && status === "waiting") stateLabel = "等待版面";
+  else if (wait === "ocr") stateLabel = "等待本地文字识别";
+  else if (key === "translation" && status === "unused") stateLabel = "未翻译";
   return {
     telemetry: job.telemetry?.[key],
     key,
     status,
     done,
+    failed,
+    remaining: Math.max(0, total - done - failed),
     total,
     partial,
     value:
       total && status !== "queued" ? Math.min(100, (100 * done) / total) : null,
     stateLabel,
-    detail: partial ? stateLabel : detail,
+    detail: partial ? `${failed} 块未识别，已保留原图` : detail,
   };
 }
 
@@ -212,8 +221,7 @@ export function pipeline(job: Processing) {
   }
   const running = participating.some((s) => s.status === "running");
   const active = running || participating.some((s) => s.status === "queued");
-  const failed =
-    participating.some((s) => s.status === "failed") || vision.partial;
+  const failed = participating.some((s) => s.status === "failed");
   const needsAttention = failed || translationWait(job) === "assistant";
   const paused =
     translation.status === "paused" &&
@@ -233,7 +241,7 @@ export function pipeline(job: Processing) {
         s.status !== "complete" &&
         s.status !== "unused" &&
         s.status !== "paused",
-    ) ?? (vision.partial ? vision : paused ? translation : undefined);
+    ) ?? (paused ? translation : undefined);
   return {
     layout,
     vision,
@@ -258,11 +266,13 @@ export function processingActive(job?: Processing) {
 }
 
 export function stageTone(s: Stage): Tone {
-  return s.status === "failed" || s.partial
+  return s.status === "failed"
     ? "critical"
-    : s.status === "complete"
-      ? "positive"
-      : stages[s.key].tone;
+    : s.partial
+      ? "attention"
+      : s.status === "complete"
+        ? "positive"
+        : stages[s.key].tone;
 }
 
 export function formatTime(seconds?: number) {
