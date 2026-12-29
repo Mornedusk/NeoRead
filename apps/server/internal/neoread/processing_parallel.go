@@ -37,6 +37,7 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 		// Queue and assistance commands own the text policy, never the concurrent
 		// conversion counters or the published layout revision.
 		update.Converting = current.Converting
+		update.ConversionsPaused = current.ConversionsPaused
 		update.ConversionsFailed = current.ConversionsFailed
 		update.ConversionsDone, update.ConversionsTotal = current.ConversionsDone, current.ConversionsTotal
 		update.LayoutRevision = current.LayoutRevision
@@ -49,6 +50,7 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 		return current
 	case conversionProgress:
 		current.Converting = update.Converting
+		current.ConversionsPaused = update.ConversionsPaused
 		current.ConversionsFailed = update.ConversionsFailed
 		current.ConversionsDone, current.ConversionsTotal = update.ConversionsDone, update.ConversionsTotal
 		return current

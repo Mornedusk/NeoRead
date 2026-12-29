@@ -34,6 +34,7 @@ import type {
   ReadingFocusLease,
   SourceReference,
   Processing,
+  AssistanceAction,
   PDFBlock,
   AIConfig,
   AgentModel,
@@ -502,10 +503,7 @@ export const api = {
     ),
   assistance: (id: string) =>
     request<Processing>(`/api/documents/${id}/assistance`),
-  setAssistance: (
-    id: string,
-    action: "start" | "pause" | "resume" | "retranslate",
-  ) =>
+  setAssistance: (id: string, action: AssistanceAction) =>
     request<Processing>(`/api/documents/${id}/assistance`, {
       method: "POST",
       body: JSON.stringify({ action }),

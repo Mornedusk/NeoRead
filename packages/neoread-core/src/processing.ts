@@ -1,4 +1,4 @@
-import type { components } from "../../api-client/src/schema";
+import type { components, paths } from "../../api-client/src/schema";
 
 type Schemas = components["schemas"];
 export type ProcessingSample = Schemas["ProcessingSample"];
@@ -6,6 +6,8 @@ export type ProcessingStageTelemetry = Schemas["ProcessingStageTelemetry"];
 export type ProcessingTelemetry = Schemas["ProcessingTelemetry"];
 export type ProcessingStage = Schemas["ProcessingStage"];
 export type Processing = Schemas["Processing"];
+export type AssistanceAction =
+  paths["/api/documents/{id}/assistance"]["post"]["requestBody"]["content"]["application/json"]["action"];
 
 export interface PDFBlock {
   id: string;

@@ -18,6 +18,7 @@ type cropRecognizer interface {
 type processingService struct {
 	focus                      focusState
 	counts                     sync.Map // document ID -> conversionTotals, serialized by processingLocks
+	batchCancels               sync.Map // document ID -> map[claim token]context.CancelFunc, serialized by processingLocks
 	conversionWake, layoutWake chan struct{}
 
 	*documentAccess

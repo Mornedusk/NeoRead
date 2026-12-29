@@ -40,6 +40,7 @@ type Processing struct {
 	Translating *ProcessingStage `json:"translating,omitempty"`
 	// OCR can supply text to the translation lane. Formula and table jobs are independent.
 	Converting        *ProcessingStage `json:"converting,omitempty"`
+	ConversionsPaused bool             `json:"conversionsPaused,omitempty"`
 	ConversionsDone   int              `json:"conversionsDone,omitempty"`
 	ConversionsFailed int              `json:"conversionsFailed,omitempty"`
 	ConversionsTotal  int              `json:"conversionsTotal,omitempty"`

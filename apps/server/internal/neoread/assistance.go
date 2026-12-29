@@ -1,8 +1,10 @@
 package neoread
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 )
@@ -47,10 +49,13 @@ func respondProcessing(w http.ResponseWriter, p Processing, err error) {
 }
 
 func (s *processingService) controlAssistance(id, action string) (Processing, error) {
-	if action == "retranslate" {
+	switch action {
+	case "pause_conversion", "resume_conversion":
+		return s.controlConversions(id, action)
+	case "retranslate":
 		return s.translation.submitRestart(id, true)
-	}
-	if action != "start" && action != "pause" && action != "resume" {
+	case "start", "pause", "resume":
+	default:
 		return Processing{}, translationRejection{400, "无效的辅助阅读操作"}
 	}
 	defer s.queue.control.lock(id)()
@@ -140,4 +145,48 @@ func (s *processingService) controlAssistance(id, action string) (Processing, er
 		return p, e
 	}
 	return s.Store.processing(id)
+}
+
+func (s *processingService) controlConversions(doc, action string) (Processing, error) {
+	pause := action == "pause_conversion"
+	var cancels map[string]context.CancelFunc
+	changed := false
+	defer func() {
+		if changed {
+			for _, cancel := range cancels {
+				cancel()
+			}
+			signalWork(s.conversionWake)
+		}
+	}()
+	defer s.Store.processingLocks.lock(doc)()
+	if _, err := s.Store.ActiveDocument(doc); err != nil {
+		return Processing{}, err
+	}
+	p, err := s.Store.processing(doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return initialProcessing(doc), nil
+	}
+	if err != nil || p.ConversionsPaused == pause || p.Converting == nil || p.ConversionsDone+p.ConversionsFailed >= p.ConversionsTotal {
+		return p, err
+	}
+	m, err := s.cachedLayout(doc)
+	if err == nil {
+		err = s.reconcileConversionsLocked(doc, m, func(_ *sql.Tx, p *Processing) error {
+			p.ConversionsPaused = pause
+			return nil
+		})
+	}
+	if err != nil {
+		s.diagnosticEvent(slog.LevelError, "paddle_vl.progress_failed", "documentId", doc, "phase", action)
+		return p, err
+	}
+	changed = true
+	if pause {
+		if v, ok := s.batchCancels.LoadAndDelete(doc); ok {
+			cancels = v.(map[string]context.CancelFunc)
+		}
+	}
+	s.diagnosticEvent(slog.LevelInfo, "paddle_vl.queue_control", "documentId", doc, "action", action, "canceled", len(cancels))
+	return s.Store.processing(doc)
 }
