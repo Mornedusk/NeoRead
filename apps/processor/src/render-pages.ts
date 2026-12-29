@@ -32,14 +32,18 @@ try {
   pdfium = new PDFiumDocument(data);
   for (const number of selected) {
     const page = await pdf.getPage(number);
-    const { canvas } = renderPage(page, pdfium);
-    const image = canvas.toBuffer("image/png");
+    const rendered = renderPage(page, pdfium);
+    let image: Buffer;
+    try {
+      image = rendered.canvas.toBuffer("image/png");
+    } finally {
+      rendered.dispose();
+      page.cleanup();
+    }
     await writeFile(join(values.output, `page-${number}.png`), image, {
       flag: "wx",
       mode: 0o600,
     });
-    canvas.width = canvas.height = 1;
-    page.cleanup();
   }
 } finally {
   pdfium?.close();

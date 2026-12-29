@@ -1,5 +1,6 @@
 import koffi from "koffi";
 import { fileURLToPath } from "node:url";
+import type { Box } from "@neoread/core/pdf";
 import specification from "../pdfium.json";
 
 const bgra = 4; // FPDFBitmap_BGRA
@@ -109,32 +110,52 @@ export class PDFiumDocument {
       );
   }
 
-  /** RGBA pixels of a 1-based page on white, stretched to width × height. */
-  render(page: number, width: number, height: number) {
+  /** Load once for both layout and all recognition crops of this page. */
+  loadPage(page: number) {
     const pdfium = this.#pdfium;
     const handle = pdfium.loadPage(this.#document, page - 1);
     if (!handle) throw new Error(`PDFium 无法读取第 ${page} 页`);
-    // PDFium draws straight into these bytes; nothing is copied out of it.
-    const pixels = new Uint8ClampedArray(width * height * 4);
-    const bitmap = pdfium.createBitmap(width, height, bgra, pixels, width * 4);
-    try {
-      if (!bitmap) throw new Error(`PDFium 无法绘制第 ${page} 页`);
-      pdfium.fillRect(bitmap, 0, 0, width, height, 0xffffffff);
-      pdfium.renderPage(
-        bitmap,
-        handle,
-        0,
-        0,
-        width,
-        height,
-        0,
-        annotations | rgbaOrder,
-      );
-    } finally {
-      if (bitmap) pdfium.destroyBitmap(bitmap);
-      pdfium.closePage(handle);
-    }
-    return pixels;
+    return {
+      close: () => pdfium.closePage(handle),
+      /** Draw a window of the scaled page. All coordinates are output pixels. */
+      render(
+        pageWidth: number,
+        pageHeight: number,
+        { x, y, width, height }: Box = {
+          x: 0,
+          y: 0,
+          width: pageWidth,
+          height: pageHeight,
+        },
+      ) {
+        const pixels = new Uint8ClampedArray(width * height * 4);
+        const bitmap = pdfium.createBitmap(
+          width,
+          height,
+          bgra,
+          pixels,
+          width * 4,
+        );
+        if (!bitmap) throw new Error(`PDFium 无法绘制第 ${page} 页`);
+        try {
+          pdfium.fillRect(bitmap, 0, 0, width, height, 0xffffffff);
+          // The bitmap clips the translated page without allocating a page-sized raster.
+          pdfium.renderPage(
+            bitmap,
+            handle,
+            -x,
+            -y,
+            pageWidth,
+            pageHeight,
+            0,
+            annotations | rgbaOrder,
+          );
+        } finally {
+          pdfium.destroyBitmap(bitmap);
+        }
+        return pixels;
+      },
+    };
   }
 
   close() {

@@ -1,5 +1,5 @@
 import { pageMarkdown } from "./layout-markdown";
-import { cropPNG } from "./crop";
+import { blockPNG } from "./crop";
 import { stage, startJob } from "./diagnostics";
 import { DOMMatrix, ImageData, Path2D } from "@napi-rs/canvas";
 import { createInterface } from "node:readline";
@@ -13,6 +13,7 @@ import {
   readingRegions,
   isAsset,
   defaultPanelConfidence,
+  type Box,
   type ReadingRegion,
 } from "./layout";
 import { extractTextSpans } from "./text";
@@ -149,7 +150,7 @@ async function runJob(args: string[], resident = false) {
       const page = await pdf.getPage(number);
       let rendered: ReturnType<typeof renderPage> | undefined;
       const dispose = () => {
-        if (rendered) rendered.canvas.width = rendered.canvas.height = 1;
+        rendered?.dispose();
         page.cleanup();
       };
       try {
@@ -209,6 +210,9 @@ async function runJob(args: string[], resident = false) {
             (x1 - x0) * (y1 - y0),
           );
         const { blocks: composed, unmatched } = readingRegions(regions, spans);
+        if (scanned)
+          for (const block of composed)
+            if (needsScanCrop(block)) block.ocr = true;
         const pageBlocks: Block[] = composed.map(
           ({ cropBounds: _crop, ...region }, i) => ({
             ...region,
@@ -217,19 +221,22 @@ async function runJob(args: string[], resident = false) {
           }),
         );
         stage("page_output", number);
+        const source = {
+          canvas,
+          original: rendered.original,
+          render(width: number, height: number, clip: Box) {
+            stage("page_render", number);
+            const pixels = rendered.render(width, height, clip);
+            stage("page_output", number);
+            return pixels;
+          },
+        };
         for (const [i, block] of pageBlocks.entries()) {
-          if (scanned && needsScanCrop(block)) block.ocr = true;
           if (!block.ocr && !isAsset(block.label)) continue;
           block.image = `assets/${block.id}.png`;
           await writeFile(
             join(output, block.image),
-            cropPNG(
-              canvas,
-              composed[i].cropBounds ?? block.bounds,
-              block.ocr
-                ? { anchor: block.bounds, siblings: composed }
-                : undefined,
-            ),
+            blockPNG(source, composed[i], composed),
             { mode: 0o600 },
           );
         }

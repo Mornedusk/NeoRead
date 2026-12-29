@@ -1,5 +1,7 @@
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { expect, it } from "vitest";
+import { blockPNG } from "./crop";
 import { PDFiumDocument } from "./pdfium";
 import { renderPage } from "./render-page";
 import { pdfiumLibrary } from "./test-pdfium";
@@ -48,9 +50,11 @@ it.skipIf(!pdfiumLibrary).each([
   const data = onePagePDF(boxes);
   const task = getDocument({ data: new Uint8Array(data) });
   const pdfium = new PDFiumDocument(data);
+  let rendered: ReturnType<typeof renderPage> | undefined;
   try {
     const page = await (await task.promise).getPage(1);
-    const { canvas, scale } = renderPage(page, pdfium);
+    rendered = renderPage(page, pdfium);
+    const { canvas, scale } = rendered;
     expect([canvas.width, canvas.height]).toEqual(size);
     const viewport = page.getViewport({ scale });
     const context = canvas.getContext("2d");
@@ -76,7 +80,41 @@ it.skipIf(!pdfiumLibrary).each([
       [220, 683],
     ])
       expect(pixel(x, y), `outside ${x},${y}`).toEqual(white);
+
+    // Use the rectangle itself as an OCR crop. At 180 dpi its
+    // first red pixel must be exactly four pixels from each padded edge.
+    const [x, y] = rendered.original.convertToViewportPoint(120, 620);
+    const [right, bottom] = rendered.original.convertToViewportPoint(320, 680);
+    const bounds = {
+      x: Math.min(x, right) / rendered.original.width,
+      y: Math.min(y, bottom) / rendered.original.height,
+      width: Math.abs(right - x) / rendered.original.width,
+      height: Math.abs(bottom - y) / rendered.original.height,
+    };
+    const block = {
+      label: "text",
+      text: "",
+      order: 0,
+      confidence: 1,
+      ocr: true as const,
+      bounds,
+    };
+    const image = await loadImage(blockPNG(rendered, block, [block]));
+    const pixels = createCanvas(image.width, image.height).getContext("2d");
+    pixels.drawImage(image, 0, 0);
+    const at = (x: number, y: number) => [
+      ...pixels.getImageData(x, y, 1, 1).data,
+    ];
+    expect([image.width, image.height]).toEqual(
+      page.rotate ? [158, 508] : [1008, 308],
+    );
+    expect(at(3, 4)).toEqual(white);
+    expect(at(4, 3)).toEqual(white);
+    expect(at(4, 4)).toEqual(red);
+    expect(at(image.width - 5, image.height - 5)).toEqual(red);
+    expect(at(image.width - 4, image.height - 4)).toEqual(white);
   } finally {
+    rendered?.dispose();
     pdfium.close();
     await task.destroy();
   }
@@ -90,7 +128,7 @@ it.skipIf(!pdfiumLibrary)(
     );
     const pdfium = new PDFiumDocument(onePagePDF("/MediaBox [0 0 612 792]"));
     try {
-      expect(() => pdfium.render(2, 10, 10)).toThrow("PDFium 无法读取第 2 页");
+      expect(() => pdfium.loadPage(2)).toThrow("PDFium 无法读取第 2 页");
     } finally {
       pdfium.close();
     }
