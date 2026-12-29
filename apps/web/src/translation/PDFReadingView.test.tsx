@@ -3519,6 +3519,95 @@ it("skips empty reference runs and navigates only to readable pages", async () =
   expect(fixture.ready!.getLocation()).toMatchObject({ page: 1 });
 });
 
+it("keeps a fresh narrow reflow at the top through measurement and width reestimation, then preserves the scrolled center", async () => {
+  const theme = {
+    ...defaultTheme,
+    sourceReflow: true,
+    fontSize: 1,
+    lineHeight: 1.5,
+  };
+  const pages = Array.from({ length: 100 }, (_, i) => ({
+    ...textPage(i + 1),
+    text: "x".repeat(78),
+  }));
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("translation-document"))
+        return new DOMRect(0, 0, 376, 900);
+      if (this.firstElementChild?.hasAttribute("data-virtual-row"))
+        return new DOMRect(0, 32 - this.parentElement!.scrollTop, 376, 6800);
+      return new DOMRect();
+    });
+  vi.useFakeTimers();
+  try {
+    await act(async () =>
+      root.render(
+        <ControlledPDFReadingView
+          key="narrow"
+          document={{ id: "narrow", type: "pdf" } as Document}
+          theme={theme}
+          annotations={[]}
+          blocks={pages}
+          events={events}
+          onReady={() => {}}
+          onOutlineChange={() => {}}
+        />,
+      ),
+    );
+    const pane = host.querySelector<HTMLElement>(".translation-document")!;
+    const rows = () =>
+      Array.from(pane.querySelectorAll<HTMLElement>("[data-virtual-row]"));
+    const entry = (target: Element, height: number) =>
+      ({
+        target,
+        contentRect: new DOMRect(0, 0, 376, height),
+      }) as ResizeObserverEntry;
+    const measure = async () => {
+      const mounted = rows();
+      for (const row of mounted)
+        Object.defineProperty(row.firstElementChild!, "offsetHeight", {
+          value: 48,
+          configurable: true,
+        });
+      const resize = batchResize.get(mounted[0])!;
+      await act(async () =>
+        resize(
+          [entry(pane, 900), ...mounted.map((row) => entry(row, 68))],
+          {} as ResizeObserver,
+        ),
+      );
+      return resize;
+    };
+    expect(pane.scrollTop).toBe(0);
+    await measure();
+    expect(pane.scrollTop).toBe(0);
+    const track = rows()[0].parentElement!;
+    expect(parseFloat(track.style.height)).toBeLessThan(6800);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120);
+    });
+    expect(parseFloat(track.style.height)).toBe(6800);
+    expect(pane.scrollTop).toBe(0);
+    const resize = await measure();
+    expect(pane.scrollTop).toBe(0);
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+      pane.scrollTop = 3000;
+      pane.dispatchEvent(new Event("scroll"));
+    });
+    await measure();
+    const above = rows()[0];
+    expect(parseFloat(above.style.top)).toBeLessThan(pane.scrollTop);
+    const before = pane.scrollTop;
+    await act(async () => resize([entry(above, 147.5)], {} as ResizeObserver));
+    expect(pane.scrollTop).toBeCloseTo(before + 79.5);
+  } finally {
+    bounds.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 it("preserves the independent translation content center through a divider drag and late resize batch", async () => {
   const bounds = { x: 0, y: 0, width: 1, height: 1 };
   await renderView(defaultTheme, [

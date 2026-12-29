@@ -68,7 +68,6 @@ export function useTranslationGeometry(
   const [range, setRange] = useState(() => rows.window(0, 900));
   const observed = useRef(new Set<HTMLElement>());
   const observer = useRef<ResizeObserver | undefined>(undefined);
-  const measured = useRef(false);
   const metrics = useMemo(
     () => new Map<string, { margin: number; height: number }>(),
     [rows],
@@ -81,6 +80,14 @@ export function useTranslationGeometry(
       top: viewport.current.origin + rows.top(i) + metric.margin,
       height: metric.height,
     };
+  }
+  // At the top the first line owns the viewport. Elsewhere only a measured
+  // row can supply a center anchor. Explicit destinations use align() directly.
+  function measuredCenter(host: HTMLElement) {
+    if (host.scrollTop <= 0) return;
+    const v = viewport.current;
+    const anchor = anchorAt(host.scrollTop + v.height / 2 - v.origin);
+    return anchor && metrics.has(anchor.blockId) ? anchor : undefined;
   }
   function position() {
     const host = pane.current,
@@ -127,7 +134,7 @@ export function useTranslationGeometry(
       const top = host.scrollTop - v.origin;
       const next = rows.window(top, v.height, top - v.top);
       v.top = top;
-      if (measured.current) local.current = anchorAt(top + v.height / 2);
+      if (metrics.size) local.current = measuredCenter(host);
       if (next.start !== range.start || next.end !== range.end) setRange(next);
     },
     align() {
@@ -147,8 +154,9 @@ export function useTranslationGeometry(
       const origin =
         body.getBoundingClientRect().top - view.top + host.scrollTop;
       const v = viewport.current;
-      const y = host.scrollTop + v.height / 2 - v.origin;
-      const before = anchorAt(y);
+      // Keep the previous measured anchor across a width reestimate until
+      // the new rows arrive, even when the host is observed first.
+      const before = metrics.size ? measuredCenter(host) : local.current;
       const changes: [number, number][] = [];
       for (const entry of entries) {
         if (entry.target === host) {
@@ -174,7 +182,6 @@ export function useTranslationGeometry(
       rows.measure(changes, -1);
       v.height = view.height || v.height;
       v.origin = origin;
-      measured.current = true;
       // Commit the new scroll extent and positions before Chromium clamps scrollTop.
       body.style.height = rows.top(rows.length) + "px";
       for (const el of observed.current) {
@@ -198,7 +205,6 @@ export function useTranslationGeometry(
     const v = viewport.current;
     v.origin = body.getBoundingClientRect().top - view.top + host.scrollTop;
     v.height = view.height || 900;
-    measured.current = false;
     const ro = (observer.current = new ResizeObserver(resize));
     ro.observe(host);
     if (!destination.current && local.current)
@@ -267,7 +273,7 @@ export function useTranslationGeometry(
   }
   function capture(host: HTMLElement) {
     const v = viewport.current;
-    if (!measured.current) {
+    if (!metrics.size) {
       // A user can scroll before the first observer delivery. Probe only mounted rows.
       const view = host.getBoundingClientRect();
       const match = firstRowBelow(ordered, view.top + view.height / 2, (i) =>
