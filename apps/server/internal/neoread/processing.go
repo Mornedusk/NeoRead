@@ -378,6 +378,9 @@ func (s *Server) StartProcessingAsync(parent context.Context) func() {
 		close(ready)
 		s.diagnosticEvent(slog.LevelInfo, "startup.processing_ready", "durationMs", time.Since(started).Milliseconds())
 		<-ctx.Done()
+		// The dispatcher may be waiting for a device probe. Cancel it before
+		// joining the workers, which otherwise precedes Server.Close.
+		s.processing.vision.Close()
 		stop()
 	}()
 	return func() { cancel(); <-done }

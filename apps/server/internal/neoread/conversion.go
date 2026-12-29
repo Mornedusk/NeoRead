@@ -352,7 +352,9 @@ func (s *processingService) conversionWorker(ctx context.Context) {
 	done := make(chan struct{}, maxConversionSlots)
 	active := 0
 	for ctx.Err() == nil {
-		if active < s.conversionSlots() {
+		// The first claim needs no capacity check. An empty queue must not
+		// start the device probe during application startup.
+		if active == 0 || active < s.conversionSlots() {
 			doc, b, c, ok := s.claimConversion(ctx)
 			if ok {
 				active++

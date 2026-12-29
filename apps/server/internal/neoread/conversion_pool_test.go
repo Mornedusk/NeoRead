@@ -249,9 +249,95 @@ func TestConversionIndexBackfill(t *testing.T) {
 type adaptiveRecognizer struct {
 	*vision.Recognizer
 	capacity atomic.Int32
+	queries  atomic.Int32
 }
 
-func (r *adaptiveRecognizer) Slots() int { return int(r.capacity.Load()) }
+func (r *adaptiveRecognizer) Slots() int {
+	r.queries.Add(1)
+	return int(r.capacity.Load())
+}
+
+func TestConversionPoolProbesOnlyAfterClaim(t *testing.T) {
+	s, _, m := formulaFixture(t)
+	s.manifests.invalidate("doc")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	started := make(chan struct{}, len(m.Blocks))
+	engine := &adaptiveRecognizer{Recognizer: vision.FromInference(func(ctx context.Context, _ string, _ []byte, _ func()) (string, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return "", ctx.Err()
+	})}
+	engine.capacity.Store(int32(len(m.Blocks)))
+	s.processing.vision = engine
+	finished := make(chan struct{})
+	go func() { defer close(finished); s.processing.conversionWorker(ctx) }()
+	defer func() { cancel(); <-finished }()
+	// Filling the wake channel twice proves the worker finished an empty
+	// scan, without relying on scheduling delays or the one-second ticker.
+	for range 2 {
+		select {
+		case s.processing.conversionWake <- struct{}{}:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if engine.queries.Load() != 0 {
+		t.Fatal("empty queue triggered discovery")
+	}
+	if err := s.processing.queueConversions("doc", m.Blocks, false); err != nil {
+		t.Fatal(err)
+	}
+	for range m.Blocks {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("dispatcher did not fill capacity before the first ready callback")
+		}
+	}
+}
+
+type blockingProbe struct {
+	*vision.Recognizer
+	entered  chan struct{}
+	lifetime context.Context
+	cancel   context.CancelFunc
+}
+
+func (r *blockingProbe) Slots() int {
+	signalWork(r.entered)
+	<-r.lifetime.Done()
+	return 1
+}
+
+func (r *blockingProbe) Close() { r.cancel() }
+
+func TestConversionPoolShutdownCancelsProbe(t *testing.T) {
+	s, _ := poolFixture(t, false, 1)
+	lifetime, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	engine := &blockingProbe{
+		Recognizer: vision.FromInference(func(ctx context.Context, _ string, _ []byte, _ func()) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		}),
+		entered: make(chan struct{}, 1), lifetime: lifetime, cancel: cancel,
+	}
+	s.processing.vision = engine
+	stop := s.StartProcessingAsync(t.Context())
+	defer func() { cancel(); stop() }()
+	select {
+	case <-engine.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("dispatcher did not request capacity")
+	}
+	done := make(chan struct{})
+	go func() { stop(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown waited for probe before closing engine")
+	}
+}
 
 func TestConversionPoolDrainsOnDowngrade(t *testing.T) {
 	s, _ := poolFixture(t, false, 1, 2, 3, 4, 5, 6, 7, 8)
