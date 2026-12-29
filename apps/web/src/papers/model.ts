@@ -1,3 +1,4 @@
+import { processingActive } from "../processing-telemetry";
 import type {
   Document,
   LibrarySidebarPreferences,
@@ -45,7 +46,7 @@ export const viewLabels: Record<BuiltinView, string> = {
   unread: "未读",
   done: "已读",
   starred: "星标",
-  processing: "解析中",
+  processing: "处理中",
   questions: "待回答的问题",
   unfiled: "未分类",
   duplicates: "重复的文献",
@@ -141,10 +142,6 @@ export const descendingSorts: ReadonlySet<PaperSort> = new Set([
   "size",
   "notes",
 ]);
-export const busy = (job?: Processing) =>
-  !!job &&
-  job.enabled !== false &&
-  !["complete", "failed", "paused"].includes(job.status);
 
 /** Categories nest by "/": "ML/Vision" is inside "ML". */
 export const categoryParent = (name: string) => {
@@ -204,7 +201,7 @@ export function matchesView(
     case "starred":
       return doc.favorite;
     case "processing":
-      return busy(jobs.get(doc.id));
+      return processingActive(jobs.get(doc.id));
     case "questions":
       return doc.openQuestionCount > 0;
     case "unfiled":

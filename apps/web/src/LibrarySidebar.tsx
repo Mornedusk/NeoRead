@@ -1,3 +1,4 @@
+import { processingActive } from "./processing-telemetry";
 import { readingTone, tone, type Tone } from "./tone";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -79,7 +80,6 @@ import {
   categoryColors,
   categoryLeaf,
   categoryParent,
-  busy,
   flattenCategories,
   managedViews,
   moveCategory,
@@ -305,7 +305,8 @@ export function LibrarySidebar({
   const smart = prefs.smartCategories ?? [];
   const noun = "篇文献";
   let processing = 0;
-  for (const [id, job] of jobs) if (byId.has(id) && busy(job)) processing++;
+  for (const [id, job] of jobs)
+    if (byId.has(id) && processingActive(job)) processing++;
   const count = (view: PaperView, subcategories?: boolean) =>
     view === "processing" ? processing : index.count(view, subcategories);
   // Holding ⌥ marks every category that holds the selected document.
@@ -782,7 +783,8 @@ export function LibrarySidebar({
                   !pinned.includes(`view:${v}`),
               )
               .map((v) => viewRow(v))}
-            {count("processing") > 0 && viewRow("processing")}
+            {(count("processing") > 0 || view === "processing") &&
+              viewRow("processing")}
             {count("questions") > 0 && viewRow("questions")}
             {(duplicates > 0 || view === "duplicates") && viewRow("duplicates")}
           </nav>

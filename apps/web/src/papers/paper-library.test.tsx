@@ -1267,13 +1267,13 @@ it.each(["card", "table"] as const)(
     expect(
       row("Attention Is All You Need").querySelector(".paper-title-processing"),
     ).toBeNull();
-    expect(navButton("解析中")).toBeUndefined();
+    expect(navButton("处理中")).toBeUndefined();
     expect(api.process).not.toHaveBeenCalled();
     // When explicitly started, both the row progress and sidebar return.
     jobs.set("a", { ...jobs.get("a")!, enabled: true, status: "running" });
     await act(async () => root.render(<Harness />));
     expect(row("Attention Is All You Need").textContent).toContain("解析中");
-    expect(navButton("解析中")).toBeDefined();
+    expect(navButton("处理中")).toBeDefined();
   },
 );
 

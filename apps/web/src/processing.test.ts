@@ -136,3 +136,81 @@ it("reprojects every absolute sample when the book grows, including a stall", ()
   expect(after.points.at(-1)?.y).toBe(100);
   expect(throughput(pipeline(job).layout).points).toEqual([]);
 });
+
+it("classifies real lanes independently of policy, placeholders and stale translation states", () => {
+  const text = {
+    ...job,
+    phase: "translating" as const,
+    startedAt: "2026-12-28T01:00:00Z",
+    translating: { status: "running" as const, detail: "" },
+  };
+  expect(pipeline(job).participating.map((s) => s.key)).toEqual(["layout"]);
+  expect(pipeline({ ...job, status: "failed" })).toMatchObject({
+    active: false,
+    needsAttention: true,
+    commands: { layout: "retry" },
+  });
+  expect(pipeline(text).commands).toEqual({ translation: "pause" });
+  expect(
+    pipeline({ ...text, enabled: false, translationBlocks: ["p"] }),
+  ).toMatchObject({ active: true, commands: {} });
+  expect(pipeline({ ...text, status: "paused", enabled: false })).toMatchObject(
+    { active: false, paused: true, commands: { translation: "resume" } },
+  );
+  expect(
+    pipeline({ ...text, status: "paused", manualTranslation: true }),
+  ).toMatchObject({
+    active: false,
+    paused: false,
+    settled: true,
+    commands: { translation: "start" },
+  });
+  expect(
+    pipeline({ ...text, status: "waiting", waitReason: "ocr" }),
+  ).toMatchObject({ active: true, needsAttention: false, commands: {} });
+  expect(
+    pipeline({ ...text, status: "waiting", waitReason: "authentication" }),
+  ).toMatchObject({
+    active: false,
+    needsAttention: true,
+    commands: { translation: "settings" },
+  });
+  expect(
+    pipeline({ ...text, status: "failed", translationScopeKind: "chapter" })
+      .commands,
+  ).toEqual({});
+  expect(pipeline({ ...text, reparsing: true }).commands).toEqual({});
+});
+
+it("treats book layout and recognition as independent lanes without exposing main retries", () => {
+  const ready = {
+    ...job,
+    phase: "ready" as const,
+    status: "complete" as const,
+  };
+  expect(
+    pipeline({
+      ...ready,
+      bookLayout: { status: "failed", pagesDone: 0, pagesTotal: 1 },
+    }),
+  ).toMatchObject({ failed: true, commands: {} });
+  expect(
+    pipeline({ ...ready, converting: { status: "waiting", detail: "" } }),
+  ).toMatchObject({ needsAttention: false, settled: false, commands: {} });
+  expect(
+    pipeline({ ...ready, converting: { status: "running", detail: "" } }),
+  ).toMatchObject({ active: true, settled: false, commands: {} });
+  expect(
+    pipeline({
+      ...ready,
+      converting: { status: "complete", detail: "ok" },
+      conversionsFailed: 1,
+    }),
+  ).toMatchObject({
+    vision: { stateLabel: "识别未全部成功" },
+    failed: true,
+    needsAttention: true,
+    settled: false,
+    commands: {},
+  });
+});

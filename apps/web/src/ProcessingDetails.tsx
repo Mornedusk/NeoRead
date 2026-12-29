@@ -233,7 +233,7 @@ export function ProcessingDetails({
               onClick={() => onSelect(step.key)}
             >
               {stages[step.key].short}
-              {step.status === "complete" ? (
+              {step.status === "complete" && !step.partial ? (
                 <Check size={13} aria-label="已完成" />
               ) : step.status === "running" && step.value !== null ? (
                 Math.floor(step.value) + "%"

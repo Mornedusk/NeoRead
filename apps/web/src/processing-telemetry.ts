@@ -39,7 +39,7 @@ export type Stage = {
   key: StageKey;
   status: Processing["status"] | "unused";
   stateLabel: string;
-  startup?: string;
+  partial: boolean;
   done: number;
   total: number;
   value: number | null;
@@ -56,128 +56,196 @@ function stage(
 ): Stage {
   const total = Number.isFinite(count) ? Math.max(0, count) : 0;
   const done = Number.isFinite(completed) ? Math.max(0, completed) : 0;
-  const startup =
-    key === "vision" && status === "queued" ? "本地引擎启动中…" : undefined;
-  const value = !total || startup ? null : Math.min(100, (100 * done) / total);
-  const awaitingOCR = key === "translation" && translationWait(job) === "ocr";
+  const partial =
+    key === "vision" && !job.reparsing && (job.conversionsFailed ?? 0) > 0;
+  const wait = key === "translation" && translationWait(job);
+  if (wait === "ocr") status = "queued";
+  const stateLabel = partial
+    ? "识别未全部成功"
+    : wait === "ocr"
+      ? "等待本地文字识别"
+      : key === "vision" && status === "waiting"
+        ? "等待版面"
+        : key === "translation" && status === "unused"
+          ? "未翻译"
+          : states[status];
   return {
     telemetry: job.telemetry?.[key],
     key,
-    // Translation remains queued behind local OCR. Only assistant waits
-    // offer the monitor's settings action.
-    status: awaitingOCR ? "queued" : status,
+    status,
     done,
     total,
-    value,
-    startup,
-    stateLabel: awaitingOCR
-      ? "等待本地文字识别"
-      : startup
-        ? "启动中"
-        : key === "vision" && status === "waiting"
-          ? "等待版面"
-          : states[status],
-    detail: startup ?? detail,
+    partial,
+    value:
+      total && status !== "queued" ? Math.min(100, (100 * done) / total) : null,
+    stateLabel,
+    detail: partial ? stateLabel : detail,
   };
 }
 
+function translationPaused(job: Processing) {
+  return (
+    job.status === "paused" ||
+    (job.enabled === false &&
+      job.phase === "translating" &&
+      !job.translationBlocks?.length)
+  );
+}
+
 export function translationWait(job: Processing) {
-  if (job.reparsing || job.status === "paused") return;
+  if (
+    job.reparsing ||
+    translationPaused(job) ||
+    job.phase !== "translating" ||
+    job.status === "failed"
+  )
+    return;
   if (job.status !== "waiting" && job.translating?.status !== "waiting") return;
   return job.waitReason === "ocr" ? "ocr" : "assistant";
 }
 
 function translationStatus(job: Processing): Stage["status"] {
-  if (
-    job.status === "paused" ||
-    (job.enabled === false && job.phase === "translating")
-  )
-    return "paused";
-  if (job.translating) return job.translating.status;
+  if (job.reparsing) return job.status === "paused" ? "paused" : "queued";
   if (job.phase === "learning") return "queued";
+  if (translationPaused(job))
+    return job.manualTranslation ? "unused" : "paused";
+  if (job.status === "failed" || job.status === "waiting") return job.status;
+  if (job.translating) return job.translating.status;
   if (job.phase === "ready")
     return job.translationsTotal ? "complete" : "unused";
   return job.status;
 }
 
-// Recognition has its own queue. It can run alongside translation or while
-// translation is off. Book layout can also outlive the main job.
+export type TaskCommand = "pause" | "resume" | "start" | "retry" | "settings";
+
+function taskCommand(job: Processing, step: Stage): TaskCommand | undefined {
+  if (step.key === "vision") return;
+  const scoped =
+    job.translationScopeKind || job.translationBlocks?.length || job.chapter;
+  if (step.key === "translation" && translationWait(job) === "assistant")
+    return "settings";
+  if (scoped) return;
+  if (
+    step.status === "failed" &&
+    job.enabled &&
+    job.status === "failed" &&
+    (step.key === "translation" || job.phase === "learning" || job.reparsing)
+  )
+    return "retry";
+  if (
+    step.key !== "translation" ||
+    job.phase !== "translating" ||
+    job.reparsing ||
+    job.bookLayout
+  )
+    return;
+  if (job.manualTranslation && step.status === "unused") return "start";
+  if (step.status === "paused" && job.startedAt) return "resume";
+  if (step.status === "running" && job.enabled) return "pause";
+}
+
+// Only published lanes participate. Placeholder stages behind layout must not
+// keep a failed or paused job in the active count.
 export function pipeline(job: Processing) {
   const learning = job.phase === "learning" || job.reparsing;
-  const book = job.bookLayout;
-  const layout =
-    book && !learning
-      ? stage(
-          job,
-          "layout",
-          book.status,
-          book.pagesDone,
-          book.pagesTotal,
-          book.status === "failed"
-            ? "打开图书或重启应用后会重新识别"
-            : undefined,
-        )
-      : stage(
-          job,
-          "layout",
-          learning ? job.status : "complete",
-          job.pagesDone,
-          job.pagesTotal,
-          learning ? job.detail : job.warning,
-        );
-  if (job.reparsing) {
-    const paused = job.status === "paused";
-    const translation = stage(
-      job,
-      "translation",
-      paused ? "paused" : "queued",
-      0,
-      0,
-      "等待版面",
-    );
-    return {
-      layout,
-      vision: stage(job, "vision", "waiting"),
-      translation,
-      current: paused ? translation : layout,
-    };
-  }
-  const vision = stage(
-    job,
-    "vision",
-    job.converting?.status ?? (learning ? "queued" : "unused"),
-    job.conversionsDone,
-    job.conversionsTotal,
-    job.converting?.detail,
-  );
+  const book = !learning && job.bookLayout;
+  const layout = book
+    ? stage(
+        job,
+        "layout",
+        book.status,
+        book.pagesDone,
+        book.pagesTotal,
+        book.status === "failed" ? "打开图书或重启应用后会重新识别" : undefined,
+      )
+    : stage(
+        job,
+        "layout",
+        learning ? job.status : "complete",
+        job.pagesDone,
+        job.pagesTotal,
+        learning ? job.detail : job.warning,
+      );
+  const vision = job.reparsing
+    ? stage(job, "vision", "waiting")
+    : stage(
+        job,
+        "vision",
+        job.converting?.status ?? (learning ? "queued" : "unused"),
+        job.conversionsDone,
+        job.conversionsTotal,
+        job.converting?.detail,
+      );
   const translation = stage(
     job,
     "translation",
     translationStatus(job),
-    job.translationsDone,
-    job.translationsTotal,
-    job.translating?.detail ||
-      (job.phase === "translating" ? job.detail : undefined),
+    job.reparsing ? 0 : job.translationsDone,
+    job.reparsing ? 0 : job.translationsTotal,
+    job.reparsing
+      ? "等待版面"
+      : job.translating?.detail ||
+          (job.phase === "translating" ? job.detail : undefined),
   );
-  const active = (s: Stage) =>
-    s.status !== "complete" && s.status !== "unused" && s.status !== "paused";
-  const resumable =
-    job.phase === "translating" &&
+  const steps = [layout, vision, translation];
+  const participating = steps.filter(
+    (s) =>
+      s.status !== "unused" &&
+      (s === layout ||
+        (s === vision ? job.converting && !job.reparsing : !learning)),
+  );
+  const commands: Partial<Record<StageKey, TaskCommand>> = {};
+  for (const step of steps) {
+    const command = taskCommand(job, step);
+    if (command) commands[step.key] = command;
+  }
+  const running = participating.some((s) => s.status === "running");
+  const active = running || participating.some((s) => s.status === "queued");
+  const failed =
+    participating.some((s) => s.status === "failed") || vision.partial;
+  const needsAttention = failed || translationWait(job) === "assistant";
+  const paused =
     translation.status === "paused" &&
-    job.startedAt &&
-    !job.manualTranslation &&
-    !job.bookLayout;
-  let current: Stage | undefined;
-  if (learning && active(layout)) current = layout;
-  else if (job.converting && active(vision)) current = vision;
-  else if (active(layout)) current = layout;
-  else if (!learning && (active(translation) || resumable))
-    current = translation;
-  return { layout, vision, translation, current };
+    (Boolean(job.startedAt) || job.reparsing === true);
+  const pending = participating.some((s) => s.status === "waiting");
+  const settled =
+    !active &&
+    !needsAttention &&
+    !paused &&
+    !pending &&
+    layout.status === "complete";
+  const order = learning ? participating : [vision, layout, translation];
+  const current =
+    order.find(
+      (s) =>
+        s.status !== "complete" &&
+        s.status !== "unused" &&
+        s.status !== "paused",
+    ) ?? (vision.partial ? vision : paused ? translation : undefined);
+  return {
+    layout,
+    vision,
+    translation,
+    steps,
+    participating,
+    current,
+    commands,
+    running,
+    active,
+    failed,
+    needsAttention,
+    paused,
+    pending,
+    settled,
+  };
+}
+
+export function processingActive(job?: Processing) {
+  return !!job && pipeline(job).active;
 }
 
 export function stageTone(s: Stage): Tone {
-  return s.status === "failed"
+  return s.status === "failed" || s.partial
     ? "critical"
     : s.status === "complete"
       ? "positive"

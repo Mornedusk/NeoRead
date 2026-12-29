@@ -23,6 +23,7 @@ import { ProcessingDetails, MiniProgress } from "./ProcessingDetails";
 import {
   formatRate,
   pipeline,
+  processingActive,
   stageTone,
   stages,
   throughput,
@@ -32,18 +33,6 @@ import {
 
 const activePollMs = 1200;
 const idlePollMs = 10_000;
-function isActive(job: Processing) {
-  return (
-    job.converting?.status === "queued" ||
-    job.converting?.status === "running" ||
-    job.translating?.status === "running" ||
-    job.status === "queued" ||
-    job.status === "running" ||
-    job.bookLayout?.status === "queued" ||
-    job.bookLayout?.status === "running"
-  );
-}
-
 const useTelemetry = create<ReadonlyMap<string, ProcessingTelemetry>>(
   () => new Map(),
 );
@@ -92,7 +81,7 @@ export function useProcessing() {
           snapshot.current = encoded;
           setJobs(next);
         }
-        interval = next.some(isActive) ? activePollMs : idlePollMs;
+        interval = next.some(processingActive) ? activePollMs : idlePollMs;
         reportError("");
       } catch (e) {
         if (signal.aborted) return;
@@ -139,54 +128,33 @@ function shortLabel(s: Stage, job: Processing, reader: boolean) {
       : s.key === "vision"
         ? "识别"
         : "翻译";
+  if (s.partial) return s.stateLabel;
   if (s.status === "failed") return name + "失败";
   if (s.status === "waiting") return s.stateLabel;
   if (s.status === "complete") return name + "完成";
   if (s.status === "paused") return "已暂停";
-  if (s.startup) return reader ? s.startup : s.stateLabel;
+  if (s.status === "queued" && s.key !== "layout") return s.stateLabel;
   if (s.key === "vision" && reader) return "本地识别公式与表格";
   return s.status === "queued" ? "等待" + name : name + "中";
 }
 
 function taskCommand(job: Processing, stage: Stage, onSettings: () => void) {
   const id = job.documentId;
-  if (stage.status === "waiting" && stage.key === "translation")
+  const command = pipeline(job).commands[stage.key];
+  if (!command) return;
+  if (command === "settings")
     return { icon: Settings2, label: "前往 AI 设置", run: onSettings };
-  if (stage.status === "failed") {
-    if (stage.key === "layout" && job.bookLayout) return;
+  if (command === "retry")
     return {
       icon: RefreshCw,
       label: stages[stage.key].retry,
       run: () => api.process(id),
     };
-  }
-  if (stage.key !== "translation") return;
-  if (stage.status === "paused") {
-    if (job.manualTranslation)
-      return {
-        icon: Languages,
-        label: "翻译",
-        run: () => api.setAssistance(id, "start"),
-      };
-    return {
-      icon: Play,
-      label: "继续翻译",
-      run: () => api.setAssistance(id, "resume"),
-    };
-  }
-  // Mandatory layout cannot be paused. Pausing a scoped book request discards its scope.
-  if (
-    stage.status === "running" &&
-    job.phase === "translating" &&
-    job.enabled &&
-    !job.translationScopeKind &&
-    !job.bookLayout
-  )
-    return {
-      icon: Pause,
-      label: "暂停翻译",
-      run: () => api.setAssistance(id, "pause"),
-    };
+  return {
+    icon: { pause: Pause, resume: Play, start: Languages }[command],
+    label: { pause: "暂停翻译", resume: "继续翻译", start: "翻译" }[command],
+    run: () => api.setAssistance(id, command),
+  };
 }
 
 function useTaskAction(job: Processing | undefined, onSettings: () => void) {
@@ -276,12 +244,7 @@ export function ProcessingMonitor({
   const action = useTaskAction(job, onSettings);
   if (!job || !flow) return null;
   const manual =
-    !reader &&
-    !current &&
-    !open &&
-    job.phase === "translating" &&
-    flow.translation.status === "paused" &&
-    (job.manualTranslation || job.startedAt);
+    !reader && !current && !open && flow.commands.translation === "start";
   if (!stage && !manual)
     return cover && job.incomplete ? (
       <span className="cover-incomplete" title={job.warning || job.detail}>

@@ -208,7 +208,7 @@ it("shows the live full-book reparse instead of the previous layout", async () =
   expect(panel().textContent).toContain("公式等待版面");
   expect(panel().textContent).not.toContain("翻译处理中");
 });
-it("shares engine startup wording and keeps the final measured chart in the open monitor", async () => {
+it("shows recognition queuing and keeps the final measured chart in the open monitor", async () => {
   job = {
     ...initial,
     phase: "translating",
@@ -220,15 +220,15 @@ it("shares engine startup wording and keeps the final measured chart in the open
   };
   await act(async () => root.render(<Probe />));
   await expand();
-  expect(host.querySelector(".monitor-label")?.textContent).toBe("启动中");
+  expect(host.querySelector(".monitor-label")?.textContent).toBe("排队中");
   expect(panel().querySelector(".monitor-heading strong")?.textContent).toBe(
-    "启动中",
+    "排队中",
   );
   expect(panel().querySelector("[aria-current=step]")?.textContent).toBe(
-    "公式启动中",
+    "公式排队中",
   );
-  expect(panel().textContent).toContain("本地引擎启动中…");
-  expect(panel().textContent).not.toMatch(/等待本地识别|公式排队中/);
+  expect(panel().textContent).toContain("等待本地识别");
+  expect(panel().textContent).not.toContain("启动中");
   job = { ...job, converting: { status: "running", detail: "" } };
   await tick();
   const vision = metrics(3, 2.5, 1200);

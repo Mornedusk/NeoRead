@@ -107,7 +107,7 @@ it("shows local recognition from warmup through completion while translation is 
     );
   };
   draw("queued", 0);
-  expect(host.textContent).toContain("本地引擎启动中…");
+  expect(host.textContent).toContain("排队中");
   expect(
     host
       .querySelector(".recognition-progress [role=progressbar]")
