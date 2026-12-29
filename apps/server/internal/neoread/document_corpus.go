@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,11 +38,41 @@ type documentPassage struct {
 	Precision string          `json:"precision"`
 }
 type documentCorpus struct {
-	DocumentID  string            `json:"-"`
-	Fingerprint string            `json:"-"`
-	Revision    string            `json:"corpusRevision"`
-	Coverage    corpusCoverage    `json:"coverage"`
-	Passages    []documentPassage `json:"passages"`
+	DocumentID     string            `json:"-"`
+	Fingerprint    string            `json:"-"`
+	OCRFingerprint string            `json:"ocrFingerprint,omitempty"`
+	Revision       string            `json:"corpusRevision"`
+	Coverage       corpusCoverage    `json:"coverage"`
+	Passages       []documentPassage `json:"passages"`
+}
+
+// Keep the file identity portable across library moves. The second part of
+// the corpus identity describes exactly the OCR overlay used by pdfCorpus.
+func (s *documentAccess) corpusLayout(db translationQuery, doc string) (*layoutManifest, string, error) {
+	m, err := s.cachedLayout(doc)
+	if err != nil {
+		// An unavailable layout uses the PDF text extractor.
+		return nil, "", nil
+	}
+	for _, b := range m.Blocks {
+		if b.OCR {
+			m = m.clone()
+			if err := applyOCRRows(db, doc, m.Blocks); err != nil {
+				return nil, "", err
+			}
+			break
+		}
+	}
+	var overlay [][2]string
+	for _, b := range m.Blocks {
+		if b.ocrText != "" {
+			overlay = append(overlay, [2]string{b.ID, b.ocrText})
+		}
+	}
+	if len(overlay) == 0 {
+		return &m, "", nil
+	}
+	return &m, sourceKey(jsonText(overlay)), nil
 }
 
 func (s *documentAccess) corpusFingerprint(d Document) (string, error) {
@@ -79,10 +110,14 @@ func (s *processingService) documentCorpus(ctx context.Context, documentID strin
 	if err != nil {
 		return nil, err
 	}
+	layout, overlay, err := s.corpusLayout(s.Store.DB, d.ID)
+	if err != nil {
+		return nil, err
+	}
 	var body string
 	if err = s.Store.DB.QueryRowContext(ctx, "SELECT body FROM document_corpora WHERE document_id=? AND fingerprint=?", d.ID, fingerprint).Scan(&body); err == nil {
 		var c documentCorpus
-		if json.Unmarshal([]byte(body), &c) == nil {
+		if json.Unmarshal([]byte(body), &c) == nil && c.OCRFingerprint == overlay {
 			c.DocumentID = d.ID
 			c.Fingerprint = fingerprint
 			return &c, nil
@@ -97,17 +132,18 @@ func (s *processingService) documentCorpus(ctx context.Context, documentID strin
 			return nil, err
 		}
 	}
-	c := &documentCorpus{DocumentID: d.ID, Fingerprint: fingerprint, Coverage: corpusCoverage{Status: "ready", Missing: []string{}, Warnings: []string{}}}
-	err = s.pdfCorpus(ctx, d, c)
+	c := &documentCorpus{DocumentID: d.ID, Fingerprint: fingerprint, OCRFingerprint: overlay, Coverage: corpusCoverage{Status: "ready", Missing: []string{}, Warnings: []string{}}}
+	err = s.pdfCorpus(ctx, d, c, layout)
 	if err != nil {
 		return nil, err
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if current, e := s.corpusFingerprint(d); e != nil || current != fingerprint {
-		return nil, fault.New(fault.ErrorProtocol, "原文已更新，请重试")
-	}
+	return s.publishCorpus(ctx, d, c)
+}
+
+func (s *processingService) publishCorpus(ctx context.Context, d Document, c *documentCorpus) (*documentCorpus, error) {
 	raw, _ := json.Marshal(c)
 	if len(raw) > 32<<20 {
 		return nil, fault.New(fault.ErrorLimit, "文档原文索引超过限制")
@@ -122,6 +158,19 @@ func (s *processingService) documentCorpus(ctx context.Context, documentID strin
 		return nil, err
 	}
 	defer tx.Rollback()
+	// Compare on the same writer snapshot that replaces both indexes. A
+	// subsequent OCR commit invalidates this publication and requeues the job.
+	fingerprint, err := s.corpusFingerprint(d)
+	if err != nil {
+		return nil, err
+	}
+	_, overlay, err := s.corpusLayout(tx, d.ID)
+	if err != nil {
+		return nil, err
+	}
+	if fingerprint != c.Fingerprint || overlay != c.OCRFingerprint {
+		return nil, errCorpusBusy
+	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM document_passages_fts WHERE document_id=?", d.ID); err != nil {
 		return nil, err
 	}
@@ -139,9 +188,28 @@ func (s *processingService) documentCorpus(ctx context.Context, documentID strin
 	return c, nil
 }
 
-func (s *Store) queueDocumentCorpus(documentID string) error {
-	_, err := s.DB.Exec("INSERT INTO document_corpus_jobs(document_id,status) VALUES(?,'queued') ON CONFLICT(document_id) DO UPDATE SET status='queued'", documentID)
+func invalidateOCRCorpus(tx *sql.Tx, doc string) error {
+	result, err := tx.Exec("DELETE FROM document_corpora WHERE document_id=?", doc)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n > 0 {
+		if _, err := tx.Exec("DELETE FROM document_passages_fts WHERE document_id=?", doc); err != nil {
+			return err
+		}
+	}
+	return queueCorpus(tx, doc)
+}
+
+func queueCorpus(db processingWriter, documentID string) error {
+	_, err := db.Exec("INSERT INTO document_corpus_jobs(document_id,status) VALUES(?,'queued') ON CONFLICT(document_id) DO UPDATE SET status='queued'", documentID)
 	return err
+}
+
+func (s *Store) queueDocumentCorpus(documentID string) error {
+	return queueCorpus(s.DB, documentID)
 }
 
 // Use the existing processing lifetime and document cancellation registry. Jobs
@@ -172,13 +240,15 @@ func (s *processingService) corpusWorker(ctx context.Context) {
 			continue
 		}
 		_, err = s.Store.DB.ExecContext(work, "UPDATE document_corpus_jobs SET status='running' WHERE document_id=? AND status='queued'", documentID)
+		var corpus *documentCorpus
 		if err == nil {
 			child, cancel := context.WithTimeout(work, 3*time.Minute)
-			_, err = s.documentCorpus(child, documentID, nil)
+			corpus, err = s.documentCorpus(child, documentID, nil)
 			cancel()
 		}
 		if err == nil {
-			_, _ = s.Store.DB.Exec("DELETE FROM document_corpus_jobs WHERE document_id=? AND status='running'", documentID)
+			_, _ = s.Store.DB.Exec(`DELETE FROM document_corpus_jobs WHERE document_id=? AND status='running'
+ AND EXISTS(SELECT 1 FROM document_corpora WHERE document_id=? AND revision=? AND fingerprint=?)`, documentID, documentID, corpus.Revision, corpus.Fingerprint)
 		} else {
 			status := "failed"
 			if work.Err() != nil || errors.Is(err, errCorpusBusy) {
@@ -235,21 +305,20 @@ type extractedPDF struct {
 	} `json:"outline"`
 }
 
-func (s *processingService) pdfCorpus(ctx context.Context, d Document, c *documentCorpus) error {
+func (s *processingService) pdfCorpus(ctx context.Context, d Document, c *documentCorpus, layout *layoutManifest) error {
 	var extracted extractedPDF
-	layout, layoutErr := s.readLayout(d.ID)
-	if layoutErr == nil && layout.Pages > 1000 {
+	if layout != nil && layout.Pages > 1000 {
 		return fault.New(fault.ErrorProtocol, "已有解析的页数超过支持范围")
 	}
 	missingPages := []string{}
-	if layoutErr == nil {
+	if layout != nil {
 		for page := 1; page <= layout.Pages; page++ {
-			if !parsedPage(&layout, page) {
+			if !parsedPage(layout, page) {
 				missingPages = append(missingPages, fmt.Sprint(page))
 			}
 		}
 	}
-	needsExtraction := layoutErr != nil || len(missingPages) > 0
+	needsExtraction := layout == nil || len(missingPages) > 0
 	worker := corpusProcessor()
 	node := os.Getenv("NEOREAD_NODE")
 	if needsExtraction && worker != "" && node != "" {
@@ -260,7 +329,7 @@ func (s *processingService) pdfCorpus(ctx context.Context, d Document, c *docume
 		defer os.RemoveAll(work)
 		out := filepath.Join(work, "text.json")
 		cmd := runtimeenv.CommandContext(ctx, node, worker, "--input", s.Store.File(d), "--output", out)
-		if layoutErr == nil {
+		if layout != nil {
 			cmd.Args = append(cmd.Args, "--pages", strings.Join(missingPages, ","))
 		}
 		cmd.Dir = work
@@ -285,10 +354,10 @@ func (s *processingService) pdfCorpus(ctx context.Context, d Document, c *docume
 			return fmt.Errorf("PDF corpus invalid")
 		}
 	}
-	if len(extracted.Pages) == 0 && layoutErr != nil {
+	if len(extracted.Pages) == 0 && layout == nil {
 		return fault.New(fault.ErrorConfiguration, "全文检索需要本地 PDF 文字提取程序，请重新构建 NeoRead")
 	}
-	if layoutErr == nil {
+	if layout != nil {
 		c.Coverage.TotalUnits = layout.Pages
 		if extracted.TotalPages > 0 && extracted.TotalPages != layout.Pages {
 			return fault.New(fault.ErrorProtocol, "已有解析与 PDF 页数不符，请重新解析")
@@ -323,7 +392,7 @@ func (s *processingService) pdfCorpus(ctx context.Context, d Document, c *docume
 		}
 		start := len(c.Passages)
 		// Already parsed pages use existing blocks and their exact geometry.
-		if layoutErr == nil && parsedPage(&layout, number) {
+		if layout != nil && parsedPage(layout, number) {
 			for _, b := range layout.Blocks {
 				if b.Page == number && !isPDFPageDecoration(b) && strings.TrimSpace(b.Text) != "" {
 					if isImageAsset(b) && b.Image != "" {
@@ -333,7 +402,7 @@ func (s *processingService) pdfCorpus(ctx context.Context, d Document, c *docume
 				}
 			}
 		}
-		if extractedIndex, available := extractedPages[number]; available && (layoutErr != nil || !parsedPage(&layout, number)) {
+		if extractedIndex, available := extractedPages[number]; available && (layout == nil || !parsedPage(layout, number)) {
 			page := extracted.Pages[extractedIndex]
 			var text strings.Builder
 			flush := func() {

@@ -83,6 +83,12 @@ func (s *processingService) queueConversionsLocked(documentID string, blocks []P
 		if n, err := result.RowsAffected(); err != nil {
 			return err
 		} else if n == 1 {
+			// An explicit redo withdraws any previously effective OCR text.
+			if explicit && item.Conversion == conversionOCR {
+				if err := invalidateOCRCorpus(tx, documentID); err != nil {
+					return err
+				}
+			}
 			queued = append(queued, item)
 		}
 	}
@@ -169,8 +175,7 @@ func conversionSideEffects(tx *sql.Tx, documentID string, t TranslationBlock) er
 	var err error
 	if t.Status == "complete" {
 		if t.Conversion == conversionOCR {
-			// The manifest is immutable, so its timestamp cannot invalidate an earlier text index.
-			if _, err = tx.Exec("DELETE FROM document_corpora WHERE document_id=?", documentID); err != nil {
+			if err = invalidateOCRCorpus(tx, documentID); err != nil {
 				return err
 			}
 		}
@@ -573,6 +578,13 @@ func (s *processingService) commitConversionProgress(doc string, m layoutManifes
 	if err = counts.project(tx, &p); err != nil {
 		return err
 	}
+	// OCR result writes already invalidate and queue their own revision.
+	// A layout seal or recovery can also complete without a final result.
+	if result == "" && !wasComplete && counts.ocr && p.Converting != nil && p.Converting.Status == "complete" {
+		if err = queueCorpus(tx, doc); err != nil {
+			return err
+		}
+	}
 	if err = writeProcessing(tx, p); err != nil {
 		return err
 	}
@@ -581,11 +593,6 @@ func (s *processingService) commitConversionProgress(doc string, m layoutManifes
 	}
 	s.counts.Store(doc, counts)
 	s.Store.recordProcessing(p, nil)
-	if !wasComplete && p.Converting != nil && p.Converting.Status == "complete" && counts.ocr {
-		if err := s.Store.queueDocumentCorpus(doc); err != nil {
-			s.diagnosticEvent(slog.LevelError, "paddle_vl.progress_failed", "documentId", doc, "phase", "corpus")
-		}
-	}
 	return nil
 }
 
@@ -888,6 +895,10 @@ func (b PDFBlock) effectiveText() string {
 func (b PDFBlock) prose() string { return strings.TrimSpace(b.effectiveText()) }
 
 func (s *documentAccess) applyOCR(doc string, blocks []PDFBlock) error {
+	return applyOCRRows(s.Store.DB, doc, blocks)
+}
+
+func applyOCRRows(db translationQuery, doc string, blocks []PDFBlock) error {
 	var keys [][2]string
 	scans := map[translationKey]*PDFBlock{}
 	for i, b := range blocks {
@@ -903,7 +914,7 @@ func (s *documentAccess) applyOCR(doc string, blocks []PDFBlock) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	rows, err := s.Store.DB.Query(`SELECT t.block_id,t.source_hash,t.status,COALESCE(json_extract(t.body,'$.ocrText'),'')
+	rows, err := db.Query(`SELECT t.block_id,t.source_hash,t.status,COALESCE(json_extract(t.body,'$.ocrText'),'')
  FROM json_each(?) k CROSS JOIN translations t
  WHERE t.document_id=? AND t.block_id=json_extract(k.value,'$[0]') AND t.source_hash=json_extract(k.value,'$[1]')`, jsonText(keys), doc)
 	if err != nil {
