@@ -11,8 +11,11 @@ const horizontalEm = (s: TextSpan) => s.emWidth ?? size(s);
 const origin = (s: TextSpan) => s.baseline ?? s.bounds.y + 0.8 * size(s);
 const end = (s: TextSpan) => s.bounds.x + s.bounds.width;
 const delimiter = /[\p{Ps}\p{Pe}√∛∜|‖]/u;
-const citation =
-  /^(?:[*∗†‡]+|\[?[\p{Nd}⁰¹²³⁴-⁹]+(?:[,\-–—][\p{Nd}⁰¹²³⁴-⁹]+)*\]?)$/u;
+const citation = /^(?:[*∗†‡]+|\[?\p{Nd}+(?:[,\-–—]\p{Nd}+)*\]?)$/u;
+// A value followed by an optional SI prefix and a case-sensitive unit
+// symbol. A short prose word or an acronym after a count is not a unit.
+const quantity =
+  /\p{Nd}\s*(?:da|[qryzafpnµμmcdhkMGTPEZYRQ])?(?:[mgsAKNJWCVFΩSTHLl]|mol|cd|Hz|Pa|Wb|rad|sr|Bq|Gy|Sv|kat|eV)$/u;
 // Ignore overprint jitter. A quarter em is a word space, and the outer
 // quarter of a neighbouring line's em must not attract this line's type.
 const jitter = 0.1,
@@ -22,6 +25,10 @@ const sameBaseline = (a: TextSpan, b: TextSpan) =>
   Math.abs(origin(a) - origin(b)) < jitter * Math.min(size(a), size(b));
 const touching = (a: TextSpan, b: TextSpan) =>
   Math.abs(end(a) - b.bounds.x) <= space * horizontalEm(a);
+// Membership in the physical line is weaker than attachment to a base.
+// A fraction can be separated from the surrounding text by a word space.
+const nearby = (a: TextSpan, b: TextSpan) =>
+  Math.max(b.bounds.x - end(a), a.bounds.x - end(b)) <= reach * horizontalEm(a);
 
 interface Run extends TextSpan {
   parts: TextSpan[];
@@ -75,11 +82,12 @@ interface Line {
 function lines(input: Run[]) {
   const rows: Line[] = [];
   // Full-size type establishes the baseline before reduced scripts. Prefer
-  // longer runs at equal size so an accent cannot establish the body row.
+  // longer baselines at equal size, then the left base before its script.
   for (const run of input.sort(
     (a, b) =>
       size(b) - size(a) ||
       b.support - a.support ||
+      a.bounds.x - b.bounds.x ||
       b.bounds.width - a.bounds.width,
   )) {
     let nearest: Line | undefined;
@@ -96,18 +104,12 @@ function lines(input: Run[]) {
         // the preceding line, even if a raised citation is closer to it.
         const offset = Math.abs(origin(s) - origin(run));
         if (
-          offset >= Math.min(reach * size(s), size(run)) ||
+          offset > Math.min(reach * size(s), size(run)) ||
           sameBaseline(s, run)
         )
           continue;
-        const atEnd = touching(s, run) && size(run) < size(s);
-        if (
-          !atEnd &&
-          (row.layers.has(s) ||
-            base ||
-            !(touching(s, run) || touching(run, s) || stacked(s, run)))
-        )
-          continue;
+        const atEnd = touching(s, run);
+        if (!atEnd && (row.layers.has(s) || base || !nearby(s, run))) continue;
         if (Boolean(base) === atEnd && offset >= distance) continue;
         base = atEnd ? s : undefined;
         nearest = row;
@@ -123,23 +125,37 @@ function lines(input: Run[]) {
 
 function isCitation(base: Run, mark: Run, row: Line) {
   const text = base.text.trimEnd();
+  const raised = mark.text.normalize("NFKC").replace(/\s/g, "");
   if (
     origin(mark) >= origin(base) ||
-    !citation.test(mark.text.replace(/\s/g, ""))
+    !citation.test(raised) ||
+    !/(?:\p{L}{2,}|[.,;:!?。，；：！？])$/u.test(text)
   )
     return false;
+  // A numeric quantity and its unit can occupy one PDF run or
+  // separate runs. Look left only on this baseline and across a local gap.
+  let previous: Run | undefined;
+  for (const s of row.body) {
+    if (
+      s !== base &&
+      end(s) <= base.bounds.x &&
+      nearby(base, s) &&
+      (!previous || end(s) > end(previous))
+    )
+      previous = s;
+  }
+  const context = previous ? previous.text + " " + text : text;
   if (
-    !/(?:\p{L}{2,}|[.!?。！？])$/u.test(text) ||
-    /[\p{Sm}*+\-]\s*\p{L}+$/u.test(text)
+    (quantity.test(context) && /^\p{Nd}+$/u.test(raised)) ||
+    /[\p{Sm}*+\-]\s*\p{L}+$/u.test(context)
   )
     return false;
   return !row.body.some(
     (s) =>
       s !== base &&
-      ((s.bounds.x >= mark.bounds.x &&
-        s.bounds.x <= end(mark) + space * horizontalEm(base) &&
-        /^(?:[\p{Sm}*+\-]|\p{L}(?!\p{L}))/u.test(s.text.trimStart())) ||
-        (touching(s, base) && /[\p{Sm}*+\-]$/u.test(s.text.trimEnd()))),
+      s.bounds.x >= mark.bounds.x &&
+      s.bounds.x <= end(mark) + space * horizontalEm(base) &&
+      /^(?:\p{L}$|(?:\p{L}\s*)?[\p{Sm}*+\-])/u.test(s.text.trim()),
   );
 }
 

@@ -76,6 +76,102 @@ const region = {
   confidence: 1,
   bounds: { x: 0, y: 2, width: 40, height: 10 },
 };
+
+it.each([
+  {
+    name: "quantity and unit",
+    spans: [span("The volume is 3 cm"), span("3", 10, 6, 7)],
+    ocr: true,
+  },
+  {
+    name: "separate unit",
+    spans: [span("3"), span("cm", 15), span("³", 25, 6, 7)],
+    ocr: true,
+  },
+  { name: "square metre", spans: [span("m"), span("2", 10, 6, 7)], ocr: true },
+  {
+    name: "inverse second",
+    spans: [span("s"), span("−1", 10, 6, 7)],
+    ocr: true,
+  },
+  {
+    name: "equal size exponent",
+    spans: [span("x"), span("2", 10, 6)],
+    ocr: true,
+  },
+  { name: "frequency", spans: [span("f"), span("RMF", 10, 13, 7)], ocr: true },
+  {
+    name: "accent and subscript",
+    spans: [span("b"), span("~", 0, 6), span("⊥", 10, 13, 7)],
+    ocr: true,
+  },
+  {
+    name: "fraction after a space",
+    spans: [span("We use"), span("1", 15, 6, 7), span("2", 15, 14, 7)],
+    ocr: true,
+  },
+  {
+    name: "full size fraction before prose",
+    spans: [span("1", 0, 5), span("2", 0, 15), span("is half", 15)],
+    ocr: true,
+  },
+  {
+    name: "fraction at the edge of the smaller em",
+    spans: [span("Take"), span("1", 15, 5, 5), span("2", 15, 15, 5)],
+    ocr: true,
+  },
+  {
+    name: "comma citation",
+    spans: [span("probe,"), span("13", 10, 6, 7)],
+    ocr: false,
+  },
+  {
+    name: "citation before an English article",
+    spans: [span("probe,"), span("13", 10, 6, 7), span("a tool", 22)],
+    ocr: false,
+  },
+  {
+    name: "period citation",
+    spans: [span("analysis."), span("¹³", 10, 6, 7)],
+    ocr: false,
+  },
+  {
+    name: "citation list",
+    spans: [span("results,"), span("²⁷,²⁸", 10, 6, 7)],
+    ocr: false,
+  },
+  {
+    name: "quantity followed by prose",
+    spans: [span("3 men"), span("13", 10, 6, 7)],
+    ocr: false,
+  },
+  {
+    name: "bracketed reference following a unit",
+    spans: [span("3 cm"), span("[13]", 10, 6, 7)],
+    ocr: false,
+  },
+  {
+    name: "adjacent prose",
+    spans: [span("We use a probe."), span("The probe works.", 0, 20)],
+    ocr: false,
+  },
+  {
+    name: "separate columns",
+    spans: [span("We use"), span("1", 15, 6, 7), span("2", 27, 14, 7)],
+    ocr: false,
+  },
+])(
+  "routes $name from local geometry without inline detections",
+  ({ spans, ocr }) => {
+    const bounds = { x: 0, y: -5, width: 50, height: 35 };
+    for (const items of [spans, [...spans].reverse()]) {
+      const { blocks } = readingRegions([{ ...region, bounds }], items);
+      expect(blocks).toHaveLength(1);
+      expect(!!blocks[0].ocr).toBe(ocr);
+    }
+  },
+);
+
 it("uses contained inline detections without changing text ownership or anchors", () => {
   const inline = {
     ...region,
