@@ -95,9 +95,23 @@ func (s *translationService) resumeTranslation(p Processing, op processingUpdate
 		if err != nil {
 			return err
 		}
+		runnable := false
 		for _, item := range items {
+			runnable = runnable || item.Status == "pending" || item.Status == "running" || item.Status == "failed"
 			if item.Status == "failed" {
 				plan.pending = append(plan.pending, TranslationBlock{BlockID: item.BlockID, SourceHash: item.SourceHash, Status: "pending", Sentences: []TranslationSentence{}})
+			}
+		}
+		if op == retryFailed && p.Phase == "translating" {
+			d, err := s.Store.ActiveDocument(p.DocumentID)
+			if err != nil {
+				return err
+			}
+			if !d.ByChapter || len(p.TranslationBlocks) > 0 || p.Retranslating {
+				plan.reserveOCR(&plan.state, m, p.Retranslating)
+				if len(plan.ocrKeys) > 0 && !runnable && !p.Retranslating {
+					plan.state.awaitOCR(plan.ocrKeys)
+				}
 			}
 		}
 	}

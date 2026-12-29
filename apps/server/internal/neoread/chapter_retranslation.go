@@ -1,6 +1,9 @@
 package neoread
 
-import "database/sql"
+import (
+	"database/sql"
+	"log/slog"
+)
 
 // Project the exact rows that would remain after withdrawing a paragraph
 // scope. The resulting view is also the input to chapter eligibility checks.
@@ -31,7 +34,7 @@ func writeTextRow(tx *sql.Tx, id string, item TranslationBlock) error {
 	return err
 }
 
-func (plan *translationPlan) write(tx *sql.Tx) error {
+func (plan *translationPlan) write(tx *sql.Tx, m layoutManifest) error {
 	id := plan.state.DocumentID
 	var active bool
 	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM documents WHERE id=? AND type='pdf' AND deleted_at='')", id).Scan(&active); err != nil {
@@ -40,13 +43,24 @@ func (plan *translationPlan) write(tx *sql.Tx) error {
 	if !active {
 		return translationRejection{404, "文档不存在"}
 	}
-	if plan.repairLayout != nil {
-		queued, err := repairPublishedConversions(tx, &plan.state, *plan.repairLayout)
+	for _, row := range plan.retryOCR {
+		result, err := tx.Exec("UPDATE translations SET status='pending',body=?,priority=0 WHERE document_id=? AND block_id=? AND source_hash=? AND status='failed'", jsonText(row), id, row.BlockID, row.SourceHash)
 		if err != nil {
 			return err
 		}
-		plan.conversions = queued
-		counts, err := readConversionCounts(tx, id, *plan.repairLayout)
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return errStaleConversion
+		}
+	}
+	if plan.repairConversions {
+		queued, err := repairPublishedConversions(tx, &plan.state, m)
+		if err != nil {
+			return err
+		}
+		plan.conversions = append(queued, plan.retryOCR...)
+		counts, err := readConversionCounts(tx, id, m)
 		if err != nil {
 			return err
 		}
@@ -110,18 +124,29 @@ func (plan translationPlan) writeRows(tx *sql.Tx, id string) error {
 // Caller holds the document lock until every committed change
 // has been published. A failure at any row leaves the old scope intact.
 func (s *translationService) commitTranslationPlan(plan translationPlan) error {
+	var m layoutManifest
+	if plan.repairConversions {
+		var err error
+		m, err = s.cachedLayout(plan.state.DocumentID)
+		if err != nil {
+			return err
+		}
+	}
 	tx, err := s.Store.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err = plan.write(tx); err != nil {
+	if err = plan.write(tx, m); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
 	s.Store.recordProcessing(plan.state, &plan)
+	if len(plan.retryOCR) > 0 {
+		s.diagnosticEvent(slog.LevelInfo, "translation.ocr_requeued", "documentId", plan.state.DocumentID, "count", len(plan.retryOCR))
+	}
 	s.publishChanges(plan.state.DocumentID, append(append(plan.restore, plan.pending...), plan.conversions...))
 	return nil
 }

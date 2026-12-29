@@ -624,6 +624,22 @@ func TestMixedChapterIncludesAlreadyFailedScan(t *testing.T) {
 	if err != nil || len(p.TranslationBlocks) != 2 {
 		t.Fatal(p, err)
 	}
+	if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "waiting" || p.TranslationsDone != 1 || p.TranslationsTotal != 2 {
+		t.Fatal(p, err)
+	}
+	doc, block, claim, ok := s.processing.claimForTest(t)
+	if !ok || block.ID != scan.ID {
+		t.Fatal("scan retry missing", block)
+	}
+	row := claim.TranslationBlock
+	row.Status = "failed"
+	if err = s.processing.finishConversion(doc, claim, row); err != nil {
+		t.Fatal(err)
+	}
+	p, err = s.Store.processing(doc)
+	if err != nil || p.Status != "queued" {
+		t.Fatal(p, err)
+	}
 	if err = s.processing.processTranslation(t.Context(), &p); err == nil || p.Status != "failed" || p.TranslationsDone != 1 || p.TranslationsTotal != 2 {
 		t.Fatal(p, err)
 	}

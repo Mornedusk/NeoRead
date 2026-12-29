@@ -108,8 +108,10 @@ func (s *processingService) finishConversion(doc string, claim conversionClaim, 
 				return nil
 			}
 			replace, requested := p.deferredOCR[b.ID]
-			delete(p.deferredOCR, b.ID)
 			b = b.withOCR(row)
+			if b.ocrDependency != "failed" {
+				delete(p.deferredOCR, b.ID)
+			}
 			if para := b.translationParagraph(); para.Source != "" && (requested || p.Retranslating || slices.Contains(p.TranslationBlocks, b.ID)) {
 				rows, err := loadTranslationRows(tx, doc, []string{b.ID}, false)
 				if err != nil {
@@ -550,9 +552,11 @@ func (s *processingService) commitConversionProgress(doc string, m layoutManifes
 			return err
 		}
 	}
-	var counts conversionTotals
-	if v, ok := s.counts.Load(doc); result != "" && ok && v.(conversionTotals).total == p.ConversionsTotal {
-		counts = v.(conversionTotals)
+	// Translation admission can repair or retry crops while this cache is
+	// populated. Only apply a delta to the same durable totals.
+	cached, _ := s.counts.Load(doc)
+	counts, ok := cached.(conversionTotals)
+	if result != "" && ok && counts.total == p.ConversionsTotal && counts.done == p.ConversionsDone && counts.failed == p.conversionFailures {
 		counts.running--
 		switch result {
 		case "complete":
@@ -632,6 +636,7 @@ func readConversionCounts(db conversionReader, doc string, m layoutManifest) (co
 func (c conversionTotals) project(db conversionReader, p *Processing) error {
 	done, failed, total := c.done, c.failed, c.total
 	p.ConversionsDone, p.ConversionsTotal = done, total
+	p.conversionFailures = failed
 	switch {
 	case total == 0:
 		p.Converting = nil

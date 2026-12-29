@@ -30,6 +30,7 @@ type Processing struct {
 	Retranslating         bool   `json:"retranslating,omitempty"`
 	LayoutRevision        string `json:"layoutRevision,omitempty"`
 	retiredSuccesses      int
+	conversionFailures    int
 	deferredOCR           map[string]bool // block ID -> replace a completed translation
 	// TranslationBlocks isolates explicit units from inactive full-document work.
 	TranslationBlocks    []string `json:"translationBlocks,omitempty"`
@@ -123,8 +124,9 @@ func normalizeNoTextProcessing(p *Processing) {
 // Keep the successful prefix durable across restarts without exposing queue bookkeeping in the API.
 type processingRecord struct {
 	Processing
-	DeferredOCR      map[string]bool `json:"deferredOCR,omitempty"`
-	RetiredSuccesses int             `json:"retiredSuccesses,omitempty"`
+	DeferredOCR        map[string]bool `json:"deferredOCR,omitempty"`
+	RetiredSuccesses   int             `json:"retiredSuccesses,omitempty"`
+	ConversionFailures int             `json:"conversionFailures,omitempty"`
 }
 
 func (s *Store) processing(id string) (Processing, error) {
@@ -136,6 +138,7 @@ func (s *Store) processing(id string) (Processing, error) {
 	}
 	p := record.Processing
 	p.retiredSuccesses = record.RetiredSuccesses
+	p.conversionFailures = record.ConversionFailures
 	p.deferredOCR = record.DeferredOCR
 	normalizeNoTextProcessing(&p)
 	return p, e
@@ -170,7 +173,7 @@ type processingWriter interface {
 func writeProcessing(db processingWriter, p Processing) error {
 	normalizeNoTextProcessing(&p)
 	p.UpdatedAt = now()
-	record := processingRecord{Processing: p, DeferredOCR: p.deferredOCR}
+	record := processingRecord{Processing: p, DeferredOCR: p.deferredOCR, ConversionFailures: p.conversionFailures}
 	if len(p.TranslationBlocks) > 0 {
 		record.RetiredSuccesses = p.retiredSuccesses
 	}

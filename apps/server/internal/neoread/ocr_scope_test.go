@@ -1,6 +1,131 @@
 package neoread
 
-import "testing"
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"neoread.local/server/internal/vision"
+)
+
+func TestFailedScanRetryAndScopeIsolation(t *testing.T) {
+	for _, mode := range []string{"retry", "same chapter", "other chapter", "before finalization", "paragraph"} {
+		t.Run(mode, func(t *testing.T) {
+			s, m := poolFixture(t, true, 1, 2)
+			if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1"); err != nil {
+				t.Fatal(err)
+			}
+			if code, r := requestRange(t, s, 1, 1); code != 202 || r.Queued != 1 {
+				t.Fatal(code, r)
+			}
+			doc, _, first, ok := s.processing.claimForTest(t)
+			if !ok || first.BlockID != m.Blocks[0].ID {
+				t.Fatal(first)
+			}
+			row := first.TranslationBlock
+			row.Status = "failed"
+			if err := s.processing.finishConversion(doc, first, row); err != nil {
+				t.Fatal(err)
+			}
+			p, err := s.Store.processing(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode != "before finalization" && (s.processing.processTranslation(t.Context(), &p) == nil || p.Status != "failed") {
+				t.Fatal(p, err)
+			}
+			page := 1
+			switch mode {
+			case "retry":
+				if _, err := s.Store.DB.Exec(`CREATE TRIGGER abort_retry BEFORE UPDATE ON document_processing BEGIN SELECT RAISE(ABORT,'interrupted'); END`); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.processing.retryDocument(doc); err == nil || conversionStatus(t, s, m.Blocks[0]).Status != "failed" {
+					t.Fatal("retry was not atomic", err)
+				}
+				if _, err := s.Store.DB.Exec("DROP TRIGGER abort_retry"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = s.processing.retryDocument(doc); err != nil {
+					t.Fatal(err)
+				}
+			case "same chapter", "other chapter", "before finalization":
+				if mode != "same chapter" {
+					page = 2
+				}
+				if code, r := requestRange(t, s, page, page); code != 202 || r.Queued != 1 {
+					t.Fatal(code, r)
+				}
+			case "paragraph":
+				page = 2
+				if _, err = s.translation.submitTranslation(translationRequest{document: doc, block: m.Blocks[1].ID}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := m.Blocks[page-1].ID
+			p, err = s.Store.processing(doc)
+			if _, deferred := p.deferredOCR[want]; err != nil || !deferred || !slices.Equal(p.TranslationBlocks, []string{want}) {
+				t.Fatal(p, err)
+			}
+			if page == 1 && (p.Status != "waiting" || p.WaitReason != ocrWait(want)) {
+				t.Fatal("retry not waiting for crop", p)
+			}
+			if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "waiting" {
+				t.Fatal(p, err)
+			}
+			doc, b, claim, ok := s.processing.claimConversion(t.Context())
+			if !ok || b.ID != want || claim.token == first.token {
+				t.Fatal("wrong lease", b)
+			}
+			calls := 0
+			s.processing.vision = vision.FromInference(func(_ context.Context, _ string, _ []byte, ready func()) (string, error) {
+				calls++
+				ready()
+				return "Recovered.", nil
+			})
+			s.processing.convertImage(doc, b, claim)
+			serveOCRTranslation(t, s, "Recovered.")
+			p, err = s.Store.processing(doc)
+			if err != nil || calls != 1 || p.Status != "queued" || len(p.deferredOCR) != 0 || p.ConversionsDone != 1 || page == 1 && p.Converting.Status == "complete" {
+				t.Fatal(p, calls, err)
+			}
+			if err = s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "complete" || len(p.TranslationBlocks) != 0 || p.TranslationsDone != 1 {
+				t.Fatal(p, err)
+			}
+		})
+	}
+}
+
+func TestFailedOptionalOCRUsesNativeText(t *testing.T) {
+	s, m := poolFixture(t, true, 1)
+	m.Blocks[0].Text = "Native."
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.manifests.invalidate("doc")
+	doc, _, c, ok := s.processing.claimForTest(t)
+	if !ok {
+		t.Fatal("missing crop")
+	}
+	row := c.TranslationBlock
+	row.Status = "failed"
+	if err := s.processing.finishConversion(doc, c, row); err != nil {
+		t.Fatal(err)
+	}
+	if code, r := requestRange(t, s, 1, 1); code != 202 || r.Queued != 1 {
+		t.Fatal(code, r)
+	}
+	if _, _, _, ok := s.processing.claimForTest(t); ok {
+		t.Fatal("retried optional crop")
+	}
+	serveOCRTranslation(t, s, "Native.")
+	p, err := s.Store.processing(doc)
+	if err != nil || s.processing.processTranslation(t.Context(), &p) != nil || p.Status != "complete" {
+		t.Fatal(p, err)
+	}
+}
 
 func TestOCRScopeExtensionAndLegacyRecovery(t *testing.T) {
 	s, m := poolFixture(t, true, 1, 2, 3)

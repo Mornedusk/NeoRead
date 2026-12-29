@@ -38,6 +38,7 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 		// Queue and assistance commands own the text policy, never the concurrent
 		// conversion counters or the published layout revision.
 		update.Converting = current.Converting
+		update.conversionFailures = current.conversionFailures
 		update.ConversionsDone, update.ConversionsTotal = current.ConversionsDone, current.ConversionsTotal
 		update.LayoutRevision = current.LayoutRevision
 		return update
@@ -141,6 +142,19 @@ const ocrWaitPrefix = "ocr:"
 
 func ocrWait(blockID string) string { return ocrWaitPrefix + blockID }
 
+func ocrWaitReason(keys []translationKey) string {
+	if len(keys) == 1 {
+		return ocrWait(keys[0].block)
+	}
+	return ocrWaitPrefix
+}
+
+func (p *Processing) awaitOCR(keys []translationKey) {
+	p.Translating = &ProcessingStage{Status: "waiting", Detail: "等待本地文字识别"}
+	p.WaitReason = ocrWaitReason(keys)
+	aggregateProcessing(p)
+}
+
 // Translation starts after the PDF manifest is published.
 func (s *processingService) processTranslation(ctx context.Context, p *Processing) error {
 	if stage := p.Translating; stage != nil && stage.Status != "queued" && stage.Status != "running" {
@@ -193,15 +207,12 @@ func (s *processingService) processTranslation(ctx context.Context, p *Processin
 			work.Status, work.Detail = "failed", err.Error()
 		case len(scope.dependencies) > 0:
 			dependencies = scope.dependencies
-			work.Status, work.Detail, work.WaitReason = "waiting", "等待本地文字识别", ocrWaitPrefix
-			if len(dependencies) == 1 {
-				work.WaitReason = ocrWait(dependencies[0].block)
-			}
+			work.Status, work.Detail, work.WaitReason = "waiting", "等待本地文字识别", ocrWaitReason(dependencies)
+		case scope.pendingText:
+			work.Status, work.Detail = "queued", "等待继续翻译"
 		case scope.failedOCR:
 			runErr = errors.New("扫描文字识别失败，无法翻译")
 			work.Status, work.Detail = "failed", runErr.Error()
-		case scope.pendingText:
-			work.Status, work.Detail = "queued", "等待继续翻译"
 		}
 	}
 	if work.Status == "complete" && len(work.TranslationBlocks) > 0 {
@@ -300,7 +311,7 @@ func (s *processingService) currentTranslationScope(work Processing) (translatio
 	return s.inspectTranslationScope(p, work.TranslationBlocks)
 }
 
-func (s *processingService) inspectTranslationScope(p Processing, claimed []string) (translationScopeState, error) {
+func (s *documentAccess) inspectTranslationScope(p Processing, claimed []string) (translationScopeState, error) {
 	var state translationScopeState
 	layout, err := s.indexedLayout(p.DocumentID)
 	if err != nil {
@@ -322,6 +333,7 @@ func (s *processingService) inspectTranslationScope(p Processing, claimed []stri
 	for _, id := range claimed {
 		owned[id] = true
 	}
+	var appendedText bool
 	for _, item := range items {
 		switch item.OCRStatus {
 		case "pending", "running":
@@ -334,10 +346,16 @@ func (s *processingService) inspectTranslationScope(p Processing, claimed []stri
 				state.failedOCR = true
 			}
 		}
-		if (len(owned) == 0 || owned[item.BlockID]) && item.Conversion == "" && (item.Status == "pending" || item.Status == "running") {
-			state.pendingText = true
+		if item.Conversion == "" && (item.Status == "pending" || item.Status == "running") {
+			if len(owned) == 0 || owned[item.BlockID] {
+				state.pendingText = true
+			} else {
+				appendedText = true
+			}
 		}
 	}
+	// A terminal OCR failure cannot strand text admitted during this run.
+	state.pendingText = state.pendingText || state.failedOCR && appendedText
 	return state, nil
 }
 

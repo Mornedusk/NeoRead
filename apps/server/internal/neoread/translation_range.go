@@ -81,8 +81,9 @@ func (s *translationService) respondTranslation(w http.ResponseWriter, req trans
 // A plan is a proposed state transition. Constructing it neither cancels a
 // worker nor writes anything. Only an accepted plan may cross the join barrier.
 type translationPlan struct {
-	repairLayout               *layoutManifest
+	repairConversions          bool
 	conversions                []TranslationBlock
+	retryOCR                   []TranslationBlock
 	ocrKeys                    []translationKey
 	newTranslation             bool
 	restart                    *translationRunOptions
@@ -184,6 +185,18 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 		return plan, err
 	}
 	input := m
+	// A failed scan remains addressable by retryDocument, but is no longer
+	// active work to append to or a reason to reject a new paragraph request.
+	if !missing && p.Chapter == nil && len(p.TranslationBlocks) > 0 && (p.Status == "failed" || p.Status == "queued" && p.conversionFailures > 0) {
+		scope, err := s.inspectTranslationScope(p, nil)
+		if err != nil {
+			return plan, err
+		}
+		if scope.failedOCR && !scope.pendingText && len(scope.dependencies) == 0 {
+			p.deferredOCR, p.TranslationBlocks, p.TranslationScopeKind = nil, nil, ""
+			p.Translating = nil
+		}
+	}
 	if span := req.chapter; span != nil {
 		if span.From < 1 || span.To < span.From {
 			return plan, translationRejection{400, "页码范围无效"}
@@ -254,7 +267,7 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 	for _, b := range input.Blocks {
 		if item, ok := conversionItem(b); ok {
 			if row, found := rows.current[item.key()]; !found || row.Status == "idle" {
-				plan.repairLayout = &m
+				plan.repairConversions = true
 				break
 			}
 		}
@@ -297,26 +310,37 @@ func (plan *translationPlan) enqueueText(para translationParagraph, current Tran
 	return true
 }
 
-func (plan translationPlan) queueText(req translationRequest, p Processing, input layoutManifest, rows translationRows, afterLayout bool) (translationPlan, error) {
-	active := p.Translating != nil && (p.Translating.Status == "running" || p.Translating.Status == "queued")
-	plan.newTranslation = !active || plan.preempt
+// Only a failed scan without usable native prose has a failed dependency.
+// Its crop must become runnable in the same transaction as the deferred text.
+func (plan *translationPlan) reserveOCR(p *Processing, input layoutManifest, replace bool) []string {
 	var scope []string
-	// Reserve scope by block ID until OCR determines the actual text key.
 	for _, b := range input.Blocks {
 		if b.ocrDependency == "" {
 			continue
 		}
-		if b.ocrDependency != "failed" {
-			item, _ := conversionItem(b)
-			plan.ocrKeys = append(plan.ocrKeys, item.key())
-			if p.deferredOCR == nil {
-				p.deferredOCR = make(map[string]bool)
-			}
-			p.deferredOCR[b.ID] = p.deferredOCR[b.ID] || req.replace
+		item, _ := conversionItem(b)
+		plan.ocrKeys = append(plan.ocrKeys, item.key())
+		if b.ocrDependency == "failed" {
+			item.Status = "pending"
+			plan.retryOCR = append(plan.retryOCR, item)
 		}
+		plan.repairConversions = plan.repairConversions || b.ocrDependency == "idle" || b.ocrDependency == "failed"
+		if p.deferredOCR == nil {
+			p.deferredOCR = make(map[string]bool)
+		}
+		if _, reserved := p.deferredOCR[b.ID]; !reserved || b.ocrDependency == "failed" || b.ocrDependency == "idle" {
+			plan.result.Queued++
+		}
+		p.deferredOCR[b.ID] = p.deferredOCR[b.ID] || replace
 		scope = append(scope, b.ID)
-		plan.result.Queued++
 	}
+	return scope
+}
+
+func (plan translationPlan) queueText(req translationRequest, p Processing, input layoutManifest, rows translationRows, afterLayout bool) (translationPlan, error) {
+	active := p.Translating != nil && (p.Translating.Status == "running" || p.Translating.Status == "queued")
+	plan.newTranslation = !active || plan.preempt
+	scope := plan.reserveOCR(&p, input, req.replace)
 	for _, para := range input.translationParagraphs() {
 		key := translationKey{para.BlockID, para.SourceHash}
 		current, saved := rows.current[key]
@@ -337,7 +361,7 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 		}
 	}
 	if len(scope) == 0 && !afterLayout {
-		if plan.repairLayout != nil && !plan.preempt {
+		if plan.repairConversions && !plan.preempt {
 			plan.state, plan.newTranslation = p, false
 			return plan, nil
 		}
@@ -347,7 +371,7 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 	if req.chapter != nil {
 		p.Enabled = true
 		p.TranslationScopeKind = "chapter"
-	} else if req.block != "" && (!p.Enabled || len(p.TranslationBlocks) > 0 || (!active && req.replace)) {
+	} else if req.block != "" && (!p.Enabled || len(p.TranslationBlocks) > 0 || !active) {
 		p.TranslationScopeKind = "paragraph"
 	}
 	if p.TranslationScopeKind != "" {
@@ -377,6 +401,9 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 		}
 	}
 	aggregateProcessing(&p)
+	if p.Status == "queued" && len(plan.retryOCR) > 0 && len(plan.ocrKeys) == len(p.TranslationBlocks) {
+		p.awaitOCR(plan.ocrKeys)
+	}
 	plan.state = p
 	return plan, nil
 }
