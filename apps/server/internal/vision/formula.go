@@ -29,6 +29,7 @@ func ValidFormulaNumber(n string) bool {
 var texToken = regexp.MustCompile(`(?s)^(?:\\(?:begin|end)\{[A-Za-z*]+\}|\\[A-Za-z]+\*?|\\.|[\pL]+|[0-9]+|\s+|.)`)
 var exercisePrefix = regexp.MustCompile(`^(?:[0-9]{1,4}[.)]|\([0-9]{1,4}\))$`)
 var shortIdentifier = regexp.MustCompile(`^[\p{Latin}\p{Greek}0-9]{1,3}$`)
+var mathCloser = map[string]string{"$": "$", "$$": "$$", `\[`: `\]`, `\(`: `\)`}
 var unbalanced = &Failure{Code: "unbalanced_delimiter", Message: "公式定界符未闭合"}
 var prose = &Failure{Code: "prose_output", Message: "识别结果包含非公式文本"}
 
@@ -50,6 +51,9 @@ func (s *texScanner) scope(close string, depth int, atoms *[]texAtom) error {
 	if depth > 128 {
 		return unbalanced
 	}
+	// A brace group or control sequence is one argument. Bare runs such
+	// as the digits in \frac12 supply one argument per character.
+	pending := 0
 	for s.rest != "" {
 		before := s.rest
 		t := s.next()
@@ -58,19 +62,23 @@ func (s *texScanner) scope(close string, depth int, atoms *[]texAtom) error {
 			s.rest = s.rest[1:]
 		}
 		if t == close {
-			return nil
+			close = ""
+			break
+		}
+		if pending > 0 && strings.TrimSpace(t) != "" {
+			if strings.HasPrefix(t, `\`) {
+				pending--
+			} else {
+				pending = max(0, pending-utf8.RuneCountInString(t))
+			}
 		}
 		a := texAtom{raw: t, depth: depth}
-		end := ""
+		end := mathCloser[t]
 		switch t {
+		case `\frac`, `\dfrac`, `\tfrac`:
+			pending += 2
 		case "{":
 			end = "}"
-		case "$", "$$":
-			end = t
-		case `\[`:
-			end = `\]`
-		case `\(`:
-			end = `\)`
 		case "}", `\]`, `\)`, `\begin`, `\end`, `\`:
 			return unbalanced
 		case `\mathrm`, `\mathbf`, `\mathsf`, `\mathtt`, `\mathit`:
@@ -108,7 +116,7 @@ func (s *texScanner) scope(close string, depth int, atoms *[]texAtom) error {
 			}
 		}
 	}
-	if close != "" {
+	if pending > 0 || close != "" {
 		return unbalanced
 	}
 	return nil
@@ -305,12 +313,54 @@ func parseEquation(atoms []texAtom, outside bool) (equation, error) {
 	return e, nil
 }
 
+// In a failed scan the partial token stream must still be inside the
+// initial box. A later open group cannot justify closing an earlier box.
+func closeOuterBox(text string, atoms []texAtom) (string, bool) {
+	if len(atoms) == 0 {
+		return "", false
+	}
+	close := mathCloser[atoms[0].raw]
+	body, ok := strings.CutSuffix(text, close)
+	if close == "" || !ok {
+		return "", false
+	}
+	atoms = atoms[1:]
+	for len(atoms) > 0 && strings.TrimSpace(atoms[0].raw) == "" {
+		atoms = atoms[1:]
+	}
+	if len(atoms) < 2 || atoms[0].raw != `\boxed` || atoms[1].raw != "{" {
+		return "", false
+	}
+	for _, a := range atoms[2:] {
+		if a.depth <= 1 {
+			return "", false
+		}
+	}
+	return body + "}" + close, true
+}
+
 func normalizeFormula(raw, source string) (string, error) {
 	text := unfenceOCR(raw)
 	atoms, err := scanTeX(text)
+	repaired := err == unbalanced
+	if repaired {
+		var ok bool
+		if text, ok = closeOuterBox(text, atoms); !ok {
+			return "", err
+		}
+		atoms, err = scanTeX(text)
+	}
 	if err != nil {
 		return "", err
 	}
+	result, err := formatFormula(text, source, atoms)
+	if repaired && err != nil {
+		return "", unbalanced
+	}
+	return result, err
+}
+
+func formatFormula(text, source string, atoms []texAtom) (string, error) {
 	// Only top-level lines can be Markdown fences. A line of tildes
 	// inside a TeX environment is spacing.
 	offset := 0

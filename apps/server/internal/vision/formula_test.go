@@ -249,6 +249,27 @@ func TestFormulaShortFactorsRequireMathEvidence(t *testing.T) {
 	}
 }
 
+func TestFormulaRepairsOnlyAnUnclosedOuterBox(t *testing.T) {
+	for _, pair := range [][2]string{{`\[`, `\]`}, {"$$", "$$"}, {`\(`, `\)`}, {"$", "$"}} {
+		body := `\boxed{\mathrm{Derivative:}\quad x=\frac{a}{b}+\frac12`
+		got, err := normalizeFormula(pair[0]+" "+body+pair[1], "(1)")
+		if err != nil || got != "$$\n"+body+"}\n\\tag*{(1)}\n$$\n" {
+			t.Errorf("%v => %q %v", pair, got, err)
+		}
+	}
+	for _, raw := range []string{
+		`\boxed{x`, `\[\frac{x\]`, `\[\boxed{\frac{x}\]`, `\[\boxed{\frac{x}{y\]`,
+		`\[\boxed{x}+\frac{y\]`, `\[\boxed{x} + {y\]`, `\[\boxed{\begin{aligned}x\]`,
+		`\[\boxed{{x\]`, `\[\boxed{x\)`, `\[\boxed{x`, `\[y\]\[\boxed{x\]`,
+		`\[\boxed{x\]\[y\]`, `\[\boxed{Here is x=2\]`, `\[\boxed{\text{hello}\]`,
+		`\[\boxed{\]`, `\[\frac{x}\]`, `\frac`, `\frac1`,
+	} {
+		if got, err := normalizeFormula(raw, ""); ErrorCode(err) != "unbalanced_delimiter" || got != "" {
+			t.Errorf("%s => %q %v", raw, got, err)
+		}
+	}
+}
+
 func TestConsecutiveExercisePrefixes(t *testing.T) {
 	got, err := normalizeFormula("(1) $x=1$ (2) $y=2$", "")
 	if err != nil || got != "$$\n(1) x=1\n$$\n\n$$\n(2) y=2\n$$\n" {
