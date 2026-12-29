@@ -561,7 +561,7 @@ func (s *processingService) commitConversionProgress(doc string, m layoutManifes
 	// populated. Only apply a delta to the same durable totals.
 	cached, _ := s.counts.Load(doc)
 	counts, ok := cached.(conversionTotals)
-	if result != "" && ok && counts.total == p.ConversionsTotal && counts.done == p.ConversionsDone && counts.failed == p.conversionFailures {
+	if result != "" && ok && counts.total == p.ConversionsTotal && counts.done == p.ConversionsDone && counts.failed == p.ConversionsFailed {
 		counts.running--
 		switch result {
 		case "complete":
@@ -643,7 +643,7 @@ func readConversionCounts(db conversionReader, doc string, m layoutManifest) (co
 func (c conversionTotals) project(db conversionReader, p *Processing) error {
 	done, failed, total := c.done, c.failed, c.total
 	p.ConversionsDone, p.ConversionsTotal = done, total
-	p.conversionFailures = failed
+	p.ConversionsFailed = failed
 	switch {
 	case total == 0:
 		p.Converting = nil

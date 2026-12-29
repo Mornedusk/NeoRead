@@ -136,7 +136,7 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 		manual = *limit == 0 || m.Pages > *limit
 	}
 	p.Converting = nil
-	p.ConversionsDone, p.ConversionsTotal = 0, 0
+	p.ConversionsDone, p.ConversionsFailed, p.ConversionsTotal = 0, 0, 0
 	for i := range items {
 		if items[i].Conversion != "" {
 			items[i].Status = "pending"

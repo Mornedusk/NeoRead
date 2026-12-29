@@ -6971,6 +6971,7 @@
                   "waitReason": { "type": "string", "enum": ["authentication", "permission", "billing"] },
                   "converting": { "$ref": "#/components/schemas/ProcessingStage" },
                   "conversionsDone": { "type": "integer" },
+                  "conversionsFailed": { "type": "integer", "minimum": 0, "description": "Failed recognition blocks, excluded from conversionsDone. Omitted when zero." },
                   "conversionsTotal": { "type": "integer" },
                   "translating":
                     { "$ref": "#/components/schemas/ProcessingStage" },

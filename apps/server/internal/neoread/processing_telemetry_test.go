@@ -115,7 +115,7 @@ func TestTelemetryBookConversionSeal(t *testing.T) {
 	before := view().Telemetry.Vision
 	s.processing.finishBookLayout("doc", "complete", bookLayoutProgress{PagesDone: 600, PagesTotal: 600})
 	v := view()
-	if v.Converting.Status != "complete" || v.Converting.Detail != "部分内容识别失败" || v.ConversionsDone != 1 || v.ConversionsTotal != 2 || !v.Telemetry.Vision.TotalFinalized || v.Telemetry.Vision.RunID != before.RunID || v.Telemetry.Vision.CurrentRate != 0 {
+	if v.Converting.Status != "complete" || v.Converting.Detail != "部分内容识别失败" || v.ConversionsDone != 1 || v.ConversionsFailed != 1 || v.ConversionsTotal != 2 || !v.Telemetry.Vision.TotalFinalized || v.Telemetry.Vision.RunID != before.RunID || v.Telemetry.Vision.CurrentRate != 0 {
 		t.Fatalf("seal %+v", v)
 	}
 }

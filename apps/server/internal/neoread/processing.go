@@ -30,7 +30,6 @@ type Processing struct {
 	Retranslating         bool   `json:"retranslating,omitempty"`
 	LayoutRevision        string `json:"layoutRevision,omitempty"`
 	retiredSuccesses      int
-	conversionFailures    int
 	deferredOCR           map[string]bool // block ID -> replace a completed translation
 	// TranslationBlocks isolates explicit units from inactive full-document work.
 	TranslationBlocks    []string `json:"translationBlocks,omitempty"`
@@ -41,6 +40,7 @@ type Processing struct {
 	// OCR can supply text to the translation lane. Formula and table jobs are independent.
 	Converting        *ProcessingStage `json:"converting,omitempty"`
 	ConversionsDone   int              `json:"conversionsDone,omitempty"`
+	ConversionsFailed int              `json:"conversionsFailed,omitempty"`
 	ConversionsTotal  int              `json:"conversionsTotal,omitempty"`
 	UsageTracked      bool             `json:"usageTracked,omitempty"`
 	StartedAt         string           `json:"startedAt,omitempty"`
@@ -124,24 +124,36 @@ func normalizeNoTextProcessing(p *Processing) {
 // Keep the successful prefix durable across restarts without exposing queue bookkeeping in the API.
 type processingRecord struct {
 	Processing
-	DeferredOCR        map[string]bool `json:"deferredOCR,omitempty"`
-	RetiredSuccesses   int             `json:"retiredSuccesses,omitempty"`
-	ConversionFailures int             `json:"conversionFailures,omitempty"`
+	DeferredOCR      map[string]bool `json:"deferredOCR,omitempty"`
+	RetiredSuccesses int             `json:"retiredSuccesses,omitempty"`
+}
+
+func decodeProcessing(body string, p *Processing) error {
+	var record struct {
+		processingRecord
+		LegacyFailures int `json:"conversionFailures"`
+	}
+	if err := json.Unmarshal([]byte(body), &record); err != nil {
+		return err
+	}
+	*p = record.Processing
+	if p.ConversionsFailed == 0 {
+		p.ConversionsFailed = record.LegacyFailures
+	}
+	p.retiredSuccesses = record.RetiredSuccesses
+	p.deferredOCR = record.DeferredOCR
+	normalizeNoTextProcessing(p)
+	return nil
 }
 
 func (s *Store) processing(id string) (Processing, error) {
-	var record processingRecord
+	var p Processing
 	var body string
-	e := s.DB.QueryRow("SELECT body FROM document_processing WHERE document_id=?", id).Scan(&body)
-	if e == nil {
-		e = json.Unmarshal([]byte(body), &record)
+	if err := s.DB.QueryRow("SELECT body FROM document_processing WHERE document_id=?", id).Scan(&body); err != nil {
+		return p, err
 	}
-	p := record.Processing
-	p.retiredSuccesses = record.RetiredSuccesses
-	p.conversionFailures = record.ConversionFailures
-	p.deferredOCR = record.DeferredOCR
-	normalizeNoTextProcessing(&p)
-	return p, e
+	err := decodeProcessing(body, &p)
+	return p, err
 }
 func (s *Store) saveProcessing(p Processing) error {
 	return s.updateProcessing(p, replaceProcessing)
@@ -173,7 +185,7 @@ type processingWriter interface {
 func writeProcessing(db processingWriter, p Processing) error {
 	normalizeNoTextProcessing(&p)
 	p.UpdatedAt = now()
-	record := processingRecord{Processing: p, DeferredOCR: p.deferredOCR, ConversionFailures: p.conversionFailures}
+	record := processingRecord{Processing: p, DeferredOCR: p.deferredOCR}
 	if len(p.TranslationBlocks) > 0 {
 		record.RetiredSuccesses = p.retiredSuccesses
 	}
@@ -275,10 +287,9 @@ func (s *processingService) processingViews() ([]processingView, error) {
 		var p Processing
 		var book bool
 		var job bookLayoutProgress
-		if rows.Scan(&b, &book, &job.Status, &job.PagesDone, &job.PagesTotal) != nil || json.Unmarshal([]byte(b), &p) != nil {
+		if rows.Scan(&b, &book, &job.Status, &job.PagesDone, &job.PagesTotal) != nil || decodeProcessing(b, &p) != nil {
 			return nil, errors.New("解析进度损坏")
 		}
-		normalizeNoTextProcessing(&p)
 		view := processingView{Processing: p}
 		if job.Status != "" {
 			view.BookLayout = &job
@@ -429,7 +440,7 @@ func (s *processingService) start(parent context.Context, background ...func(con
 		for rows.Next() {
 			var b string
 			var p Processing
-			if rows.Scan(&b) == nil && json.Unmarshal([]byte(b), &p) == nil {
+			if rows.Scan(&b) == nil && decodeProcessing(b, &p) == nil {
 				pending = append(pending, p)
 			}
 		}

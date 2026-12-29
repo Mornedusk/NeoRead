@@ -2,7 +2,6 @@ package neoread
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -42,7 +41,7 @@ func (s *processingQueue) wakeProcessing() {
 	for rows.Next() {
 		var b string
 		var p Processing
-		if rows.Scan(&b) == nil && json.Unmarshal([]byte(b), &p) == nil {
+		if rows.Scan(&b) == nil && decodeProcessing(b, &p) == nil {
 			pending = append(pending, p)
 		}
 	}

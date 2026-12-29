@@ -2,7 +2,6 @@ package neoread
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -38,7 +37,7 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 		// Queue and assistance commands own the text policy, never the concurrent
 		// conversion counters or the published layout revision.
 		update.Converting = current.Converting
-		update.conversionFailures = current.conversionFailures
+		update.ConversionsFailed = current.ConversionsFailed
 		update.ConversionsDone, update.ConversionsTotal = current.ConversionsDone, current.ConversionsTotal
 		update.LayoutRevision = current.LayoutRevision
 		return update
@@ -47,6 +46,7 @@ func mergeProcessing(current, update Processing, op processingUpdate) Processing
 		return current
 	case conversionProgress:
 		current.Converting = update.Converting
+		current.ConversionsFailed = update.ConversionsFailed
 		current.ConversionsDone, current.ConversionsTotal = update.ConversionsDone, update.ConversionsTotal
 		return current
 	case translationProgress, reparseLayoutProgress:
@@ -274,7 +274,7 @@ func (s *Store) dropSettlingState() error {
 	for rows.Next() {
 		var body string
 		var p Processing
-		if rows.Scan(&body) == nil && json.Unmarshal([]byte(body), &p) == nil {
+		if rows.Scan(&body) == nil && decodeProcessing(body, &p) == nil {
 			pending = append(pending, p)
 		}
 	}

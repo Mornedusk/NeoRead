@@ -5626,6 +5626,8 @@ export interface components {
             waitReason?: "authentication" | "permission" | "billing";
             converting?: components["schemas"]["ProcessingStage"];
             conversionsDone?: number;
+            /** @description Failed recognition blocks, excluded from conversionsDone. Omitted when zero. */
+            conversionsFailed?: number;
             conversionsTotal?: number;
             translating?: components["schemas"]["ProcessingStage"];
             documentId: string;

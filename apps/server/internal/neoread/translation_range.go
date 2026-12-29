@@ -187,7 +187,7 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 	input := m
 	// A failed scan remains addressable by retryDocument, but is no longer
 	// active work to append to or a reason to reject a new paragraph request.
-	if !missing && p.Chapter == nil && len(p.TranslationBlocks) > 0 && (p.Status == "failed" || p.Status == "queued" && p.conversionFailures > 0) {
+	if !missing && p.Chapter == nil && len(p.TranslationBlocks) > 0 && (p.Status == "failed" || p.Status == "queued" && p.ConversionsFailed > 0) {
 		scope, err := s.inspectTranslationScope(p, nil)
 		if err != nil {
 			return plan, err
