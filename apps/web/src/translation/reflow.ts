@@ -57,13 +57,32 @@ const repairChars = (text: string) =>
       .toLowerCase()
       .replace(/[\s\u00ad]/g, ""),
   );
+
+// OCR can emphasize the figure number. The marker belongs to Markdown,
+// while the label and following spaces belong to the visible sentence.
+export function captionPrefix(text: string) {
+  const match =
+    /^(\*\*|__)?((?:fig(?:ure)?\.?|table|图|表)\s*(?:[Ss]?\d+(?:\.\d+)*[a-z]?|[一二三四五六七八九十]+)[.:：、]?)\1(\s*)/i.exec(
+      text,
+    );
+  if (!match) return;
+  const [raw, , label, space] = match;
+  return { raw, label, space, body: text.slice(raw.length) };
+}
+
 function splitAtAnchors(text: string, parts: string[]) {
   let at = 0;
   const result: string[] = [];
   for (const part of parts) {
     const start = at;
     while (at < text.length && /\s/.test(text[at])) at++;
-    const value = part.trim();
+    let value = part.trim();
+    if (!start && !text.startsWith(value, at)) {
+      const prefix = captionPrefix(text.slice(at));
+      const source = captionPrefix(value);
+      if (prefix && source && prefix.label === source.label)
+        value = (prefix.raw + source.body).trimEnd();
+    }
     if (!value || !text.startsWith(value, at)) return;
     at += value.length;
     while (at < text.length && /\s/.test(text[at])) at++;
@@ -89,7 +108,9 @@ function projectSentences(native: string, shown: string[]) {
   if (native === shown.join("")) return shown;
   const tokens: Token[] = [],
     starts: number[] = [];
-  for (const part of shown) {
+  for (const [i, display] of shown.entries()) {
+    const prefix = i === 0 && captionPrefix(display);
+    const part = prefix ? prefix.label + prefix.space + prefix.body : display;
     starts.push(tokens.length);
     let at = 0;
     const literal = (end: number) => {
@@ -295,13 +316,17 @@ export function segmentSentences(text: string): TranslationSentence[] {
   const segments = new Intl.Segmenter(undefined, {
     granularity: "sentence",
   }).segment(text);
+  const prefixEnd = captionPrefix(text)?.raw.length ?? 0;
   const spans =
     markdownSource.test(text) || /`|~~~/.test(text) ? protectedSpans(text) : [];
   const sentences: TranslationSentence[] = [];
   let i = 0;
   for (const { segment, index } of segments) {
     while (i < spans.length && spans[i].end <= index) i++;
-    if (i < spans.length && spans[i].start < index)
+    if (
+      (index > 0 && index <= prefixEnd) ||
+      (i < spans.length && spans[i].start < index)
+    )
       sentences.at(-1)!.source += segment;
     else sentences.push({ source: segment, target: "" });
   }

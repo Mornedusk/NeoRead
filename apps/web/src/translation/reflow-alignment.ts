@@ -94,7 +94,10 @@ function formulaMatches(gap: string, tex: string) {
     foldedKeys(text.replace(/−/g, "-")).map(({ key }) => key);
   const expected = comparable(glyphs);
   let at = 0;
-  for (const key of comparable(gap)) {
+  // A PDF overprint can emit the tilde before or after its base. TeX
+  // always writes the accent command first.
+  const native = gap.replace(/(\p{L})[˜\u0303]/gu, "~$1").replace(/˜/g, "~");
+  for (const key of comparable(native)) {
     const next = expected.indexOf(key, at);
     if (next < 0) return false;
     at = next + 1;
@@ -158,25 +161,50 @@ export function projectUnits(source: string, tokens: Token[]) {
     const first = i;
     const from = spans[i - 1]?.to ?? 0;
     let atom: { index: number; tex: string } | undefined,
-      ambiguous = false;
+      multiple = false,
+      punctuationOnly = true;
     while (i < tokens.length && !spans[i]) {
       const token = tokens[i];
       if (typeof token !== "string") {
-        if (atom !== undefined) ambiguous = true;
+        if (atom !== undefined) multiple = true;
         atom = { index: i, tex: token.tex };
-      } else if (!/^\p{P}$/u.test(token)) ambiguous = true;
+      } else if (!/^\p{P}$/u.test(token)) punctuationOnly = false;
       i++;
     }
     const to = spans[i]?.from ?? dense.length;
-    if (ambiguous || from >= to) continue;
+    if (multiple || from >= to) continue;
     const gap = dense.slice(from, to);
     if (atom) {
-      if (formulaMatches(gap, atom.tex)) spans[atom.index] = { from, to };
+      if (punctuationOnly) {
+        if (formulaMatches(gap, atom.tex)) spans[atom.index] = { from, to };
+        continue;
+      }
+      // A letter at the edge of a formula can also occur inside it (for
+      // P_rf, f_RMF MHz). Require exact literal edges before giving the
+      // remaining gap to the atom. Never infer a boundary between atoms.
+      const left = tokens.slice(first, atom.index).join("");
+      const right = tokens.slice(atom.index + 1, i).join("");
+      const start = from + left.length,
+        end = to - right.length;
+      if (
+        start < end &&
+        gap.startsWith(left) &&
+        gap.endsWith(right) &&
+        formulaMatches(dense.slice(start, end), atom.tex)
+      ) {
+        let cursor = from;
+        for (let j = first; j < i; j++) {
+          const token = tokens[j];
+          const next = typeof token === "string" ? cursor + token.length : end;
+          spans[j] = { from: cursor, to: next };
+          cursor = next;
+        }
+      }
       continue;
     }
     // Punctuation substitutions are bounded by the same two literal
     // neighbours. Never project across omitted prose or guess a split.
-    if (!/^\p{P}+$/u.test(gap)) continue;
+    if (!punctuationOnly || !/^\p{P}+$/u.test(gap)) continue;
     const marks = Array.from(gap);
     if (marks.length !== i - first) continue;
     let cursor = from;

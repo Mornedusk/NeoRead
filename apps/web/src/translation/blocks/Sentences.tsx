@@ -1,7 +1,7 @@
 import { recognizedText } from "../../block-content";
 import type { ReactNode } from "react";
 import type { TranslationBlock } from "@neoread/core";
-import { reflowSourceParts } from "../reflow";
+import { captionPrefix, reflowSourceParts } from "../reflow";
 import {
   citationHref,
   readingLinkTokens,
@@ -73,16 +73,13 @@ function sourceText(
 // Style only the leading label. Keep its original characters and spacing
 // so that introducing emphasis does not shift any saved UTF-16 offsets.
 function captionText(text: string, render: (body: string) => ReactNode) {
-  const label =
-    /^((?:fig(?:ure)?\.?|table|图|表)\s*(?:[Ss]?\d+(?:\.\d+)*[a-z]?|[一二三四五六七八九十]+)[.:：、]?)(\s*)/i.exec(
-      text,
-    );
-  if (!label) return render(text);
-  const body = text.slice(label[0].length);
+  const prefix = captionPrefix(text);
+  if (!prefix) return render(text);
+  const { label, space, body } = prefix;
   return (
     <>
-      <strong>{label[1]}</strong>
-      {label[2]}
+      <strong>{label}</strong>
+      {space}
       {body && render(body)}
     </>
   );

@@ -9,6 +9,7 @@ import type {
   ReaderAdapter,
 } from "@neoread/core";
 import { MessageMarkdown } from "../chat/MessageMarkdown";
+import { figureTarget } from "../readers/figure-references";
 import { logicalSelection } from "./logical-selection";
 import { reflowBlockText } from "./reflow";
 import { readFileSync } from "node:fs";
@@ -1278,6 +1279,91 @@ const pendingMath = {
   status: "pending" as const,
   sentences: [],
 };
+
+it.each(["FIG. 9.", "**FIG. 9.**"])(
+  "renders %s as one OCR caption with native formula and sentence anchors",
+  async (label) => {
+    const first = "FIG. 9. n e profile for P rf = 1. ";
+    const block = {
+      ...nativeMath,
+      label: "figure_title",
+      bounds: { x: 0.1, y: 0.51, width: 0.6, height: 0.1 },
+      text: first + "Next result.",
+    };
+    const body = String.raw`\(n_{e}\) profile for \(P_{rf} = 1\).`;
+    const row = {
+      ...complete,
+      blockId: block.id,
+      ocrText: label + " " + body + " Next result.",
+      sentences: [
+        { source: "FIG. 9. " + body, target: "**图 9.** 分布。" },
+        { source: "Next result.", target: "下一项。" },
+      ],
+    };
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={block}
+          translation={row}
+          policy={{ ...defaultPolicy, reflow: true }}
+          documentId="doc"
+          retry={vi.fn()}
+          onCitation={vi.fn()}
+        />,
+      ),
+    );
+    expect(host.querySelector("img, .katex-error")).toBeNull();
+    expect(host.textContent).not.toContain("**");
+    const source = host.querySelector('[data-source-sentence="0"]')!;
+    expect(source.getAttribute("data-anchor")).toBe(first);
+    expect(source.querySelector("strong")?.textContent).toBe("FIG. 9.");
+    expect(host.querySelector("[data-sentence] strong")?.textContent).toBe(
+      "图 9.",
+    );
+    expect(source.querySelectorAll(".katex")).toHaveLength(2);
+    const atoms = source.querySelectorAll("[data-tex]");
+    expect(Array.from(atoms, (a) => a.getAttribute("data-tex"))).toEqual([
+      "n_{e}",
+      "P_{rf} = 1",
+    ]);
+    for (const [i, native] of ["n e", "P rf = 1"].entries()) {
+      const range = document.createRange();
+      range.selectNode(atoms[i]);
+      Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+      const start = first.indexOf(native);
+      expect(
+        reflowSourceSelection(host, range, [block])?.location
+          .sourceAnchors?.[0],
+      ).toMatchObject({
+        source: native,
+        start,
+        end: start + native.length,
+      });
+    }
+    const index = new SentenceIndex(
+      host,
+      {} as ReaderAdapter,
+      new Map([[block.id, host]]),
+    );
+    try {
+      index.blocks.set(block.id, block);
+      index.translations.set(block.id, row);
+      expect(index.sourceRanges(row, 1).map(String).join("")).toBe(
+        "Next result.",
+      );
+      expect(index.linkedTargets(row, 1).map(String).join("")).toBe("下一项。");
+    } finally {
+      index.destroy();
+    }
+    const panel = {
+      ...base,
+      id: "panel",
+      label: "chart",
+      bounds: { x: 0.1, y: 0.1, width: 0.6, height: 0.4 },
+    };
+    expect(figureTarget([panel, block], "9")).toBe(panel);
+  },
+);
 
 it("keeps OCR crops private until an empty scan needs a placeholder", async () => {
   await render(nativeMath, pendingMath);

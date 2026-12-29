@@ -421,6 +421,29 @@ it("does not assign an omitted native sentence to its preceding OCR sentence", (
   expect(nativeTranslation(native, single)).toBeUndefined();
 });
 
+it.each(["FIG. 10.", "**FIG. 10.**"])(
+  "keeps %s together before translation and resolves repeated letters beside formulas",
+  (label) => {
+    const native = "FIG. 10. Profiles of b ˜ ⊥ with f RMF = 0.7 MHz. ";
+    const ocr =
+      label +
+      String.raw` Profiles of \(\tilde{b}_{\perp}\) with \(f_{RMF} = 0.7\) MHz. `;
+    const row = { ...translated([]), ocrText: ocr + "Next." };
+    const parts = reflowSourceParts(native + "Next.", row);
+    expect(parts).toEqual([
+      { text: native, display: ocr },
+      { text: "Next.", display: "Next." },
+    ]);
+    row.sentences = [
+      { source: ocr.trim(), target: "图 10。" },
+      { source: "Next.", target: "下一项。" },
+    ];
+    expect(nativeTranslation(native + "Next.", row)?.sentences[0].anchor).toBe(
+      native,
+    );
+  },
+);
+
 function formulaSelection(native: string, tex: string) {
   const first = `We use $${tex}$.`;
   const row = {
@@ -473,6 +496,7 @@ it.each([
   ["𝑎₁ − 2 × β", String.raw`a_1 - 2 \times \beta`],
   ["α₁ + β² = γ", String.raw`\alpha_1 + \beta^2 = \gamma`],
   ["~ b ⊥", String.raw`\tilde{b}_\perp`],
+  ["b ˜ ⊥", String.raw`\tilde{b}_{\perp}`],
 ])("keeps precise native formula offsets for %s", (native, tex) => {
   const { host, text, row, select } = formulaSelection(native, tex);
   expect(nativeTranslation(text, row)?.sentences[0].anchor).toBe(
