@@ -5639,6 +5639,7 @@
             "required": [
               "preference",
               "preferenceState",
+              "cpuName",
               "devices",
               "probe",
               "detectedAt",
@@ -5662,6 +5663,10 @@
                   "invalid",
                   "unavailable"
                 ]
+              },
+              "cpuName": {
+                "type": "string",
+                "description": "CPU model name, or an empty string when unavailable."
               },
               "devices": {
                 "type": "array",

@@ -48,10 +48,10 @@ function samePreference(a: EnginePreference, b: EnginePreference) {
   return a.device === b.device && a.slots === b.slots;
 }
 
-function deviceLabels(devices: DeviceInfo[]) {
+function deviceLabels(devices: DeviceInfo[], cpuName: string) {
   const labels = new Map([
     ["auto", "自动"],
-    ["cpu", "CPU"],
+    ["cpu", cpuName ? `CPU · ${cpuName}` : "CPU"],
   ]);
   const counts = new Map<string, number>();
   for (const { name } of devices) counts.set(name, (counts.get(name) ?? 0) + 1);
@@ -144,7 +144,7 @@ function HardwareSession({ active }: { active: boolean }) {
   useEffect(() => {
     if (draft && !dirty) setDraft(undefined);
   }, [draft, dirty]);
-  const labels = deviceLabels(status?.devices ?? []);
+  const labels = deviceLabels(status?.devices ?? [], status?.cpuName ?? "");
   const plan = ({ device, slots }: EnginePlan) =>
     `${labels.get(device) ?? "原设备"} · ${slots} 槽`;
   const missing = [preference?.device, status?.preference.device].find(

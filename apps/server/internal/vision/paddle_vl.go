@@ -73,6 +73,10 @@ type instance struct {
 }
 
 func New(resolve func() (Weights, error), log func(slog.Level, string, ...any)) *Recognizer {
+	return newRecognizer(resolve, log, hostCPUName())
+}
+
+func newRecognizer(resolve func() (Weights, error), log func(slog.Level, string, ...any), cpuName string) *Recognizer {
 	if log == nil {
 		log = func(level slog.Level, event string, attrs ...any) {
 			slog.Log(context.Background(), level, event, attrs...)
@@ -80,6 +84,7 @@ func New(resolve func() (Weights, error), log func(slog.Level, string, ...any)) 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &paddleVL{resolve: resolve, lifetime: ctx, cancel: cancel, log: log}
+	p.cpuName = normalizeDeviceName(cpuName)
 	p.idleDelay = 5 * time.Minute
 	p.budget = budget
 	p.probeTimeout = 30 * time.Second

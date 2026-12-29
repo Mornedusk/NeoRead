@@ -15,6 +15,7 @@ import (
 
 type EngineStatus struct {
 	Preference EnginePreference `json:"preference"`
+	CPUName    string           `json:"cpuName"`
 	Devices    []DeviceInfo     `json:"devices"`
 	Probe      string           `json:"probe"`
 	DetectedAt *time.Time       `json:"detectedAt"`
@@ -37,6 +38,7 @@ type engineState struct {
 	retryAt, detectedAt time.Time
 	probe               string
 	probing             bool
+	cpuName             string
 	devices             []DeviceInfo
 	preference          EnginePreference
 	requested           resolution
@@ -56,7 +58,7 @@ func (r *Recognizer) Status() EngineStatus {
 	}
 	p.stateMu.Lock()
 	defer p.stateMu.Unlock()
-	s := EngineStatus{Preference: p.preference, Devices: append([]DeviceInfo{}, p.devices...), Probe: p.probe, Probing: p.probing,
+	s := EngineStatus{Preference: p.preference, CPUName: p.cpuName, Devices: append([]DeviceInfo{}, p.devices...), Probe: p.probe, Probing: p.probing,
 		Requested: p.requested.plan.public(), SlotSource: p.requested.slotSource, Effective: p.effective.public(), Phase: "stopped", Warnings: []string{}}
 	if !p.detectedAt.IsZero() {
 		at := p.detectedAt

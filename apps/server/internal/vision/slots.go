@@ -126,6 +126,10 @@ var (
 	privateText  = regexp.MustCompile(`(?i)token|secret|password|credential|api[ _-]?key|bearer|sk-|[a-z0-9_-]{24,}|[a-z]\.[a-z]`)
 )
 
+func normalizeDeviceName(name string) string {
+	return strings.Join(strings.Fields(name), " ")
+}
+
 func parseDevices(output string) ([]DeviceInfo, bool) {
 	var devices []DeviceInfo
 	seen := map[string]bool{}
@@ -143,7 +147,7 @@ func parseDevices(output string) ([]DeviceInfo, bool) {
 		_, indexErr := strconv.ParseUint(strings.TrimPrefix(selector, "Vulkan"), 10, 32)
 		total, e1 := strconv.ParseUint(m[3], 10, 32)
 		free, e2 := strconv.ParseUint(m[4], 10, 32)
-		name := strings.Join(strings.Fields(m[2]), " ")
+		name := normalizeDeviceName(m[2])
 		if indexErr != nil || e1 != nil || e2 != nil || name == "" {
 			return nil, false
 		}

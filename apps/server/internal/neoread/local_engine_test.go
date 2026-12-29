@@ -91,6 +91,30 @@ func TestLocalEngine(t *testing.T) {
 	engineRequest(t, s, "POST", "", 503)
 }
 
+type engineWithCPUName struct {
+	engineControl
+	name string
+}
+
+func (e engineWithCPUName) Status() vision.EngineStatus {
+	status := e.engineControl.Status()
+	status.CPUName = e.name
+	return status
+}
+
+func TestLocalEngineCPUName(t *testing.T) {
+	s := engineServer(t, t.TempDir())
+	control := s.engine.control
+	for _, name := range []string{"Intel(R) Core(TM) i7-12700K", ""} {
+		s.engine.control = engineWithCPUName{control, name}
+		w := request(t, s, "GET", enginePath, nil)
+		var snapshot map[string]any
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &snapshot) != nil || snapshot["cpuName"] != name {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestLocalEngineBoundaries(t *testing.T) {
 	s := engineServer(t, t.TempDir())
 	h := s.Handler()

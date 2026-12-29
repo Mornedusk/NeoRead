@@ -5161,6 +5161,8 @@ export interface components {
             preference: components["schemas"]["EnginePreference"];
             /** @enum {string} */
             preferenceState: "ok" | "invalid" | "unavailable";
+            /** @description CPU model name, or an empty string when unavailable. */
+            cpuName: string;
             devices: components["schemas"]["DeviceInfo"][];
             /** @enum {string} */
             probe: "ok" | "unconfigured" | "timeout" | "start_failed" | "exit_error" | "invalid_output";

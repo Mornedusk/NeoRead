@@ -26,6 +26,7 @@ const gpu = { device: card.id, slots: 8 };
 const status: EngineStatus = {
   preference: auto,
   preferenceState: "ok",
+  cpuName: "",
   devices: [card],
   probe: "ok",
   detectedAt: "2026-01-01T12:00:00Z",
@@ -174,6 +175,45 @@ it("keeps both draft fields across tabs, applies one whole preference, resets on
   expect(value("device")).toBe("自动");
 });
 
+it.each([
+  ["", "CPU"],
+  [
+    "Intel(R) Xeon(R) Platinum 8480+ CPU @ 2.00GHz",
+    "CPU · Intel(R) Xeon(R) Platinum 8480+ CPU @ 2.00GHz",
+  ],
+])(
+  "shows the snapshot CPU label %s and saves only the device ID",
+  async (cpuName, label) => {
+    vi.mocked(api.localEngine).mockResolvedValue({
+      ...status,
+      cpuName,
+      preference: { device: card.id, slots: 0 },
+    });
+    vi.mocked(api.configureLocalEngine).mockResolvedValue({
+      ...status,
+      cpuName,
+      preference: { device: "cpu", slots: 0 },
+      requested: cpu,
+      effective: cpu,
+      active: cpu,
+    });
+    await render();
+    const options = await choose("device", label);
+    const option = options.find((item) => item.textContent === label);
+    expect(option?.querySelector<HTMLElement>(".truncate")?.title).toBe(label);
+    expect(value("device")).toBe(label);
+    expect(trigger("device").title).toBe(label);
+    await click("应用");
+    expect(api.configureLocalEngine).toHaveBeenCalledExactlyOnceWith({
+      device: "cpu",
+      slots: 0,
+    });
+    const summary = host.querySelector<HTMLParagraphElement>("p.truncate");
+    expect(summary?.textContent).toBe(`就绪 · ${label} · 1 槽`);
+    expect(summary?.title).toBe(summary?.textContent);
+  },
+);
+
 it("serializes actions, aborts a previous GET and distinguishes probe failure from HTTP success", async () => {
   const pending = deferred(),
     probe = deferred();
@@ -204,6 +244,7 @@ it("reports the server's active, requested and effective plans and preserves mis
   vi.mocked(api.localEngine).mockResolvedValue({
     ...status,
     preference,
+    cpuName: "Apple M4",
     slotSource: "environment",
     phase: "draining",
     inFlight: 2,
@@ -214,14 +255,14 @@ it("reports the server's active, requested and effective plans and preserves mis
   });
   await render();
   for (const text of [
-    "正在完成 2 个任务，随后切换到 CPU · 1 槽",
+    "正在完成 2 个任务，随后切换到 CPU · Apple M4 · 1 槽",
     "正在退出 · GPU A · 设备 1 · 8 槽",
     "GPU A · 设备 2",
     "1234 / 4096 MiB",
     "设备报告内存 · 4096 MiB",
-    "GPU A · 设备 1 · 4 槽 启动失败",
+    "GPU A · 设备 1 · 4 槽 启动失败，已降级至 CPU · Apple M4 · 1 槽",
     "环境指定 4 槽，当前 1 槽",
-    "请重新检测",
+    "原设备暂不可用，暂用 CPU · Apple M4 · 1 槽。请重新检测",
   ])
     expect(host.textContent).toContain(text);
   expect(value("device")).toBe("原设备暂不可用");
