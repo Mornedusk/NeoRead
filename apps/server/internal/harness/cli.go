@@ -162,7 +162,7 @@ func runCLI(ctx context.Context, status Status, dir, input string, args []string
 	for _, kv := range cmd.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(key) {
-		case "NEOREAD_HARNESS_DIR", "NEOREAD_TOKEN", "ELECTRON_RUN_AS_NODE", "NEOREAD_PROCESSOR", "NEOREAD_NODE":
+		case "NEOREAD_ENGINE_DIR", "NEOREAD_HARNESS_DIR", "NEOREAD_TOKEN", "ELECTRON_RUN_AS_NODE", "NEOREAD_PROCESSOR", "NEOREAD_NODE":
 			continue
 		}
 		cmd.Env = append(cmd.Env, kv)

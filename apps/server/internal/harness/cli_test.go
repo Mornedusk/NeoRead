@@ -159,7 +159,7 @@ func TestFormatCLIError(t *testing.T) {
 func TestRunCLIError(t *testing.T) {
 	const key = "NEOREAD_TEST_CLI_FAILURE"
 	if mode := os.Getenv(key); mode != "" {
-		if os.Getenv("NEOREAD_TOKEN") != "" {
+		if os.Getenv("NEOREAD_TOKEN") != "" || os.Getenv("NEOREAD_ENGINE_DIR") != "" {
 			os.Exit(99)
 		}
 		switch mode {
@@ -194,6 +194,7 @@ func TestRunCLIError(t *testing.T) {
 	}
 	name := strings.TrimSuffix(filepath.Base(exe), filepath.Ext(exe))
 	t.Setenv("NEOREAD_TOKEN", "private")
+	t.Setenv("NEOREAD_ENGINE_DIR", "private")
 	for mode, tc := range map[string]struct {
 		kind fault.Kind
 		want string

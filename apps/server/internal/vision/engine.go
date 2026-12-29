@@ -44,6 +44,11 @@ type engineState struct {
 	planEpoch           uint64
 }
 
+// Closed lets a queued preference writer recheck liveness without probing.
+func (r *Recognizer) Closed() bool {
+	return r.runtime == nil || r.runtime.lifetime.Err() != nil
+}
+
 func (r *Recognizer) Status() EngineStatus {
 	p := r.runtime
 	if p == nil {

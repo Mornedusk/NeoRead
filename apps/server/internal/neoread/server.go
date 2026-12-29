@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 
+	"neoread.local/server/internal/diagnostics"
 	"neoread.local/server/internal/runtimeenv"
 	"neoread.local/server/internal/vision"
 )
@@ -23,6 +24,7 @@ import (
 type Server struct {
 	*documentAccess
 	Web         string
+	engine      *localEngineService
 	model       *modelService
 	processing  *processingService
 	translation *translationService
@@ -42,13 +44,29 @@ func NewServer(store *Store, token, web string) *Server {
 	processing := &processingService{conversionWake: make(chan struct{}, 1), layoutWake: make(chan struct{}, 1), documentAccess: docs, queue: queue, translation: translation}
 	resolver := &modelResolver{serviceContext: base}
 	processing.resolveLocalModel = resolver.resolveLocalModel
-	processing.vision = vision.New(resolver.visionWeights, base.diagnosticEvent)
+	recognizer := vision.New(resolver.visionWeights, base.diagnosticEvent)
+	preferences, pref := loadEnginePreferences(store)
+	recognizer.Configure(pref)
+	processing.vision = recognizer
+	engine := &localEngineService{
+		serviceContext: base, control: recognizer, preferences: preferences,
+		wake: func() { signalWork(processing.conversionWake) },
+	}
 	model := &modelService{modelResolver: resolver, weightsChanged: processing.refreshWeights}
 	chat := &chatService{documentAccess: docs, library: library, queue: queue, documentCorpus: processing.documentCorpus}
 	return &Server{
 		documentAccess: docs, Web: web,
-		model: model, processing: processing, translation: translation,
+		engine: engine, model: model, processing: processing, translation: translation,
 		chat: chat, annotation: marks, library: library,
+	}
+}
+
+// Preferences are loaded before the startup diagnostic store is attached.
+func (s *Server) SetDiagnostics(store *diagnostics.Store) {
+	s.serviceContext.SetDiagnostics(store)
+	if store != nil && s.engine.preferences.loadFailure != "" {
+		s.diagnosticEvent(slog.LevelWarn, "local_engine.preference_load_failed", "reasonCode", s.engine.preferences.loadFailure)
+		s.engine.preferences.loadFailure = ""
 	}
 }
 
@@ -97,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]string{"status": "ok"}) })
 	s.registerSettings(mux)
 	s.model.registerRoutes(mux)
+	s.engine.registerRoutes(mux)
 	s.processing.registerRoutes(mux)
 	s.translation.registerRoutes(mux)
 	s.chat.registerRoutes(mux)

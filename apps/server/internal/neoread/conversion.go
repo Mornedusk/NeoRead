@@ -331,13 +331,11 @@ func (s *processingService) conversionReady(doc string, claim conversionClaim) e
 	})
 }
 
-const maxConversionSlots = 8
-
 type slotCapacity interface{ Slots() int }
 
 func (s *processingService) conversionSlots() int {
 	if c, ok := s.vision.(slotCapacity); ok {
-		return min(maxConversionSlots, max(1, c.Slots()))
+		return min(vision.MaxSlots, max(1, c.Slots()))
 	}
 	return 1
 }
@@ -349,7 +347,7 @@ func (s *processingService) conversionWorker(ctx context.Context) {
 	defer tick.Stop()
 	var workers sync.WaitGroup
 	defer workers.Wait()
-	done := make(chan struct{}, maxConversionSlots)
+	done := make(chan struct{}, vision.MaxSlots)
 	active := 0
 	for ctx.Err() == nil {
 		// The first claim needs no capacity check. An empty queue must not

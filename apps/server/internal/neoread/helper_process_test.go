@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -18,6 +19,9 @@ func TestMain(m *testing.M) {
 	}
 	defer os.RemoveAll(dir)
 	if err := os.Setenv("NEOREAD_HARNESS_DIR", dir); err != nil {
+		panic(err)
+	}
+	if err := os.Setenv("NEOREAD_ENGINE_DIR", filepath.Join(dir, "engine")); err != nil {
 		panic(err)
 	}
 	m.Run()

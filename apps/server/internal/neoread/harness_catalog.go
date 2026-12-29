@@ -63,22 +63,9 @@ func (h *HarnessService) load() error {
 		}
 		h.directory = filepath.Join(home, "NeoRead", "harness-bindings")
 	}
-	if !filepath.IsAbs(h.directory) || containsPath(h.store.Root, h.directory) {
-		return errors.New("助手绑定目录必须位于库外")
-	}
-	if err := os.MkdirAll(h.directory, 0700); err != nil {
-		return err
-	}
-	real, err := filepath.EvalSymlinks(h.directory)
+	real, root, err := privateDirectory(h.store.Root, h.directory, false)
 	if err != nil {
 		return err
-	}
-	root, err := filepath.EvalSymlinks(h.store.Root)
-	if err != nil {
-		return err
-	}
-	if containsPath(root, real) {
-		return errors.New("助手绑定目录不能指向文献库")
 	}
 	h.directory = real
 	h.libraryRoot = root
@@ -308,4 +295,74 @@ func (c AIConfig) entry(key string) harnessEntry { return catalogState{Entries: 
 func (c AIConfig) ready(key string) bool {
 	a := c.entry(key).adapter
 	return a != nil && a.Detect(context.Background()).Available
+}
+
+// Check both the requested location and its existing ancestor before
+// MkdirAll. Harness bindings may follow aliases outside the library.
+func privateDirectory(library, dir string, rejectLinks bool) (string, string, error) {
+	unsafe := errors.New("本机配置目录必须位于库外")
+	root, err := filepath.Abs(library)
+	dir = filepath.Clean(dir)
+	if err != nil || !filepath.IsAbs(dir) || containsPath(root, dir) {
+		return "", "", unsafe
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", "", err
+	}
+	parent := dir
+	for {
+		_, err = os.Lstat(parent)
+		if !errors.Is(err, os.ErrNotExist) || filepath.Dir(parent) == parent {
+			break
+		}
+		parent = filepath.Dir(parent)
+	}
+	check := func(path string) (string, error) {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return "", err
+		}
+		if rejectLinks {
+			// Windows junctions are ModeIrregular, not ModeSymlink. EvalSymlinks
+			// alone does not resolve them. Require ordinary directory components
+			// and compare identities in case the library itself uses an alias.
+			libraryInfo, err := os.Stat(root)
+			if err != nil {
+				return "", err
+			}
+			for current := path; ; current = filepath.Dir(current) {
+				info, err := os.Lstat(current)
+				if err != nil || !info.IsDir() || os.SameFile(info, libraryInfo) {
+					return "", unsafe
+				}
+				if filepath.Dir(current) == current {
+					break
+				}
+			}
+		}
+		suffix, err := filepath.Rel(path, dir)
+		if err != nil || containsPath(root, filepath.Join(real, suffix)) {
+			return "", unsafe
+		}
+		return real, nil
+	}
+	real, err := check(parent)
+	if err != nil {
+		return "", "", err
+	}
+	if parent != dir {
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			return "", "", err
+		}
+		real, err = check(dir)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	info, err := os.Stat(real)
+	if err != nil || !info.IsDir() {
+		return "", "", unsafe
+	}
+	return real, root, nil
 }

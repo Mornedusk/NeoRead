@@ -52,9 +52,13 @@ type slottedRecognizer struct {
 func (r slottedRecognizer) Slots() int { return r.slots }
 
 func TestConversionPool(t *testing.T) {
-	for _, slots := range []int{4, 8} {
+	for _, slots := range []int{4, 8, vision.MaxSlots} {
 		t.Run(fmt.Sprint(slots), func(t *testing.T) {
-			s, m := poolFixture(t, false, 1, 2, 3, 4, 5, 6, 7, 8)
+			pages := make([]int, max(8, slots))
+			for i := range pages {
+				pages[i] = i + 1
+			}
+			s, m := poolFixture(t, false, pages...)
 			started := make(chan string, 16)
 			release := make(chan struct{})
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -83,7 +87,7 @@ func TestConversionPool(t *testing.T) {
 					t.Fatal("pool stalled", seen)
 				}
 			}
-			if slots == 4 {
+			if slots != 8 {
 				cancel()
 				<-finished
 				for _, b := range m.Blocks {
@@ -340,14 +344,14 @@ func TestConversionPoolShutdownCancelsProbe(t *testing.T) {
 }
 
 func TestConversionPoolDrainsOnDowngrade(t *testing.T) {
-	s, _ := poolFixture(t, false, 1, 2, 3, 4, 5, 6, 7, 8)
+	s, _ := poolFixture(t, false, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	release := make(chan struct{}, 4)
-	started := make(chan string, 8)
+	release := make(chan struct{}, vision.MaxSlots)
+	started := make(chan string, 13)
 	engine := &adaptiveRecognizer{}
 	engine.Recognizer = vision.FromInference(func(ctx context.Context, _ string, crop []byte, ready func()) (string, error) {
 		// The first ready notification publishes the engine's available capacity.
-		engine.capacity.CompareAndSwap(0, 4)
+		engine.capacity.CompareAndSwap(0, vision.MaxSlots)
 		ready()
 		started <- string(crop)
 		select {
@@ -361,7 +365,7 @@ func TestConversionPoolDrainsOnDowngrade(t *testing.T) {
 	finished := make(chan struct{})
 	go func() { defer close(finished); s.processing.conversionWorker(ctx) }()
 	defer func() { cancel(); <-finished }()
-	for range 4 {
+	for range vision.MaxSlots {
 		select {
 		case <-started:
 		case <-ctx.Done():
@@ -369,16 +373,16 @@ func TestConversionPoolDrainsOnDowngrade(t *testing.T) {
 		}
 	}
 	engine.capacity.Store(1)
-	for range 4 {
+	for range vision.MaxSlots {
 		release <- struct{}{}
 	}
 	select {
 	case <-ctx.Done():
 		t.Fatal("dispatcher stalled after downgrade")
 	case <-started:
-		// A fifth job may start only after every previous result has committed.
+		// The next job may start only after every previous result has committed.
 		p, err := s.Store.processing("doc")
-		if err != nil || p.ConversionsDone != 4 {
+		if err != nil || p.ConversionsDone != vision.MaxSlots {
 			t.Fatal(p, err)
 		}
 	}

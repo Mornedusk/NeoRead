@@ -331,6 +331,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("keeps local engine preferences under the desktop user profile", () => {
+  expect(serverSpawn.mock.calls[0][2].env.NEOREAD_ENGINE_DIR).toBe(
+    join("/userdata", "local-engine"),
+  );
+});
+
 it("only lets the main frame choose a single local harness executable", async () => {
   const choose = handlers.get("neoread:choose-harness-file")!;
   expect(() => choose({ ...event(), senderFrame: {} })).toThrow();
