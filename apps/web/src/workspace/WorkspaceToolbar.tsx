@@ -1,3 +1,5 @@
+import { TaskSlot } from "../TaskSlot";
+import { Ellipsis } from "lucide-react";
 import { tone } from "../tone";
 import { label } from "../shortcuts/shortcuts";
 
@@ -74,6 +76,16 @@ export function WorkspaceToolbar({
       .then(onBack)
       .catch((e) => toast.error(e.message));
   };
+  const bookmark = (
+    <IconButton label="添加书签" onClick={() => void annotate("bookmark")}>
+      <BookmarkPlus {...tone("attention")} />
+    </IconButton>
+  );
+  const settings = (
+    <IconButton label="设置" onClick={onSettings}>
+      <Settings2 />
+    </IconButton>
+  );
   const actions = (
     <div className="toolbar-actions">
       {returnLocation && (
@@ -81,17 +93,16 @@ export function WorkspaceToolbar({
           variant="outline"
           size="sm"
           disabled={referenceBusy}
+          aria-label="返回阅读位置"
           title={`返回阅读位置（${label(bindings.returnLocation)}）`}
           onClick={() => void returnFromReference()}
         >
           <ArrowLeft className="size-3" />
-          返回阅读位置
+          <span className="reader-secondary">返回阅读位置</span>
         </Button>
       )}
       <div ref={setReadingToolbar} />
-      <IconButton label="添加书签" onClick={() => void annotate("bookmark")}>
-        <BookmarkPlus {...tone("attention")} />
-      </IconButton>
+      <div className="reader-secondary">{bookmark}</div>
       <Popover>
         <PopoverTrigger
           render={
@@ -124,9 +135,25 @@ export function WorkspaceToolbar({
       >
         <Sparkles {...tone("agent")} />
       </IconButton>
-      <IconButton label="设置" onClick={onSettings}>
-        <Settings2 />
-      </IconButton>
+      <div className="reader-secondary">{settings}</div>
+      <Popover>
+        <PopoverTrigger
+          render={
+            <Button
+              className="reader-more"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="更多阅读操作"
+            />
+          }
+        >
+          <Ellipsis />
+        </PopoverTrigger>
+        <PopoverContent className="w-fit flex-row gap-1 p-1" align="end">
+          {bookmark}
+          {settings}
+        </PopoverContent>
+      </Popover>
     </div>
   );
   return tabsShown ? (
@@ -172,6 +199,7 @@ export function WorkspaceToolbar({
         <Badge variant="secondary">{doc.type.toUpperCase()}</Badge>
       </div>
       {actions}
+      {readerPanels.active && <TaskSlot placement="reader" />}
     </header>
   );
 }

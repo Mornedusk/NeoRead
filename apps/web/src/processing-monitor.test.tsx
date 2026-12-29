@@ -2,7 +2,8 @@
 import { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Processing } from "@neoread/core";
+import { TaskManager } from "./TaskManager";
+import type { Processing, Document as Paper } from "@neoread/core";
 import { api } from "@neoread/api";
 import { ProcessingMonitor } from "./ProcessingStatus";
 import { useProcessing } from "./processing-center";
@@ -12,7 +13,12 @@ import { readFileSync } from "node:fs";
 const css = readFileSync("apps/web/src/styles/processing.css", "utf8");
 
 vi.mock("@neoread/api", () => ({
-  api: { processing: vi.fn(), process: vi.fn(), setAssistance: vi.fn() },
+  api: {
+    localEngine: vi.fn(),
+    processing: vi.fn(),
+    process: vi.fn(),
+    setAssistance: vi.fn(),
+  },
 }));
 const initial: Processing = {
   documentId: "doc",
@@ -47,17 +53,32 @@ const openDocument = vi.fn(),
 let root: Root, host: HTMLDivElement;
 let job: Processing;
 let uninstall: () => void;
+function Manager({ jobs }: { jobs: Processing[] }) {
+  return (
+    <TaskManager
+      tabsShown={false}
+      reading={false}
+      documents={[{ id: "doc", title: "文献标题" } as Paper]}
+      jobsById={new Map(jobs.map((j) => [j.documentId, j]))}
+      openDocument={openDocument}
+      openSettings={settings}
+    />
+  );
+}
 function Probe() {
   const { jobs } = useProcessing();
   return (
-    <div onClick={openDocument} onDoubleClick={openDocument}>
-      <ProcessingMonitor
-        placement="row"
-        job={jobs[0]}
-        title="文献标题"
-        onSettings={settings}
-      />
-    </div>
+    <>
+      <div onClick={openDocument} onDoubleClick={openDocument}>
+        <ProcessingMonitor
+          placement="row"
+          job={jobs[0]}
+          title="文献标题"
+          onSettings={settings}
+        />
+      </div>
+      <Manager jobs={jobs} />
+    </>
   );
 }
 beforeEach(() => {
@@ -92,16 +113,14 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 const tick = () => act(async () => vi.advanceTimersByTimeAsync(1200));
-const panel = () => document.querySelector<HTMLElement>(".processing-monitor")!;
+const panel = () => document.querySelector<HTMLElement>(".task-row")!;
 async function expand() {
-  const button = host.querySelector<HTMLButtonElement>(
-    "[data-slot=popover-trigger]",
-  )!;
-  expect(button.getAttribute("aria-label")).toContain("实时处理监视器");
+  const button = host.querySelector<HTMLButtonElement>(".monitor-trigger")!;
+  expect(button.getAttribute("aria-label")).toContain("处理任务");
   await act(async () => button.click());
   expect(panel()).toBeTruthy();
 }
-it("shares measurements across the inline trigger and live portal without opening the paper", async () => {
+it("shares measurements across the inline trigger and task center without opening the paper", async () => {
   await act(async () => root.render(<Probe />));
   expect(host.textContent).not.toContain("页/秒");
   expect(host.querySelector(".monitor-chart")).toBeNull();
@@ -163,7 +182,7 @@ it("shares measurements across the inline trigger and live portal without openin
   expect(panel().querySelector(".monitor-speed")?.textContent).toBe(
     "3.3 页/秒",
   );
-  expect(panel().querySelector("[role=progressbar]")).toBeNull();
+  expect(panel().querySelector("[role=progressbar]")).toBeTruthy();
   expect(panel().textContent).toContain("已用 00:02");
   expect(panel().querySelector("linearGradient")).toBeTruthy();
   expect(panel().querySelector(".monitor-chart i")).toBeTruthy();
@@ -177,6 +196,10 @@ it("shares measurements across the inline trigger and live portal without openin
     translationsDone: 2,
   };
   await tick();
+  expect(panel().dataset.tone).toBe("positive");
+  await act(async () =>
+    panel().querySelectorAll<HTMLButtonElement>("ol button")[2].click(),
+  );
   expect(panel().dataset.tone).toBe("attention");
   expect(panel().textContent).not.toContain("页/秒");
   expect(line()).toBeUndefined();
@@ -222,9 +245,7 @@ it("shows recognition queuing and keeps the final measured chart in the open mon
   await act(async () => root.render(<Probe />));
   await expand();
   expect(host.querySelector(".monitor-label")?.textContent).toBe("排队中");
-  expect(panel().querySelector(".monitor-heading strong")?.textContent).toBe(
-    "排队中",
-  );
+  expect(panel().querySelector(".monitor-speed")?.textContent).toBe("排队中");
   expect(panel().querySelector("[aria-current=step]")?.textContent).toBe(
     "公式排队中",
   );
@@ -252,9 +273,7 @@ it("shows recognition queuing and keeps the final measured chart in the open mon
   };
   await tick();
   expect(panel().dataset.tone).toBe("positive");
-  expect(panel().querySelector(".monitor-heading strong")?.textContent).toBe(
-    "100%",
-  );
+  expect(panel().querySelector(".monitor-speed")?.textContent).toBe("已完成");
   expect(panel().textContent).toContain("已用 00:02");
   expect(panel().textContent).toContain("平均速度1.7 块/秒");
   expect(panel().textContent).toContain("峰值 2.5 块/秒");
@@ -291,7 +310,9 @@ it("routes assistant waits to AI settings", async () => {
   job = { ...initial, phase: "translating", status: "waiting" };
   await act(async () => root.render(<Probe />));
   await expand();
-  await act(async () => panel().querySelector("button")!.click());
+  await act(async () =>
+    panel().querySelector<HTMLButtonElement>(".monitor-quick")!.click(),
+  );
   expect(settings).toHaveBeenCalledOnce();
   expect(openDocument).not.toHaveBeenCalled();
 });
@@ -320,17 +341,21 @@ it("uses the app motion preference and drops a completed cover immediately", asy
   expect(reduced).toContain(".monitor-speed");
   expect(reduced).toContain("transition: none");
   expect(reduced).toContain("content: none");
-  expect(css).not.toContain("prefers-reduced-motion");
+  expect(css).toContain("prefers-reduced-motion");
 });
 
-it("shares the retry lock between the failed stage and its popover", async () => {
+it("shares the retry lock between the failed stage and its task row", async () => {
   job = { ...initial, status: "failed", detail: "解析失败" };
   await act(async () => root.render(<Probe />));
   await expand();
   expect(panel().dataset.tone).toBe("critical");
-  act(() => panel().querySelector("button")!.click());
+  act(() =>
+    panel().querySelector<HTMLButtonElement>(".monitor-quick")!.click(),
+  );
   expect(api.process).toHaveBeenCalledExactlyOnceWith("doc");
-  expect(panel().querySelector("button")!.disabled).toBe(true);
+  expect(
+    panel().querySelector<HTMLButtonElement>(".monitor-quick")!.disabled,
+  ).toBe(true);
   expect(
     host.querySelector<HTMLButtonElement>('[aria-label="重试解析"]')!.disabled,
   ).toBe(true);
@@ -435,7 +460,7 @@ it.each([
       await change("visible");
       expect(line()).toBe(original);
       expect(panel().textContent).toContain("已用 01:07");
-      expect(api.processing).toHaveBeenCalledTimes(2);
+      expect(api.processing).toHaveBeenCalledTimes(3);
       const layout = job.telemetry!.layout!;
       job = {
         ...job,
@@ -453,9 +478,9 @@ it.each([
         },
       };
       await act(async () => vi.advanceTimersByTimeAsync(interval - 1));
-      expect(api.processing).toHaveBeenCalledTimes(2);
-      await act(async () => vi.advanceTimersByTimeAsync(1));
       expect(api.processing).toHaveBeenCalledTimes(3);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(api.processing).toHaveBeenCalledTimes(4);
       expect(line()).toEqual(original + " 70," + original!.split(",").at(-1));
       expect(panel().textContent).toContain("已用 01:47");
     } finally {
@@ -550,22 +575,27 @@ it("updates only the subscribed document on a telemetry-only poll", async () => 
   function Library() {
     const { jobs } = useProcessing();
     renders(jobs);
-    return jobs.map((row) => (
-      <Profiler
-        key={row.documentId}
-        id={row.documentId}
-        onRender={(id) => {
-          if (id === "other") other();
-        }}
-      >
-        <ProcessingMonitor
-          placement="row"
-          job={row}
-          title={row.documentId}
-          onSettings={settings}
-        />
-      </Profiler>
-    ));
+    return (
+      <>
+        {jobs.map((row) => (
+          <Profiler
+            key={row.documentId}
+            id={row.documentId}
+            onRender={(id) => {
+              if (id === "other") other();
+            }}
+          >
+            <ProcessingMonitor
+              placement="row"
+              job={row}
+              title={row.documentId}
+              onSettings={settings}
+            />
+          </Profiler>
+        ))}
+        <Manager jobs={jobs} />
+      </>
+    );
   }
   await act(async () => root.render(<Library />));
   await expand();

@@ -445,6 +445,32 @@ it("excludes paused and disabled work from the processing view", () => {
   expect(matches({})).toBe(false);
   expect(matches({ enabled: true, status: "paused" })).toBe(false);
   expect(matches({ enabled: false, status: "queued" })).toBe(false);
+  expect(
+    matches({ enabled: false, status: "queued", translationBlocks: ["p"] }),
+  ).toBe(true);
+  expect(
+    matches({
+      enabled: false,
+      status: "paused",
+      converting: { status: "running", detail: "" },
+    }),
+  ).toBe(true);
+  expect(
+    matches({
+      phase: "translating",
+      enabled: true,
+      status: "waiting",
+      waitReason: "ocr",
+    }),
+  ).toBe(true);
+  expect(
+    matches({
+      phase: "translating",
+      enabled: true,
+      status: "waiting",
+      waitReason: "authentication",
+    }),
+  ).toBe(false);
   for (const status of ["queued", "running", "waiting"] as const)
     expect(matches({ enabled: true, status })).toBe(true);
   for (const status of ["complete", "failed"] as const)

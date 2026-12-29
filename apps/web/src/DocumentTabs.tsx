@@ -1,3 +1,5 @@
+import type { SettingsTarget } from "./settings-destinations";
+import { TaskSlot } from "./TaskSlot";
 import { reducedMotion } from "./motion";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
@@ -439,6 +441,7 @@ export function DocumentTabs({
         </TabsList>
         {/* The active reader portals its controls here. */}
         <div id="document-tabbar-actions" className="document-tabbar-actions" />
+        <TaskSlot placement="tabs" />
       </Tabs>
       <AlertDialog
         open={!!confirming}
@@ -500,7 +503,7 @@ export function ReadingWorkspaces({
   theme: ReaderTheme;
   jobs: Processing[];
   onLibrary: () => void;
-  onSettings: () => void;
+  onSettings: (target?: SettingsTarget) => void;
 }) {
   const { documents, tabIds, visitedTabs, active } = useReaderStore();
   return tabIds.map((id) => {

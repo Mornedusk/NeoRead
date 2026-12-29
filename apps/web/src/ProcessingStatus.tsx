@@ -7,18 +7,18 @@ import {
   Pause,
   Play,
 } from "lucide-react";
-import { useTaskCenter, useTelemetry, runTask } from "./processing-center";
+import {
+  useTaskCenter,
+  useTelemetry,
+  runTask,
+  openTaskCenter,
+} from "./processing-center";
 import type { Processing } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
-import {
-  Popover,
-  PopoverTrigger,
-  PopoverContent,
-} from "@neoread/ui/components/popover";
 import { toast } from "sonner";
 import { useReducedMotion } from "./motion";
 import { tone } from "./tone";
-import { ProcessingDetails, MiniProgress } from "./ProcessingDetails";
+import { MiniProgress } from "./ProcessingDetails";
 import {
   formatRate,
   pipeline,
@@ -26,7 +26,6 @@ import {
   stages,
   throughput,
   type Stage,
-  type StageKey,
 } from "./processing-telemetry";
 
 type MonitorProps = {
@@ -114,92 +113,73 @@ export function ProcessingMonitor({
   const flow = job && pipeline(job);
   const current = flow?.current?.key;
   const [last, setLast] = useState(current);
-  const [selected, setSelected] = useState<StageKey>();
-  const [open, setOpen] = useState(false);
-  const reduced = useReducedMotion();
+  const reduced =
+    useReducedMotion() ||
+    globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const reader = placement === "reader";
   const cover = placement === "cover";
-  // Only a stage we actually displayed can leave. Keep an open popover
-  // available through completion so it never disappears under the pointer.
   const leaving =
     !!last &&
     last !== current &&
     flow?.[last].status === "complete" &&
-    !open &&
     !reduced &&
     (reader || cover);
   useEffect(() => {
-    if (open && !current) return;
     if (!leaving) {
       setLast(current);
       return;
     }
     const timer = setTimeout(() => setLast(current), reader ? 420 : 750);
     return () => clearTimeout(timer);
-  }, [current, open, leaving, reader]);
-  const key = leaving ? last : (current ?? (open ? last : undefined));
+  }, [current, leaving, reader]);
+  const key = leaving ? last : current;
   const stage = key && flow?.[key];
   if (!job || !flow) return null;
-  const action = (stage: Stage, compact = false) => (
-    <TaskAction
-      job={job}
-      stage={stage}
-      compact={compact}
-      onSettings={onSettings}
-    />
-  );
   const manual =
-    !reader && !current && !open && flow.commands.translation === "start";
-  if (!stage && !manual)
-    return cover && job.incomplete ? (
-      <span className="cover-incomplete" title={job.warning || job.detail}>
-        正文不完整
+    !reader && !current && flow.commands.translation === "start" ? (
+      <span className={cover ? "cover-analyze" : undefined} data-row-action>
+        <TaskAction
+          job={job}
+          stage={flow.translation}
+          onSettings={onSettings}
+          compact={false}
+        />
       </span>
     ) : null;
-  return (
-    <>
-      {manual && (
-        <span className={cover ? "cover-analyze" : undefined} data-row-action>
-          {action(flow.translation)}
+  if (!stage)
+    return (
+      manual ??
+      (cover && job.incomplete ? (
+        <span className="cover-incomplete" title={job.warning || job.detail}>
+          正文不完整
         </span>
-      )}
-      {stage && (
-        <div
-          className={
-            reader
-              ? "recognition-progress"
-              : cover
-                ? "cover-processing"
-                : "paper-title-processing"
-          }
-          {...tone(stageTone(stage))}
-          data-leaving={leaving}
-          data-row-action
-          onClick={(e) => e.stopPropagation()}
-          onDoubleClick={(e) => e.stopPropagation()}
-        >
-          <Popover
-            open={open}
-            onOpenChange={(next) => {
-              setOpen(next);
-              if (!next) setSelected(undefined);
-            }}
-          >
-            <MonitorContent
-              job={job}
-              title={title}
-              stage={stage}
-              reader={reader}
-              leaving={leaving}
-              flow={flow}
-              details={selected ? flow[selected] : stage}
-              onSelect={setSelected}
-              action={action}
-            />
-          </Popover>
-        </div>
-      )}
-    </>
+      ) : null)
+    );
+  return (
+    <div
+      className={
+        reader
+          ? "recognition-progress"
+          : cover
+            ? "cover-processing"
+            : "paper-title-processing"
+      }
+      {...tone(stageTone(stage))}
+      data-leaving={leaving}
+      data-row-action
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      {manual}
+      <MonitorContent
+        job={job}
+        title={title}
+        stage={stage}
+        reader={reader}
+        leaving={leaving}
+        onSettings={onSettings}
+      />
+    </div>
   );
 }
 
@@ -209,27 +189,25 @@ function MonitorContent({
   stage,
   reader,
   leaving,
-  flow,
-  details,
-  onSelect,
-  action,
+  onSettings,
 }: {
   job: Processing;
   title: string;
   stage: Stage;
   reader: boolean;
   leaving: boolean;
-  flow: ReturnType<typeof pipeline>;
-  details: Stage;
-  onSelect: (key: StageKey) => void;
-  action: (stage: Stage, compact?: boolean) => React.ReactNode;
+  onSettings: () => void;
 }) {
   const telemetry = useTelemetry((state) => state.get(job.documentId));
   const data = telemetry?.[stage.key] ?? stage.telemetry;
-  details = {
-    ...details,
-    telemetry: telemetry?.[details.key] ?? details.telemetry,
-  };
+  const expanded = useTaskCenter((s) => {
+    if (!s.open) return false;
+    const match = (t: (typeof s.live)[number]) =>
+      t.job.documentId === job.documentId;
+    const round =
+      s.live.find(match) ?? (leaving ? s.history.find(match) : undefined);
+    return !!round && !!s.expanded[round.id];
+  });
   const chart = throughput({ ...stage, telemetry: data });
   const label = shortLabel(stage, job, reader);
   const { key, done, total, value } = stage;
@@ -240,11 +218,14 @@ function MonitorContent({
       : formatRate(key, data.currentRate);
   return (
     <>
-      <PopoverTrigger
+      <button
+        type="button"
         className="monitor-trigger"
-        disabled={leaving}
+        aria-controls="processing-center"
+        aria-expanded={expanded}
+        onClick={(e) => openTaskCenter(job.documentId, key, e.currentTarget)}
         aria-label={[
-          "查看实时处理监视器",
+          "查看处理任务",
           title,
           label,
           total ? done + "/" + total : undefined,
@@ -259,7 +240,7 @@ function MonitorContent({
         key={key}
         data-active={!leaving && stage.status === "running"}
       >
-        <div className="monitor-line" role="status">
+        <div className="monitor-line">
           <span className="monitor-label">{label}</span>
           {total > 0 && (
             <span className="monitor-count">
@@ -273,28 +254,12 @@ function MonitorContent({
           <strong>{percent}</strong>
           <ChevronDown aria-hidden size={13} />
           {!leaving &&
-            (stage.status === "failed" || stage.status === "waiting") &&
-            action(stage, true)}
+            (stage.status === "failed" || stage.status === "waiting") && (
+              <TaskAction job={job} stage={stage} onSettings={onSettings} />
+            )}
         </div>
         <MiniProgress label={label} stage={stage} chart={chart} />
       </div>
-      <PopoverContent
-        {...tone(stageTone(details))}
-        data-row-action
-        className="processing-monitor"
-        sideOffset={8}
-        aria-label="实时处理监视器"
-        onClick={(e) => e.stopPropagation()}
-        onDoubleClick={(e) => e.stopPropagation()}
-      >
-        <ProcessingDetails
-          stage={details}
-          title={title}
-          flow={flow}
-          onSelect={onSelect}
-          action={action(details, true)}
-        />
-      </PopoverContent>
     </>
   );
 }

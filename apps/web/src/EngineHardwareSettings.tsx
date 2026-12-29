@@ -1,11 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  api,
-  type DeviceInfo,
-  type EnginePlan,
-  type EnginePreference,
-  type EngineStatus,
-} from "@neoread/api";
+import { api, type EnginePlan, type EnginePreference } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import {
   Select,
@@ -17,18 +11,12 @@ import {
 import { tone } from "./tone";
 import { useSettingsSnapshot } from "./useSettingsSnapshot";
 
+import { deviceLabels, engineInterval, phases } from "./engine-status";
 const automatic: EnginePreference = { device: "auto", slots: 0 };
 const slotOptions = Array.from({ length: 13 }, (_, slots) => ({
   value: String(slots),
   label: slots ? String(slots) : "自动",
 }));
-const phases = {
-  stopped: "待启动",
-  starting: "正在启动",
-  ready: "就绪",
-  draining: "正在切换",
-  stopping: "正在停止",
-};
 const probeErrors = {
   ok: "",
   unconfigured: "当前环境未配置本地识别引擎",
@@ -38,30 +26,8 @@ const probeErrors = {
   invalid_output: "无法读取设备检测结果",
 };
 
-function interval(status: EngineStatus) {
-  return status.probing || !["ready", "stopped"].includes(status.phase)
-    ? 1000
-    : 10000;
-}
-
 function samePreference(a: EnginePreference, b: EnginePreference) {
   return a.device === b.device && a.slots === b.slots;
-}
-
-function deviceLabels(devices: DeviceInfo[], cpuName: string) {
-  const labels = new Map([
-    ["auto", "自动"],
-    ["cpu", cpuName ? `CPU · ${cpuName}` : "CPU"],
-  ]);
-  const counts = new Map<string, number>();
-  for (const { name } of devices) counts.set(name, (counts.get(name) ?? 0) + 1);
-  const seen = new Map<string, number>();
-  for (const { id, name } of devices) {
-    const index = (seen.get(name) ?? 0) + 1;
-    seen.set(name, index);
-    labels.set(id, counts.get(name)! > 1 ? `${name} · 设备 ${index}` : name);
-  }
-  return labels;
 }
 
 function EngineSelect({
@@ -132,7 +98,7 @@ function HardwareSession({ active }: { active: boolean }) {
     busy,
     run,
     retry,
-  } = useSettingsSnapshot(active, api.localEngine, interval);
+  } = useSettingsSnapshot(active, api.localEngine, engineInterval);
   const [draft, setDraft] = useState<EnginePreference>();
   const [result, setResult] = useState<"applied" | "detected" | "unsaved">();
   const preference = draft ?? status?.preference;

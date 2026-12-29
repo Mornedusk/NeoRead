@@ -83,12 +83,16 @@ function stage(
   };
 }
 
+// Mirrors claimProcessingSQL. This gate applies only to the main queue,
+// never to book layout or recognition, which have independent workers.
+function mainEnabled(job: Processing) {
+  return job.enabled !== false || !!job.translationBlocks?.length;
+}
+
 function translationPaused(job: Processing) {
   return (
     job.status === "paused" ||
-    (job.enabled === false &&
-      job.phase === "translating" &&
-      !job.translationBlocks?.length)
+    (!mainEnabled(job) && job.phase === "translating")
   );
 }
 
@@ -149,6 +153,13 @@ function taskCommand(job: Processing, step: Stage): TaskCommand | undefined {
 export function pipeline(job: Processing) {
   const learning = job.phase === "learning" || job.reparsing;
   const book = !learning && job.bookLayout;
+  const layoutStatus = !learning
+    ? "complete"
+    : !mainEnabled(job) && job.status === "queued"
+      ? "paused"
+      : job.status === "waiting"
+        ? "queued"
+        : job.status;
   const layout = book
     ? stage(
         job,
@@ -161,7 +172,7 @@ export function pipeline(job: Processing) {
     : stage(
         job,
         "layout",
-        learning ? job.status : "complete",
+        layoutStatus,
         job.pagesDone,
         job.pagesTotal,
         learning ? job.detail : job.warning,
@@ -214,6 +225,7 @@ export function pipeline(job: Processing) {
     !paused &&
     !pending &&
     layout.status === "complete";
+  const tracked = active || needsAttention || paused || pending;
   const order = learning ? participating : [vision, layout, translation];
   const current =
     order.find(
@@ -229,6 +241,7 @@ export function pipeline(job: Processing) {
     steps,
     participating,
     current,
+    tracked,
     commands,
     running,
     active,

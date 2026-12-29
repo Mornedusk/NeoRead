@@ -1,3 +1,4 @@
+import { TaskSlot } from "../TaskSlot";
 import {
   X,
   LayoutGrid,
@@ -167,6 +168,7 @@ export function PaperToolbar({
           </Tabs>
         </div>
       )}
+      <TaskSlot placement="library" />
     </header>
   );
 }

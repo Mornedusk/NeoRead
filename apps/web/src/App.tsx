@@ -15,6 +15,7 @@ import {
   useState,
 } from "react";
 import {
+  Activity as ActivityIcon,
   BookOpen,
   Search,
   Settings2,
@@ -64,7 +65,12 @@ import {
 } from "./settings-destinations";
 import { DocumentTabs, ReadingWorkspaces } from "./DocumentTabs";
 import { flushProgress } from "./progress";
-import { useProcessing, refreshProcessing } from "./processing-center";
+import { TaskManager } from "./TaskManager";
+import {
+  useProcessing,
+  refreshProcessing,
+  openTaskCenter,
+} from "./processing-center";
 import { observeReparsedLayouts } from "./reparse-document";
 import { applyDocumentTheme, useResolvedTheme } from "./appearance";
 import { filterPapers } from "./papers/model";
@@ -108,6 +114,7 @@ export function App() {
   const [settingsHydrated, setSettingsHydrated] = useState(false);
   const [command, setCommand] = useState(false);
   const [importingPaper, setImportingPaper] = useState(false);
+  const taskAfterSearch = useRef(false);
   const [nav, setNav] = useState(true);
   useShortcut("libraryLeft", () => setNav((value) => !value), !active);
   useShortcut("search", () => setCommand(true), !active);
@@ -327,7 +334,7 @@ export function App() {
           theme={resolvedTheme}
           jobs={jobs}
           onLibrary={showLibrary}
-          onSettings={() => setSettings(true)}
+          onSettings={openSettings}
         />
         {/* The library stays mounted while a document is open, like a
             background tab: returning to it re-renders nothing, and its
@@ -409,11 +416,22 @@ export function App() {
                 openDocument={openDocument}
                 navOpen={nav}
                 onToggleNav={() => setNav(!nav)}
-                onSettings={() => setSettings(true)}
+                onSettings={() =>
+                  openSettings({ tab: "agent", anchor: "settings-task-models" })
+                }
               />
             </div>
           </LibraryIndex>
         </Activity>
+        <TaskManager
+          documents={documents}
+          jobsById={jobsById}
+          tabsShown={tabsShown}
+          reading={!!active}
+          settingsOpen={settings}
+          openDocument={openDocument}
+          openSettings={openSettings}
+        />
         {settings !== undefined && (
           <Suspense fallback={null}>
             <Settings
@@ -460,7 +478,16 @@ export function App() {
             </dl>
           </DialogContent>
         </Dialog>
-        <Dialog open={command} onOpenChange={setCommand}>
+        <Dialog
+          open={command}
+          onOpenChange={setCommand}
+          onOpenChangeComplete={(visible) => {
+            if (!visible && taskAfterSearch.current) {
+              taskAfterSearch.current = false;
+              openTaskCenter();
+            }
+          }}
+        >
           <DialogContent>
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
@@ -483,6 +510,21 @@ export function App() {
               onClear={() => setCommandQuery("")}
             />
             <div className="min-w-0 max-h-72 space-y-1 overflow-auto">
+              {"处理任务 进度 解析 识别 翻译 队列 监视".includes(
+                commandQuery.trim(),
+              ) && (
+                <Button
+                  variant="ghost"
+                  className="w-full justify-start"
+                  onClick={() => {
+                    taskAfterSearch.current = true;
+                    setCommand(false);
+                  }}
+                >
+                  <ActivityIcon />
+                  处理任务
+                </Button>
+              )}
               {searchResults.map((d) => (
                 <Button
                   key={d.id}

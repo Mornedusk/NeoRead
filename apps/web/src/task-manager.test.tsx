@@ -1,0 +1,390 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Document as Paper, Processing } from "@neoread/core";
+import { api } from "@neoread/api";
+import { toast } from "sonner";
+import { TaskManager } from "./TaskManager";
+import { TaskSlot } from "./TaskSlot";
+import { ProcessingMonitor } from "./ProcessingStatus";
+import {
+  refreshProcessing,
+  useProcessing,
+  useTaskCenter,
+} from "./processing-center";
+
+vi.mock("@neoread/api", () => ({
+  api: {
+    processing: vi.fn(),
+    setAssistance: vi.fn(),
+    process: vi.fn(),
+    localEngine: vi.fn(),
+  },
+}));
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
+}));
+const docs = ["A", "B", "C", "D", "E", "F"].map(
+  (id) => ({ id, title: "文献" + id }) as Paper,
+);
+const layout: Processing = {
+  documentId: "A",
+  enabled: true,
+  status: "running",
+  phase: "learning",
+  incomplete: false,
+  pagesDone: 12,
+  pagesTotal: 36,
+  translationsDone: 0,
+  translationsTotal: 0,
+  detail: "",
+  updatedAt: "",
+};
+const metric = (rate: number) => ({
+  runId: "run" + rate,
+  startedAt: "2026-12-28T00:00:00Z",
+  elapsedMs: 5500,
+  currentRate: rate,
+  averageRate: rate,
+  peakRate: rate,
+  totalFinalized: true,
+  samples: [
+    { done: 0, rate: 0, elapsedMs: 0 },
+    { done: 10, rate, elapsedMs: 5500 },
+  ],
+});
+const text: Processing = {
+  ...layout,
+  documentId: "B",
+  phase: "translating",
+  translationsDone: 20,
+  translationsTotal: 100,
+  startedAt: "2026-12-28T00:00:00Z",
+};
+const parallel: Processing = {
+  ...text,
+  converting: { status: "running", detail: "" },
+  conversionsDone: 18,
+  conversionsTotal: 40,
+  telemetry: { vision: metric(2), translation: metric(4) },
+};
+const done: Processing = {
+  ...layout,
+  status: "complete",
+  phase: "ready",
+  pagesDone: 36,
+};
+const openDocument = vi.fn(),
+  openSettings = vi.fn();
+let rows: Processing[], host: HTMLDivElement, root: Root;
+type View = "tabs" | "library" | "reader" | "immersive";
+function Window({
+  view,
+  documents = docs,
+}: {
+  view: View;
+  documents?: Paper[];
+}) {
+  const { jobs } = useProcessing(documents);
+  return (
+    <>
+      <TaskSlot placement="library" />
+      {view !== "library" && <TaskSlot placement={view} />}
+      <TaskManager
+        documents={documents}
+        jobsById={new Map(jobs.map((j) => [j.documentId, j]))}
+        tabsShown={view === "tabs"}
+        reading={view === "reader" || view === "immersive"}
+        openDocument={openDocument}
+        openSettings={openSettings}
+      />
+      <main>
+        <input />
+        {jobs.map((j) => (
+          <ProcessingMonitor
+            key={j.documentId}
+            placement={view === "library" ? "cover" : "reader"}
+            job={j}
+            title={"文献" + j.documentId}
+            onSettings={openSettings}
+          />
+        ))}
+      </main>
+    </>
+  );
+}
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  rows = [layout, parallel, { ...layout, documentId: "C", status: "queued" }];
+  vi.mocked(api.processing).mockImplementation(async () => rows);
+  const active = { device: "gpu", slots: 8 };
+  vi.mocked(api.localEngine).mockResolvedValue({
+    phase: "ready",
+    devices: [{ id: "gpu", name: "RTX 4060" }],
+    active,
+    effective: active,
+    inFlight: 6,
+  } as Awaited<ReturnType<typeof api.localEngine>>);
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.clearAllMocks();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+const render = (view: View = "library", documents = docs) =>
+  act(async () => root.render(<Window view={view} documents={documents} />));
+const query = (selector: string) =>
+  document.querySelector<HTMLButtonElement>(selector)!;
+const panel = () => query("[role=region][aria-labelledby=task-heading]");
+const toggle = () => query(".task-toggle");
+const click = (selector: string) => act(async () => query(selector).click());
+const tick = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+const escape = (target: EventTarget = document, isComposing = false) =>
+  act(async () => {
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        bubbles: true,
+        key: "Escape",
+        isComposing,
+      }),
+    );
+  });
+const refresh = () =>
+  act(async () => {
+    await refreshProcessing();
+  });
+const titles = () =>
+  [...document.querySelectorAll(".task-title")].map((t) => t.textContent);
+
+it("counts documents once, compares two charts and moves only the button between views", async () => {
+  await render();
+  expect(toggle().textContent).toBe("3");
+  expect(toggle().title).toContain("运行 2 篇，排队 1 篇");
+  expect(toggle().getAttribute("aria-expanded")).toBe("false");
+  expect(api.localEngine).not.toHaveBeenCalled();
+  await click('main [aria-label*="文献A"]');
+  const region = panel();
+  expect(region.id).toBe(toggle().getAttribute("aria-controls"));
+  expect(toggle().getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(query(".task-row[data-focused]"));
+  expect(region.textContent).toContain("2 运行 · 1 排队");
+  expect(region.textContent).toContain("本地识别 · RTX 4060 · 6/8 槽");
+  expect(query(".task-title").disabled).toBe(true);
+  expect(query(".task-title").title).toBe("解析完成后可打开");
+  await click('[aria-label="文献B"] li:nth-child(2) button');
+  expect(region.querySelectorAll(".monitor-chart")).toHaveLength(2);
+  expect(region.textContent).toContain("约 11 秒");
+  await click('[aria-label="文献B"] li:nth-child(3) button');
+  expect(region.textContent).toContain("4.0 块/秒");
+  await click('[aria-label="文献B"] .task-title');
+  expect(openDocument).toHaveBeenCalledWith(docs[1]);
+  rows.reverse();
+  await refresh();
+  expect(titles()).toEqual(["文献A", "文献B", "文献C"]);
+  for (const view of ["tabs", "reader", "immersive", "library"] as const) {
+    await render(view);
+    expect(document.querySelectorAll(".task-toggle")).toHaveLength(1);
+    expect(toggle().parentElement?.dataset.placement).toBe(view);
+    expect(panel()).toBe(region);
+    expect(region.querySelectorAll(".monitor-chart")).toHaveLength(2);
+    await click("main");
+  }
+  await click(".task-engine");
+  expect(openSettings).toHaveBeenCalledWith({
+    tab: "engine",
+    anchor: "settings-engine-hardware",
+  });
+  await escape(query("input"));
+  await escape(document, true);
+  expect(panel()).toBe(region);
+  await escape();
+  expect(panel()).toBeNull();
+  expect(vi.mocked(api.localEngine).mock.calls[0][0]?.aborted).toBe(true);
+});
+
+it.each([
+  ["library", 750],
+  ["reader", 420],
+] as const)("locates the frozen round during %s exit", async (view, delay) => {
+  rows = [layout];
+  await render(view);
+  rows = [{ ...done, telemetry: { layout: metric(3) } }];
+  await tick(1200);
+  const button = query("[data-leaving=true] .monitor-trigger");
+  expect(button.disabled).toBe(false);
+  await tick(delay - 1);
+  await click(".monitor-trigger");
+  expect(
+    query(".task-row[data-frozen][data-focused] .monitor-chart"),
+  ).toBeTruthy();
+  expect(panel().textContent).toContain("峰值 3.0 页/秒");
+  await tick(1);
+  expect(query(".monitor-trigger")).toBeNull();
+  await escape();
+  expect(document.activeElement).toBe(toggle());
+});
+
+it("waits for independent recognition, flashes for three seconds, reopens and clears locally", async () => {
+  rows = [parallel, done];
+  await render();
+  rows = [
+    { ...parallel, status: "complete", phase: "ready", translationsDone: 100 },
+    done,
+  ];
+  await tick(1200);
+  expect(toggle().textContent).toBe("1");
+  rows = [
+    {
+      ...rows[0],
+      conversionsDone: 40,
+      converting: { status: "complete", detail: "" },
+    },
+    done,
+  ];
+  await tick(1200);
+  expect(toggle().title).toContain("全部完成");
+  await tick(2999);
+  expect(toggle().title).toContain("全部完成");
+  await tick(1);
+  expect(toggle().title).toContain("本次完成 1 篇");
+  await click(".task-toggle");
+  await click('[aria-label="展开文献B"]');
+  await click('[aria-label="关闭处理任务"]');
+  await click(".task-toggle");
+  expect(panel().textContent).toContain("峰值 2.0 块/秒");
+  await click(".task-group button");
+  await refresh();
+  expect(panel().textContent).toContain("当前没有处理任务");
+  expect(api.setAssistance).not.toHaveBeenCalled();
+  expect(api.process).not.toHaveBeenCalled();
+});
+
+it("groups actionable faults above OCR, excludes scoped actions and reports a partial retry", async () => {
+  rows = [
+    layout,
+    { ...text, status: "waiting", waitReason: "authentication" },
+    { ...text, documentId: "C", status: "paused", enabled: false },
+    { ...text, documentId: "D", status: "waiting", waitReason: "ocr" },
+    { ...text, documentId: "E", status: "failed" },
+    { ...layout, documentId: "F", status: "failed" },
+  ];
+  await render();
+  expect(toggle().dataset.tone).toBe("critical");
+  await click(".task-toggle");
+  expect(titles()).toEqual([
+    "文献B",
+    "文献E",
+    "文献F",
+    "文献A",
+    "文献D",
+    "文献C",
+  ]);
+  expect(panel().querySelectorAll('[aria-label="前往 AI 设置"]')).toHaveLength(
+    1,
+  );
+  expect(panel().textContent).toContain("等待本地文字识别");
+  expect(panel().querySelector('[aria-label="暂停翻译"]')).toBeNull();
+  await click('[aria-label="批量操作"]');
+  expect(query("[role=menu]").textContent).toContain("继续已暂停翻译（1）");
+  expect(query("[role=menu]").textContent).toContain("重试可重试失败项（2）");
+  await escape(query("[role=menu]"));
+  expect(panel()).toBeTruthy();
+  await tick(250);
+  await click('[aria-label="批量操作"]');
+  vi.mocked(api.process).mockRejectedValueOnce(new Error("offline"));
+  await click("[role=menuitem]:last-child");
+  expect(api.process).toHaveBeenCalledTimes(2);
+  expect(toast.warning).toHaveBeenCalledWith("成功 1 · 跳过 0 · 失败 1");
+  await tick(250);
+  await click('[aria-label="批量操作"]');
+  await click("[role=menuitem]");
+  expect(api.setAssistance).toHaveBeenCalledExactlyOnceWith("C", "resume");
+});
+
+it("retains stale data, locks writes until retry, and never celebrates a removal", async () => {
+  rows = [text];
+  await render();
+  await click(".task-toggle");
+  vi.mocked(api.processing).mockRejectedValueOnce(new Error("offline"));
+  await tick(1200);
+  expect(panel().textContent).toContain("进度更新失败");
+  expect(query('.task-row [aria-label="暂停翻译"]').disabled).toBe(true);
+  await click(".task-error button");
+  expect(query('.task-row [aria-label="暂停翻译"]').disabled).toBe(false);
+  await render("library", []);
+  expect(useTaskCenter.getState().completed).toBe(false);
+  expect(panel().textContent).toContain("当前没有处理任务");
+});
+
+it("keeps an expanded round when it moves groups and separates subsequent retranslation samples", async () => {
+  rows = [{ ...text, telemetry: { translation: metric(1) } }, layout];
+  await render();
+  await click(".task-toggle");
+  await click('[aria-label="展开文献B"]');
+  const row = query('[aria-label="文献B"]');
+  const finish = {
+    ...text,
+    phase: "ready" as const,
+    status: "complete" as const,
+    translationsDone: 100,
+  };
+  rows = [{ ...finish, telemetry: { translation: metric(2) } }, layout];
+  await tick(1200);
+  expect(query("[data-frozen]")).toBe(row);
+  expect(row.textContent).toContain("峰值 2.0 块/秒");
+  expect(toggle().textContent).toBe("1");
+  rows = [{ ...text, telemetry: { translation: metric(3) } }, layout];
+  await tick(1200);
+  await click('main [aria-label*="文献B"]');
+  expect(query("[data-focused]").textContent).toContain("峰值 3.0 块/秒");
+  rows = [{ ...finish, telemetry: { translation: metric(4) } }, done];
+  await tick(1200);
+  expect(row.textContent).toContain("峰值 2.0 块/秒");
+  expect(panel().textContent).toContain("峰值 4.0 块/秒");
+  expect(panel().querySelectorAll(".monitor-chart")).toHaveLength(2);
+});
+
+it("never flashes on pause, partial failure or a disconnected transition", async () => {
+  rows = [text];
+  await render();
+  rows = [{ ...text, status: "paused", enabled: false }];
+  await tick(1200);
+  expect(toggle().title).toContain("已暂停");
+  rows = [parallel];
+  await refresh();
+  rows = [
+    {
+      ...done,
+      documentId: "B",
+      converting: { status: "complete", detail: "ok" },
+      conversionsFailed: 1,
+    },
+  ];
+  await tick(1200);
+  expect(toggle().dataset.tone).toBe("critical");
+  await click(".task-toggle");
+  expect(panel().textContent).toContain("识别未全部成功");
+  expect(query('[aria-label="批量操作"]')).toBeNull();
+  rows = [text];
+  await refresh();
+  vi.mocked(api.processing).mockRejectedValueOnce(new Error("offline"));
+  await tick(1200);
+  rows = [{ ...done, documentId: "B" }];
+  await tick(1200);
+  expect(useTaskCenter.getState().completed).toBe(false);
+});

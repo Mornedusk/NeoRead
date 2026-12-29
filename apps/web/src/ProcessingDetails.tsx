@@ -1,6 +1,5 @@
-import { useId, type ReactNode } from "react";
+import { useId } from "react";
 import { Check } from "lucide-react";
-import { PopoverTitle } from "@neoread/ui/components/popover";
 import { tone } from "./tone";
 import { useReaderStore, translationAssistant } from "./store";
 import {
@@ -146,45 +145,20 @@ function RateChart({ stage, chart }: { stage: Stage; chart: Chart }) {
   );
 }
 
-export function ProcessingDetails({
-  title,
-  stage,
-  flow,
-  onSelect,
-  action,
-}: {
-  title: string;
-  stage: Stage;
-  flow: ReturnType<typeof pipeline>;
-  onSelect: (key: StageKey) => void;
-  action: ReactNode;
-}) {
-  const { key, status, done, total, value, telemetry: data } = stage;
-  const { label, unit } = stages[key];
-  const eta =
-    status === "running" &&
+export function stageEta({ status, telemetry: data, total, done }: Stage) {
+  return status === "running" &&
     data?.totalFinalized &&
     data.currentRate > 0 &&
     total > done
-      ? "约 " + formatTime((total - done) / data.currentRate)
-      : "—";
+    ? "约 " + formatTime((total - done) / data.currentRate)
+    : undefined;
+}
+
+export function ProcessingDetails({ stage }: { stage: Stage }) {
+  const { key, status, done, total, telemetry: data } = stage;
+  const { unit } = stages[key];
   return (
-    <>
-      <div className="monitor-heading">
-        <PopoverTitle className="min-w-0 flex-1 truncate" title={title}>
-          {title}
-        </PopoverTitle>
-        <span
-          {...tone(stageTone(stage))}
-          className="tone-soft rounded-full px-2 py-1 text-xs"
-        >
-          {label}
-        </span>
-        <strong>
-          {value === null ? stage.stateLabel : Math.floor(value) + "%"}
-        </strong>
-        {action}
-      </div>
+    <div className="task-details">
       <RateChart stage={stage} chart={throughput(stage)} />
       <dl className="monitor-metrics">
         <div>
@@ -199,7 +173,7 @@ export function ProcessingDetails({
         <div>
           <dt>预计剩余</dt>
           <dd>
-            {eta}
+            {stageEta(stage) ?? "—"}
             <small>
               已用 {data ? elapsedClock(data.elapsedMs / 1000) : "—"}
             </small>
@@ -208,42 +182,16 @@ export function ProcessingDetails({
         <div>
           <dt>平均速度</dt>
           <dd>
-            {data?.averageRate === undefined
-              ? "—"
+            {!data?.samples.length
+              ? "未记录速率"
               : formatRate(key, data.averageRate)}
             <small>
               峰值{" "}
-              {data?.peakRate === undefined
-                ? "—"
-                : formatRate(key, data.peakRate)}
+              {!data?.samples.length ? "—" : formatRate(key, data.peakRate)}
             </small>
           </dd>
         </div>
       </dl>
-      <ol className="monitor-stages">
-        {[flow.layout, flow.vision, flow.translation].map((step) => (
-          <li
-            key={step.key}
-            {...tone(stageTone(step))}
-            aria-current={key === step.key ? "step" : undefined}
-          >
-            <button
-              type="button"
-              aria-pressed={key === step.key}
-              onClick={() => onSelect(step.key)}
-            >
-              {stages[step.key].short}
-              {step.status === "complete" && !step.partial ? (
-                <Check size={13} aria-label="已完成" />
-              ) : step.status === "running" && step.value !== null ? (
-                Math.floor(step.value) + "%"
-              ) : (
-                step.stateLabel
-              )}
-            </button>
-          </li>
-        ))}
-      </ol>
       <div className="monitor-engine">
         {key === "translation" ? "当前翻译配置" : "执行引擎"} ·{" "}
         <Engine stage={stage} />
@@ -253,6 +201,46 @@ export function ProcessingDetails({
           {stage.detail}
         </p>
       )}
-    </>
+    </div>
+  );
+}
+
+export function StageSelector({
+  flow,
+  selected: key,
+  onSelect,
+}: {
+  flow: ReturnType<typeof pipeline>;
+  selected: StageKey;
+  onSelect: (key: StageKey) => void;
+}) {
+  return (
+    <ol className="monitor-stages">
+      {flow.steps.map((step) => (
+        <li
+          key={step.key}
+          {...tone(stageTone(step))}
+          aria-current={key === step.key ? "step" : undefined}
+        >
+          <button
+            type="button"
+            title={stages[step.key].label + " · " + step.stateLabel}
+            aria-pressed={key === step.key}
+            onClick={() => onSelect(step.key)}
+          >
+            {stages[step.key].short}
+            {step.status === "complete" && !step.partial ? (
+              <Check size={13} aria-label="已完成" />
+            ) : !step.partial &&
+              step.status === "running" &&
+              step.value !== null ? (
+              Math.floor(step.value) + "%"
+            ) : (
+              step.stateLabel
+            )}
+          </button>
+        </li>
+      ))}
+    </ol>
   );
 }

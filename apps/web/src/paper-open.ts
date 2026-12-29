@@ -25,7 +25,7 @@ export function beginNavigation() {
   const intent = ++revision;
   return () => revision === intent;
 }
-function readable(doc: Document, job?: Processing) {
+export function readable(doc: Document, job?: Processing) {
   return (
     doc.byChapter || (!!job && job.phase !== "learning" && !job.incomplete)
   );

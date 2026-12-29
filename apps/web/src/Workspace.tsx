@@ -1,3 +1,5 @@
+import type { SettingsTarget } from "./settings-destinations";
+import { TaskSlot } from "./TaskSlot";
 import { useShallow } from "zustand/react/shallow";
 import { memo } from "react";
 import { useStableHandlers } from "./translation/useStableHandlers";
@@ -50,15 +52,16 @@ export function Workspace({
   theme: sharedTheme,
   processing,
   onBack,
-  onSettings,
+  onSettings: openSettings,
 }: {
   document: ReaderDocument;
   active?: boolean;
   theme: ReaderTheme;
   processing?: Processing;
   onBack: () => void;
-  onSettings: () => void;
+  onSettings: (target?: SettingsTarget) => void;
 }) {
+  const onSettings = () => openSettings();
   const aiConfig = useReaderStore((s) => s.aiConfig);
   const aiModelSaving = useReaderStore((s) => s.aiModelSaving);
   const storedReadingMode = useReaderStore(
@@ -220,6 +223,7 @@ export function Workspace({
   } satisfies ReaderEvents);
   return (
     <div className="workspace" data-immersive={immersive || undefined}>
+      {active && immersive && <TaskSlot placement="immersive" />}
       <WorkspaceToolbar
         readerNavigation={readerNavigation}
         readerPanels={readerPanels}
@@ -337,7 +341,9 @@ export function Workspace({
                 key={doc.id}
                 title={doc.title}
                 job={processing}
-                onSettings={onSettings}
+                onSettings={() =>
+                  openSettings({ tab: "agent", anchor: "settings-task-models" })
+                }
               />
             )}
             <SelectionTools

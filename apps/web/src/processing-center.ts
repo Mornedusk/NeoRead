@@ -23,6 +23,7 @@ type Center = {
   open: boolean;
   expanded: Record<string, StageKey | "current">;
   focusedId?: string;
+  trigger?: HTMLElement;
   focusRequest: number;
   locks: ReadonlySet<string>;
   batch?: BatchCommand;
@@ -45,13 +46,18 @@ export const useTelemetry = create<ReadonlyMap<string, ProcessingTelemetry>>(
 );
 const { getState: state, setState: update } = useTaskCenter;
 
-export function openTaskCenter(documentId?: string, stage?: StageKey) {
+export function openTaskCenter(
+  documentId?: string,
+  stage?: StageKey,
+  trigger?: HTMLElement,
+) {
   const { live, history, expanded, focusRequest, open } = state();
   const target =
     documentId &&
     [...live, ...history].find((r) => r.job.documentId === documentId);
   update({
     open: true,
+    trigger,
     focusedId: target ? target.id : undefined,
     focusRequest: focusRequest + 1,
     expanded: target
@@ -79,9 +85,10 @@ function newRun(
   job: Processing,
   before: Processing | undefined,
   since: number,
+  flow: ReturnType<typeof pipeline>,
 ) {
   return (
-    pipeline(job).participating.find(({ telemetry, key }) => {
+    flow.participating.find(({ telemetry, key }) => {
       const old = before?.telemetry?.[key];
       return (
         telemetry &&
@@ -100,7 +107,11 @@ function newRun(
   );
 }
 
-function createSession() {
+export type ProcessingClient = Pick<
+  typeof api,
+  "processing" | "setAssistance" | "process" | "localEngine"
+>;
+function createSession(client: ProcessingClient) {
   let sequence = 0;
   let baseline: Map<string, Processing> | undefined;
   let encoded = "[]";
@@ -162,14 +173,15 @@ function createSession() {
           old && JSON.stringify(old) === JSON.stringify(data) ? old : data,
         );
       }
-      if (flow.current) {
+      if (flow.tracked) {
         live.push({
           id: prior?.id ?? String(++sequence),
           job,
-          stage: flow.current.key,
+          stage: flow.current?.key ?? "layout",
         });
       } else if (flow.settled && baseline) {
-        const stage = prior?.stage ?? newRun(raw, before, previous.updated!);
+        const stage =
+          prior?.stage ?? newRun(raw, before, previous.updated!, flow);
         if (stage)
           finished.push({
             id: prior?.id ?? String(++sequence),
@@ -183,11 +195,12 @@ function createSession() {
     const history = previous.history.filter(
       (t) => !library || library.has(t.job.documentId),
     );
+    const finishedIds = new Set(finished.map((t) => t.id));
     const allFinished =
       fresh &&
       previous.live.some((t) => pipeline(t.job).active) &&
       !live.length &&
-      previous.live.every((t) => finished.some((f) => f.id === t.id)) &&
+      previous.live.every((t) => finishedIds.has(t.id)) &&
       !previous.error;
     if (allFinished) {
       clearTimeout(flash);
@@ -222,7 +235,7 @@ function createSession() {
     controller = new AbortController();
     const { signal } = controller;
     try {
-      const rows = await api.processing(signal);
+      const rows = await client.processing(signal);
       if (!signal.aborted) publishSnapshot(rows);
     } catch (e) {
       if (!signal.aborted)
@@ -251,6 +264,7 @@ function createSession() {
     } else if (!controller) void refresh();
   }
   return {
+    client,
     refresh,
     setLibrary(documents?: Document[]) {
       library = documents && new Set(documents.map((doc) => doc.id));
@@ -281,8 +295,15 @@ export function refreshProcessing() {
   return session?.refresh();
 }
 
-export function useProcessing(documents?: Document[]) {
-  const current = useMemo(createSession, []);
+export function processingClient() {
+  return session?.client ?? api;
+}
+
+export function useProcessing(
+  documents?: Document[],
+  client: ProcessingClient = api,
+) {
+  const current = useMemo(() => createSession(client), [client]);
   useLayoutEffect(() => current.setLibrary(documents), [current, documents]);
   useEffect(() => {
     session = current;
@@ -310,8 +331,11 @@ export async function runTask(job: Processing, command: Write) {
     !Object.values(pipeline(latest).commands).includes(command)
   )
     return "skipped";
+  const client = processingClient();
   await writeProcessing(id, () =>
-    command === "retry" ? api.process(id) : api.setAssistance(id, command),
+    command === "retry"
+      ? client.process(id)
+      : client.setAssistance(id, command),
   );
   return "success";
 }

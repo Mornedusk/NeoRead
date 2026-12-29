@@ -102,6 +102,7 @@ export function useReaderPanels({
     setTabHosts(actions && nav ? { actions, nav } : null);
   }, [active, tabsShown]);
   return {
+    active,
     immersive,
     left,
     right,
