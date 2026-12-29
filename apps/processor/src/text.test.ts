@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { extractTextSpans } from "./text";
 import { readingRegions } from "./layout";
 import { repairTextBlocks } from "./repair";
+import { hasVisualMath } from "./visual-math-gate";
 
 function documentWithForm(stream: string, form = "", grouped = false) {
   const objects = [
@@ -67,6 +68,27 @@ function metricPage(items: [string, string, number, number][], clip = false) {
     cleanup() {},
   } as unknown as PDFPageProxy;
 }
+
+it("keeps rotated margin text out of adjacent prose at both extraction scales", async () => {
+  const task = documentWithForm(
+    "BT /F1 16 Tf 0 1 -1 0 32 100 Tm (Vertical [margin] label) Tj /F1 10 Tf 6 Ts (x) Tj ET",
+  );
+  try {
+    const page = await (await task.promise).getPage(1);
+    for (const scale of [1, 2]) {
+      const [margin, script] = await extractTextSpans(page, scale);
+      expect(margin.bounds.width).toBeCloseTo(16 / 400);
+      expect(margin.bounds.x + margin.bounds.width).toBeLessThan(0.1);
+      expect(margin.bounds.height).toBeGreaterThan(0.3);
+      expect(margin.bounds.y + margin.bounds.height).toBeCloseTo(0.75);
+      expect(margin.em).toBeCloseTo(16 / 400);
+      expect(hasVisualMath([margin])).toBe(false);
+      expect(hasVisualMath([margin, script])).toBe(true);
+    }
+  } finally {
+    await task.destroy();
+  }
+});
 
 it("keeps the bottom corners of Eq. (2) with the formula on extraction and repair", async () => {
   const page = metricPage([

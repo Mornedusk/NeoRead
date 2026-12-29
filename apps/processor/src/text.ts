@@ -99,10 +99,40 @@ export async function extractTextSpans(
     const { ascent, heightFactor } = pdfFontVerticalMetrics(
       content.styles[item.fontName],
     );
-    const h = em * heightFactor;
-    const x = transform[4];
-    const y = transform[5] - em * ascent;
-    const w = Math.abs(item.width * scale);
+    // PDF.js reports advance along the baseline. Project the em box onto
+    // the page before testing ownership, including for rotated margin text.
+    const [a, b, , , originX, originY] = transform;
+    const advance = Math.abs(item.width * scale);
+    let x = originX,
+      y = originY - em * ascent,
+      w = advance,
+      h = em * heightFactor;
+    let rotated: TextSpan["rotated"];
+    if (b || a < 0) {
+      const length = Math.hypot(a, b);
+      const cos = a / length,
+        sin = b / length;
+      const baseline = cos * originY - sin * originX;
+      rotated = {
+        angle: Math.atan2(b, a),
+        baseline: baseline / height,
+        bounds: {
+          x: (cos * originX + sin * originY) / width,
+          y: (baseline - em * ascent) / height,
+          width: advance / width,
+          height: h / height,
+        },
+      };
+      const rect = [Infinity, Infinity, -Infinity, -Infinity];
+      Util.axialAlignedBoundingBox(
+        [0, -em * ascent, advance, h - em * ascent],
+        [cos, sin, -sin, cos, originX, originY],
+        rect,
+      );
+      [x, y] = rect;
+      w = rect[2] - x;
+      h = rect[3] - y;
+    }
     const placements = clips.get(item.fontName);
     if (placements) {
       const rect = [x, y, x + w, y + h];
@@ -148,7 +178,8 @@ export async function extractTextSpans(
       emWidth: em / width,
       bounds,
     };
-    if (heightFactor !== 1) span.em = em / height;
+    if (h !== em) span.em = em / height;
+    if (rotated) span.rotated = rotated;
     spans.push(span);
     const existing = rows.get(row);
     if (existing) existing.push(span);

@@ -47,6 +47,8 @@ export interface TextSpan {
   /** PDF text origin and horizontal em, normalized on their respective axes. */
   baseline?: number;
   emWidth?: number;
+  /** Geometry in the baseline frame for non-horizontal PDF text. */
+  rotated?: { angle: number; bounds: Box; baseline: number };
 }
 export const isAsset = (label: string) =>
   [

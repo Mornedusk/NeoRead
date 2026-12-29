@@ -192,12 +192,22 @@ function mathematical(row: Line) {
 }
 
 export function hasVisualMath(input: TextSpan[]) {
-  return (
-    input.some(
-      (s) =>
-        illegalControl.test(s.text) ||
-        /[\uFFFD\p{Co}]/u.test(s.text) ||
-        isPDFDelimiterAssembly(s.text),
-    ) || lines(runs(input)).some(mathematical)
-  );
+  // Compare type along its own baseline. A rotated line's advance is not
+  // delimiter height, and perpendicular runs cannot be each other's scripts.
+  const directions = new Map<number, TextSpan[]>();
+  for (const s of input) {
+    if (
+      illegalControl.test(s.text) ||
+      /[\uFFFD\p{Co}]/u.test(s.text) ||
+      isPDFDelimiterAssembly(s.text)
+    )
+      return true;
+    const angle = s.rotated?.angle ?? 0;
+    const group = directions.get(angle) ?? [];
+    group.push(s.rotated ? { ...s, ...s.rotated } : s);
+    directions.set(angle, group);
+  }
+  for (const group of directions.values())
+    if (lines(runs(group)).some(mathematical)) return true;
+  return false;
 }
