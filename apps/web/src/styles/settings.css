@@ -30,6 +30,7 @@
 /* Panels scroll up under the nav into the same fading blur as the assistant
    sidebar header (::before surface + 16px blur, ::after 4px blur). */
 .settings-tabs {
+  container: settings-tabs / inline-size;
   --surface: var(--popover);
   /* Fade ends just past where content rests (60px, as before the fade). */
   --settings-header-height: 64px;
@@ -63,17 +64,45 @@
   backdrop-filter: blur(4px);
   mask-image: linear-gradient(to bottom, #000 55%, #000b 78%, transparent);
 }
-.settings-nav.settings-nav {
+.settings-tabs > .settings-nav {
   position: relative;
   z-index: 2;
   width: 100%;
   height: 38px;
   flex-shrink: 0;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  scroll-behavior: auto;
 }
-.settings-nav [data-slot="tabs-trigger"] {
+.settings-tabs > .settings-nav::-webkit-scrollbar {
+  display: none;
+}
+.settings-tabs > .settings-nav > [data-slot="tabs-trigger"] {
+  flex: 1 0 0;
+  min-width: max-content;
+  white-space: nowrap;
   height: 32px;
   gap: 8px;
   padding-inline: 10px;
+}
+@container settings-tabs (width < 38rem) {
+  .settings-tabs > .settings-nav > [data-slot="tabs-trigger"] {
+    flex: 1 0 auto;
+    padding-inline: 6px;
+    gap: 0;
+  }
+  .settings-tabs > .settings-nav > [data-slot="tabs-trigger"] > svg {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-tabs > .settings-nav > *,
+  .settings-tabs > .settings-panel :is(button, [role="progressbar"] *) {
+    animation: none;
+    transition: none;
+  }
 }
 #settings-agent-connection,
 #settings-task-models {
@@ -136,6 +165,14 @@
 .settings-panel [data-settings-block] {
   scroll-margin-top: 46px;
   outline: none;
+}
+.settings-panel [data-settings-block]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+/* Reserve the initial controls above a model or layout deep link. */
+.settings-panel > :has(> [data-settings-loading]) {
+  min-height: 16rem;
 }
 .highlight-color-row {
   position: relative;

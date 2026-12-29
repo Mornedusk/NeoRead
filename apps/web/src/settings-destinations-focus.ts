@@ -7,14 +7,19 @@ export function useSettingsAnchor(
   tab: string,
   target?: SettingsTarget,
 ) {
-  const consumed = useRef<string | undefined>(undefined);
+  const consumed = useRef<SettingsTarget | undefined>(undefined);
   const anchor = target?.anchor;
   useLayoutEffect(() => {
     if (!open || !anchor) {
       consumed.current = undefined;
       return;
     }
-    if (tab !== target.tab || consumed.current === anchor) return;
+    if (consumed.current === target) return;
+    if (tab !== target.tab) {
+      // A manual tab change also cancels a pending delayed anchor.
+      consumed.current = target;
+      return;
+    }
     let frame = 0;
     const observe = new MutationObserver(schedule);
     function schedule() {
@@ -24,7 +29,7 @@ export function useSettingsAnchor(
         const element = document.getElementById(anchor!);
         if (!element || element.closest("[hidden]")) return;
         observe.disconnect();
-        consumed.current = anchor;
+        consumed.current = target;
         element.tabIndex = -1;
         element.focus({ preventScroll: true });
         element.scrollIntoView({ block: "start" });
@@ -41,5 +46,5 @@ export function useSettingsAnchor(
       observe.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [open, tab, anchor, target?.tab]);
+  }, [open, tab, anchor, target]);
 }

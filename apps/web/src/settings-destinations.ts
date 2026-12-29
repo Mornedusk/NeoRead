@@ -1,6 +1,7 @@
 /** Settings tabs. Announcements may link a tab by name (`neoread:settings/<tab>`). */
 export const settingsTabs = [
   "agent",
+  "engine",
   "display",
   "reading",
   "diagnostics",
@@ -17,6 +18,7 @@ export type SettingsTarget = {
 
 export const settingsTabLabels: Record<SettingsTab, string> = {
   agent: "Agent",
+  engine: "本地引擎",
   display: "显示",
   reading: "阅读",
   diagnostics: "诊断",
@@ -81,6 +83,27 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "prompt 自定义",
   },
   {
+    id: "settings-engine-hardware",
+    tab: "engine",
+    title: "硬件与加速",
+    keywords:
+      "本地引擎 硬件 加速 状态 设备 计算设备 显卡 独显 集显 显存 内存 检测 重新检测 重检 自动 CPU GPU Vulkan VRAM engine hardware device accelerator 槽 槽数 并发 并行 slots parallel concurrency NEOREAD_PADDLE_VL_SLOTS",
+  },
+  {
+    id: "settings-local-models",
+    tab: "engine",
+    title: "本地模型",
+    keywords:
+      "本地引擎 ocr 扫描 scan 文字识别 版面 视觉 模型 下载 下载源 安装 路径 目录 自定义 恢复默认 PaddleOCR PaddleOCR-VL PP-DocLayoutV4 layout vision model ONNX GGUF ModelScope Hugging Face HF Mirror 公式识别 表格识别",
+  },
+  {
+    id: "settings-layout",
+    tab: "engine",
+    title: "识别参数",
+    keywords:
+      "本地引擎 图片识别 layout 版面 解析 子图 置信度 图片 小图识别灵敏度 阈值 confidence figure panel",
+  },
+  {
     id: "settings-appearance",
     tab: "display",
     title: "外观",
@@ -129,22 +152,11 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "重排 reflow 复制 copy 悬停 hover 点击聚焦 focus",
   },
   {
-    id: "settings-local-models",
-    tab: "reading",
-    title: "本地模型",
-    keywords: "ocr 扫描 scan 文字识别 版面 视觉 模型 下载源 PaddleOCR",
-  },
-  {
-    id: "settings-layout",
-    tab: "reading",
-    title: "图片识别",
-    keywords: "layout 版面 解析 子图 置信度 图片",
-  },
-  {
     id: "settings-formula",
     tab: "reading",
-    title: "公式与表格识别",
-    keywords: "formula 公式 表格 table 转换 并发 concurrency 原图 image",
+    title: "正文翻译并发与公式表格显示",
+    keywords:
+      "同时翻译段数 正文 文本 翻译 translation formula 公式 表格 table 转换 并发 concurrency 原图 image 显示",
   },
   {
     id: "settings-highlight-colors",
@@ -207,6 +219,17 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "paper service 信息服务 订阅 额度",
   },
 ];
+
+/** A known block owns its tab, including links created before it moved. */
+export function normalizeSettingsTarget(
+  target?: SettingsTarget,
+): SettingsTarget {
+  if (!target || !settingsTabs.includes(target.tab)) return { tab: "agent" };
+  const block = settingsDestinations.find(({ id }) => id === target.anchor);
+  return block && settingAvailable(block.id)
+    ? { tab: block.tab, anchor: block.id }
+    : { tab: target.tab };
+}
 
 /** Destinations whose title or keywords contain every word of the query. */
 export function searchSettingsDestinations(

@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
 import {
+  normalizeSettingsTarget,
+  type SettingsTab,
   searchSettingsDestinations,
   settingsDestinations,
   settingsTabLabels,
@@ -58,4 +60,62 @@ it("lists only settings backed by usable desktop APIs", () => {
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("finds the engine sections in panel order and keeps translation in reading", () => {
+  expect(ids("本地引擎")).toEqual([
+    "settings-engine-hardware",
+    "settings-local-models",
+    "settings-layout",
+  ]);
+  for (const query of [
+    "显卡",
+    "本地引擎 显卡",
+    "NEOREAD_PADDLE_VL_SLOTS",
+    "GPU",
+    "硬件 加速",
+    "engine VRAM",
+  ])
+    expect(ids(query)).toEqual(["settings-engine-hardware"]);
+  for (const query of [
+    "本地引擎 下载源",
+    "PaddleOCR",
+    "PP-DocLayoutV4",
+    "Hugging Face",
+    "GGUF",
+    "公式识别",
+  ])
+    expect(ids(query)).toEqual(["settings-local-models"]);
+  for (const query of ["图片识别", "小图识别灵敏度", "figure panel"])
+    expect(ids(query)).toEqual(["settings-layout"]);
+  for (const query of ["正文翻译并发", "公式 原图", "同时翻译段数"])
+    expect(ids(query)).toEqual(["settings-formula"]);
+  expect(ids("concurrency")).toEqual([
+    "settings-engine-hardware",
+    "settings-formula",
+  ]);
+  expect(ids("e").length).toBe(8);
+});
+
+it("normalizes legacy anchors without redirecting generic reading links or observing unsupported targets", () => {
+  for (const anchor of ["settings-local-models", "settings-layout"])
+    expect(normalizeSettingsTarget({ tab: "reading", anchor })).toEqual({
+      tab: "engine",
+      anchor,
+    });
+  expect(normalizeSettingsTarget({ tab: "reading" })).toEqual({
+    tab: "reading",
+  });
+  expect(
+    normalizeSettingsTarget({ tab: "reading", anchor: "unknown" }),
+  ).toEqual({ tab: "reading" });
+  expect(
+    normalizeSettingsTarget({ tab: "diagnostics", anchor: "settings-proxy" }),
+  ).toEqual({ tab: "diagnostics" });
+  expect(
+    normalizeSettingsTarget({ tab: "engine", anchor: "settings-formula" }),
+  ).toEqual({ tab: "reading", anchor: "settings-formula" });
+  expect(normalizeSettingsTarget({ tab: "invalid" as SettingsTab })).toEqual({
+    tab: "agent",
+  });
 });

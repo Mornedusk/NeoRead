@@ -1,7 +1,7 @@
 import type { ReaderTheme } from "@neoread/core";
 import { Slider } from "@neoread/ui/components/slider";
 
-/** PDF layout parsing options in the reading settings; apply to later parses. */
+/** PDF layout parsing options in the local engine settings; apply to later parses. */
 export function LayoutSettings({
   theme,
   setTheme,
@@ -13,9 +13,9 @@ export function LayoutSettings({
   return (
     <section className="space-y-3">
       <div>
-        <h3 className="text-sm font-medium">图片识别</h3>
+        <h3 className="text-sm font-medium">识别参数</h3>
         <p className="text-xs leading-5 text-muted-foreground">
-          调低更容易识别出小图，但也可能误判
+          调低阈值更容易识别小图，也可能误判。仅影响后续解析。
         </p>
       </div>
       <div className="flex items-center justify-between gap-4 text-sm">

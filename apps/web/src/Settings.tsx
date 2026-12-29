@@ -1,4 +1,4 @@
-import { tone } from "./tone";
+import { tone, type Tone } from "./tone";
 import { AgentDeck } from "./AgentDeck";
 import { ModelSelector, saveConfig } from "./ModelSelector";
 import { Switch } from "@neoread/ui/components/switch";
@@ -7,12 +7,29 @@ import { PaperServiceSettings } from "./papers/PaperServiceSettings";
 import { AutoTranslationSettings } from "./papers/AutoTranslationSettings";
 import { TranslationPromptSettings } from "./TranslationPromptSettings";
 import { CustomPromptSettings } from "./CustomPromptSettings";
-import { useLayoutEffect, useRef, useState } from "react";
-import { settingAvailable, type SettingsTarget } from "./settings-destinations";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  normalizeSettingsTarget,
+  settingAvailable,
+  settingsTabs,
+  settingsTabLabels,
+  type SettingsTab,
+  type SettingsTarget,
+} from "./settings-destinations";
+import { EngineHardwareSettings } from "./EngineHardwareSettings";
 import { LocalModelSettings } from "./LocalModelSettings";
 import { LayoutSettings } from "./LayoutSettings";
 import { FormulaSettings } from "./FormulaSettings";
-import { FileText, Bot, Highlighter, Monitor, RotateCcw } from "lucide-react";
+import {
+  FileText,
+  Bot,
+  Cpu,
+  Highlighter,
+  Library,
+  type LucideIcon,
+  Monitor,
+  RotateCcw,
+} from "lucide-react";
 import { LegacyAnnotationMigration } from "./LegacyAnnotationMigration";
 import { DiagnosticExport } from "./DiagnosticExport";
 import { PaperRefreshSettings } from "./PaperRefreshSettings";
@@ -43,7 +60,6 @@ import {
 import { HighlightColorsEditor } from "./HighlightColorsEditor";
 import { ProxySettings } from "./ProxySettings";
 import { updateLibraryPreferences, useReaderStore } from "./store";
-import { Library } from "lucide-react";
 import { Checkbox } from "@neoread/ui/components/checkbox";
 import { toast } from "sonner";
 import { savePaperPreferences } from "./papers/actions";
@@ -114,6 +130,26 @@ function BrandColorSetting({
   );
 }
 
+const tabIcons: Record<SettingsTab, [LucideIcon, Tone]> = {
+  agent: [Bot, "agent"],
+  engine: [Cpu, "archive"],
+  display: [Monitor, "reading"],
+  reading: [Highlighter, "attention"],
+  diagnostics: [FileText, "discovery"],
+  papers: [Library, "library"],
+};
+
+// Scroll only the horizontal strip, leaving the dialog and its panel in place.
+function revealTab(button: HTMLElement | null) {
+  const nav = button?.parentElement;
+  if (!button || !nav || nav.scrollWidth <= nav.clientWidth) return;
+  const left = button.offsetLeft - 3;
+  const right = button.offsetLeft + button.offsetWidth + 3;
+  if (left < nav.scrollLeft) nav.scrollLeft = left;
+  else if (right > nav.scrollLeft + nav.clientWidth)
+    nav.scrollLeft = right - nav.clientWidth;
+}
+
 export function Settings({
   open,
   onOpenChange,
@@ -124,11 +160,19 @@ export function Settings({
   /** Opens on the given target, e.g. from a notification or quick search. */
   target?: SettingsTarget;
 }) {
-  const [tab, setTab] = useState<string>("agent");
-  useLayoutEffect(() => {
-    if (open) setTab(target?.tab ?? "agent");
-  }, [open, target?.tab]);
-  useSettingsAnchor(open, tab, target);
+  // Resolve before rendering any mounted panel. A new open or navigation
+  // must never activate the last session's tab, even for one effect cycle.
+  const destination = useMemo(
+    () => normalizeSettingsTarget(target),
+    [open, target],
+  );
+  const [selection, select] = useState<{
+    destination: SettingsTarget;
+    tab: string;
+  }>();
+  const tab =
+    selection?.destination === destination ? selection.tab : destination.tab;
+  useSettingsAnchor(open, tab, destination);
   const theme = useReaderStore((state) => state.theme);
   const setTheme = useReaderStore((state) => state.setTheme);
   const config = useReaderStore((state) => state.aiConfig);
@@ -144,32 +188,40 @@ export function Settings({
         <DialogHeader>
           <DialogTitle>设置</DialogTitle>
           <DialogDescription className="sr-only">
-            Agent 连接、显示、阅读、诊断与文献库
+            Agent 连接、本地引擎、显示、阅读、诊断与文献库
           </DialogDescription>
         </DialogHeader>
-        <Tabs value={tab} onValueChange={setTab} className="settings-tabs">
+        <Tabs
+          value={tab}
+          onValueChange={(tab) => select({ destination, tab })}
+          className="settings-tabs"
+        >
           <TabsList aria-label="设置分类" className="settings-nav">
-            <TabsTrigger value="agent">
-              <Bot {...tone("agent")} />
-              Agent
-            </TabsTrigger>
-            <TabsTrigger value="display">
-              <Monitor {...tone("reading")} />
-              显示
-            </TabsTrigger>
-            <TabsTrigger value="reading">
-              <Highlighter {...tone("attention")} />
-              阅读
-            </TabsTrigger>
-            <TabsTrigger value="diagnostics">
-              <FileText {...tone("discovery")} />
-              诊断
-            </TabsTrigger>
-            <TabsTrigger value="papers">
-              <Library {...tone("library")} />
-              文献库
-            </TabsTrigger>
+            {settingsTabs.map((name) => {
+              const [Icon, color] = tabIcons[name];
+              return (
+                <TabsTrigger
+                  value={name}
+                  key={name}
+                  ref={tab === name ? revealTab : undefined}
+                  onFocus={(event) => revealTab(event.currentTarget)}
+                >
+                  <Icon {...tone(color)} aria-hidden="true" />
+                  {settingsTabLabels[name]}
+                </TabsTrigger>
+              );
+            })}
           </TabsList>
+          <TabsContent value="engine" className="settings-panel" keepMounted>
+            <EngineHardwareSettings
+              open={open}
+              active={open && tab === "engine"}
+            />
+            <LocalModelSettings open={open} active={open && tab === "engine"} />
+            <div id="settings-layout" data-settings-block>
+              <LayoutSettings theme={theme} setTheme={setTheme} />
+            </div>
+          </TabsContent>
           <TabsContent
             value="diagnostics"
             className="settings-panel"
@@ -450,10 +502,6 @@ export function Settings({
                 />
               </div>
             </section>
-            <LocalModelSettings open={open} />
-            <div id="settings-layout" data-settings-block>
-              <LayoutSettings theme={theme} setTheme={setTheme} />
-            </div>
             <div id="settings-formula" data-settings-block>
               <FormulaSettings theme={theme} setTheme={setTheme} />
             </div>

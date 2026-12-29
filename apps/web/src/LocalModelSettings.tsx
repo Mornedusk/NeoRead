@@ -1,12 +1,13 @@
 import { chooseDirectory } from "./choose-directory";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api, type LocalModels, type LocalModelID } from "@neoread/api";
+import { useSettingsSnapshot } from "./useSettingsSnapshot";
 import { Button } from "@neoread/ui/components/button";
 import { Progress } from "@neoread/ui/components/progress";
 
 const titles = {
   layout: "版面分析 · PP-DocLayoutV4",
-  vision: "文字、公式与表格 · PaddleOCR-VL-1.8",
+  vision: "视觉识别 · PaddleOCR-VL-1.8",
 };
 const origins = {
   custom: "自定义",
@@ -31,64 +32,45 @@ function size(bytes: number) {
   return (bytes / 1000000).toFixed(1) + " MB";
 }
 
-export function LocalModelSettings({ open }: { open: boolean }) {
-  const [models, setModels] = useState<LocalModels>();
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState<LocalModelID>();
-  const [path, setPath] = useState("");
-  useEffect(() => {
-    if (!open) {
-      setModels(undefined);
-      setError("");
-      setEditing(undefined);
-      return;
-    }
-    if (
-      busy ||
-      (models && !ids.some((id) => models[id].state === "downloading"))
-    )
-      return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function read() {
-      try {
-        const data = await api.localModels(controller.signal);
-        if (controller.signal.aborted) return;
-        setModels(data);
-      } catch (e) {
-        if (!controller.signal.aborted) setError((e as Error).message);
-      }
-    }
-    if (models) timer = setTimeout(read, 500);
-    else void read();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [open, busy, models]);
-  async function run(action: () => Promise<LocalModels | undefined>) {
-    setBusy(true);
-    setError("");
-    try {
-      const data = await action();
-      if (data) {
-        setModels(data);
-        setEditing(undefined);
-      }
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
+function interval(models: LocalModels) {
+  return ids.some((id) => models[id].state === "downloading") ? 500 : undefined;
+}
+
+export function LocalModelSettings({
+  open,
+  active,
+}: {
+  open: boolean;
+  active: boolean;
+}) {
   return (
     <section
       id="settings-local-models"
-      tabIndex={-1}
-      className="space-y-3 outline-none"
+      data-settings-block
+      className="min-w-0 space-y-3"
     >
-      <div className="flex items-center justify-between gap-3">
+      {open && <ModelSession active={active} />}
+    </section>
+  );
+}
+
+function ModelSession({ active }: { active: boolean }) {
+  const {
+    snapshot: models,
+    error,
+    busy,
+    run,
+    retry,
+  } = useSettingsSnapshot(active, api.localModels, interval);
+  const [editing, setEditing] = useState<LocalModelID>();
+  const [path, setPath] = useState("");
+  return (
+    <>
+      <div
+        className="flex flex-wrap items-center justify-between gap-3"
+        aria-busy={busy || (!models && !error)}
+        data-settings-loading={(!models && !error) || undefined}
+      >
         <h3 className="text-sm font-medium">本地模型</h3>
         {models && (
           <label className="flex items-center gap-2 text-xs">
@@ -112,16 +94,32 @@ export function LocalModelSettings({ open }: { open: boolean }) {
         )}
       </div>
       {error && (
-        <div role="alert" className="text-xs text-destructive">
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 text-xs text-destructive"
+        >
           {error}
+          <Button size="sm" variant="outline" onClick={retry}>
+            重试
+          </Button>
         </div>
       )}
       {models &&
         ids.map((id) => {
           const model = models[id],
             downloading = model.state === "downloading";
-          const save = (customPath: string) =>
-            api.updateLocalModels({ id, customPath });
+          const save = (input?: string) =>
+            run(
+              async (session) => {
+                const customPath =
+                  input ?? ((await chooseDirectory()) || undefined);
+                if (session.aborted || customPath === undefined) return;
+                return api.updateLocalModels({ id, customPath });
+              },
+              () => {
+                if (editing === id) setEditing(undefined);
+              },
+            );
           return (
             <div
               key={id}
@@ -171,12 +169,7 @@ export function LocalModelSettings({ open }: { open: boolean }) {
                   size="sm"
                   variant="outline"
                   disabled={busy || downloading}
-                  onClick={() =>
-                    void run(async () => {
-                      const directory = await chooseDirectory();
-                      if (directory) return save(directory);
-                    })
-                  }
+                  onClick={() => void save()}
                 >
                   选择本地路径
                 </Button>
@@ -196,7 +189,7 @@ export function LocalModelSettings({ open }: { open: boolean }) {
                     size="sm"
                     variant="ghost"
                     disabled={busy || downloading}
-                    onClick={() => void run(() => save(""))}
+                    onClick={() => void save("")}
                   >
                     恢复默认
                   </Button>
@@ -210,13 +203,14 @@ export function LocalModelSettings({ open }: { open: boolean }) {
                     placeholder={
                       id === "layout" ? "ONNX 文件或目录" : "GGUF 模型目录"
                     }
+                    disabled={busy || downloading}
                     value={path}
                     onChange={(e) => setPath(e.target.value)}
                   />
                   <Button
                     size="sm"
-                    disabled={busy || !path.trim()}
-                    onClick={() => void run(() => save(path))}
+                    disabled={busy || downloading || !path.trim()}
+                    onClick={() => void save(path)}
                   >
                     保存
                   </Button>
@@ -225,6 +219,6 @@ export function LocalModelSettings({ open }: { open: boolean }) {
             </div>
           );
         })}
-    </section>
+    </>
   );
 }

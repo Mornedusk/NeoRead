@@ -13,10 +13,12 @@ import type {
 } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Settings } from "./Settings";
-vi.mock("./LocalModelSettings", () => ({ LocalModelSettings: () => null }));
+import type { SettingsTarget } from "./settings-destinations";
 
 vi.mock("@neoread/api", () => ({
   api: {
+    localEngine: vi.fn(),
+    localModels: vi.fn(),
     journalRankConfig: vi.fn(async () => ({
       enabled: true,
       hasKey: false,
@@ -67,9 +69,11 @@ let root: Root;
 let host: HTMLDivElement;
 let config: AIConfig;
 let providers: Provider[];
-const render = async (open = true) => {
+const render = async (open = true, target?: SettingsTarget) => {
   await act(async () =>
-    root.render(<Settings open={open} onOpenChange={() => {}} />),
+    root.render(
+      <Settings target={target} open={open} onOpenChange={() => {}} />,
+    ),
   );
 };
 beforeEach(() => {
@@ -501,4 +505,88 @@ it("does not authorize a changed program on rename or replay a stale draft", asy
   expect(submit.disabled).toBe(true);
   expect(host.textContent).toContain("清单已更新");
   expect(api.scanProviders).toHaveBeenCalledTimes(1);
+});
+
+it("mounts three unique engine sections, redirects moved anchors once per navigation, and never probes on reading or Agent", async () => {
+  const frame = async () =>
+    act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+  const reading = { tab: "reading" } as const;
+  const target = { ...reading, anchor: "settings-local-models" };
+  const scroll = vi.fn();
+  const hardware = pending<Awaited<ReturnType<typeof api.localEngine>>>();
+  vi.mocked(api.localEngine).mockReturnValue(hardware.promise);
+  vi.mocked(api.localModels).mockRejectedValue(new Error("offline"));
+  await render();
+  const tabs = [
+    ...host.querySelectorAll<HTMLButtonElement>(".settings-nav > [role=tab]"),
+  ];
+  expect(tabs.map((el) => el.textContent)).toEqual([
+    "Agent",
+    "本地引擎",
+    "显示",
+    "阅读",
+    "诊断",
+    "文献库",
+  ]);
+  const engine = tabs[1],
+    nav = engine.parentElement!;
+  expect(
+    engine.querySelector('svg[data-tone="archive"][aria-hidden="true"]'),
+  ).toBeTruthy();
+  await render(true, reading);
+  expect(
+    host.querySelector("#settings-formula")!.closest("[hidden]"),
+  ).toBeNull();
+  expect(api.localEngine).not.toHaveBeenCalled();
+  expect(api.localModels).not.toHaveBeenCalled();
+  const ids = [
+    "settings-engine-hardware",
+    "settings-local-models",
+    "settings-layout",
+  ];
+  const model = host.querySelector<HTMLElement>("#settings-local-models")!;
+  model.scrollIntoView = scroll;
+  expect([...model.parentElement!.children].map((el) => el.id)).toEqual(ids);
+  for (const id of ids)
+    expect(
+      host.querySelectorAll("#" + id + "[data-settings-block]"),
+    ).toHaveLength(1);
+  expect(model.closest("[hidden]")).toBeTruthy();
+  Object.defineProperties(nav, {
+    clientWidth: { value: 100 },
+    scrollWidth: { value: 300 },
+  });
+  Object.defineProperties(engine, {
+    offsetLeft: { value: 90 },
+    offsetWidth: { value: 70 },
+  });
+  await render(true, target);
+  await frame();
+  expect(nav.scrollLeft).toBe(63);
+  expect(engine.getAttribute("aria-selected")).toBe("true");
+  expect(api.localEngine).toHaveBeenCalledOnce();
+  expect(api.localModels).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(model);
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "start" });
+  await act(async () => {
+    tabs[3].click();
+  });
+  expect(vi.mocked(api.localEngine).mock.calls[0][0]?.aborted).toBe(true);
+  await act(async () => {
+    engine.click();
+    engine.focus();
+  });
+  await render(true, target);
+  await frame();
+  expect(document.activeElement).toBe(engine);
+  expect(scroll).toHaveBeenCalledOnce();
+  await render(true, { ...target });
+  await frame();
+  expect(scroll).toHaveBeenCalledTimes(2);
+  await render(false);
+  await render();
+  expect(api.localEngine).toHaveBeenCalledTimes(2);
+  expect(api.localModels).toHaveBeenCalledTimes(2);
 });

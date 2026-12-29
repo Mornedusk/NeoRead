@@ -10,11 +10,9 @@ it("focuses a delayed model block exactly once, after it mounts", async () => {
   document.body.append(host);
   const root = createRoot(host);
   const scroll = vi.fn();
+  const target = { tab: "agent", anchor: "settings-task-models" } as const;
   function Panel({ loaded }: { loaded: boolean }) {
-    useSettingsAnchor(true, "agent", {
-      tab: "agent",
-      anchor: "settings-task-models",
-    });
+    useSettingsAnchor(true, "agent", target);
     return loaded ? (
       <div
         id="settings-task-models"
