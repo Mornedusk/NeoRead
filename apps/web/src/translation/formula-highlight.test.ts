@@ -60,16 +60,16 @@ it("marks a touched formula whole and clears it with its highlight", () => {
   range.setStart(textOf("maps "), 1);
   range.setEnd(textOf("x"), 1);
   markFormulas(host, "selection", [range]);
-  markFormulas(host, "neoread-sentences-a-highlight-ffcc00", [runRange("1")]);
+  markFormulas(host, "neoread-reading-a-highlight-ffcc00", [runRange("1")]);
   expect(formula.dataset.formulaHighlight?.split(" ").sort()).toEqual([
-    "neoread-sentences-a-highlight-ffcc00",
+    "neoread-reading-a-highlight-ffcc00",
     "selection",
   ]);
   markFormulas(host, "selection", []);
   expect(formula.dataset.formulaHighlight).toBe(
-    "neoread-sentences-a-highlight-ffcc00",
+    "neoread-reading-a-highlight-ffcc00",
   );
-  clearFormulaMarks(host, "neoread-sentences-a");
+  clearFormulaMarks(host, "neoread-reading-a");
   expect(formula.hasAttribute("data-formula-highlight")).toBe(false);
 });
 

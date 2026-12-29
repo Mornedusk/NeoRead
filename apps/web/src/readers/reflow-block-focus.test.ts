@@ -12,8 +12,7 @@ import {
 
 let container: HTMLDivElement;
 let overlay: ReflowBlockOverlay;
-const onHover = vi.fn(),
-  onFocus = vi.fn(),
+const onFocus = vi.fn(),
   onAction = vi.fn();
 const block = (id: string, image?: string): PDFBlock => ({
   id,
@@ -50,7 +49,6 @@ beforeEach(() => {
   rect(container.querySelector('[data-reflow-block="pic"]')!, 1800);
   overlay = new ReflowBlockOverlay(
     container,
-    onHover,
     onFocus,
     () => [block("p"), block("m"), block("tall"), block("pic", "img/a.png")],
     onAction,
@@ -80,20 +78,18 @@ it("identifies paragraphs and the shared runs of mixed containers", () => {
   });
 });
 
-it("shows the hover box and reports the hovered block", () => {
+it("shows the hover box for the active block", () => {
   const run = container.querySelectorAll("[data-reflow-block=m]")[1];
   run.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
   const box = container.querySelector<HTMLElement>(".neoread-block-hover")!;
   expect(box.dataset.blockId).toBe("m");
   expect(box.style.top).toBe("96px");
-  expect(onHover).toHaveBeenLastCalledWith("m");
   vi.useFakeTimers();
   container.dispatchEvent(new MouseEvent("pointerleave"));
   expect(box.isConnected).toBe(true);
   vi.advanceTimersByTime(blockActionsHold);
   vi.useRealTimers();
   expect(container.querySelector(".neoread-block-hover")).toBeNull();
-  expect(onHover).toHaveBeenLastCalledWith(null);
 });
 
 it("focuses a clicked block but not after a drag or text selection", () => {
@@ -221,7 +217,6 @@ it("keeps the toolbar reachable across the box margin above the block", () => {
   expect(box()?.dataset.blockId).toBe("p");
   at(container.querySelector('[data-block-action="copy"]')!, 230, 590);
   expect(box()?.dataset.blockId).toBe("p");
-  expect(onHover).not.toHaveBeenLastCalledWith(null);
   // Outside the box the hover ends after the hold.
   vi.useFakeTimers();
   at(section, 230, 580);
@@ -229,7 +224,6 @@ it("keeps the toolbar reachable across the box margin above the block", () => {
   vi.advanceTimersByTime(blockActionsHold);
   vi.useRealTimers();
   expect(box()).toBeNull();
-  expect(onHover).toHaveBeenLastCalledWith(null);
 });
 
 it("covers a reflowed translation placed after a mixed block's runs", () => {

@@ -30,7 +30,6 @@ import {
   Monitor,
   RotateCcw,
 } from "lucide-react";
-import { LegacyAnnotationMigration } from "./LegacyAnnotationMigration";
 import { DiagnosticExport } from "./DiagnosticExport";
 import { PaperRefreshSettings } from "./PaperRefreshSettings";
 import { PaperTitleTranslationSettings } from "./PaperTitleTranslationSettings";
@@ -237,9 +236,6 @@ export function Settings({
             </section>
             <section id="settings-title-translation" data-settings-block>
               <PaperTitleTranslationSettings />
-            </section>
-            <section id="settings-annotation-migration" data-settings-block>
-              <LegacyAnnotationMigration />
             </section>
             <section id="settings-logs" data-settings-block>
               <div className="flex items-start justify-between gap-3">
@@ -463,21 +459,6 @@ export function Settings({
                   checked={theme.autoCopySelection === true}
                   onCheckedChange={(checked) =>
                     setTheme({ autoCopySelection: !!checked })
-                  }
-                />
-              </div>
-              <div className="flex items-center justify-between gap-4 text-sm">
-                <span>
-                  悬停时对照原文和译文
-                  <span className="block text-xs text-muted-foreground">
-                    悬停时提示另一侧对应的完整句子
-                  </span>
-                </span>
-                <Switch
-                  aria-label="悬停时对照原文和译文"
-                  checked={theme.linkTranslationAnnotations !== false}
-                  onCheckedChange={(checked) =>
-                    setTheme({ linkTranslationAnnotations: !!checked })
                   }
                 />
               </div>

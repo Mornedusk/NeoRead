@@ -70,40 +70,32 @@ type targetFormula struct {
 
 func (targetMathParser) Trigger() []byte { return []byte{'$', '\\'} }
 func (targetMathParser) Parse(_ ast.Node, reader text.Reader, _ parser.Context) ast.Node {
-	line, seg := reader.PeekLine()
-	open, close, delimiter := "$", "$", "$"
-	switch {
-	case bytes.HasPrefix(line, []byte("\\(")):
-		open, close = "\\(", "\\)"
-	case bytes.HasPrefix(line, []byte("\\[")):
-		open, close, delimiter = "\\[", "\\]", "$$"
-	case bytes.HasPrefix(line, []byte("$$")):
-		open, close, delimiter = "$$", "$$", "$$"
-	case line[0] != '$':
+	original, seg := reader.Position()
+	last := reader.Source()
+	size, delimiter := mathSpan(last[seg.Start:])
+	if size <= 0 {
 		return nil
 	}
-	reader.Advance(len(open))
+	stop := seg.Start + size
+	// Do not consume Markdown block boundaries or list indentation.
 	for {
 		line, pos := reader.PeekLine()
-		if len(line) == 0 {
+		if len(line) == 0 || pos.Start >= stop {
+			reader.SetPosition(original, seg)
 			return nil
 		}
-		for i := 0; i < len(line); i++ {
-			if bytes.HasPrefix(line[i:], []byte(close)) {
-				end := pos.Start + i
-				value := strings.TrimSpace(string(reader.Source()[seg.Start+len(open) : end]))
-				if value == "" {
-					return nil
-				}
-				reader.Advance(i + len(close))
-				return &targetFormula{ast.NewString([]byte(delimiter + value + delimiter)), seg.Start, end + len(close)}
-			}
-			if line[i] == '\\' {
-				i++
-			}
+		if stop <= pos.Stop {
+			reader.Advance(stop - pos.Start)
+			break
 		}
 		reader.AdvanceLine()
 	}
+	width := 1
+	if last[seg.Start] == '\\' || len(delimiter) == 2 {
+		width = 2
+	}
+	value := strings.TrimSpace(string(last[seg.Start+width : stop-width]))
+	return &targetFormula{ast.NewString([]byte(delimiter + value + delimiter)), seg.Start, stop}
 }
 
 var targetParser = goldmark.New(goldmark.WithExtensions(extension.GFM),
@@ -208,64 +200,4 @@ func markdownReference(source string) (string, int) {
 		}
 	}
 	return "", 0
-}
-
-// The current reader renders each sentence separately, concatenating their
-// visible text without the line breaks inserted by Markdown export.
-type markTextModel struct {
-	targetProjection
-	target string
-	starts []int // Markdown byte positions in the exported paragraph
-}
-
-func newMarkTextModel(targets []string) *markTextModel {
-	model := &markTextModel{target: strings.Join(targets, "")}
-	var visible strings.Builder
-	src, plain := 0, 0
-	for _, target := range targets {
-		model.starts = append(model.starts, src)
-		p := projectTarget(target)
-		for _, atom := range p.atoms {
-			atom.start += plain
-			atom.end += plain
-			atom.src += src
-			atom.stop += src
-			model.atoms = append(model.atoms, atom)
-		}
-		visible.WriteString(p.visible)
-		src += len(target) + 1
-		plain += utf16Length(p.visible)
-	}
-	model.visible = visible.String()
-	return model
-}
-
-func (model *markTextModel) sentence(src int) int {
-	return sort.SearchInts(model.starts, src+1) - 1
-}
-
-func (model *markTextModel) locate(part translationMarkRange) (quoteMatch, []targetAtom) {
-	quote := part.Quote
-	if part.MatchedQuote != "" {
-		quote = part.MatchedQuote
-	}
-	saved := part.RenderedText
-	if saved == "" {
-		saved = part.TargetText
-	}
-	start, end := part.Start, part.End
-	// Older table captions counted the status prefix. Shift only when the
-	// Markdown version is identical and the saved selection proves the suffix.
-	if saved != model.visible && part.TargetText == model.target && strings.HasSuffix(saved, model.visible) {
-		shift := utf16Length(saved[:len(saved)-len(model.visible)])
-		if old, ok := textMarkSlice(saved, start, end); ok && strings.TrimSpace(old) == strings.TrimSpace(quote) && start >= shift {
-			saved, start, end = model.visible, start-shift, end-shift
-		}
-	}
-	match, ok := model.matchQuote(quote, saved, start, end)
-	if !ok {
-		return quoteMatch{}, nil
-	}
-	atoms, _ := model.selection(match.start, match.end)
-	return match, atoms
 }

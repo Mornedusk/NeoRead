@@ -63,25 +63,25 @@ func TestReparseStreamRejectsReusedBlockFromNewSourceGeneration(t *testing.T) {
 			}
 			newItem := newTranslation(fresh.Blocks[0])
 			newItem.Status = "complete"
-			newItem.Sentences = []TranslationSentence{{Source: fresh.Blocks[0].Text, Target: "新版本译文"}}
-			if err := s.translation.saveTranslation("doc", newItem); err != nil {
+			newItem.Target = "新版本译文"
+			if err := s.translation.saveTranslation("doc", newItem, layoutManifest{}); err != nil {
 				t.Fatal(err)
 			}
 			oldItem := newTranslation(old.Blocks[0])
 			oldItem.Status = "complete"
-			oldItem.Sentences = []TranslationSentence{{Source: old.Blocks[0].Text, Target: "同版本更新"}}
-			if err := s.translation.saveTranslation("doc", oldItem); err != nil {
+			oldItem.Target = "同版本更新"
+			if err := s.translation.saveTranslation("doc", oldItem, layoutManifest{}); err != nil {
 				t.Fatal(err)
 			}
 			var got TranslationBlock
-			if err := json.Unmarshal([]byte(nextReparseStreamData(t, scan)), &got); err != nil || got.SourceHash != oldItem.SourceHash || got.Sentences[0].Target != "同版本更新" {
+			if err := json.Unmarshal([]byte(nextReparseStreamData(t, scan)), &got); err != nil || got.SourceHash != oldItem.SourceHash || got.Target != "同版本更新" {
 				t.Fatal("new generation leaked into the old source connection", got, err)
 			}
 			added := fresh.Blocks[0]
 			added.ID = "p2-b1"
 			addedItem := newTranslation(added)
 			addedItem.Status = "running"
-			if err := s.translation.saveTranslation("doc", addedItem); err != nil {
+			if err := s.translation.saveTranslation("doc", addedItem, layoutManifest{}); err != nil {
 				t.Fatal(err)
 			}
 			if err := json.Unmarshal([]byte(nextReparseStreamData(t, scan)), &got); err != nil || got.BlockID != "p2-b1" {
@@ -89,7 +89,7 @@ func TestReparseStreamRejectsReusedBlockFromNewSourceGeneration(t *testing.T) {
 			}
 			_, newScan := openReparseTranslationStream(t, server)
 			var snapshot []TranslationBlock
-			if err := json.Unmarshal([]byte(nextReparseStreamData(t, newScan)), &snapshot); err != nil || snapshot[0].SourceHash != newItem.SourceHash || snapshot[0].Sentences[0].Target != "新版本译文" {
+			if err := json.Unmarshal([]byte(nextReparseStreamData(t, newScan)), &snapshot); err != nil || snapshot[0].SourceHash != newItem.SourceHash || snapshot[0].Target != "新版本译文" {
 				t.Fatal("reconnection did not adopt the new source generation", snapshot, err)
 			}
 		})

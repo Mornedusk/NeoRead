@@ -20,8 +20,8 @@ func completedTranslationFixture(t *testing.T) (*Server, Processing, layoutManif
 	for _, b := range m.Blocks {
 		tx := newTranslation(b)
 		tx.Status = "complete"
-		tx.Sentences = []TranslationSentence{{Source: b.Text, Target: "旧译文"}}
-		if err := s.translation.saveTranslation("doc", tx); err != nil {
+		tx.Target = "旧译文"
+		if err := s.translation.saveTranslation("doc", tx, layoutManifest{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -44,7 +44,7 @@ func assertVisibleOldTranslation(t *testing.T, s *Server) {
 		t.Fatal(out.Code, out.Body.String())
 	}
 	for _, item := range items[:2] {
-		if item.Status != "complete" || len(item.Sentences) != 1 || item.Sentences[0].Target != "旧译文" {
+		if item.Status != "complete" || item.Target != "旧译文" {
 			t.Fatalf("old translation lost: %+v", item)
 		}
 	}
@@ -60,7 +60,7 @@ func TestRetranslationPreservesTextFormulasAndSnapshotAcrossRestart(t *testing.T
 	}
 	f := newTranslation(formula)
 	f.Status, f.FormulaMarkdown = "complete", "$$x$$"
-	if err := s.translation.saveTranslation("doc", f); err != nil {
+	if err := s.translation.saveTranslation("doc", f, layoutManifest{}); err != nil {
 		t.Fatal(err)
 	}
 	oldPrompt := "自然中文，保留术语"
@@ -156,7 +156,7 @@ func TestRetranslationWaitsForProviderCompletionAndRetainsFailedOutput(t *testin
 				assertVisibleOldTranslation(t, s)
 			} else {
 				visible, _ := s.visibleTranslations("doc", m)
-				if attempt.err != nil || visible[0].Sentences[0].Target != "译文。" {
+				if attempt.err != nil || visible[0].Target != "译文。" {
 					t.Fatal(attempt.err, visible)
 				}
 				previous, _ := s.translation.translationPrevious("doc", m.translationParagraphs())
@@ -218,7 +218,7 @@ func TestRetranslationRunsThroughExistingLaneAndClearsRestartState(t *testing.T)
 		t.Fatal(p)
 	}
 	visible, _ := s.visibleTranslations("doc", m)
-	if visible[0].Sentences[0].Target != "译文。" {
+	if visible[0].Target != "译文。" {
 		t.Fatal(visible)
 	}
 }
@@ -233,14 +233,14 @@ func TestRetranslationFailureVisibleWithPreviousTranslationPreserved(t *testing.
 		t.Fatal(streamErr)
 	}
 	defer stopStream()
-	if err := s.translation.saveTranslation("doc", item); err != nil {
+	if err := s.translation.saveTranslation("doc", item, layoutManifest{}); err != nil {
 		t.Fatal(err)
 	}
 	visible, err := s.visibleTranslations("doc", m)
 	if err != nil || visible[0].Status != "failed" || visible[0].Error != item.Error {
 		t.Fatalf("failure hidden: %+v, %v", visible, err)
 	}
-	if len(visible[0].Sentences) != 1 || visible[0].Sentences[0].Target != "旧译文" {
+	if visible[0].Target != "旧译文" {
 		t.Fatalf("failed replacement hid the previous text: %+v", visible[0])
 	}
 	select {

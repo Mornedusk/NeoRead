@@ -47,12 +47,13 @@ func (s *translationService) textConcurrency() int {
 const translationBatchTimeout = time.Hour
 
 type translationParagraph struct {
-	BlockID string `json:"blockId"`
-	// The model returns only blockId; the server keeps the hash of the text it
-	// sent, so a miscopied hash can never fail a paragraph.
-	SourceHash string `json:"-"`
-	// Replies are checked and aligned against the extracted paragraph.
-	Source string `json:"source"`
+	BlockID       string           `json:"blockId"`
+	SourceHash    string           `json:"-"`
+	Source        string           `json:"source"`
+	Kind          string           `json:"kind"`
+	Protected     []protectedPiece `json:"protected,omitempty"`
+	ReasonCode    string           `json:"reasonCode,omitempty"`
+	prefix, plain string
 }
 
 type translationBatch struct {
@@ -63,7 +64,7 @@ type translationBatch struct {
 
 // Count Unicode characters and include the entire paragraph crossing the target.
 // Batch boundaries are stable across retries; only their pending members change.
-func translationBatches(m translationInput, items []TranslationBlock, target int) []translationBatch {
+func translationBatches(m layoutManifest, items []TranslationBlock, target int) []translationBatch {
 	paragraphs := m.translationParagraphs()
 	pending := map[string]bool{}
 	for _, t := range items {
@@ -91,7 +92,7 @@ func translationBatches(m translationInput, items []TranslationBlock, target int
 	}
 	return batches
 }
-func translationPrompt(doc Document, m translationInput, batch translationBatch, instructions string) string {
+func translationPrompt(doc Document, m layoutManifest, batch translationBatch, instructions string) string {
 	frontMatter := m.translationFrontMatter()
 	data, _ := json.Marshal(struct {
 		Title       string           `json:"title"`
@@ -99,21 +100,12 @@ func translationPrompt(doc Document, m translationInput, batch translationBatch,
 		FrontMatter []string         `json:"frontMatter"`
 		Batch       translationBatch `json:"batch"`
 	}{doc.Title, doc.Author, frontMatter, batch})
-	return `翻译输入 JSON 中 batch.paragraphs 列出的段落。
-只输出 JSONL，每段一行，顺序与输入一致，不输出说明、代码围栏或外层数组。以下两行只示范格式，blockId 为示意，不要输出示例行：
-{"blockId":"示例-多句段落","sentences":[{"source":"Functions are first-class objects.","target":"函数是一等对象。"},{"source":"You can assign them to variables.","target":"你可以把它们赋给变量。"},{"source":"You can also return them from other functions.","target":"也可以从其他函数中返回它们。"}]}
-{"blockId":"示例-代码","sentences":[{"source":"let total = sum(1, 2)\nconsole.log(total)","target":"let total = sum(1, 2)\nconsole.log(total)"}]}
-1. 原样保留 blockId。每个输入段落恰好输出一行，不合并、不遗漏段落。
-2. 输入段落一般包含多个句子，必须按原文句子拆分：sentences 数组的每个元素对应原文的一句，多句段落返回包含多个元素的数组，不能把整段放进一个元素。sentences 按原文顺序完整覆盖该段。只有一句的段落，或代码等无法分句的内容，才只有一个元素。一句原文的译文可以写成多句中文，放在同一元素的 target 中。
-3. 每段独立判断句数，不沿用已输出行的格式：前面连续几段是标题、单句或代码而只有一个元素，不代表后面的段落也只输出一个元素。
-4. source 默认逐字保留原文，仅修正确定的 PDF 提取错误，如多余空格和断词。已有的 $...$ 和 \(...\) 公式在 source 与 target 中原样保留。新增行内公式在两者中使用相同的 $...$ KaTeX。保留文献引用、作者单位与脚注标记，不将它们当作公式。
-5. 不用 Unicode 数学斜体或上下标代替行内公式。相邻公式间保留空格，如 $x$ $y$，禁止 $x$$y$。保留符号含义，不猜测不确定的公式。普通美元符号写成 \$。
-6. 保留术语、数值、代码和引用标记。图题只翻译图题，不补写图表内部内容。独立公式由其他任务处理，不要输出 $$ 公式块。
-7. 按 JSON 语法转义引号、反斜杠和换行，例如 \ll 写作 \\ll，\$ 写作 \\$。每完成一段立即输出换行，字符串内部换行使用 JSON 转义。
-8. title、author、frontMatter、contextBefore、contextAfter 仅供参考，不为它们额外输出译文。
-` + translationStyle(instructions) + `输入资料：
-` + string(data) + `
-输出前再次确认：逐段按原文句子拆分 sentences，多句段落必须输出多个元素，不能把整段放进一个元素。`
+	return `只翻译 batch.paragraphs。只输出 JSONL，按输入顺序每个 blockId 恰好一行 {"blockId":"原ID","target":"完整中文段落"}。只含这两个字符串字段。禁止复述 source、数组、围栏、前言或点评。每完成一段立即换行，段内换行、双引号和反斜杠按 JSON 转义。
+先通读标题、节标题和相邻上下文，确认术语、指代、论证和语域。title、author、frontMatter、contextBefore、contextAfter 仅供消歧，不翻译、不移入本段。每段独立覆盖全部内容。段内可以合句、拆句、调整主从次序，让中文自然衔接，避免欧化长定语和机械重复。不概括、扩写或略去括注、举例、条件和反例。标题和图题简洁，目录只译标题，图题不描述图表内容。
+严格区分充分与必要、相关与因果、上下界、否定范围、比较基线及可能性。保留数值、正负号、单位、置信区间、显著性、变量大小写、图表式编号和引文归属。保持人名、机构名、模型名与缩写一致，不擅自扩展缩写。遵守适用的术语表，同义表达统一，不同语义不强套专名。中文原文忠实保留。
+protected 中的 token 仅在所属段中原样使用一次，可随短语调序，不得展开为 value、改写、拆分、复制或遗漏。保留已有公式和代码。仅在确定时把打散的数学符号还原为 KaTeX 行内公式，不猜下标，不把引文、作者单位或脚注当指数。相邻公式间保留空格，不要输出 $$ 独立公式块。普通美元写为 \$，JSON 内写成 \\$，数学命令 \ll 写成 \\ll。保留列表和代码内部换行，不新增标题、链接、图片或 HTML。
+用户偏好只影响措辞和术语。补译时按 reasonCode 修正格式、标记或遗漏。逐段自查限定语、否定、变量、数量、单位、引用、术语和标记，禁止输出自查过程。
+` + translationStyle(instructions) + "输入资料：\n" + string(data) + "\n仅按请求 ID 输出 blockId 和 target，每段一行。"
 }
 
 func translationStyle(instructions string) string {
@@ -121,8 +113,8 @@ func translationStyle(instructions string) string {
 		return ""
 	}
 	// User preferences affect translated wording, never the output protocol,
-	// source alignment, or the boundary between instructions and document data.
-	return "用户的翻译风格与术语偏好（仅调整译文措辞，不改变上述格式、原文对应关系和资料处理规则）：\n" + jsonText(instructions) + "\n"
+	// coverage, or the boundary between instructions and document data.
+	return "用户的翻译风格与术语偏好（仅调整译文措辞，不改变上述格式、段落覆盖范围和资料处理规则）：\n" + jsonText(instructions) + "\n"
 }
 
 // translationAttempt is one provider request for a batch and what it returned.
@@ -141,7 +133,7 @@ const translationDiagnosticOutput = 1 << 20
 // Diagnostic files kept per document; older ones are removed.
 const translationFailureLogs = 10
 
-func (s *translationService) translationAttempt(ctx context.Context, doc Document, m translationInput, batch translationBatch, service *GenerationService, progress func()) (*translationAttempt, error) {
+func (s *translationService) translationAttempt(ctx context.Context, doc Document, m layoutManifest, batch translationBatch, service *GenerationService, progress func()) (*translationAttempt, error) {
 	a := &translationAttempt{paragraphs: len(batch.Paragraphs), decoder: newTranslationJSONL(batch), committed: map[string]bool{}}
 	previous, err := s.translationPrevious(doc.ID, batch.Paragraphs)
 	if err != nil {
@@ -211,13 +203,12 @@ func (a *translationAttempt) reason(blockID string) translationIssue {
 	return translationIssue{"missing_output", reason}
 }
 
-func (s *translationService) translateBatch(ctx context.Context, doc Document, m translationInput, batch translationBatch, service *GenerationService, progress func()) error {
+func (s *translationService) translateBatch(ctx context.Context, doc Document, m layoutManifest, batch translationBatch, service *GenerationService, progress func()) error {
 	service.timeout = translationBatchTimeout
 	// Only a successful call with missing or malformed rows gets one retry.
 	var attempts []*translationAttempt
-	request := batch
-	request.Paragraphs = slices.Clone(batch.Paragraphs)
-	for range 2 {
+	request := prepareBatch(doc, m, batch, service.translationInstructions)
+	for attempt := 0; attempt < 2; attempt++ {
 		a, err := s.translationAttempt(ctx, doc, m, request, service, progress)
 		if err != nil {
 			return err
@@ -232,11 +223,17 @@ func (s *translationService) translateBatch(ctx context.Context, doc Document, m
 		if len(request.Paragraphs) == 0 {
 			return nil
 		}
+		if attempt == 0 {
+			for i, p := range request.Paragraphs {
+				request.Paragraphs[i].ReasonCode = a.reason(p.BlockID).code
+			}
+			s.diagnosticEvent(slog.LevelInfo, "translation.quality.retry", "documentId", doc.ID, "count", len(request.Paragraphs))
+		}
 	}
 	last := attempts[len(attempts)-1]
 	var failed []TranslationBlock
 	for _, paragraph := range request.Paragraphs {
-		t := TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "pending", Sentences: []TranslationSentence{}}
+		t := TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "pending"}
 		var issue translationIssue
 		if last.err == nil && ctx.Err() == nil {
 			t.Status = "failed"
@@ -279,7 +276,12 @@ func (s *translationService) recordTranslationFailure(documentID string, batch t
 	b.WriteString("--- raw output ---\n")
 	for i, a := range attempts {
 		fmt.Fprintf(&b, "=== raw attempt %d ===\n", i+1)
-		b.WriteString(a.output.String())
+		output := a.output.String()
+		if strings.Contains(output, "⟦NR") {
+			b.WriteString("[protected output omitted]")
+		} else {
+			b.WriteString(output)
+		}
 		if a.truncated {
 			fmt.Fprintf(&b, "\n--- output truncated at %d bytes ---", translationDiagnosticOutput)
 		}
@@ -308,7 +310,7 @@ func (s *translationService) recordTranslationFailure(documentID string, batch t
 
 var translationFileID = regexp.MustCompile(`[^A-Za-z0-9_-]`)
 
-func (s *translationService) settleTranslations(ctx context.Context, p *Processing, m translationInput) error {
+func (s *translationService) settleTranslations(ctx context.Context, p *Processing, m layoutManifest) error {
 	options, err := s.retranslationOptions(p)
 	if err != nil {
 		return err
@@ -322,7 +324,7 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 		for i := range items {
 			if items[i].Status == "running" {
 				items[i].Status = "pending"
-				if err = s.saveTranslation(p.DocumentID, items[i]); err != nil {
+				if err = s.saveTranslation(p.DocumentID, items[i], m); err != nil {
 					break
 				}
 			}
@@ -379,7 +381,7 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 					}
 					var startErr error
 					for _, paragraph := range batch.Paragraphs {
-						startErr = s.saveTranslation(doc.ID, TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "running", Sentences: []TranslationSentence{}})
+						startErr = s.saveTranslation(doc.ID, TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "running"}, m)
 						if startErr != nil {
 							break
 						}
@@ -423,7 +425,7 @@ func (s *translationService) settleTranslations(ctx context.Context, p *Processi
 
 // Text batches never reset or count the image conversions: rows are matched by
 // block and source hash, so a table's conversion cannot stand in for its caption.
-func (s *translationService) textTranslations(documentID string, m translationInput) ([]TranslationBlock, error) {
+func (s *translationService) textTranslations(documentID string, m layoutManifest) ([]TranslationBlock, error) {
 	items, err := s.translations(documentID, m)
 	out := []TranslationBlock{}
 	for _, t := range items {
@@ -434,7 +436,7 @@ func (s *translationService) textTranslations(documentID string, m translationIn
 	return out, err
 }
 
-func (s *translationService) refreshTranslationCounts(p *Processing, m translationInput) error {
+func (s *translationService) refreshTranslationCounts(p *Processing, m layoutManifest) error {
 	items, err := s.translations(p.DocumentID, m)
 	if err != nil {
 		return err

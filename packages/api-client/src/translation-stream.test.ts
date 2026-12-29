@@ -9,13 +9,13 @@ it("accepts unrequested book paragraphs alongside completed translations", async
     blockId: "p2-b1",
     sourceHash: "hash",
     status: "idle",
-    sentences: [],
+    target: "",
   };
   const complete = {
     ...idle,
     blockId: "p1-b1",
     status: "complete",
-    sentences: [{ source: "Source.", target: "译文。" }],
+    target: "译文。",
   };
   const abort = new AbortController();
   const events: TranslationEvent[] = [];
@@ -56,7 +56,7 @@ it("delivers completed paragraphs before EOF across fragmented UTF-8 and multipl
     blockId: "p1-b2",
     sourceHash: "hash",
     status: "complete",
-    sentences: [{ source: "Source.", target: "译文。" }],
+    target: "译文。",
   };
   const bytes = new TextEncoder().encode(
     `event: snapshot\ndata: []\n\n: keepalive\n\nevent: translation\ndata: ${JSON.stringify(block)}\n\n`,
@@ -97,4 +97,32 @@ it("rejects malformed events and releases the stream", async () => {
     consumeTranslationStream(body, new AbortController().signal, () => {}),
   ).rejects.toThrow("格式无效");
   expect(canceled).toBe(true);
+});
+it.each([
+  { sentences: [] },
+  { target: "", sentences: [] },
+  { target: null },
+  { target: 2 },
+  { target: "", blockId: " " },
+  { target: "", sourceHash: "" },
+])("rejects obsolete or invalid translations %#", async (invalid) => {
+  const block = {
+    blockId: "p1-b1",
+    sourceHash: "hash",
+    status: "complete",
+    ...invalid,
+  };
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(
+        new TextEncoder().encode(
+          "event: snapshot\ndata: " + JSON.stringify([block]) + "\n\n",
+        ),
+      );
+      c.close();
+    },
+  });
+  await expect(
+    consumeTranslationStream(body, new AbortController().signal, () => {}),
+  ).rejects.toThrow("格式无效");
 });

@@ -21,8 +21,7 @@ export type NavigationCommands = Pick<
   | "goTo"
   | "jumpToAnnotation"
   | "focusBlock"
-  | "focusSentences"
-  | "focusPassages"
+  | "followBlock"
   | "next"
   | "previous"
 >;

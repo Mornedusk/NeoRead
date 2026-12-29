@@ -2,7 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api } from "@neoread/api";
+import { toast } from "sonner";
+import { api, RequestError } from "@neoread/api";
 import {
   defaultTheme,
   type Annotation,
@@ -33,7 +34,22 @@ const source: ReaderSelection = {
 };
 const translation: ReaderSelection = {
   text: "译文",
-  location: { type: "pdf", page: 3 },
+  location: {
+    type: "pdf",
+    page: 3,
+    translation: {
+      ranges: [
+        {
+          blockId: "b",
+          sourceHash: "h",
+          start: 0,
+          end: 2,
+          quote: "译文",
+          targetText: "译文",
+        },
+      ],
+    },
+  },
 };
 const mixed = { ...source, text: "source 译文", parts: [source, translation] };
 const note: Annotation = {
@@ -49,7 +65,6 @@ const note: Annotation = {
 const adapter = stub<ReaderAdapter>({
   clearSelection: vi.fn(),
   getLocation: () => source.location,
-  prepareAnnotation: vi.fn(async (s: ReaderSelection) => s),
 });
 type Inputs = Parameters<typeof useAnnotationActions>[0] &
   Omit<Parameters<typeof useWorkspaceLifetime>[0], "draft">;
@@ -133,7 +148,6 @@ it("keeps the draft and its anchor across bookmarks and independent highlights",
     anchor,
     annotationId: note.id,
   });
-  expect(adapter.prepareAnnotation).toHaveBeenCalledExactlyOnceWith(source);
   expect(state.selection).toBeNull();
   expect(state.annotations.map((a) => a.kind)).toEqual([
     "bookmark",
@@ -210,6 +224,20 @@ it("keeps an upload and its paste position alive across tab switches, blocking c
   expect(tabCloseWarning(doc.id)?.message).toContain("未保存");
 });
 
+it("keeps the translated draft and tells the reader to reselect after a 409", async () => {
+  const message = "译文已更新，请重新选择";
+  vi.spyOn(api, "annotate").mockRejectedValueOnce(
+    new RequestError(message, undefined, undefined, 409),
+  );
+  act(() => actions.startNewDraft("note", translation, anchor));
+  act(() => actions.updateDraftText("原始笔记"));
+  const before = actions.draft;
+  await act(async () => {
+    await actions.saveDraft();
+  });
+  expect(actions.draft).toEqual(before);
+  expect(toast.error).toHaveBeenCalledWith(message);
+});
 it("keeps a failed draft for retry and saves only one side of a mixed note", async () => {
   const save = vi
     .spyOn(api, "annotate")
@@ -228,6 +256,10 @@ it("keeps a failed draft for retry and saves only one side of a mixed note", asy
   });
   expect(save).toHaveBeenCalledTimes(2);
   expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
+  expect(save.mock.calls[0][1]).toMatchObject({
+    quote: source.text,
+    location: source.location,
+  });
   expect(actions.draft.status).toBe("closed");
   expect(tabCloseWarning(doc.id)).toBeNull();
 });

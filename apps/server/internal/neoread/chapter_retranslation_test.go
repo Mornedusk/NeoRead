@@ -16,8 +16,8 @@ func TestChapterRetranslationKeepsOldTextAndLimitsScope(t *testing.T) {
 	}
 	for i := range items {
 		items[i].Status = "complete"
-		items[i].Sentences = []TranslationSentence{{Source: "original", Target: "旧译文"}}
-		if err = s.translation.saveTranslation("doc", items[i]); err != nil {
+		items[i].Target = "旧译文"
+		if err = s.translation.saveTranslation("doc", items[i], layoutManifest{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -61,7 +61,7 @@ func TestChapterRetranslationKeepsOldTextAndLimitsScope(t *testing.T) {
 		if next[i].Status != want {
 			t.Fatalf("%d status=%s want=%s", i, next[i].Status, want)
 		}
-		if len(visible[i].Sentences) != 1 || visible[i].Sentences[0].Target != "旧译文" {
+		if visible[i].Target != "旧译文" {
 			t.Fatalf("old text lost: %+v", visible[i])
 		}
 	}
@@ -71,18 +71,18 @@ func TestChapterRetranslationKeepsOldTextAndLimitsScope(t *testing.T) {
 		t.Fatalf("duplicate: %d %s", out.Code, out.Body.String())
 	}
 	replacement := items[first]
-	replacement.Sentences = []TranslationSentence{{Source: "original", Target: "新译文"}}
+	replacement.Target = "新译文"
 	if err = s.translation.saveTranslation("doc", replacement, input); err != nil {
 		t.Fatal(err)
 	}
 	visible, err = s.visibleTranslations("doc", input)
-	if err != nil || visible[first].Sentences[0].Target != "新译文" || visible[first+1].Sentences[0].Target != "旧译文" {
+	if err != nil || visible[first].Target != "新译文" || visible[first+1].Target != "旧译文" {
 		t.Fatalf("replacement: %+v %v", visible, err)
 	}
 	failed := items[first+1]
 	failed.Status, failed.Error = "failed", "重译失败"
-	failed.Sentences = []TranslationSentence{}
-	if err = s.translation.saveTranslation("doc", failed); err != nil {
+	failed.Target = ""
+	if err = s.translation.saveTranslation("doc", failed, layoutManifest{}); err != nil {
 		t.Fatal(err)
 	}
 	visible, err = s.visibleTranslations("doc", input)
@@ -90,7 +90,7 @@ func TestChapterRetranslationKeepsOldTextAndLimitsScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := visible[first+1]
-	if old.Status != "failed" || old.Error != failed.Error || len(old.Sentences) != 1 || old.Sentences[0].Target != "旧译文" {
+	if old.Status != "failed" || old.Error != failed.Error || old.Target != "旧译文" {
 		t.Fatalf("failed chapter replacement hid the old text or its error: %+v", old)
 	}
 }

@@ -42,7 +42,7 @@ async function renderAlgorithm(block = algorithm) {
           blockId: block.id,
           sourceHash: "old",
           status: "complete",
-          sentences: [{ source: block.text, target: "不应显示的旧算法译文" }],
+          target: "不应显示的旧算法译文",
         }}
       />,
     ),

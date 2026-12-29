@@ -69,8 +69,8 @@ func TestChapterPreemptsAndJoinsParagraphBeforeGeneration(t *testing.T) {
 					continue
 				}
 				item.Status = "complete"
-				item.Sentences = []TranslationSentence{{Source: "saved source", Target: "saved translation"}}
-				if err := s.translation.saveTranslation("doc", item); err != nil {
+				item.Target = "saved translation"
+				if err := s.translation.saveTranslation("doc", item, layoutManifest{}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -199,7 +199,7 @@ func TestChapterReplacesQueuedWaitingAndRestartedParagraphScopes(t *testing.T) {
 				items, _ := s.translations("doc", source)
 				old := items[len(items)-1]
 				old.Status = "failed"
-				if err := s.translation.saveTranslation("doc", old); err != nil {
+				if err := s.translation.saveTranslation("doc", old, layoutManifest{}); err != nil {
 					t.Fatal(err)
 				}
 				p, _ := s.Store.processing("doc")
@@ -439,20 +439,20 @@ func TestChapterRetractsCanceledParagraphRowsAndPublishesVisibleState(t *testing
 				old, unrelated := items[len(items)-1], items[len(items)-2]
 				success := old
 				success.Status = "complete"
-				success.Sentences = []TranslationSentence{{Source: "saved source", Target: "saved target"}}
+				success.Target = "saved target"
 				if previous {
 					if _, err := s.Store.DB.Exec("INSERT INTO translation_previous VALUES(?,?,?,?)", "doc", old.BlockID, old.SourceHash, jsonText(success)); err != nil {
 						t.Fatal(err)
 					}
 				}
 				old.Status, old.Error = status, "unfinished error"
-				old.Sentences = []TranslationSentence{{Source: "partial source", Target: "partial target"}}
+				old.Target = "partial target"
 				old.FormulaMarkdown = "unfinished formula"
-				if err := s.translation.saveTranslation("doc", old); err != nil {
+				if err := s.translation.saveTranslation("doc", old, layoutManifest{}); err != nil {
 					t.Fatal(err)
 				}
 				unrelated.Status, unrelated.Error = "failed", "unrelated saved error"
-				if err := s.translation.saveTranslation("doc", unrelated); err != nil {
+				if err := s.translation.saveTranslation("doc", unrelated, layoutManifest{}); err != nil {
 					t.Fatal(err)
 				}
 				p, _ := s.Store.processing("doc")
@@ -478,7 +478,7 @@ func TestChapterRetractsCanceledParagraphRowsAndPublishesVisibleState(t *testing
 						want = success
 					} else {
 						want.Status, want.Error, want.FormulaMarkdown = "idle", "", ""
-						want.Sentences = []TranslationSentence{}
+						want.Target = ""
 					}
 					select {
 					case event := <-events.ch:

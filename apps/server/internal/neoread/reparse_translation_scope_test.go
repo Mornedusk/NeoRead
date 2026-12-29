@@ -18,7 +18,7 @@ func TestReparsePersistsUnchangedTextAndFormulaAsPending(t *testing.T) {
 	}
 	old := newTranslation(formula)
 	old.Status, old.FormulaMarkdown = "complete", "$$x$$"
-	if err := s.translation.saveTranslation("doc", old); err != nil {
+	if err := s.translation.saveTranslation("doc", old, layoutManifest{}); err != nil {
 		t.Fatal(err)
 	}
 	reparseFixture(t, m)
@@ -29,7 +29,7 @@ func TestReparsePersistsUnchangedTextAndFormulaAsPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	items, err := s.translations("doc", current)
-	if err != nil || len(items) != 3 || items[2].FormulaMarkdown != "" || len(items[0].Sentences) != 0 {
+	if err != nil || len(items) != 3 || items[2].FormulaMarkdown != "" || items[0].Target != "" {
 		t.Fatal("reparse reused old text or formula output", items, err)
 	}
 	// Reparse queues the new crop even with text translation paused.

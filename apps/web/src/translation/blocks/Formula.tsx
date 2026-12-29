@@ -1,7 +1,7 @@
 import FormulaFragment from "../FormulaFragment";
 import { FormulaRow } from "../FormulaRow";
 import { splitFormulaTag } from "../formulaNumbers";
-import { ReadingMarkdown } from "./Sentences";
+import { ReadingMarkdown } from "./Paragraph";
 import type { RendererProps } from "./registry";
 
 export function Formula({

@@ -138,7 +138,6 @@ export function useRestoreReading({
     selection.current = null;
     events.selection(null);
     window.getSelection()?.removeAllRanges();
-    void engine.focusSentences?.("", []);
     const native = readingPosition.nativeLocation.current;
     const saved = reading.current;
     const savedBlock = saved && state.current.blockById.get(saved.blockId);

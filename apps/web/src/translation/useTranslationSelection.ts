@@ -6,9 +6,8 @@ import { isSelectionToolbar } from "../readers/selection-anchor";
 import { useStableHandlers } from "./useStableHandlers";
 import { logicalSelection } from "./logical-selection";
 import type { BlockPolicy } from "./blocks/presentation";
-import { reflowSourceSelection } from "./reflow-selection";
 
-import { translatedSelection as captureTranslationSelection } from "./selection";
+import { readingSelection } from "./selection";
 import { installTranslationSelectionHighlight } from "./selection-highlight";
 
 import type { useReadingSession } from "./useReadingSession";
@@ -40,12 +39,17 @@ export function useTranslationSelection({
   active,
   events,
   policy,
+  followSelection,
 }: {
   readingSession: ReturnType<typeof useReadingSession>;
   translationContent: ReturnType<typeof useTranslationContent>;
   active: boolean;
   events: ReaderEvents;
   policy: BlockPolicy;
+  followSelection: (
+    value: ReaderSelection,
+    origin: "source" | "translation",
+  ) => void;
 }) {
   const { pane, selecting, side, settled, selection, state, pressedBlock } =
     readingSession;
@@ -93,7 +97,7 @@ export function useTranslationSelection({
     clearActiveSelection(!section);
     return true;
   };
-  const sourceSelection = (value: ReaderSelection | null) => {
+  const sourceSelection = (value: ReaderSelection | null, commit = false) => {
     if (!value) {
       if (selection.current?.owner === "source") clearActiveSelection();
       return;
@@ -102,6 +106,8 @@ export function useTranslationSelection({
     settled.cancel();
     selection.current = { owner: "source", value };
     events.selection(value);
+    if (commit && value.location.rects?.length)
+      followSelection(value, "source");
   };
   // Compare with the viewport at capture, even when a drag ended during
   // the same scroll burst or a queued scroll event has no displacement.
@@ -125,7 +131,14 @@ export function useTranslationSelection({
     copy(event: ClipboardEvent) {
       const host = pane.current;
       const range = paneRange(host);
-      if (!host || !event.clipboardData || !range || range.collapsed) return;
+      if (
+        event.defaultPrevented ||
+        !host ||
+        !event.clipboardData ||
+        !range ||
+        range.collapsed
+      )
+        return;
       const logical = resolve(host, range);
       if (!logical.crossesRows || !logical.text) return;
       event.clipboardData.setData("text/plain", logical.text);
@@ -185,48 +198,26 @@ export function useTranslationSelection({
       clearAnnotation();
     };
   }, [active, mode, reflow, copy, clearActiveSelection, clearAnnotation]);
-  const capture = (host: HTMLElement, range: Range) => {
-    const logical = resolve(host, range);
-    const source = logical.source.length
-      ? reflowSourceSelection(host, range, blocks, logical)
-      : undefined;
-    const target = policy.translate
-      ? captureTranslationSelection(host, range, blocks, translations, logical)
-          ?.selection
-      : undefined;
-    return source && target
-      ? {
-          ...source,
-          text: logical.text,
-          parts: [
-            {
-              ...source,
-              text: logical.source.map((p) => p.text).join("\n\n"),
-            },
-            {
-              ...target,
-              text: logical.target.map((p) => p.text).join("\n\n"),
-            },
-          ],
-        }
-      : (source ?? target);
-  };
-  const translatedSelection = () => {
+  const translatedSelection = (commit = false) => {
     selecting.current = false;
     const host = pane.current;
     if (!active || !host) return;
     const range = selectedTextRange(host);
-    const value = range && capture(host, range);
+    const value =
+      range &&
+      readingSelection(host, range, resolve(host, range), translations);
     if (!value) {
       if (selection.current?.owner === "translation") clearActiveSelection();
       return;
     }
+    const changed = selection.current?.value.text !== value.text;
     selection.current = {
       owner: "translation",
       value,
       scrollTop: host.scrollTop,
     };
     events.selection(value);
+    if (commit && changed) followSelection(value, "translation");
   };
   return {
     sourceSelection,

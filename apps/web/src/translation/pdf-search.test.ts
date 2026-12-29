@@ -23,9 +23,8 @@ const translations: TranslationBlock[] = [
     blockId: "one",
     sourceHash: "a",
     status: "complete",
-    sentences: [
-      { source: "repaired source source", target: "译文结果 译文结果" },
-    ],
+    target: "译文结果 译文结果",
+    sourceMarkdown: "Restored source source",
   },
 ];
 
@@ -54,7 +53,13 @@ it("searches repaired originals and translations with block anchors", () => {
 });
 
 it("does not return stale translation text before completion", () => {
-  const pending = [{ ...translations[0], status: "pending" as const }];
+  const pending = [
+    {
+      ...translations[0],
+      sourceMarkdown: undefined,
+      status: "pending" as const,
+    },
+  ];
   expect(searchPDFBlocks("译文", blocks, pending)).toEqual([]);
   expect(searchPDFBlocks("garbled", blocks, pending)).toHaveLength(1);
 });
@@ -77,25 +82,15 @@ it("returns complete Chinese sentences and preserves phrases spanning sentences"
   ).toBe("这里包含目标词，后面还有说明。下一句。");
 });
 
-it("anchors translated matches to their side and sentence offsets", () => {
+it("anchors translated matches to their side and block", () => {
   const translated = [
     {
       ...translations[0],
-      sentences: [
-        { source: "First sentence.", target: "第一句。" },
-        { source: "Second sentence.", target: "第二句。" },
-      ],
+      target: "第一句。第二句。",
     },
   ];
   const result = searchPDFBlocks("第二", blocks, translated)[0];
   expect(result.excerpt).toBe("第二句。");
-  expect(result.location).toMatchObject({
-    translation: {
-      blockId: "one",
-      sourceHash: "a",
-      sentenceIndexes: [1],
-      start: 4,
-      end: 6,
-    },
-  });
+  expect(result).toMatchObject({ side: "translation", blockId: "one" });
+  expect(result.location.translation).toBeUndefined();
 });

@@ -86,15 +86,3 @@ func TestRecoveryVerifiedContextAndUTF16(t *testing.T) {
 		}
 	}
 }
-
-func TestRecoveryTablePrefixRequiresMatchingVersion(t *testing.T) {
-	model := newMarkTextModel([]string{"甲词乙词"})
-	part := translationMarkRange{Quote: "词", TargetText: "甲词乙词", RenderedText: "识别中甲词乙词", Start: 6, End: 7}
-	if got, _ := model.locate(part); got != (quoteMatch{3, 4, "词"}) {
-		t.Fatal(got)
-	}
-	part.TargetText = "旧甲词乙词"
-	if _, atoms := model.locate(part); len(atoms) != 0 {
-		t.Fatal("stale prefix guessed an occurrence")
-	}
-}

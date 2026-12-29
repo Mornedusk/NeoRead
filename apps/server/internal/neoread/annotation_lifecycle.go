@@ -5,265 +5,68 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"log/slog"
-	"net/http"
 	"strings"
-
-	"neoread.local/server/internal/fault"
 )
 
-// This input is enough for unchanged paragraph IDs. Workers supply their already
-// parsed input when a layout restart can also change paragraph IDs/geometry.
-type completedParagraph struct{ block TranslationBlock }
-
-func (m completedParagraph) translationParagraphs() []translationParagraph {
-	var source strings.Builder
-	for _, sentence := range m.block.Sentences {
-		source.WriteString(recoverySentenceSource(sentence))
-	}
-	return []translationParagraph{{BlockID: m.block.BlockID, SourceHash: m.block.SourceHash, Source: source.String()}}
-}
-func (m completedParagraph) translationItems() []TranslationBlock { return []TranslationBlock{m.block} }
-func (m completedParagraph) translationFrontMatter() []string     { return nil }
-
-// Runs in the same transaction as a successfully completed replacement. Never
-// reads the publication or rewrites unrelated annotations/ranges.
-func reconcileRetranslatedAnnotations(tx *sql.Tx, document string, current TranslationBlock, source ...translationInput) (int, error) {
-	var raw string
-	err := tx.QueryRow(`SELECT body FROM translation_previous WHERE document_id=? AND block_id=? AND source_hash=?
- UNION ALL SELECT body FROM translations WHERE document_id=? AND block_id=? AND source_hash=? AND status='complete' LIMIT 1`, document, current.BlockID, current.SourceHash, document, current.BlockID, current.SourceHash).Scan(&raw)
-	var previous []TranslationBlock
-	if err == nil {
-		var old TranslationBlock
-		if err := json.Unmarshal([]byte(raw), &old); err != nil {
-			return 0, err
-		}
-		previous = []TranslationBlock{old}
-	} else if errors.Is(err, sql.ErrNoRows) {
-		var restarting bool
-		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM translation_restarts WHERE document_id=?)", document).Scan(&restarting); err != nil {
-			return 0, err
-		}
-		if !restarting {
-			return 0, nil
-		}
-	} else {
-		return 0, err
-	}
-	rows, err := tx.Query(`SELECT id,body FROM annotations WHERE document_id=? AND json_type(body,'$.location.sentenceLink') IS NULL AND (
- json_extract(body,'$.location.translation.blockId')=? OR json_extract(body,'$.location.translation.sourceHash')=? OR EXISTS (
- SELECT 1 FROM json_each(body,'$.location.translation.ranges') r WHERE json_extract(r.value,'$.blockId')=? OR json_extract(r.value,'$.sourceHash')=?))`, document, current.BlockID, current.SourceHash, current.BlockID, current.SourceHash)
-	if err != nil {
-		return 0, err
-	}
-	candidates := map[string]string{}
-	for rows.Next() {
-		var id, body string
-		if err := rows.Scan(&id, &body); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		candidates[id] = body
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return 0, err
-	}
-	var input translationInput = completedParagraph{current}
-	if len(source) > 0 {
-		input = source[0]
-	}
+// Run inside the replacement transaction. A filtered layout cannot prove
+// that a renumbered block is unique, so it may refresh only exact keys.
+func reconcileRetranslatedAnnotations(tx *sql.Tx, document string, current TranslationBlock, m layoutManifest) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), annotationRecoveryTimeout)
 	defer cancel()
-	changed := 0
-	for id, body := range candidates {
-		var annotation Annotation
-		if err := json.Unmarshal([]byte(body), &annotation); err != nil {
-			return 0, err
-		}
-		original := annotation.Location
-		annotation = enrichTranslationAnnotation(annotation, previous)
-		recovered, _ := recoverTranslationAnnotation(annotation, input, []TranslationBlock{current}, true)
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		if bytes.Equal(recovered.Location, original) {
-			continue
-		}
-		if _, err := tx.Exec("UPDATE annotations SET body=json_set(body,'$.location',json(?)) WHERE id=? AND document_id=?", string(recovered.Location), id, document); err != nil {
-			return 0, err
-		}
-		changed++
+	changed, _, err := recoverAnnotationRows(ctx, tx, document, m, []TranslationBlock{current}, true)
+	return changed, err
+}
+
+func recoverAnnotationRows(ctx context.Context, tx *sql.Tx, document string, m layoutManifest, items []TranslationBlock, scoped bool) (int, bool, error) {
+	translations := make(map[translationKey]TranslationBlock, len(items))
+	for _, item := range items {
+		translations[item.key()] = item
 	}
-	return changed, nil
-}
-
-// A linked legacy mark or a translation mark without captured source context
-// needs an explicit migration. Modern source/translation notes are excluded.
-const legacyAnnotationSQL = `(json_type(body,'$.location.sentenceLink')='object' OR
- (json_type(body,'$.location.translation')='object' AND
- (COALESCE(json_extract(body,'$.location.translation.sourceText'),'')='' OR EXISTS (
- SELECT 1 FROM json_each(body,'$.location.translation.ranges') r WHERE COALESCE(json_extract(r.value,'$.sourceText'),'')=''))))`
-
-const manualAnnotationMigrationSQL = "COALESCE(" + legacyAnnotationSQL + ",0)"
-
-type annotationMigrationResult struct {
-	Migrated int `json:"migrated"`
-	Skipped  int `json:"skipped"`
-	Failed   int `json:"failed"`
-}
-
-func (s *annotationService) migrateLegacyAnnotations(w http.ResponseWriter, r *http.Request) {
-	s.diagnosticEvent(slog.LevelInfo, "annotation.legacy_migration.start")
-	rows, err := s.Store.DB.QueryContext(r.Context(), `SELECT DISTINCT document_id FROM annotations a JOIN documents d ON d.id=a.document_id WHERE d.type='pdf' AND d.deleted_at='' AND `+manualAnnotationMigrationSQL)
+	query := `SELECT id,json_extract(body,'$.location') FROM annotations
+ WHERE document_id=? AND json_type(body,'$.location.translation')='object'`
+	args := []any{document}
+	if scoped {
+		item := items[0]
+		query += ` AND EXISTS(SELECT 1 FROM json_each(body,'$.location.translation.ranges') r
+   WHERE json_extract(r.value,'$.blockId')=? OR json_extract(r.value,'$.sourceHash')=?`
+		args = append(args, item.BlockID, item.SourceHash)
+		if m.Run != "" && !m.partialBlocks {
+			query += " OR json_extract(r.value,'$.blockId') LIKE ?"
+			args = append(args, strings.SplitN(item.BlockID, "-", 2)[0]+"-%")
+		}
+		query += ")"
+	}
+	rows, err := tx.QueryContext(ctx, query+" ORDER BY id", args...)
 	if err != nil {
-		fail(w, 500, "无法读取旧版批注")
-		return
+		return 0, false, err
 	}
-	var documents []string
+	defer rows.Close()
+	type patch struct {
+		id       string
+		location json.RawMessage
+	}
+	var changes []patch
+	layout := indexLayout(m)
+	checked := true
 	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			break
+		var id, location string
+		if err = rows.Scan(&id, &location); err != nil {
+			return 0, false, err
 		}
-		documents = append(documents, id)
-	}
-	if err == nil {
-		err = rows.Err()
-	}
-	rows.Close()
-	if err != nil {
-		fail(w, 500, "无法读取旧版批注")
-		return
-	}
-	result := annotationMigrationResult{}
-	for _, document := range documents {
-		if r.Context().Err() != nil {
-			return
-		}
-		migrated, skipped, err := s.migrateLegacyDocument(r.Context(), document)
-		result.Migrated += migrated
-		result.Skipped += skipped
-		if err != nil {
-			result.Failed++
-			s.diagnosticEvent(slog.LevelWarn, "annotation.legacy_migration.document_failed", "documentId", document, "errorCode", fault.KindOf(err))
+		raw := json.RawMessage(location)
+		updated, ready := recoverTranslationLocation(raw, layout, translations, scoped)
+		checked = checked && ready
+		if !bytes.Equal(raw, updated) {
+			changes = append(changes, patch{id, updated})
 		}
 	}
-	s.diagnosticEvent(slog.LevelInfo, "annotation.legacy_migration.finish", "migrated", result.Migrated, "skipped", result.Skipped, "failed", result.Failed)
-	respond(w, 200, result)
-}
-func (s *annotationService) migrateLegacyDocument(ctx context.Context, document string) (int, int, error) {
-	var pending int
-	if err := s.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM annotations WHERE document_id=? AND `+manualAnnotationMigrationSQL, document).Scan(&pending); err != nil {
-		return 0, 0, err
+	if err = rows.Err(); err != nil {
+		return 0, false, err
 	}
-	if pending == 0 {
-		return 0, 0, nil
-	}
-
-	lock := s.annotationRecoveryLock(document)
-	if !lock.TryLock() {
-		return 0, pending, nil
-	}
-	defer lock.Unlock()
-	release := s.annotationWrites.tryLock(document)
-	if release == nil {
-		return 0, pending, nil
-	}
-	defer release()
-	var source translationInput
-	var translations []TranslationBlock
-	if unlock := s.Store.processingLocks.tryLock(document); unlock != nil {
-		defer unlock()
-		input, err := s.readLayout(document)
-		if err == nil {
-			source = input
-			translations, err = s.visibleTranslations(document, source)
-			if err != nil {
-				return 0, 0, err
-			}
+	for _, change := range changes {
+		if _, err = tx.ExecContext(ctx, "UPDATE annotations SET body=json_set(body,'$.location',json(?)) WHERE id=? AND document_id=?", string(change.location), change.id, document); err != nil {
+			return 0, false, err
 		}
 	}
-	tx, err := s.Store.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, 0, err
-	}
-	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT id,body`+
-		` FROM annotations WHERE document_id=? AND EXISTS (SELECT 1 FROM documents WHERE id=? AND deleted_at='') AND `+manualAnnotationMigrationSQL, document, document)
-	if err != nil {
-		return 0, 0, err
-	}
-	type candidate struct {
-		id, body string
-	}
-	var candidates []candidate
-	for rows.Next() {
-		var item candidate
-		if err = rows.Scan(&item.id, &item.body); err != nil {
-			break
-		}
-		candidates = append(candidates, item)
-	}
-	if err == nil {
-		err = rows.Err()
-	}
-	rows.Close()
-	if err != nil {
-		return 0, 0, err
-	}
-	migrated, skipped := 0, 0
-	for _, item := range candidates {
-		if err := ctx.Err(); err != nil {
-			return 0, 0, err
-		}
-		var replacements []Annotation
-		if source != nil {
-			replacements, err = migrateLegacyAnnotation(ctx, item.body, source, translations)
-			if err != nil {
-				return 0, 0, err
-			}
-		}
-		if len(replacements) > 0 {
-			for _, replacement := range replacements {
-				if _, err := tx.ExecContext(ctx, "INSERT INTO annotations(id,document_id,body) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", replacement.ID, document, jsonText(replacement)); err != nil {
-					return 0, 0, err
-				}
-			}
-			migrated++
-			continue
-		}
-		skipped++
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, 0, err
-	}
-	if migrated > 0 {
-		s.publishAnnotationChange(document)
-	}
-	return migrated, skipped, nil
-}
-
-func migrateLegacyAnnotation(ctx context.Context, body string, source translationInput, translations []TranslationBlock) ([]Annotation, error) {
-	var original Annotation
-	if err := json.Unmarshal([]byte(body), &original); err != nil {
-		return nil, err
-	}
-	var replacements []Annotation
-	for _, part := range splitLegacyAnnotation(original, source) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		recovered, outcome := recoverTranslationAnnotation(part, source, translations, false)
-		if outcome != recoveryResolved {
-			return nil, nil
-		}
-		replacements = append(replacements, recovered)
-	}
-	if len(replacements) == 1 && jsonText(replacements[0]) == body {
-		return nil, nil
-	}
-	return replacements, nil
+	return len(changes), checked, ctx.Err()
 }

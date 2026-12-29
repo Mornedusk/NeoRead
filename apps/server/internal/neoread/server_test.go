@@ -300,7 +300,7 @@ func TestStoreReopen(t *testing.T) {
 	}
 	defer s.DB.Close()
 	var value string
-	if e = s.DB.QueryRow("SELECT value FROM settings").Scan(&value); e != nil || !strings.Contains(value, "dark") {
+	if e = s.DB.QueryRow("SELECT value FROM settings WHERE key='neoread'").Scan(&value); e != nil || !strings.Contains(value, "dark") {
 		t.Fatal(value, e)
 	}
 }

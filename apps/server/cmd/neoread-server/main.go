@@ -79,7 +79,11 @@ func main() {
 		log.Fatal(err)
 	}
 	defer unlock()
-	store, err := neoread.OpenLibrary(root)
+	var progress func(int)
+	if *desktopRuntime {
+		progress = func(work int) { fmt.Fprintf(os.Stderr, "NEOREAD_BLOCK_MIGRATION %d\n", work) }
+	}
+	store, err := neoread.OpenLibraryWithProgress(root, progress)
 	if err != nil {
 		log.Fatal(err)
 	}

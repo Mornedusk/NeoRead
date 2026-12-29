@@ -18,8 +18,8 @@ func saveExportTranslation(t *testing.T, s *Server, b PDFBlock, target string) {
 	t.Helper()
 	item := newTranslation(b)
 	item.Status = "complete"
-	item.Sentences = []TranslationSentence{{Source: b.Text, Target: target}}
-	if err := s.translation.saveTranslation("doc", item); err != nil {
+	item.Target = target
+	if err := s.translation.saveTranslation("doc", item, layoutManifest{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -29,8 +29,8 @@ func TestTranslationExportUsesSavedResultsAndMarksGaps(t *testing.T) {
 	saveExportTranslation(t, s, m.Blocks[0], "**第一句**包含 $x^2$。\n\n| 项目 | 值 |\n| --- | --- |\n| 甲 | 1 |")
 	partial := newTranslation(m.Blocks[1])
 	partial.Status = "running"
-	partial.Sentences = []TranslationSentence{{Target: "未完成的临时输出"}}
-	if err := s.translation.saveTranslation("doc", partial); err != nil {
+	partial.Target = "未完成的临时输出"
+	if err := s.translation.saveTranslation("doc", partial, layoutManifest{}); err != nil {
 		t.Fatal(err)
 	}
 	m.ParsedPages = []int{1}
@@ -163,7 +163,7 @@ func TestTranslationExportBundlesImagesAndPreservesFormulaAndCode(t *testing.T) 
 	formula.ID, formula.Label, formula.Image = "p1-b4", "display_formula", "assets/p1-b4.png"
 	f := newTranslation(formula)
 	f.Status, f.FormulaMarkdown = "complete", "$$\nx^2\n$$"
-	if err := s.translation.saveTranslation("doc", f); err != nil {
+	if err := s.translation.saveTranslation("doc", f, layoutManifest{}); err != nil {
 		t.Fatal(err)
 	}
 	algorithm := m.Blocks[0]
@@ -319,5 +319,13 @@ func TestMarkdownArchiveRejectsMissingImagesWithoutSendingPartialZip(t *testing.
 		if w.Code != 400 {
 			t.Fatal(w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestExportUsesPreviousWithoutCountingReplacement(t *testing.T) {
+	b := PDFBlock{ID: "p1-b1", Label: "text", Page: 1, Text: "Previous"}
+	text, err := translationExportMarkdown("test", layoutManifest{Pages: 1, Blocks: []PDFBlock{b}}, []TranslationBlock{{BlockID: b.ID, Status: "failed", Target: "旧版正文"}}, &exportSourceAssets{}, nil)
+	if err != nil || !strings.Contains(text, "旧版正文") || !strings.Contains(text, "已完成 0 / 1") || !strings.Contains(text, "1 段重译失败") {
+		t.Fatal(text, err)
 	}
 }

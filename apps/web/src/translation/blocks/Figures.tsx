@@ -1,11 +1,11 @@
-import { ReadingMarkdown, Sentences } from "./Sentences";
+import { ReadingMarkdown, Paragraph } from "./Paragraph";
 import type { RendererProps } from "./registry";
 
 export function Caption(props: RendererProps) {
   if (!props.view.source && !props.view.target) return null;
   return (
     <div className="translation-caption">
-      <Sentences {...props} caption />
+      <Paragraph {...props} caption />
     </div>
   );
 }

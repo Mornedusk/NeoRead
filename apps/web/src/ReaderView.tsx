@@ -104,9 +104,9 @@ export function ReaderView({
           if (current() && latest.current.active)
             latest.current.events.location(...args);
         },
-        selection: (selection) => {
+        selection: (...args) => {
           if (current() && latest.current.active)
-            latest.current.events.selection(selection);
+            latest.current.events.selection(...args);
         },
         linkPreview: (preview) => {
           if (current() && latest.current.active)

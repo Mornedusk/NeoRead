@@ -3,17 +3,17 @@ import {
   formulaHighlightRules,
   markFormulas,
 } from "./formula-highlight";
-import type { SentenceIndex, MarkData } from "./sentence-index";
-export function sentenceHighlights(
+import type { ReadingMarkIndex, MarkData } from "./reading-mark-index";
+export function readingHighlights(
   host: HTMLElement,
   prefix: string,
-  index: SentenceIndex,
+  index: ReadingMarkIndex,
 ) {
   const registry = CSS.highlights;
   // Rules apply only inside this reader: global ::highlight() rules cost
   // every element in the app a pseudo-style per name on each recalc.
-  host.dataset.sentenceMarks = prefix;
-  const scope = `[data-sentence-marks="${prefix}"]`;
+  host.dataset.readingMarks = prefix;
+  const scope = `[data-reading-marks="${prefix}"]`;
   const style = document.createElement("style");
   document.head.append(style);
   let painted = new Map<string, Range[]>();
@@ -89,7 +89,7 @@ export function sentenceHighlights(
       for (const name of painted.keys()) registry.delete(name);
       clearFormulaMarks(host, prefix);
       style.remove();
-      delete host.dataset.sentenceMarks;
+      delete host.dataset.readingMarks;
     },
   };
 }

@@ -1,18 +1,16 @@
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
-import { texText } from "../chat/tex-text";
+import { blockTextCoordinates } from "./formula-coordinates";
 import { clipRange } from "./dom-ranges";
 import {
   defaultPolicy,
   resolveBlockPresentation,
   type BlockPolicy,
 } from "./blocks/presentation";
-import { restoredSource } from "./reflow";
 
 type Part = {
   block: PDFBlock;
-  node?: HTMLElement;
+  span?: { start: number; end: number; rendered: string };
   text: string;
-  source?: string;
 };
 export type LogicalSelection = {
   source: Part[];
@@ -65,11 +63,29 @@ export function logicalSelection(
             ? "target"
             : undefined;
         if (!side) continue;
-        const text = texText(clipRange(node, range)).trim();
-        if (text) result[side].push({ block, node, text });
-        if (!row && text) parts.push(text);
+        const coordinates = blockTextCoordinates(node);
+        const selected = coordinates.project(clipRange(node, range));
+        if (!selected) continue;
+        const { start, end, quote } = selected;
+        result[side].push({
+          block,
+          text: quote,
+          span: { start, end, rendered: coordinates.text },
+        });
+        const page = node.closest(".toc-row")?.querySelector(".toc-page");
+        parts.push(
+          quote +
+            (page && range.intersectsNode(page)
+              ? clipRange(page, range).toString()
+              : ""),
+        );
       }
-      if (row) parts.push(texText(clipRange(row, range)).trim());
+      if (row && !edges.some((n) => n !== row)) {
+        const selected = blockTextCoordinates(row).project(
+          clipRange(row, range),
+        );
+        if (selected) parts.push(selected.quote);
+      }
       continue;
     }
     const withPage = (text: string) =>
@@ -87,12 +103,12 @@ export function logicalSelection(
     )
       parts.push(block.text);
     if (view.source) {
-      const text = block.toc?.title ?? restoredSource(view.source, translation);
-      result.source.push({ block, text, source: view.source });
+      const text = view.source;
+      result.source.push({ block, text });
       parts.push(withPage(text));
     }
-    if (view.target?.sentences?.length) {
-      const text = view.target.sentences.map((s) => s.target).join("");
+    if (view.target?.text) {
+      const text = view.target.text;
       result.target.push({ block, text });
       parts.push(withPage(text));
     }

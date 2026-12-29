@@ -310,7 +310,7 @@ func (plan *translationPlan) enqueueText(para translationParagraph, current Tran
 		plan.previous = append(plan.previous, current)
 	}
 	if replace || current.Status != "pending" && current.Status != "running" {
-		item := TranslationBlock{BlockID: para.BlockID, SourceHash: para.SourceHash, Status: "pending", Sentences: []TranslationSentence{}}
+		item := TranslationBlock{BlockID: para.BlockID, SourceHash: para.SourceHash, Status: "pending"}
 		plan.pending = append(plan.pending, item)
 		plan.result.Characters += utf8.RuneCountInString(para.Source)
 		plan.result.Queued++

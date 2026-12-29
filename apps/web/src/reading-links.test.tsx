@@ -9,7 +9,8 @@ import {
   readingLinkTokens,
   remarkReadingCitations,
 } from "./reading-links";
-import { ReflowSource } from "./translation/TranslationText";
+import { defaultPolicy } from "./translation/blocks/presentation";
+import { TranslationText } from "./translation/TranslationText";
 import { installPDFExternalLinks } from "./readers/pdf-external-links";
 vi.mock("./chat/clipboard", () => ({ copyText: vi.fn(async () => true) }));
 const openExternal = vi.fn(async () => {});
@@ -232,8 +233,17 @@ it("opens citations from reflowed source sentences", async () => {
   const visit = vi.fn();
   await act(async () =>
     createRoot(host).render(
-      <ReflowSource
-        block={{ id: "b1", label: "text", text: "Prior work [7] agrees." }}
+      <TranslationText
+        policy={{ ...defaultPolicy, reflow: true }}
+        documentId="doc"
+        retry={vi.fn()}
+        block={{
+          id: "b1",
+          page: 1,
+          bounds: { x: 0, y: 0, width: 1, height: 1 },
+          label: "text",
+          text: "Prior work [7] agrees.",
+        }}
         onCitation={visit}
       />,
     ),
@@ -252,28 +262,30 @@ it("shows a repaired reflow sentence as plain text that keeps its links", async 
   const visit = vi.fn();
   await act(async () =>
     createRoot(host).render(
-      <ReflowSource
-        block={{ id: "b1", label: "text", text: "Inter- national *work* [7]." }}
+      <TranslationText
+        policy={{ ...defaultPolicy, reflow: true }}
+        documentId="doc"
+        retry={vi.fn()}
+        block={{
+          id: "b1",
+          page: 1,
+          bounds: { x: 0, y: 0, width: 1, height: 1 },
+          label: "text",
+          text: "Inter- national *work* [7].",
+        }}
         translation={{
           blockId: "b1",
           sourceHash: "h",
           status: "complete",
-          sentences: [
-            {
-              source: "International *work* [7].",
-              anchor: "Inter- national *work* [7].",
-              target: "国际工作 [7]。",
-            },
-          ],
+          target: "国际工作 [7]。",
         }}
         onCitation={visit}
       />,
     ),
   );
-  const sentence = host.querySelector<HTMLElement>("[data-source-sentence]")!;
-  expect(sentence.dataset.anchor).toBe("Inter- national *work* [7].");
+  const sentence = host.querySelector<HTMLElement>("[data-reflow-source]")!;
   // Asterisks stay text rather than emphasis.
-  expect(sentence.textContent).toBe("International *work* [7].");
+  expect(sentence.textContent).toBe("Inter- national *work* [7].");
   expect(sentence.querySelector("em")).toBeNull();
   host
     .querySelector<HTMLAnchorElement>('a[href^="#neoread-citation?"]')!

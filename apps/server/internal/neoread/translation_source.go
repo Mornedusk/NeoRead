@@ -49,20 +49,25 @@ func (m indexedLayout) subset(positions []int) layoutManifest {
 	return out
 }
 
-// Translation operates on ordered text independently of page geometry.
-type translationInput interface {
-	translationParagraphs() []translationParagraph
-	translationFrontMatter() []string
-	// Pending records for every translatable unit, including non-text work.
-	translationItems() []TranslationBlock
-}
-
 func (b PDFBlock) translationParagraph() translationParagraph {
 	source := translationSource(b)
 	if source == "" {
 		return translationParagraph{}
 	}
-	return translationParagraph{BlockID: b.ID, SourceHash: translationHash(source), Source: source}
+	kind := "prose"
+	switch {
+	case b.tocEntry() != nil:
+		kind = "toc"
+	case b.Label == "code":
+		kind = "code"
+	case isImageAsset(b) || strings.HasSuffix(b.Label, "caption"):
+		kind = "caption"
+	case strings.HasSuffix(b.Label, "title"):
+		kind = "title"
+	case strings.Contains(b.Label, "footnote"):
+		kind = "footnote"
+	}
+	return translationParagraph{BlockID: b.ID, Kind: kind, SourceHash: translationHash(source), Source: source}
 }
 
 func (m layoutManifest) translationParagraphs() []translationParagraph {

@@ -1,19 +1,11 @@
 import { blockAsset } from "../block-content";
 import { reducedMotion } from "../motion";
 import { animatePDFScroll } from "./pdf-scroll";
-import { PDFSentenceLayer } from "./pdf-sentence-layer";
 import { NavigationToken } from "./navigation-token";
 import type { PDFPageProxy } from "../pdfjs";
 import type { PDFViewer } from "../pdfjs-viewer";
 import { isPDFPageDecoration } from "@neoread/core";
-import type {
-  PDFBlock,
-  PDFReadingAnchor,
-  ReaderEvents,
-  PDFLocation,
-  PDFPassage,
-  TranslationBlock,
-} from "@neoread/core";
+import type { PDFBlock, PDFReadingAnchor, ReaderEvents } from "@neoread/core";
 import { firstRowBelow, ScrollGeometry } from "./pdf-reading";
 
 // Top center is stable across zoom levels and remains visible for tall blocks.
@@ -36,7 +28,6 @@ export class PDFReadingNavigation {
   private frame = 0;
   private token?: NavigationToken;
   private settleFocus?: () => void;
-  private sentences: PDFSentenceLayer;
   get isNavigating() {
     return this.moving;
   }
@@ -50,11 +41,6 @@ export class PDFReadingNavigation {
     /** Called once a motion ends, to capture the view's reading anchor. */
     private onSettled: () => void = () => {},
   ) {
-    this.sentences = new PDFSentenceLayer(
-      (page) => this.blockIndex().byPage.get(page) ?? [],
-      (id) => this.blockIndex().byId.get(id),
-      (n) => this.pageNode(n),
-    );
     host.addEventListener("pointerdown", this.interrupt);
     host.addEventListener("scroll", this.scrolled, { passive: true });
     host.addEventListener("wheel", this.interrupt, { passive: true });
@@ -166,22 +152,17 @@ export class PDFReadingNavigation {
   private index?: {
     blocks: PDFBlock[];
     byId: Map<string, PDFBlock>;
-    byPage: Map<number, PDFBlock[]>;
     pages: [number, PDFBlock[]][];
   };
   private blockIndex() {
     const blocks = this.blocks();
     if (this.index?.blocks === blocks) return this.index;
     const byId = new Map<string, PDFBlock>();
-    const byPage = new Map<number, PDFBlock[]>();
     const pages = new Map<number, PDFBlock[]>();
     for (const block of blocks) {
       byId.set(block.id, block);
       if (isPDFPageDecoration(block)) continue;
       const page = block.page;
-      const candidates = byPage.get(page);
-      if (candidates) candidates.push(block);
-      else byPage.set(page, [block]);
       if (!block.image && !block.text.trim()) continue;
       const anchors = pages.get(page);
       if (anchors) anchors.push(block);
@@ -190,7 +171,6 @@ export class PDFReadingNavigation {
     return (this.index = {
       blocks,
       byId,
-      byPage,
       pages: [...pages].sort(([a], [b]) => a - b),
     });
   }
@@ -488,59 +468,10 @@ export class PDFReadingNavigation {
       this.host.scrollTop = top;
     }
   }
-  async focusPassages(
-    passages: PDFPassage[],
-    scroll = false,
-    token = scroll ? this.begin() : undefined,
-  ) {
-    if (this.disposed || token?.cancelled) return;
-    this.sentences.select(passages);
-    const first = passages[0];
-    if (!scroll || !first) return;
-    const block = this.blockIndex().byId.get(first.blockId);
-    if (!block) return;
-    const node = this.pageNode(block.page);
-    const top = node
-      ? this.sentences.domSentenceBoxes(
-          node,
-          block,
-          first.sources,
-          first.sourceOffset,
-        )[0]?.y
-      : undefined;
-    // An unrendered sentence can still scroll to its paragraph. It must never
-    // use that paragraph's bounds as the visible sentence highlight.
-    await this.follow(
-      {
-        blockId: block.id,
-        fraction: Math.max(
-          0,
-          Math.min(
-            1,
-            ((top ?? block.bounds.y) - block.bounds.y) /
-              (block.bounds.height || 1),
-          ),
-        ),
-      },
-      true,
-      token,
-    );
-    if (!token?.cancelled) this.sentences.repaint();
-  }
-  sentenceRanges(passages: PDFPassage[]) {
-    return this.sentences.sentenceRanges(passages);
-  }
-  matchSentences(location: PDFLocation, translations: TranslationBlock[]) {
-    return this.sentences.matchSentences(location, translations);
-  }
-  repaint() {
-    this.sentences.repaint();
-  }
   destroy() {
     this.stop();
     this.geometry.disconnect();
     this.disposed = true;
-    this.sentences.destroy();
     cancelAnimationFrame(this.frame);
     this.host.removeEventListener("pointerdown", this.interrupt);
     this.host.removeEventListener("scroll", this.scrolled);

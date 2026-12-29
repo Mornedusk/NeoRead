@@ -604,56 +604,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/annotations/migrate-legacy": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Manually migrate legacy annotations; opening documents never triggers migration */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Migration result; unmatched annotations are preserved */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /** @description Original annotations migrated */
-                            migrated: number;
-                            /** @description Legacy annotations left unchanged */
-                            skipped: number;
-                            /** @description Documents that failed to migrate */
-                            failed: number;
-                        };
-                    };
-                };
-                /** @description Unable to read legacy annotations */
-                500: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/documents/{id}/annotations/stream": {
         parameters: {
             query?: never;
@@ -708,7 +658,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Recover translated annotations and split legacy linked marks */
+        /** Recover paragraph annotations and preserve unresolved selections */
         post: {
             parameters: {
                 query?: never;
@@ -3318,6 +3268,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    /** @description Include translated annotations in standalone Markdown only. */
+                    annotations?: 1;
                     format?: "markdown" | "zip";
                 };
                 header?: never;
@@ -5304,6 +5256,8 @@ export interface components {
             sourceAnchors?: {
                 blockId: string;
                 source: string;
+                sourceHash?: string;
+                wholeBlock?: boolean;
                 /** @description Inclusive UTF-16 offset in text. */
                 start?: number;
                 /** @description Exclusive UTF-16 offset in text. */
@@ -5333,7 +5287,12 @@ export interface components {
                 width: number;
                 height: number;
             }[];
-            sentenceLink?: components["schemas"]["SentenceLink"];
+            unresolved?: boolean;
+            reflowBlockId?: string;
+            reflowPosition?: {
+                page: number;
+                blockId: string;
+            };
             translation?: components["schemas"]["TranslationLocation"];
         };
         Document: {
@@ -5778,13 +5737,6 @@ export interface components {
             };
             translationPrompt?: string;
         };
-        TranslationSentence: {
-            /** @description The model's sentence; it may repair PDF extraction errors. */
-            source: string;
-            target: string;
-            /** @description Extracted text this sentence covers when it differs from source; used to locate the sentence in the PDF text layer. */
-            anchor?: string;
-        };
         TranslationBlock: {
             blockId: string;
             sourceHash: string;
@@ -5793,7 +5745,10 @@ export interface components {
              * @enum {unknown}
              */
             status: "idle" | "pending" | "running" | "complete" | "failed";
-            sentences: components["schemas"]["TranslationSentence"][];
+            /** @description Paragraph Markdown. Empty for unfinished or conversion-only rows. Failed replacements may show the previous complete target with the same source hash. */
+            target: string;
+            /** @description Verified source display text for bundled examples. Does not define the source hash. */
+            sourceMarkdown?: string;
             ocrText?: string;
             ocrStatus?: string;
             /** @description Formula-only Markdown converted asynchronously from the original image during translation. */
@@ -5896,41 +5851,21 @@ export interface components {
              */
             lookup?: "pending" | "done" | "notFound" | "failed";
         };
-        SentenceLink: {
-            /** @enum {string} */
-            origin: "source" | "translation";
-            parts: {
-                blockId: string;
-                sourceHash: string;
-                sentenceIndex: number;
-                source: string;
-                target: string;
-            }[];
-        };
         TranslationLocation: {
+            ranges: components["schemas"]["TranslationRange"][];
+        };
+        /** @description Half-open UTF-16 selection in the rendered target. Whole blocks have no offsets. Unresolved historical coordinates are evidence only. */
+        TranslationRange: {
             blockId: string;
             sourceHash: string;
+            quote: string;
+            start?: number;
+            end?: number;
             sourceText?: string;
             targetText?: string;
-            recovered?: boolean;
-            wholeSentence?: boolean;
-            matchedQuote?: string;
-            sentenceIndexes: number[];
-            start: number;
-            end: number;
-            ranges?: {
-                blockId: string;
-                sourceHash: string;
-                sourceText?: string;
-                targetText?: string;
-                recovered?: boolean;
-                wholeSentence?: boolean;
-                matchedQuote?: string;
-                sentenceIndexes: number[];
-                start: number;
-                end: number;
-                quote: string;
-            }[];
+            renderedText?: string;
+            wholeBlock?: boolean;
+            unresolved?: boolean;
         };
         ChatRun: {
             providerName?: string;

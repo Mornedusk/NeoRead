@@ -85,7 +85,7 @@ func TestForcedTranslationRunsOnlyRequestedUnitAcrossRestart(t *testing.T) {
 					if kind == "failed-paper" {
 						item.Status, item.Error = "failed", "之前翻译失败"
 					}
-					if err = s.translation.saveTranslation("doc", item); err != nil {
+					if err = s.translation.saveTranslation("doc", item, layoutManifest{}); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -118,7 +118,7 @@ func TestForcedTranslationRunsOnlyRequestedUnitAcrossRestart(t *testing.T) {
 				}
 				interrupted := items[1]
 				interrupted.Status = "running"
-				if err = s.translation.saveTranslation("doc", interrupted); err != nil {
+				if err = s.translation.saveTranslation("doc", interrupted, layoutManifest{}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -146,7 +146,7 @@ func TestForcedTranslationRunsOnlyRequestedUnitAcrossRestart(t *testing.T) {
 					t.Fatal(err)
 				}
 				if got[1].Status == "complete" && p.Status == expectedStatus {
-					if len(got) != len(before) || got[1].Sentences[0].Target != "译文。" {
+					if len(got) != len(before) || got[1].Target != "译文。" {
 						t.Fatal("requested translation missing", got)
 					}
 					for i := range before {
@@ -210,7 +210,7 @@ func TestForcedCompletedReplacementPreservesAnnotationsAndOtherUnits(t *testing.
 		t.Fatal(err)
 	}
 	got := visibleTranslationItems(t, s)
-	if calls.Load() != 1 || got[0].Sentences[0].Target != "译文。" || got[1].Sentences[0].Target != "旧译文" {
+	if calls.Load() != 1 || got[0].Target != "译文。" || got[1].Target != "旧译文" {
 		t.Fatal("completed replacement was cached or leaked scope", calls.Load(), got)
 	}
 	var updated Annotation
@@ -304,7 +304,7 @@ func TestForcedReplacementFailureRetainsLastSuccessForRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := visibleTranslationItems(t, s)
-	if got[0].Status != "complete" || got[0].Sentences[0].Target != "译文。" || got[1].Sentences[0].Target != "旧译文" {
+	if got[0].Status != "complete" || got[0].Target != "译文。" || got[1].Target != "旧译文" {
 		t.Fatal("retry did not replace exactly the requested result", got)
 	}
 }

@@ -3,6 +3,7 @@ import { useTranslationGeometry } from "./useTranslationGeometry";
 
 import type {
   DocumentLocation,
+  ReaderSelection,
   PDFBlock,
   PDFReadingAnchor,
   ReaderTheme,
@@ -30,6 +31,19 @@ import type { useTranslationContent } from "./useTranslationContent";
 type Pane = "source" | "translation";
 type Jump = { token: NavigationToken; source?: NavigationCommands };
 
+function coveredBlock(page: PDFBlock[], rect?: PDFBlock["bounds"]) {
+  if (!rect) return;
+  let best: PDFBlock | undefined,
+    area = 0;
+  for (const b of page) {
+    const value = overlap(rect, b.bounds);
+    if (value > area) {
+      best = b;
+      area = value;
+    }
+  }
+  return best;
+}
 export function useReadingSync({
   readingSession,
   readingPosition,
@@ -98,7 +112,6 @@ export function useReadingSync({
   );
   const followTranslation = (
     anchor: PDFReadingAnchor,
-    sentenceIndex?: number,
     options: {
       smooth?: boolean;
       center?: boolean;
@@ -110,7 +123,6 @@ export function useReadingSync({
     if (!block) return;
     if (block.id !== anchor.blockId) {
       anchor = { blockId: block.id, fraction: 0 };
-      sentenceIndex = undefined;
     }
     const node = targetNode(anchor.blockId),
       host = pane.current;
@@ -122,7 +134,7 @@ export function useReadingSync({
     )
       return;
     cancelTranslationMotion();
-    geometry.lock({ anchor, sentence: sentenceIndex, center: options.center });
+    geometry.lock({ anchor, center: options.center });
     if (!node && options.token) {
       flushSync(geometry.align);
       return;
@@ -197,7 +209,7 @@ export function useReadingSync({
     await Promise.all([
       mode !== "translation" && !reflow && source?.focusBlock?.(block.id, mode),
       (mode !== "source" || reflow) &&
-        followTranslation(anchor, undefined, {
+        followTranslation(anchor, {
           smooth: true,
           center: true,
           token,
@@ -212,6 +224,25 @@ export function useReadingSync({
     runJump((jump) => centerBlock(jump, block, origin), origin).catch((e) =>
       toast.error(e.message),
     );
+  const followSelection = (value: ReaderSelection, origin: Pane) => {
+    if (paneMode !== "parallel" || !syncEnabledRef.current) return;
+    const loc = value.location;
+    const block =
+      origin === "source"
+        ? coveredBlock(pages.get(loc.page) ?? [], loc.rects?.[0])
+        : locationBlock(loc);
+    if (!block || !state.current.blockById.has(block.id)) return;
+    const anchor = { blockId: block.id, fraction: 0.5 };
+    void runJump(async ({ source, token }) => {
+      if (origin === "translation") {
+        control.current.following("source");
+        await source?.followBlock?.(anchor);
+      } else {
+        setFocusedBlock(block.id);
+        await followTranslation(anchor, { smooth: true, token });
+      }
+    }, origin).catch((e) => toast.error(e.message));
+  };
   const focusTranslation = (block: PDFBlock) => {
     void focusBlock(block, "translation");
   };
@@ -252,30 +283,39 @@ export function useReadingSync({
       right = pageNumbers[lo];
     return right === undefined || page - left < right - page ? left : right;
   }
+  function staleAnchor(location: DocumentLocation) {
+    const anchor =
+      location.translation?.ranges[0] ?? location.sourceAnchors?.[0];
+    return (
+      location.unresolved ||
+      !!(
+        anchor?.sourceHash &&
+        byId.get(anchor.blockId)?.sourceHash !== anchor.sourceHash
+      )
+    );
+  }
   const locationBlock = (location: DocumentLocation) => {
-    if (location.type !== "pdf") return;
+    if (location.type !== "pdf" || staleAnchor(location)) return;
     const linked =
       (location.reflowPosition?.page === location.page
         ? location.reflowPosition.blockId
         : undefined) ??
       location.reflowBlockId ??
-      location.translation?.blockId ??
-      location.sourceAnchors?.[0]?.blockId ??
-      location.sentenceLink?.parts[0]?.blockId;
+      location.translation?.ranges[0]?.blockId ??
+      location.sourceAnchors?.[0]?.blockId;
     const page = pages.get(location.page) ?? [];
+    if (linked) {
+      const exact = page.find((b) => b.id === linked);
+      if (exact || location.translation || location.sourceAnchors?.length)
+        return exact;
+    }
     // Saved selections carry rects rather than x/y; the first marked line
     // decides the paragraph, never the page origin.
     const rect = location.rects?.[0] ?? location.sourceAnchors?.[0]?.bounds;
-    const covering =
-      rect &&
-      page
-        .map((b) => ({ block: b, area: overlap(rect, b.bounds) }))
-        .filter((c) => c.area > 0)
-        .sort((a, b) => b.area - a.area)[0]?.block;
+    const covering = coveredBlock(page, rect);
     const x = location.x ?? (rect ? rect.x + rect.width / 2 : 0),
       y = location.y ?? (rect ? rect.y + rect.height / 2 : 0);
     return (
-      (linked ? page.find((b) => b.id === linked) : undefined) ??
       covering ??
       page.slice().sort((a, b) => {
         const distance = (block: PDFBlock) =>
@@ -346,7 +386,7 @@ export function useReadingSync({
     recordReading(anchor);
     pendingRestore.current = false;
     reflowRestored.current = true;
-    followTranslation(anchor, location.translation?.sentenceIndexes[0], {
+    followTranslation(anchor, {
       token,
     });
     publishReading(anchor);
@@ -360,6 +400,11 @@ export function useReadingSync({
     }: { annotation?: boolean; sourceLocation?: DocumentLocation } = {},
   ) => {
     if (token.cancelled) return;
+    // Only the historical page survives a reused block ID.
+    if (staleAnchor(location)) {
+      location = { type: "pdf", page: location.page };
+      sourceLocation = location;
+    }
     if (!reflow && mode !== "translation") {
       await (annotation && source?.jumpToAnnotation
         ? source.jumpToAnnotation(sourceLocation)
@@ -389,7 +434,7 @@ export function useReadingSync({
   const go = (location: DocumentLocation, annotation = false) =>
     runJump((jump) => move(jump, location, { annotation }));
 
-  const focus = (location: DocumentLocation) =>
+  const focus = (location: DocumentLocation, searchSide?: Pane) =>
     runJump(async (jump) => {
       const { token, source } = jump;
       const block = locationBlock(location);
@@ -407,7 +452,9 @@ export function useReadingSync({
       }
       if (
         !token.cancelled &&
-        !(location.translation && location.quoteContext) &&
+        searchSide !== "translation" &&
+        !location.translation &&
+        !staleAnchor(location) &&
         mode !== "translation" &&
         !reflow
       )
@@ -522,7 +569,7 @@ export function useReadingSync({
     const anchor = reading.current;
     if (!enabled || mode !== "parallel" || !anchor) return;
     if (side.current === "source") {
-      void followTranslation(anchor, undefined, { smooth: true });
+      void followTranslation(anchor, { smooth: true });
     } else {
       control.current.following("source");
       void engine?.followBlock?.(anchor).catch((e) => toast.error(e.message));
@@ -538,6 +585,7 @@ export function useReadingSync({
     readablePage,
     pages,
     followTranslation,
+    followSelection,
     focusBlock,
     focusTranslation,
     locationBlock,

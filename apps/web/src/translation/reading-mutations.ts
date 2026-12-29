@@ -1,4 +1,4 @@
-import type { SentenceIndex } from "./sentence-index";
+import type { ReadingMarkIndex } from "./reading-mark-index";
 
 const content = ".textLayer,[data-translation-block],[data-reflow-source]";
 const controls =
@@ -8,9 +8,9 @@ const elementOf = (node: Node) =>
 
 // A row is a layout boundary, not a text boundary. Watch for whole roots
 // arriving/leaving, and lazy Markdown or PDF.js edits inside existing roots.
-export function observeSentenceText(
+export function observeReadingText(
   host: HTMLElement,
-  index: SentenceIndex,
+  index: ReadingMarkIndex,
   schedule: () => void,
 ) {
   const observer = new MutationObserver((records) => {

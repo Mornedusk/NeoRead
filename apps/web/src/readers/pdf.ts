@@ -287,14 +287,12 @@ export class PDFReaderAdapter implements NavigationEngine {
         if (event?.isDetailView) return;
         this.annotationLayer.paint(event.source?.div);
         this.locationHighlight.paint();
-        this.navigation.repaint();
         this.blocks.repaint();
       },
     );
     this.bus.on("textlayerrendered", (event?: { pageNumber?: number }) => {
       // Scan lines join the text layer before anything searches its text.
       if (event?.pageNumber) this.ocrText.paint(event.pageNumber);
-      this.navigation.repaint();
       this.figureLinks.repaint(event?.pageNumber);
       this.locationHighlight.paint();
     });
@@ -420,10 +418,10 @@ export class PDFReaderAdapter implements NavigationEngine {
       next: () => this.next(token),
       previous: () => this.previous(token),
       focusBlock: (id, layout) => this.focusBlock(id, layout, token),
-      focusSentences: (id, sources, scroll) =>
-        this.focusSentences(id, sources, scroll, token),
-      focusPassages: (passages, scroll) =>
-        this.focusPassages(passages, scroll, token),
+      followBlock: async (anchor) => {
+        await this.navigation.follow(anchor, true, token);
+        if (!token.cancelled) this.blocks.flashBlock(anchor.blockId);
+      },
     };
   }
   goTo(location: DocumentLocation) {
@@ -589,6 +587,8 @@ export class PDFReaderAdapter implements NavigationEngine {
     else this.clearSelection();
   };
   private onKeyUp = (event: KeyboardEvent) => {
+    if (event.shiftKey && /^(Arrow|Home|End|Page)/.test(event.key))
+      this.onSelection(true);
     this.modifierDown = event.ctrlKey || event.metaKey;
   };
   private onBlur = () => {
@@ -665,13 +665,13 @@ export class PDFReaderAdapter implements NavigationEngine {
       if (layer && this.container.contains(layer))
         selectSentence(window.getSelection(), layer);
       this.pointer = { x: event.clientX, y: event.clientY };
-      this.onSelection();
+      this.onSelection(event.button === 0);
     }
   };
   private onSelectionChange = () => {
     if (!this.selecting) this.onSelection();
   };
-  private onSelection = () => {
+  private onSelection = (committed = false) => {
     const sel = window.getSelection();
     const text = sel?.toString().trim();
     if (!sel?.rangeCount || sel.isCollapsed || !text) return this.clearState();
@@ -714,7 +714,7 @@ export class PDFReaderAdapter implements NavigationEngine {
         rects,
       },
     };
-    this.events.selection(this.selection);
+    this.events.selection(this.selection, committed);
   };
   getSelection() {
     return this.selection;
@@ -893,38 +893,6 @@ export class PDFReaderAdapter implements NavigationEngine {
     const block = this.blockData.find((b) => b.id === blockId);
     if (this.pdf && block)
       return resolvePDFCitation(this.pdf, block, label, pdfjs.OPS);
-  }
-  sentenceRanges(passages: import("@neoread/core").PDFPassage[]) {
-    return this.navigation.sentenceRanges(passages);
-  }
-  focusSentences(
-    blockId: string,
-    sources: string[],
-    scroll = false,
-    token?: NavigationToken,
-  ) {
-    return this.focusPassages(
-      sources.length ? [{ blockId, sources }] : [],
-      scroll,
-      token,
-    );
-  }
-  hoverBlock(blockId: string | null) {
-    this.blocks.setLinkedBlock(blockId);
-  }
-  focusPassages(
-    passages: import("@neoread/core").PDFPassage[],
-    scroll = false,
-    token?: NavigationToken,
-  ) {
-    if (scroll && !token?.cancelled) this.zoom.settle();
-    return this.navigation.focusPassages(passages, scroll, token);
-  }
-  matchSentences(
-    location: PDFLocation,
-    translations: import("@neoread/core").TranslationBlock[],
-  ) {
-    return this.navigation.matchSentences(location, translations);
   }
   pageAspectRatio(page: number) {
     const viewport = this.viewer.getPageView(page - 1)?.viewport;

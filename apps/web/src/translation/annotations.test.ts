@@ -1,207 +1,52 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
-import type { Annotation, TranslationBlock } from "@neoread/core";
-import { textRange, translatedAnnotationRanges } from "./annotations";
-
-it("restores a translated mark across formatted text nodes without changing text", () => {
-  const host = document.createElement("div");
-  host.innerHTML =
-    '<section data-translation-block="p1-b1">这是<strong>重要</strong>的一句。下一句。</section>';
-  const node = host.firstElementChild as HTMLElement;
-  expect(textRange(node, 2, 6)?.toString()).toBe("重要的一");
-  const translation: TranslationBlock = {
-    blockId: "p1-b1",
-    sourceHash: "same-source",
-    status: "complete",
-    sentences: [
-      { source: "An important sentence.", target: "这是重要的一句。" },
-    ],
-  };
-  const annotation: Annotation = {
-    id: "a",
-    documentId: "doc",
-    kind: "highlight",
-    quote: "重要的一",
-    note: "",
-    color: "#e6b94c",
-    createdAt: "",
-    location: {
-      type: "pdf",
-      page: 1,
-      translation: {
-        blockId: "p1-b1",
-        sourceHash: "same-source",
-        sentenceIndexes: [0],
-        start: 2,
-        end: 6,
-      },
-    },
-  };
-  expect(
-    translatedAnnotationRanges(
-      host,
-      [annotation],
-      [translation],
-    )[0].range.toString(),
-  ).toBe("重要的一");
-  expect(host.textContent).toBe("这是重要的一句。下一句。");
-  expect(
-    translatedAnnotationRanges(
-      host,
-      [annotation],
-      [{ ...translation, sourceHash: "changed" }],
-    ),
-  ).toEqual([]);
-  node.textContent = "内容已经变动。";
-  expect(translatedAnnotationRanges(host, [annotation], [translation])).toEqual(
-    [],
-  );
-});
-
-it("draws recovered phrases at the first occurrence across formatted nodes", () => {
-  const host = document.createElement("div");
-  host.innerHTML =
-    '<section data-translation-block="b"><div data-sentence="0">这是一项<strong>重要</strong>的结论，重要。</div></section>';
-  const annotation: Annotation = {
-    id: "a",
-    documentId: "d",
-    kind: "highlight",
-    quote: "重要",
-    note: "",
-    color: "#e6b94c",
-    createdAt: "",
-    location: {
-      type: "pdf",
-      page: 1,
-      translation: {
-        blockId: "b",
-        sourceHash: "h",
-        sentenceIndexes: [0],
-        start: 2,
-        end: 4,
-        recovered: true,
-        matchedQuote: "重要",
-      },
-    },
-  };
-  const translations: TranslationBlock[] = [
+import type {
+  Annotation,
+  TranslationBlock,
+  TranslationRange,
+} from "@neoread/core";
+import { translatedAnnotationRanges } from "./annotations";
+const row: TranslationBlock = {
+  status: "failed",
+  target: "**词**😀词",
+  blockId: "a",
+  sourceHash: "h",
+};
+const host = document.createElement("section");
+host.innerHTML =
+  '<div data-translation-block="a"><strong>词</strong>😀词</div>';
+const resolve = (part: Partial<TranslationRange>) =>
+  translatedAnnotationRanges(
+    new Map([["a", host]]),
     {
-      blockId: "b",
-      sourceHash: "h",
-      status: "complete",
-      sentences: [{ source: "source", target: "changed" }],
-    },
-  ];
-  const ranges = translatedAnnotationRanges(host, [annotation], translations);
-  expect(ranges).toHaveLength(1);
-  expect(ranges[0].range.toString()).toBe("重要");
-  expect(ranges[0].range.startContainer.parentElement?.tagName).toBe("STRONG");
-  expect(host.querySelectorAll("strong")).toHaveLength(1);
-});
-
-it("falls back to whole source-aligned sentences without highlighting neighboring sentences", () => {
-  const host = document.createElement("div");
-  host.innerHTML =
-    '<section data-translation-block="b"><div data-sentence="0">第一句。</div><div data-sentence="1">第二<strong>句</strong>。</div><div data-sentence="2">无关句。</div></section>';
-  const annotation: Annotation = {
-    id: "a",
-    documentId: "d",
-    kind: "highlight",
-    quote: "旧词",
-    note: "",
-    color: "#e6b94c",
-    createdAt: "",
-    location: {
-      type: "pdf",
-      page: 1,
-      translation: {
-        blockId: "b",
-        sourceHash: "h",
-        sentenceIndexes: [0, 1],
-        start: 0,
-        end: 2,
-        recovered: true,
-        wholeSentence: true,
+      location: {
+        translation: {
+          ranges: [
+            {
+              blockId: "a",
+              sourceHash: "h",
+              quote: "词",
+              targetText: row.target,
+              ...part,
+            },
+          ],
+        },
       },
-    },
-  };
-  const translations: TranslationBlock[] = [
-    { blockId: "b", sourceHash: "h", status: "complete", sentences: [] },
-  ];
-  expect(
-    translatedAnnotationRanges(
-      host,
-      [annotation],
-      translations,
-    )[0].range.toString(),
-  ).toBe("第一句。第二句。");
-  annotation.location.translation!.wholeSentence = false;
-  annotation.location.translation!.matchedQuote = "**第二句**";
-  expect(
-    translatedAnnotationRanges(
-      host,
-      [annotation],
-      translations,
-    )[0].range.toString(),
-  ).toBe("第一句。第二句。");
-  annotation.location.translation!.sourceHash = "old";
-  expect(translatedAnnotationRanges(host, [annotation], translations)).toEqual(
-    [],
-  );
+    } as Annotation,
+    new Map([["a", row]]),
+  ).map((m) => m.range);
+it("retains the second occurrence using rendered evidence", () => {
+  const [range] = resolve({ start: 3, end: 4, renderedText: "词😀词" });
+  expect(range.toString()).toBe("词");
+  expect(range.startContainer).toBe(host.firstChild!.lastChild);
+  expect(resolve({ start: 0, end: 1 })).toEqual([]);
+  expect(resolve({ quote: "词😀" }).map(String)).toEqual(["词😀"]);
 });
-
-it("maps a legacy table prefix before checking repeated quotes, only with matching evidence", () => {
-  const host = document.createElement("div");
-  host.innerHTML =
-    '<div data-translation-block="t"><div data-sentence="0">Base</div><div data-sentence="1">Base</div></div>';
-  const translation: TranslationBlock = {
-    blockId: "t",
-    sourceHash: "caption",
-    status: "complete",
-    sentences: [
-      { source: "A", target: "Base" },
-      { source: "B", target: "Base" },
-    ],
-  };
-  const part = {
-    blockId: "t",
-    sourceHash: "caption",
-    sentenceIndexes: [0],
-    start: 4,
-    end: 8,
-    quote: "Base",
-    renderedText: "CellBaseBase",
-    targetText: "BaseBase",
-  };
-  const annotation: Annotation = {
-    id: "a",
-    documentId: "doc",
-    kind: "highlight",
-    quote: "Base",
-    color: "yellow",
-    note: "",
-    createdAt: "",
-    location: {
-      type: "pdf",
-      page: 1,
-      translation: { ...part, ranges: [part] },
-    },
-  };
-  const ranges = () =>
-    translatedAnnotationRanges(host, [annotation], [translation]);
-  expect(ranges()).toHaveLength(1);
-  expect(ranges()[0].range.startContainer.parentElement?.dataset.sentence).toBe(
-    "0",
-  );
-  for (const invalid of [
-    { sourceHash: "wrong" },
-    { quote: "Cell" },
-    { renderedText: "CellBaseText" },
-    { targetText: "Other" },
-    { sentenceIndexes: [1] },
-    { start: 0, end: 4 },
-  ]) {
-    annotation.location.translation!.ranges = [{ ...part, ...invalid }];
-    expect(ranges()).toEqual([]);
-  }
+it("never paints unresolved or stale ranges even if a unique match exists", () => {
+  expect(resolve({ unresolved: true, quote: "😀" })).toEqual([]);
+  expect(resolve({ sourceHash: "stale", quote: "😀" })).toEqual([]);
+  expect(resolve({ wholeBlock: true, targetText: "old" })).toEqual([]);
+  expect(resolve({ wholeBlock: true, quote: row.target }).map(String)).toEqual([
+    "词😀词",
+  ]);
 });

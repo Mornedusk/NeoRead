@@ -83,8 +83,8 @@ func TestJSONLStructuredReasons(t *testing.T) {
 	p := translationParagraph{BlockID: "p1-b1", Source: "A completely different source sentence."}
 	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{p}})
 	for input, code := range map[string]string{
-		`{"blockId":"p1-b1","sentences":[{"source":"X","target":"Y"}]}`: "source_mismatch",
-		`{"blockId":"p1-b1","sentences":[]}`:                            "invalid_output",
+		`{"blockId":"p1-b1","sentences":[{"source":"X","target":"Y"}]}`: "invalid_output",
+		`{"blockId":"p1-b1","target":""}`:                               "empty_target",
 	} {
 		if _, err := d.feed(input + "\n"); err != nil || d.invalid[p.BlockID].code != code {
 			t.Fatal(err, d.invalid)
@@ -101,7 +101,7 @@ func TestJSONLCommitFailureNeverCountsUnwrittenRows(t *testing.T) {
 		if replace {
 			for _, b := range m.Blocks {
 				row := newTranslation(b)
-				row.Status, row.Sentences = "complete", []TranslationSentence{{Source: b.Text, Target: "old"}}
+				row.Status, row.Target = "complete", "old"
 				if _, err := s.Store.DB.Exec("INSERT INTO translation_previous VALUES(?,?,?,?)", "doc", row.BlockID, row.SourceHash, jsonText(row)); err != nil {
 					t.Fatal(err)
 				}
@@ -126,7 +126,7 @@ func TestJSONLCommitFailureNeverCountsUnwrittenRows(t *testing.T) {
 			t.Fatal(err, progress, a)
 		}
 		visible, err := s.visibleTranslations("doc", m)
-		if err != nil || visible[0].Status != "complete" || (replace && visible[1].Sentences[0].Target != "old") || (!replace && visible[1].Status == "complete") {
+		if err != nil || visible[0].Status != "complete" || (replace && visible[1].Target != "old") || (!replace && visible[1].Status == "complete") {
 			t.Fatal(err, visible)
 		}
 	}

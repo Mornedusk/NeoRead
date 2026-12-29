@@ -1,40 +1,3 @@
-import type { DocumentLocation } from "@neoread/core";
-
-/** Keep only a legacy mark's positioned side when its excerpts match uniquely. */
-function legacyPositionedQuote(
-  quote: string,
-  location: DocumentLocation,
-): string {
-  if (location.sentenceLink) return quote;
-  const anchors = location.sourceAnchors;
-  const translation = location.translation;
-  let parts: string[] | undefined;
-  if (
-    anchors?.length &&
-    !translation &&
-    anchors.every((a) => a.start === undefined && a.end === undefined)
-  ) {
-    parts = anchors.map((a) => a.source);
-  } else if (
-    !anchors?.length &&
-    translation?.ranges?.length &&
-    translation.ranges.every((r) => r.renderedText === undefined)
-  ) {
-    parts = translation.ranges.map((r) => r.quote);
-  }
-  if (!parts?.length || parts.some((part) => !part.trim())) return quote;
-  let end = 0;
-  let extra = "";
-  for (const part of parts) {
-    const start = quote.indexOf(part, end);
-    if (start < 0 || quote.indexOf(part) !== quote.lastIndexOf(part))
-      return quote;
-    extra += quote.slice(end, start);
-    end = start + part.length;
-  }
-  extra += quote.slice(end);
-  return extra.trim() ? parts.join("\n\n") : quote;
-}
 /** Reflow PDF layout lines for display without changing stored text or anchors. */
 export function reflowPDFQuote(text: string): string {
   return text
@@ -71,35 +34,6 @@ export function reflowPDFQuote(text: string): string {
     );
 }
 
-/** The marked side keeps its excerpt; its counterpart uses whole sentences. */
-export function AnnotationQuote({
-  quote,
-  location,
-}: {
-  quote: string;
-  location: DocumentLocation;
-}) {
-  const pair = location.sentenceLink;
-  if (!pair?.parts.length)
-    return <>{reflowPDFQuote(legacyPositionedQuote(quote, location))}</>;
-  const source =
-    pair.origin === "source"
-      ? quote
-      : pair.parts.map((p) => p.source).join(" ");
-  const target =
-    pair.origin === "translation"
-      ? quote
-      : pair.parts.map((p) => p.target).join(" ");
-  return (
-    <span className="annotation-quote-pair">
-      <span>
-        <span className="annotation-quote-label">原文</span>
-        <span>{reflowPDFQuote(source)}</span>
-      </span>
-      <span>
-        <span className="annotation-quote-label">译文</span>
-        <span>{target}</span>
-      </span>
-    </span>
-  );
+export function AnnotationQuote({ quote }: { quote: string }) {
+  return <>{reflowPDFQuote(quote)}</>;
 }

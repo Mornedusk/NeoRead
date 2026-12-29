@@ -99,8 +99,7 @@ export function useTranslationContent({
     for (const annotation of annotations) {
       const mark = annotation.location.translation;
       if (!mark) continue;
-      for (const range of mark.ranges ?? [mark]) {
-        if (!range.sentenceIndexes.length) continue;
+      for (const range of mark.ranges) {
         let set = hashes.get(range.blockId);
         if (!set) hashes.set(range.blockId, (set = new Set()));
         set.add(range.sourceHash);

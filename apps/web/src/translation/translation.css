@@ -207,16 +207,22 @@
   white-space: nowrap;
   color: var(--muted-foreground);
 }
-.translation-sentence,
-.translation-sentence > .message-markdown,
-.translation-sentence > .message-markdown > p,
-.reflow-sentence > .message-markdown,
-.reflow-sentence > .message-markdown > p {
+.translation-caption
+  :is(.translation-target, .reflow-source)
+  > strong
+  ~ .message-markdown,
+.translation-caption
+  :is(.translation-target, .reflow-source)
+  > strong
+  ~ .message-markdown
+  > p:first-child {
   display: inline;
-  margin: 0;
 }
-.translation-sentence::after {
-  content: " ";
+:is(.translation-target, .reflow-source) > .message-markdown > :first-child {
+  margin-top: 0;
+}
+:is(.translation-target, .reflow-source) > .message-markdown > :last-child {
+  margin-bottom: 0;
 }
 .translation-document ::highlight(neoread-translation-selection) {
   background-color: rgba(59, 130, 246, 0.3);
@@ -411,14 +417,6 @@ button.translation-image img {
   color: #1f1e1d;
 }
 
-.textLayer ::highlight(neoread-linked-sentences) {
-  /* A subtle linked-sentence cue; visible glyphs remain on the PDF canvas. */
-  background-color: rgba(128, 128, 128, 0.22);
-  color: transparent;
-}
-.textLayer br::highlight(neoread-linked-sentences) {
-  background-color: transparent;
-}
 .translation-note-indicator {
   position: absolute;
   left: -10px;
@@ -466,14 +464,6 @@ button.translation-image img {
 .translation-document [data-reader-row][data-focused],
 .translation-document [data-block-kind="text"][data-hovered] {
   outline: 0.5px solid var(--primary-10);
-}
-
-.pdf-reading {
-  --sentence-hover-background: var(--primary-10);
-}
-
-.neoread-sentence-hover-mark {
-  background: var(--primary-10);
 }
 
 .neoread-block-focus[data-fading] {

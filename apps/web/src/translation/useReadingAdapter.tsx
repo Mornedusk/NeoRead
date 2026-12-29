@@ -43,12 +43,9 @@ type PaneCommands = Pick<
   | "focusBlock"
   | "focusReference"
   | "flashReference"
-  | "focusSentences"
-  | "focusPassages"
   | "cancelBlockFocus"
   | "getSelection"
   | "clearSelection"
-  | "prepareAnnotation"
   | "search"
 >;
 
@@ -73,8 +70,6 @@ function sourceCommands(
     previewCitation: pdf.previewCitation?.bind(pdf),
     hideCitationPreview: pdf.hideCitationPreview?.bind(pdf),
     resolveCitation: pdf.resolveCitation?.bind(pdf),
-    sentenceRanges: pdf.sentenceRanges?.bind(pdf),
-    matchSentences: pdf.matchSentences?.bind(pdf),
     captureSourceZoom: pdf.captureSourceZoom?.bind(pdf),
     restoreSourceZoom: pdf.restoreSourceZoom?.bind(pdf),
     discardSourceZoom: pdf.discardSourceZoom?.bind(pdf),
@@ -262,22 +257,6 @@ export function useReadingAdapter({
         if (state.current.reflow) actions.flash(location, text);
         else target.flashReference?.(location, text);
       },
-      focusSentences:
-        target.focusSentences &&
-        ((id, sources, scroll) =>
-          scroll
-            ? actions.runJump(async ({ source }) => {
-                await source?.focusSentences?.(id, sources, true);
-              })
-            : target.focusSentences!(id, sources, scroll)),
-      focusPassages:
-        target.focusPassages &&
-        ((passages, scroll) =>
-          scroll
-            ? actions.runJump(async ({ source }) => {
-                await source?.focusPassages?.(passages, true);
-              })
-            : target.focusPassages!(passages, scroll)),
       cancelBlockFocus() {
         actions.input(readingSession.side.current, true);
         target.cancelBlockFocus?.();
@@ -330,14 +309,8 @@ export function useReadingAdapter({
         );
         return [...found, ...unparsed].slice(0, 100);
       },
-      async prepareAnnotation(value) {
-        // Keep navigation metadata, but never persist a cross-side mark.
-        const { sentenceLink: _, ...location } = value.location;
-        return { ...value, location };
-      },
       clearSelection() {
         clearActiveSelection(true);
-        void target.focusSentences?.("", []);
         target.clearSelection();
       },
       getSelection: () => selection.current?.value ?? null,

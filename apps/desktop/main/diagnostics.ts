@@ -335,7 +335,6 @@ export function diagnosticSettings(value: unknown): Record<string, unknown> {
   for (const key of [
     "appearance",
     "autoTranslatePDF",
-    "linkTranslationAnnotations",
     "sourceReflow",
     "textReflow",
     "translationFontFamily",

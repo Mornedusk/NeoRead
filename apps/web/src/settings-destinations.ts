@@ -149,7 +149,7 @@ export const settingsDestinations: SettingsDestination[] = [
     id: "settings-reading-interaction",
     tab: "reading",
     title: "阅读交互",
-    keywords: "重排 reflow 复制 copy 悬停 hover 点击聚焦 focus",
+    keywords: "重排 reflow 复制 copy 点击聚焦 focus",
   },
   {
     id: "settings-formula",
@@ -181,12 +181,6 @@ export const settingsDestinations: SettingsDestination[] = [
     tab: "diagnostics",
     title: "补译论文标题",
     keywords: "标题 译名 title translation 批量",
-  },
-  {
-    id: "settings-annotation-migration",
-    tab: "diagnostics",
-    title: "旧版批注迁移",
-    keywords: "迁移 migration 批注 旧版 排序",
   },
   {
     id: "settings-logs",

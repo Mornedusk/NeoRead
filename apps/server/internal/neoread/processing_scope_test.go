@@ -249,8 +249,8 @@ func TestTranslationControlIsolatedAcrossDocuments(t *testing.T) {
 				if command == "complete" {
 					row := newTranslation(m.Blocks[0])
 					row.Status = "complete"
-					row.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "新译文"}}
-					return s.translation.saveTranslation(doc, row)
+					row.Target = "新译文"
+					return s.translation.saveTranslation(doc, row, layoutManifest{})
 				}
 				_, err := s.translation.submitTranslation(translationRequest{document: doc, block: m.Blocks[0].ID, replace: true})
 				return err

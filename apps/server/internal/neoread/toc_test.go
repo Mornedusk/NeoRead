@@ -76,8 +76,8 @@ func TestTOCEffectiveText(t *testing.T) {
 
 func TestTOCExport(t *testing.T) {
 	b := PDFBlock{ID: "b", Page: 1, Label: "content", Text: "Native", ocrText: "Corrected ...... 3"}
-	for target, want := range map[string]string{"第 3": "第 3 3", "索引……3": "索引 3"} {
-		out, err := translationExportMarkdown("test", layoutManifest{Pages: 1, Blocks: []PDFBlock{b}}, []TranslationBlock{{BlockID: b.ID, Status: "complete", Sentences: []TranslationSentence{{Target: target}}}}, &exportSourceAssets{}, nil)
+	for target, want := range map[string]string{"第 3": "第 3 3", "索引": "索引 3"} {
+		out, err := translationExportMarkdown("test", layoutManifest{Pages: 1, Blocks: []PDFBlock{b}}, []TranslationBlock{{BlockID: b.ID, Status: "complete", Target: target}}, &exportSourceAssets{}, nil)
 		if err != nil || !strings.Contains(out, want+"\n") {
 			t.Fatalf("%v %s", err, out)
 		}

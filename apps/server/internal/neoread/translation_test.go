@@ -35,23 +35,6 @@ func translationFixture(t *testing.T) (*Server, Processing, layoutManifest) {
 	}
 	return s, p, m
 }
-func TestTranslationRejectsMissingUnrelatedOrEmptySentences(t *testing.T) {
-	cases := []string{
-		`{"sentences":[{"source":"First sentence.","target":"第一句。"}]}`,
-		`{"sentences":[{"source":"Unrelated words here.","target":"无关。"}]}`,
-		`{"sentences":[{"source":"First sentence. Second sentence.","target":""}]}`,
-		`{"sentences":[`,
-	}
-	for _, raw := range cases {
-		if _, err := parseTranslation(raw, "First sentence. Second sentence."); err == nil {
-			t.Fatalf("accepted invalid alignment: %s", raw)
-		}
-	}
-	sentences, err := parseTranslation(`{"sentences":[{"source":"First sentence.","target":"第一句。"},{"source":"Second sentence.","target":"第二句。"}]}`, "First sentence. Second sentence.")
-	if err != nil || len(sentences) != 2 {
-		t.Fatalf("valid sentences rejected: %v", err)
-	}
-}
 func TestTranslationPartialFailureAndRetryPreservesCompletedBlocks(t *testing.T) {
 	s, p, m := translationFixture(t)
 	if p.Phase != "translating" {
@@ -60,13 +43,13 @@ func TestTranslationPartialFailureAndRetryPreservesCompletedBlocks(t *testing.T)
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := calls.Add(1)
-		mismatched := strings.Replace(translationLine(m.Blocks[1]), "Another paragraph.", "Unrelated words here.", 1)
+		mismatched := strings.Replace(translationLine(m.Blocks[1]), "译文。", "", 1)
 		text := translationLine(m.Blocks[1])
 		switch n {
 		case 1:
 			text = translationLine(m.Blocks[0]) + mismatched
 		case 2: // The automatic follow-up asks for the rejected paragraph only.
-			if batch := readTranslationInput(t, r).Batch; len(batch.Paragraphs) != 1 || batch.Paragraphs[0].BlockID != m.Blocks[1].ID {
+			if batch := readTranslationInput(t, r).Batch; len(batch.Paragraphs) != 1 || batch.Paragraphs[0].BlockID != m.Blocks[1].ID || batch.Paragraphs[0].ReasonCode != "empty_target" {
 				t.Errorf("follow-up regenerated completed text: %+v", batch.Paragraphs)
 			}
 			text = mismatched
@@ -101,7 +84,7 @@ func TestTranslationPartialFailureAndRetryPreservesCompletedBlocks(t *testing.T)
 	// A changed source must never silently reuse the old translated text.
 	m.Blocks[0].Text = "Changed source."
 	items, err := s.translations("doc", m)
-	if err != nil || items[0].Status != "pending" || len(items[0].Sentences) != 0 || items[1].Status != "complete" {
+	if err != nil || items[0].Status != "pending" || items[0].Target != "" || items[1].Status != "complete" {
 		t.Fatalf("stale source reused: %+v %v", items, err)
 	}
 }
@@ -109,7 +92,7 @@ func TestTranslationResumesInterruptedWithoutPrioritizingRequestedParagraph(t *t
 	s, p, m := translationFixture(t)
 	first := newTranslation(m.Blocks[0])
 	first.Status = "running"
-	_ = s.translation.saveTranslation("doc", first)
+	_ = s.translation.saveTranslation("doc", first, layoutManifest{})
 	response := request(t, s, "POST", "/api/documents/doc/translations", strings.NewReader(`{"blockId":"p1-b2"}`))
 	if response.Code != 202 {
 		t.Fatal(response.Body.String())
@@ -143,11 +126,11 @@ func TestTranslationStageResumesPersistedProgressAfterRestart(t *testing.T) {
 			}
 			first := newTranslation(m.Blocks[0])
 			first.Status = "complete"
-			first.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "已保存译文"}}
+			first.Target = "已保存译文"
 			second := newTranslation(m.Blocks[1])
 			second.Status = "running"
 			for _, item := range []TranslationBlock{first, second} {
-				if err := s.translation.saveTranslation("doc", item); err != nil {
+				if err := s.translation.saveTranslation("doc", item, layoutManifest{}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -230,7 +213,7 @@ func TestAlgorithmImagesNeverEnterTranslationQueue(t *testing.T) {
 
 func TestAlgorithmCaptionUsesImageTranslationRules(t *testing.T) {
 	b := PDFBlock{ID: "p7-b9", Page: 7, Label: "algorithm", Text: "Function read(txn, record)", Caption: "Algorithm 1: Read phase", Image: "assets/p7-b9.png"}
-	if translationSource(b) != b.Caption {
+	if translationSource(b) != b.Caption || b.translationParagraph().Kind != "caption" {
 		t.Fatal("algorithm did not use the image caption path")
 	}
 }

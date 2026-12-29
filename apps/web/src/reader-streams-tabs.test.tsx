@@ -66,7 +66,7 @@ it("keeps connection slots available across three retained tabs and refreshes on
   const live = () => connections.filter((c) => !c.signal.aborted);
   const snapshot = (sourceHash: string) => ({
     event: "snapshot",
-    data: [{ blockId: "b", sourceHash, status: "complete", sentences: [] }],
+    data: [{ blockId: "b", sourceHash, status: "complete", target: "" }],
   });
   try {
     await render("a", ["a"]);

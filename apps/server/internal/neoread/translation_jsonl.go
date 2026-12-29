@@ -4,14 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const maxTranslationLineBytes = 1 << 20
 
 var errTranslationLineLimit = errors.New("译文单行超过大小限制")
-var errTranslationSource = errors.New("原文句子未完整对应，请重试此段")
 
 type translationIssue struct{ code, message string }
 
@@ -30,45 +31,99 @@ type translationJSONL struct {
 
 var translationRowID = regexp.MustCompile(`"blockId"\s*:\s*"([^"\\]+)"`)
 
+// Only an unescaped literal target key can enable repair. Never reinterpret
+// a legal JSON control escape, an identifier, or structural punctuation.
 func repairInvalidJSONEscapes(line string) (string, bool) {
-	var repaired strings.Builder
-	repaired.Grow(len(line))
-	inString, changed := false, false
-	isHex := func(c byte) bool {
-		return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
-	}
-	for i := 0; i < len(line); {
-		c := line[i]
-		if c == '"' {
-			inString = !inString
-			repaired.WriteByte(c)
-			i++
+	var out strings.Builder
+	copied := 0
+	for i := 0; i < len(line); i++ {
+		if line[i] != '"' {
 			continue
 		}
-		if inString && c == '\\' && i+1 < len(line) {
-			next := line[i+1]
-			if strings.ContainsRune(`"\/bfnrt`, rune(next)) {
-				repaired.WriteString(line[i : i+2])
-				i += 2
-				continue
-			}
-			if next == 'u' && i+5 < len(line) && isHex(line[i+2]) && isHex(line[i+3]) && isHex(line[i+4]) && isHex(line[i+5]) {
-				repaired.WriteString(line[i : i+6])
-				i += 6
-				continue
-			}
-			repaired.WriteString(`\\`)
-			changed = true
-			i++
-			continue
-		}
-		repaired.WriteByte(c)
+		key := i
 		i++
+		for i < len(line) && line[i] != '"' {
+			if line[i] == '\\' {
+				i++
+			}
+			i++
+		}
+		if i >= len(line) || line[key:i+1] != "\"target\"" {
+			continue
+		}
+		rest := strings.TrimLeft(line[i+1:], " \t")
+		if !strings.HasPrefix(rest, ":") {
+			continue
+		}
+		rest = strings.TrimLeft(rest[1:], " \t")
+		if !strings.HasPrefix(rest, "\"") {
+			continue
+		}
+		i = len(line) - len(rest) + 1
+		math := false
+		for ; i < len(line) && line[i] != '"'; i++ {
+			if line[i] == '$' {
+				math = !math
+			}
+			if line[i] != '\\' || i+1 >= len(line) {
+				continue
+			}
+			next := line[i+1]
+			if next == '(' || next == '[' {
+				math = true
+			} else if next == ')' || next == ']' {
+				math = false
+			}
+			command := next >= 'a' && next <= 'z' && i+2 < len(line) && line[i+2] >= 'a' && line[i+2] <= 'z'
+			latex := strings.ContainsRune("()[]$", rune(next)) || math && (command || strings.ContainsRune("%_{} ,;!", rune(next)))
+			if latex && !strings.ContainsRune("\"\\/bfnrtu", rune(next)) {
+				out.WriteString(line[copied:i])
+				out.WriteByte('\\')
+				copied = i
+			}
+			i++
+		}
 	}
-	if !changed {
+	if copied == 0 {
 		return line, false
 	}
-	return repaired.String(), true
+	out.WriteString(line[copied:])
+	return out.String(), true
+}
+
+func decodeTranslationRow(line string) (id, target string, ok bool) {
+	if !utf8.ValidString(line) {
+		return "", "", false
+	}
+	line, _ = repairInvalidJSONEscapes(line)
+	d := json.NewDecoder(strings.NewReader(line))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return "", "", false
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		k, err := d.Token()
+		key, _ := k.(string)
+		if err != nil || seen[key] || key != "blockId" && key != "target" {
+			return "", "", false
+		}
+		seen[key] = true
+		token, err := d.Token()
+		value, valid := token.(string)
+		if err != nil || !valid {
+			return "", "", false
+		}
+		if key == "blockId" {
+			id = value
+		} else {
+			target = value
+		}
+	}
+	if t, err := d.Token(); err != nil || t != json.Delim('}') {
+		return "", "", false
+	}
+	_, err := d.Token()
+	return id, target, len(seen) == 2 && err == io.EOF
 }
 
 func newTranslationJSONL(batch translationBatch) *translationJSONL {
@@ -111,24 +166,12 @@ func (d *translationJSONL) line(line string) *TranslationBlock {
 		return nil
 	}
 	d.lines++
-	var row struct {
-		BlockID string `json:"blockId"`
-	}
-	parsedLine := line
-	err := json.Unmarshal([]byte(parsedLine), &row)
-	if err != nil {
-		if repaired, changed := repairInvalidJSONEscapes(line); changed {
-			if repairedErr := json.Unmarshal([]byte(repaired), &row); repairedErr == nil {
-				parsedLine, err = repaired, nil
-			}
-		}
-	}
-	if err != nil {
-		message := fmt.Sprintf("第 %d 行不是合法的 JSON：%v", d.lines, err)
-		// A broken row still names its paragraph when the blockId is readable.
-		if id := translationRowID.FindStringSubmatch(line); id != nil {
-			if _, ok := d.expected[id[1]]; ok && !d.received[id[1]] {
-				d.invalid[id[1]] = translationIssue{"invalid_output", message}
+	id, target, ok := decodeTranslationRow(line)
+	if !ok {
+		message := fmt.Sprintf("第 %d 行不是合法的段落 JSON", d.lines)
+		if match := translationRowID.FindStringSubmatch(line); match != nil {
+			if _, expected := d.expected[match[1]]; expected && !d.received[match[1]] {
+				d.invalid[match[1]] = translationIssue{"invalid_output", message}
 				return nil
 			}
 		}
@@ -137,58 +180,17 @@ func (d *translationJSONL) line(line string) *TranslationBlock {
 			d.firstMalformed = message
 		}
 		return nil
-	} // Missing rows are failed at batch completion.
-	source, ok := d.expected[row.BlockID]
-	if !ok || d.received[row.BlockID] {
-		return nil
-	} // Never write context, unknown IDs or duplicate output.
-	sentences, err := parseTranslation(parsedLine, source.Source)
-	if err != nil {
-		code := "invalid_output"
-		if errors.Is(err, errTranslationSource) {
-			code = "source_mismatch"
-		}
-		d.invalid[row.BlockID] = translationIssue{code, err.Error()}
+	}
+	p, expected := d.expected[id]
+	if !expected || d.received[id] {
 		return nil
 	}
-	t := TranslationBlock{BlockID: row.BlockID, SourceHash: source.SourceHash, Status: "complete", Sentences: sentences}
-	d.received[row.BlockID] = true
-	delete(d.invalid, row.BlockID)
-	return &t
-}
-
-func parseTranslation(raw, source string) ([]TranslationSentence, error) {
-	raw = strings.TrimSpace(raw)
-	if strings.HasPrefix(raw, "```") {
-		if i := strings.IndexByte(raw, '\n'); i >= 0 {
-			raw = strings.TrimSpace(raw[i+1:])
-			raw = strings.TrimSpace(strings.TrimSuffix(raw, "```"))
-		}
+	target, issue := validateTarget(p, target)
+	if issue.code != "" {
+		d.invalid[id] = issue
+		return nil
 	}
-	var out struct {
-		Sentences []TranslationSentence `json:"sentences"`
-	}
-	if json.Unmarshal([]byte(raw), &out) != nil || len(out.Sentences) == 0 {
-		return nil, errors.New("译文格式不完整，请重试此段")
-	}
-	var joined strings.Builder
-	for i, sentence := range out.Sentences {
-		out.Sentences[i].Anchor = ""
-		if strings.TrimSpace(sentence.Source) == "" || strings.TrimSpace(sentence.Target) == "" {
-			return nil, errors.New("译文存在空句，请重试此段")
-		}
-		joined.WriteString(sentence.Source)
-		joined.WriteByte(' ')
-	}
-	normalize := func(v string) string { return strings.Join(strings.Fields(v), "") }
-	if normalize(joined.String()) == normalize(source) {
-		return out.Sentences, nil
-	}
-	if !similarText(joined.String(), source) {
-		return nil, errTranslationSource
-	}
-	for i, anchor := range alignAnchors(source, out.Sentences) {
-		out.Sentences[i].Anchor = anchor
-	}
-	return out.Sentences, nil
+	d.received[id] = true
+	delete(d.invalid, id)
+	return &TranslationBlock{BlockID: id, SourceHash: p.SourceHash, Status: "complete", Target: target}
 }

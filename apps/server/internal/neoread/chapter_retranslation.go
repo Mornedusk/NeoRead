@@ -86,25 +86,20 @@ func (plan translationPlan) writeRows(tx *sql.Tx, id string) error {
 			return err
 		}
 	}
-	if len(plan.previous) > 0 || plan.restart != nil {
-		if err := captureAnnotationAnchors(tx, id, plan.previous); err != nil {
+	if plan.restart != nil {
+		if _, err := tx.Exec("INSERT INTO translation_restarts(document_id,options) VALUES(?,?) ON CONFLICT(document_id) DO UPDATE SET options=excluded.options", id, jsonText(plan.restart)); err != nil {
 			return err
 		}
-		if plan.restart != nil {
-			if _, err := tx.Exec("INSERT INTO translation_restarts(document_id,options) VALUES(?,?) ON CONFLICT(document_id) DO UPDATE SET options=excluded.options", id, jsonText(plan.restart)); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
+		if _, err := tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
  SELECT document_id,block_id,source_hash,body FROM translations WHERE document_id=? AND status='complete'
  ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`, id); err != nil {
-				return err
-			}
-		} else {
-			for _, item := range plan.previous {
-				if _, err := tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body) VALUES(?,?,?,?)
+			return err
+		}
+	} else {
+		for _, item := range plan.previous {
+			if _, err := tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body) VALUES(?,?,?,?)
  ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`, id, item.BlockID, item.SourceHash, jsonText(item)); err != nil {
-					return err
-				}
+				return err
 			}
 		}
 	}

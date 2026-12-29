@@ -8,22 +8,3 @@ export function clipRange(node: Node, range: Range): Range {
     clipped.setEnd(range.endContainer, range.endOffset);
   return clipped;
 }
-
-/** UTF-16 offset of the start of `range` in the text of `node`. */
-export function textOffset(node: Node, range: Range): number {
-  const before = document.createRange();
-  before.selectNodeContents(node);
-  before.setEnd(range.startContainer, range.startOffset);
-  return before.toString().length;
-}
-
-/** Exclude sentences touched only at a boundary or in trailing whitespace. */
-export function sentenceIndexesIn(root: HTMLElement, range: Range) {
-  return Array.from(root.querySelectorAll<HTMLElement>("[data-sentence]"))
-    .filter(
-      (node) =>
-        range.intersectsNode(node) &&
-        !!clipRange(node, range).toString().trim(),
-    )
-    .map((node) => Number(node.dataset.sentence));
-}

@@ -1,120 +1,88 @@
-import { nativeTranslation, readingTranslation } from "./reflow";
-import { formulaCoordinates } from "./formula-coordinates";
-import { selectionContext } from "../readers/selection-context";
 import type {
-  PDFBlock,
-  PDFPassage,
-  PDFSentenceLink,
   ReaderSelection,
   TranslationBlock,
-  TranslationLocation,
+  TranslationRange,
+  PDFLocation,
 } from "@neoread/core";
-import { sentenceAnchor } from "@neoread/core";
+import { selectionContext } from "../readers/selection-context";
+import type { LogicalSelection } from "./logical-selection";
+import { translatedText } from "./reflow";
 
-import { clipRange, sentenceIndexesIn } from "./dom-ranges";
-
-import { logicalSelection, type LogicalSelection } from "./logical-selection";
-export function translatedSelection(
+export function readingSelection(
   host: HTMLElement,
   range: Range,
-  blocks: PDFBlock[],
-  translations: TranslationBlock[] | ReadonlyMap<string, TranslationBlock>,
-  logical?: LogicalSelection,
-) {
-  const text: string[] = [];
-  const ranges: NonNullable<TranslationLocation["ranges"]> = [];
-  const passages: PDFPassage[] = [],
-    links: PDFSentenceLink[] = [];
-  const byId = Array.isArray(translations)
-    ? new Map(translations.map((t) => [t.blockId, t]))
-    : translations;
-  for (const { block, node, text: part } of (
-    logical ?? logicalSelection(host, range, blocks, byId)
-  ).target) {
-    const translation = readingTranslation(block, byId.get(block.id));
-    if (translation?.status !== "complete") continue;
-    const clipped = node ? clipRange(node, range) : undefined;
-    const targetText = translation.sentences.map((s) => s.target).join("");
-    const coordinates = node && formulaCoordinates(node);
-    const { start, end, quote } =
-      coordinates && clipped
-        ? coordinates.project(clipped)
-        : { start: 0, end: targetText.length, quote: targetText.trim() };
-    if (!quote) continue;
-    const sentenceIndexes =
-      node && clipped
-        ? sentenceIndexesIn(node, clipped)
-        : translation.sentences.map((_, i) => i);
-    if (!sentenceIndexes.length) continue;
-    const native = nativeTranslation(
-      block.toc?.title ?? block.text,
-      translation,
-    );
-    const sources = native
-      ? sentenceIndexes.map((i) => sentenceAnchor(native.sentences[i]))
-      : [block.text];
-    text.push(part);
-    ranges.push({
-      blockId: block.id,
-      sourceHash: translation.sourceHash,
-      sentenceIndexes,
-      recovered: node ? undefined : true,
-      wholeSentence:
-        !node ||
-        clipped?.toString().trim() ===
-          sentenceIndexes
-            .map(
-              (i) =>
-                node.querySelector(`[data-sentence="${i}"]`)?.textContent ?? "",
-            )
-            .join("")
-            .trim(),
-      sourceText: sources.join(""),
-      // Offsets are paragraph-relative: an earlier sentence can move this mark.
-      targetText,
-      renderedText: coordinates?.text,
-      start,
-      end,
-      quote,
-    });
-    passages.push({
-      blockId: block.id,
-      sources,
-      sourceOffset: native?.sentences
-        .slice(0, sentenceIndexes[0])
-        .map(sentenceAnchor)
-        .join("")
-        .toLowerCase()
-        .replace(/[\s\u00ad]/g, "").length,
-    });
-    links.push({ blockId: block.id, sentenceIndexes });
-  }
-  if (!ranges.length) return;
-  const first = ranges[0],
-    block = blocks.find((b) => b.id === first.blockId)!,
-    rect = range.getBoundingClientRect();
-  const selection: ReaderSelection = {
+  logical: LogicalSelection,
+  translations: ReadonlyMap<string, TranslationBlock>,
+): ReaderSelection | undefined {
+  const rect = range.getBoundingClientRect();
+  const common = {
     context: selectionContext(range, host),
-    text: text.join("").trim(),
     anchor: {
       x: (rect.left + rect.right) / 2,
       top: rect.top,
       bottom: rect.bottom,
     },
-    location: {
-      type: "pdf" as const,
-      page: block.page,
-      quote: passages.flatMap((p) => p.sources).join(" "),
-      rects: [block.bounds],
-      translation: {
-        blockId: first.blockId,
-        sourceHash: first.sourceHash,
-        sentenceIndexes: first.sentenceIndexes,
-        start: first.start,
-        end: first.end,
-        ranges,
-      },
-    },
   };
-  return { selection, passages, links };
+  const parts: ReaderSelection[] = [];
+  const anchors = logical.source.map(({ block, text, span }) => ({
+    blockId: block.id,
+    page: block.page,
+    bounds: block.bounds,
+    source: text,
+    sourceHash: translatedText(translations.get(block.id))
+      ? translations.get(block.id)?.sourceHash
+      : undefined,
+    ...(span
+      ? { text: span.rendered, start: span.start, end: span.end }
+      : { wholeBlock: true, text }),
+  }));
+  if (anchors.length) {
+    const text = anchors.map((a) => a.source).join("\n\n");
+    parts.push({
+      ...common,
+      text,
+      location: {
+        type: "pdf",
+        page: anchors[0].page,
+        quote: text,
+        sourceAnchors: anchors,
+      },
+    });
+  }
+  const ranges: TranslationRange[] = [];
+  let location: PDFLocation | undefined;
+  for (const { block, text, span } of logical.target) {
+    const row = translations.get(block.id);
+    const targetText = translatedText(row);
+    if (!row || !targetText) continue;
+    location ??= {
+      type: "pdf",
+      page: block.page,
+      rects: [block.bounds],
+      translation: { ranges },
+    };
+    ranges.push({
+      blockId: block.id,
+      sourceHash: row.sourceHash,
+      quote: text,
+      targetText,
+      ...(span
+        ? {
+            start: span.start,
+            end: span.end,
+            renderedText:
+              span.rendered !== targetText ? span.rendered : undefined,
+          }
+        : { wholeBlock: true }),
+    });
+  }
+  if (location)
+    parts.push({
+      ...common,
+      text: ranges.map((r) => r.quote).join("\n\n"),
+      location,
+    });
+  return parts.length > 1
+    ? { ...parts[0], text: logical.text, parts }
+    : parts[0];
 }

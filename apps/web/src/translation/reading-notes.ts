@@ -7,7 +7,7 @@ import {
 import { figureNoteAttribute } from "../readers/figure-notes";
 import type { Annotation } from "@neoread/core";
 import type { AnnotationRange as Mark } from "./annotation-hover";
-export function sentenceNotes(host: HTMLElement, pane: HTMLElement | null) {
+export function readingNotes(host: HTMLElement, pane: HTMLElement | null) {
   const anchors = noteAnchors(host);
   const unmount = pane ? anchors.mount(pane) : undefined;
   const noted = new Map<string, Mark[]>();
@@ -48,7 +48,7 @@ export function sentenceNotes(host: HTMLElement, pane: HTMLElement | null) {
   // A note stays on the side it was made on: source notes in source text
   // (the PDF page, reflowed source), translation notes in
   // translated text. Linked marks and figure badges on the other side of a
-  // parallel view never host its card. Only translated sentences are targets.
+  // parallel view never host its card.
   const onSide = (annotation: Annotation, range: Range) =>
     !!elementOf(range.endContainer)?.closest("[data-translation-block]") ===
     !!annotation.location.translation;

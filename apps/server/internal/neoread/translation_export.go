@@ -47,19 +47,24 @@ func exportMarkdownLabel(text string) string {
 // marks is nil when annotations are not requested.
 func translationExportMarkdown(title string, m layoutManifest, items []TranslationBlock, assets *exportSourceAssets, marks *translationExportMarks) (string, error) {
 	translations := map[string]TranslationBlock{}
-	complete := 0
+	complete, previous := 0, 0
 	for _, item := range items {
 		translations[item.BlockID] = item
 		// A converted table counts on its own, whatever its caption's status.
-		if item.Status == "complete" && (item.FormulaMarkdown != "" || len(item.Sentences) > 0) || item.Table != nil && item.Table.Markdown != "" {
+		if item.Status == "failed" && item.readable() {
+			previous++
+		} else if item.Status == "complete" && (item.FormulaMarkdown != "" || item.readable()) || item.Table != nil && item.Table.Markdown != "" {
 			complete++
 		}
 	}
-	if complete == 0 {
+	if complete+previous == 0 {
 		return "", errors.New("还没有可导出的已完成译文")
 	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "# %s\n\n> 已完成 %d / %d 个翻译单元。导出内容为当前已保存的译文。\n\n", exportMarkdownLabel(title), complete, len(items))
+	if previous > 0 {
+		fmt.Fprintf(&out, "> %d 段重译失败，已保留上一版译文。\n\n", previous)
+	}
 	writeImage := func(source, label string) {
 		fmt.Fprintf(&out, "![%s](%s)\n\n", exportMarkdownLabel(label), assets.add(source))
 	}
@@ -69,7 +74,7 @@ func translationExportMarkdown(title string, m layoutManifest, items []Translati
 		defer func() { writeTranslationExportNotes(&out, notes) }()
 		if isFormula(b) && t.Status == "complete" && t.FormulaMarkdown != "" {
 			out.WriteString(strings.TrimSpace(t.FormulaMarkdown) + "\n\n")
-			notes = marks.block(b.ID, t, nil, false)
+			_, notes = marks.block(t, false)
 			return
 		}
 		if isTable(b) && t.Table != nil && t.Table.Markdown != "" {
@@ -90,7 +95,7 @@ func translationExportMarkdown(title string, m layoutManifest, items []Translati
 		}
 		text := b.exportProse()
 		if requested {
-			if t.Status != "complete" || len(t.Sentences) == 0 {
+			if !t.readable() {
 				status := "此段尚未翻译"
 				if isFormula(b) {
 					status = "此公式尚未完成转换"
@@ -100,22 +105,8 @@ func translationExportMarkdown(title string, m layoutManifest, items []Translati
 				fmt.Fprintf(&out, "> %s\n\n", status)
 				return
 			}
-			parts := make([]string, 0, len(t.Sentences))
-			for _, sentence := range t.Sentences {
-				parts = append(parts, strings.TrimSpace(sentence.Target))
-			}
 			entry := b.tocEntry()
-			if entry != nil {
-				last := len(parts) - 1
-				if last > 0 && parts[last] == entry.Page {
-					parts = parts[:last]
-				} else if prefix, ok := strings.CutSuffix(parts[last], entry.Page); ok && translatedLeader.MatchString(prefix) {
-					parts[last] = strings.TrimSpace(translatedLeader.ReplaceAllString(prefix, ""))
-				}
-			}
-			// Preserve sentence boundaries, especially Markdown lists and tables.
-			notes = marks.block(b.ID, t, parts, b.Label != "algorithm")
-			text = strings.Join(parts, "\n")
+			text, notes = marks.block(t, b.Label != "algorithm")
 			if entry != nil && strings.TrimSpace(text) != "" {
 				text += " " + entry.Page
 			}

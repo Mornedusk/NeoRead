@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import type { Annotation } from "@neoread/core";
-import { annotationsAtPoint, annotationsInRects } from "./annotation-hover";
+import { annotationsAtPoint } from "./annotation-hover";
 afterEach(() => {
   document.body.replaceChildren();
   vi.restoreAllMocks();
@@ -45,60 +45,6 @@ it("opens a partial PDF reflow mark only over the marked text", () => {
     new DOMRect(10, 0, 40, 20),
   ]);
 });
-it("excludes bookmarks from PDF suppression", () => {
-  const host = document.createElement("div");
-  host.innerHTML =
-    '<p data-sentence="0"></p><div class="page" data-page-number="1"></div>';
-  vi.spyOn(host.lastElementChild!, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 0, 100, 100),
-  );
-  const bookmark = {
-    id: "a",
-    kind: "bookmark",
-    location: {
-      type: "pdf",
-      page: 1,
-      rects: [{ x: 0, y: 0, width: 1, height: 1 }],
-    },
-  } as Annotation;
-  expect(
-    annotationsInRects(host, [bookmark], [], [new DOMRect(10, 10, 20, 20)]),
-  ).toEqual([]);
-});
-it("ignores sentences on neighbouring lines whose text boxes only touch the mark", () => {
-  const host = document.createElement("div");
-  host.innerHTML = '<div class="page" data-page-number="1"></div>';
-  document.body.append(host);
-  vi.spyOn(host.firstElementChild!, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 0, 1000, 1000),
-  );
-  // Lines every 20px with 24px-tall text boxes: the mark is on y = 100..124.
-  const note = {
-    id: "n",
-    kind: "highlight",
-    note: "批注",
-    location: {
-      type: "pdf",
-      page: 1,
-      rects: [{ x: 0.1, y: 0.1, width: 0.4, height: 0.024 }],
-    },
-  } as Annotation;
-  const line = (top: number, left = 100, width = 400) =>
-    new DOMRect(left, top, width, 24);
-  expect(annotationsInRects(host, [note], [], [line(80)])).toEqual([]);
-  expect(annotationsInRects(host, [note], [], [line(120)])).toEqual([]);
-  // Previous sentence ends exactly where the mark starts on the same line.
-  expect(annotationsInRects(host, [note], [], [line(100, 0, 100.4)])).toEqual(
-    [],
-  );
-  expect(annotationsInRects(host, [note], [], [line(100, 300, 50)])).toEqual([
-    note,
-  ]);
-  expect(
-    annotationsInRects(host, [note], [], [new DOMRect(150, 110, 1, 1)]),
-  ).toEqual([note]);
-});
-
 it("returns every marked box so a card can open above the first line", () => {
   const host = document.createElement("div");
   host.innerHTML = '<p data-reflow-block="b">One two three four five six</p>';

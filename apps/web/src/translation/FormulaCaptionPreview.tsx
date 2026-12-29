@@ -28,7 +28,7 @@ export default function FormulaCaptionPreview() {
             blockId: "p1-b1",
             sourceHash: "preview",
             status: "complete",
-            sentences: [],
+            target: "",
             formulaMarkdown: formula,
           }}
           formulaNumber="(1)"
@@ -51,12 +51,7 @@ export default function FormulaCaptionPreview() {
             blockId: "p1-b2",
             sourceHash: "preview",
             status: "complete",
-            sentences: [
-              {
-                source: "Table 5: Example results",
-                target: "表 5：示例结果。",
-              },
-            ],
+            target: "表 5：示例结果。",
           }}
           documentId="preview"
           retry={() => {}}

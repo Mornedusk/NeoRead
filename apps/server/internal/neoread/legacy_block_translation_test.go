@@ -21,7 +21,7 @@ func legacyBlockLibrary(t *testing.T, root string) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.DB.Exec(string(sql)); err != nil {
+	if _, err = store.DB.Exec("DELETE FROM settings WHERE key='migration:block-target:v1';" + string(sql)); err != nil {
 		t.Fatal(err)
 	}
 	if root != ":memory:" {

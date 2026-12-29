@@ -27,11 +27,9 @@ it("creates independent source and translation highlight requests", () => {
       type: "pdf" as const,
       page: 1,
       translation: {
-        blockId: "a",
-        sourceHash: "h",
-        sentenceIndexes: [0],
-        start: 0,
-        end: 2,
+        ranges: [
+          { blockId: "a", sourceHash: "h", start: 0, end: 2, quote: "译文" },
+        ],
       },
     },
   };
@@ -53,7 +51,7 @@ it("creates independent source and translation highlight requests", () => {
   expect(requests[1].location).not.toHaveProperty("sourceAnchors");
   expect(
     annotationRequests("note", selected, source.location, "note", "#e6b94c"),
-  ).toHaveLength(1);
+  ).toMatchObject([{ quote: source.text, location: source.location }]);
 });
 it("replaces a merged underline in place and removes only superseded IDs", () => {
   const note = { ...a, id: "note", kind: "note" as const, note: "Keep this" };
@@ -87,11 +85,15 @@ it("saves independent mixed marks and retries only the unsaved side after failur
       location: {
         ...location,
         translation: {
-          blockId: "a",
-          sourceHash: "hash",
-          sentenceIndexes: [0],
-          start: 0,
-          end: 2,
+          ranges: [
+            {
+              blockId: "a",
+              sourceHash: "hash",
+              start: 0,
+              end: 2,
+              quote: "译文",
+            },
+          ],
         },
       },
     },

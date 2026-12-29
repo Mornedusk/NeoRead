@@ -16,7 +16,7 @@ func TestSnapshotGenerationAndWatermark(t *testing.T) {
 		old := newTranslation(m.Blocks[0])
 		old.Status = "running"
 		early, stopEarly := svc.feed.register("doc")
-		if err := svc.saveTranslation("doc", old); err != nil {
+		if err := svc.saveTranslation("doc", old, layoutManifest{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, valid, err := svc.translationSnapshot("doc", early); valid || err != nil {
@@ -34,7 +34,7 @@ func TestSnapshotGenerationAndWatermark(t *testing.T) {
 			t.Fatal(valid, err)
 		}
 		old.Status = "failed"
-		if err := svc.saveTranslation("doc", old); err != nil {
+		if err := svc.saveTranslation("doc", old, layoutManifest{}); err != nil {
 			t.Fatal(err)
 		}
 		if replace {
@@ -65,8 +65,8 @@ func TestSnapshotGenerationAndWatermark(t *testing.T) {
 				t.Fatal("stale snapshot", snapshot)
 			}
 			fresh.Status = "complete"
-			fresh.Sentences = []TranslationSentence{{Source: next.Blocks[0].Text, Target: "新"}}
-			if err := svc.saveTranslation("doc", fresh); err != nil {
+			fresh.Target = "新"
+			if err := svc.saveTranslation("doc", fresh, layoutManifest{}); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -144,7 +144,7 @@ func TestTranslationSnapshotsSaturateReadersDuringWrite(t *testing.T) {
 	waitFor(2 * n)
 	item := newTranslation(m.Blocks[0])
 	item.Status = "running"
-	go func() { done <- svc.saveTranslation("doc", item) }()
+	go func() { done <- svc.saveTranslation("doc", item, layoutManifest{}) }()
 	waitFor(2*n + 1)
 	if !svc.feed.mu.TryLock() {
 		t.Fatal("publisher held feed while waiting for a reader")

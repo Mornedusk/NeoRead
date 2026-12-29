@@ -61,7 +61,7 @@ func TestAnnotationStreamUpdatesOutsideTranslationScopeAndRecoversAfterDisconnec
 	}
 	current := newTranslation(m.Blocks[1])
 	current.Status = "complete"
-	current.Sentences = []TranslationSentence{{Source: m.Blocks[1].Text, Target: "更新第二段旧译文"}}
+	current.Target = "更新第二段旧译文"
 	if err := s.translation.saveTranslation("doc", current, m); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestAnnotationStreamUpdatesOutsideTranslationScopeAndRecoversAfterDisconnec
 		t.Fatal("unchanged reconnect changed revision")
 	}
 	closeAgain()
-	current.Sentences[0].Target = "断线期间更新旧译文"
+	current.Target = "断线期间更新旧译文"
 	if err := s.translation.saveTranslation("doc", current, m); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestAnnotationRevisionDoesNotAdvanceAfterRolledBackRecovery(t *testing.T) {
 	}
 	current := newTranslation(m.Blocks[0])
 	current.Status = "complete"
-	current.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "新译文"}}
+	current.Target = "新译文"
 	if err := s.translation.saveTranslation("doc", current, m); err == nil {
 		t.Fatal("expected rollback")
 	}

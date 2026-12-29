@@ -68,7 +68,7 @@ func TestReparseMismatchDistinguishesQueuedPDFAndUntouchedBooks(t *testing.T) {
 			assertReparseMismatch(t, s, "doc", blockID, "pending")
 			current := newTranslation(m.Blocks[0])
 			current.Status = "running"
-			if err = s.translation.saveTranslation("doc", current); err != nil {
+			if err = s.translation.saveTranslation("doc", current, layoutManifest{}); err != nil {
 				t.Fatal(err)
 			}
 			assertReparseMismatch(t, s, "doc", blockID, "running")
@@ -93,12 +93,12 @@ func TestReparsePDFHistoryIsPerUnit(t *testing.T) {
 			}
 			old := newTranslation(m.Blocks[0])
 			old.Status = "complete"
-			old.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "旧译文"}}
+			old.Target = "旧译文"
 			if history == "idle" {
 				old.Status = "idle"
-				old.Sentences = nil
+				old.Target = ""
 			}
-			if err := s.translation.saveTranslation("doc", old); err != nil {
+			if err := s.translation.saveTranslation("doc", old, layoutManifest{}); err != nil {
 				t.Fatal(err)
 			}
 			if history == "previous" {

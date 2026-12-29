@@ -37,7 +37,6 @@ interface TranslationSettings {
   translationFontSize?: number;
   /** "sans-serif", "serif" or an installed font family name. */
   translationFontFamily?: string;
-  linkTranslationAnnotations?: boolean;
   /** Translation panes show formula images instead of their conversion. */
   formulaOriginal?: boolean;
   /** Translation panes show table images instead of their conversion; on unless false. */
@@ -163,7 +162,6 @@ export const defaultTheme: ReaderTheme = {
   assistantFontWeight: "normal",
   translationFontFamily: "serif",
   translationFontWeight: "bold",
-  linkTranslationAnnotations: true,
   textReflow: false,
   sourceReflow: false,
   formulaOriginal: false,

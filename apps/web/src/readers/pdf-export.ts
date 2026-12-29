@@ -1,4 +1,4 @@
-import { sentenceTextRanges } from "./pdf-sentence-matching";
+import { sourceQuads } from "./pdf-source-ranges";
 import type { Annotation, PDFLocation, TOCItem } from "@neoread/core";
 import type {
   DocumentInitParameters,
@@ -77,8 +77,6 @@ export function commentText(annotation: Annotation, answer?: string) {
   if (answer?.trim()) parts.push(`回答：${answer.trim()}`);
   return parts.join("\n\n");
 }
-
-const compact = (text: string) => text.replace(/\s+/g, "").toLowerCase();
 
 // NeoRead stores rects relative to the displayed page, which includes /Rotate
 // and the crop box; the viewport maps them back to PDF user space.
@@ -164,72 +162,6 @@ function editorValue(
   };
 }
 
-async function sentenceQuads(
-  page: PDFPageProxy,
-  block: Rect,
-  sources: string[],
-): Promise<Quad[]> {
-  const viewport = page.getViewport({ scale: 1 });
-  const content = await page.getTextContent();
-  type Glyphs = {
-    start: number;
-    text: string;
-    transform: number[];
-    width: number;
-    height: number;
-  };
-  const items: Glyphs[] = [];
-  let text = "";
-  for (const item of content.items) {
-    if (!("str" in item) || !item.str.trim()) continue;
-    const [a, b, , , e, f] = item.transform;
-    // Only horizontal text is placed; rotated runs keep their block untouched.
-    if (Math.abs(b) > 1e-3 || a <= 0) continue;
-    const [cx, cy] = viewport.convertToViewportPoint(
-      e + item.width / 2,
-      f + item.height / 2,
-    );
-    const x = cx / viewport.width,
-      y = cy / viewport.height;
-    if (
-      x < block.x ||
-      x > block.x + block.width ||
-      y < block.y ||
-      y > block.y + block.height
-    )
-      continue;
-    const value = compact(item.str);
-    items.push({
-      start: text.length,
-      text: value,
-      transform: item.transform,
-      width: item.width,
-      height: item.height,
-    });
-    text += value;
-  }
-  const needles = sources.map(compact).filter(Boolean);
-  const ranges = sentenceTextRanges(text, text, needles);
-  if (!needles.length || ranges.length < needles.length) return [];
-  const quads: Quad[] = [];
-  for (const range of ranges)
-    for (const item of items) {
-      const from = Math.max(range.start, item.start) - item.start;
-      const to =
-        Math.min(range.end, item.start + item.text.length) - item.start;
-      if (to <= from) continue;
-      const [, , , d, e, f] = item.transform;
-      const per = item.width / item.text.length;
-      const left = e + from * per,
-        right = e + to * per;
-      const height = item.height || Math.abs(d);
-      const bottom = f - height * 0.2,
-        top = f + height * 0.85;
-      quads.push([left, top, right, top, left, bottom, right, bottom]);
-    }
-  return quads;
-}
-
 export interface ExportContext {
   /** Chat message text by ID, for answered questions. */
   answers?: Record<string, string>;
@@ -258,7 +190,10 @@ export async function annotatedPDF(
       // placed selection is never exported silently.
       const pages = new Map<number, Quad[]>();
       // A translated mark has no exact range in the original PDF.
-      if (location.translation) {
+      if (
+        location.unresolved ||
+        (location.translation && !location.sourceAnchors?.length)
+      ) {
         skipped++;
         continue;
       }
@@ -269,9 +204,7 @@ export async function annotatedPDF(
             break;
           }
           const page = await pdf.getPage(anchor.page);
-          const quads = await sentenceQuads(page, anchor.bounds, [
-            anchor.source,
-          ]);
+          const quads = await sourceQuads(page, anchor);
           if (!quads.length) {
             pages.clear();
             break;

@@ -6,7 +6,7 @@ import type {
   BlockPresentation,
   DisplayBlock,
 } from "./presentation";
-import { ReadingMarkdown, Sentences } from "./Sentences";
+import { ReadingMarkdown, Paragraph } from "./Paragraph";
 import { References } from "./References";
 import { Formula } from "./Formula";
 import { Algorithm, Caption, Figure, Table } from "./Figures";
@@ -28,7 +28,7 @@ function Title(props: RendererProps) {
       role="heading"
       aria-level={props.block.label === "doc_title" ? 1 : 2}
     >
-      <Sentences {...props} />
+      <Paragraph {...props} />
     </div>
   );
 }
@@ -36,7 +36,7 @@ function Title(props: RendererProps) {
 function Abstract(props: RendererProps) {
   return (
     <div className="translation-abstract">
-      <Sentences {...props} />
+      <Paragraph {...props} />
     </div>
   );
 }
@@ -44,7 +44,7 @@ function Abstract(props: RendererProps) {
 function Footnote(props: RendererProps) {
   return (
     <aside className="translation-footnote">
-      <Sentences {...props} />
+      <Paragraph {...props} />
     </aside>
   );
 }
@@ -54,7 +54,7 @@ function Original({ block, image }: RendererProps) {
 }
 
 export const renderers = {
-  paragraph: Sentences,
+  paragraph: Paragraph,
   title: Title,
   abstract: Abstract,
   footnote: Footnote,

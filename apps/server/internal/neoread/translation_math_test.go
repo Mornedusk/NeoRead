@@ -5,77 +5,66 @@ import (
 	"testing"
 )
 
-func TestTranslationPromptAsksForKaTeXInlineMath(t *testing.T) {
-	prompt := translationPrompt(Document{Title: "t"}, layoutManifest{Pages: 1}, translationBatch{}, "")
-	for _, rule := range []string{
-		"KaTeX", `\\ll`, `\\$`, "不要输出 $$", "新增行内公式在两者中使用相同的 $...$",
-		"相邻公式间保留空格", "已有的 $...$ 和 \\(...\\) 公式在 source 与 target 中原样保留", "保留文献引用、作者单位与脚注标记",
+func TestParagraphProtocol(t *testing.T) {
+	p := translationParagraph{BlockID: "p1-b1", Source: "Methods.", Kind: "title"}
+	prompt := translationPrompt(Document{Title: "Test"}, layoutManifest{}, translationBatch{Paragraphs: []translationParagraph{p}}, "")
+	for _, word := range []string{"JSONL", "合句", "否定", "因果", "变量大小写", "protected", "reasonCode", `"kind":"title"`} {
+		if !strings.Contains(prompt, word) {
+			t.Fatal(word, prompt)
+		}
+	}
+	for _, line := range []string{
+		`{"blockId":"p1-b1","target":"甲","target":"乙"}`,
+		`{"blockId":"p1-b1","blockId":"p1-b1","target":"甲"}`,
+		`{"blockId":"p1-b1","target":null}`,
+		`{"blockId":"p1-b1","source":"Methods.","target":"甲"}`,
+		`{"blockId":"p1-b1","sentences":[]}`,
+		`{"blockId":"p1-b1","target":" "}`,
+		`{"blockId":"p1-b1","target":"$\frac{a}{b}$"}`,
+		`{"blockId":"p1-b1","target":"$\theta$"}`,
+		`{"blockId":"p1-b1","target":"$\beta$"}`,
+		`{"blockId":"p1-b1","target":"甲"}{}`,
+		`{"blockId":"p1-b1","target":"no \\escape except math \n \wrong"}`,
 	} {
-		if !strings.Contains(prompt, rule) {
-			t.Fatalf("prompt lacks %q", rule)
-		}
-	}
-	for _, conflict := range []string{"公式和符号保持原样", "无法确定的符号照抄原文", "按普通字符写出", "不保留 ^{}", "$^{25}$"} {
-		if strings.Contains(prompt, conflict) {
-			t.Fatalf("PDF prompt contradicts the math or superscript rule: %q", conflict)
+		d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{p}})
+		if d.line(line) != nil {
+			t.Error(line)
 		}
 	}
 }
-
-func TestTranslationAcceptsKaTeXSourceWithExtractedAnchors(t *testing.T) {
-	source := "Keys have dimension d , and values have dimension √ d . We then apply the softmax k v function."
-	raw := `{"sentences":[{"source":"Keys have dimension $d_k$, and values have dimension $\\sqrt{d_v}$.","target":"键的维度为 $d_k$，值的维度为 $\\sqrt{d_v}$。"},{"source":"We then apply the softmax function.","target":"然后应用 softmax 函数。"}]}`
-	sentences, err := parseTranslation(raw, source)
-	if err != nil {
-		t.Fatal(err)
+func TestProtectedLiterals(t *testing.T) {
+	source := "See $x_1$ and \\(x_1\\) or `a+b` at https://x.com/3. $x_1$"
+	p := prepareBlock(translationParagraph{Source: source}, "⟦NRtest:", 2)
+	if len(p.Protected) != 5 {
+		t.Fatal(p)
 	}
-	if !strings.Contains(sentences[0].Source, `\sqrt{d_v}`) || sentences[0].Anchor == "" {
-		t.Fatalf("source keeps KaTeX and the anchor keeps extracted text: %+v", sentences[0])
+	target := strings.Replace(p.Source, "See", "见", 1)
+	if got, issue := validateTarget(p, target); got != strings.Replace(source, "See", "见", 1) || issue.code != "" {
+		t.Fatal(got, issue)
 	}
-	joined := sentences[0].Anchor + sentences[1].Anchor
-	if strings.Join(strings.Fields(joined), "") != strings.Join(strings.Fields(source), "") {
-		t.Fatalf("anchors must cover the extracted paragraph: %q", joined)
-	}
-}
-
-func TestTranslationKeepsEscapedKaTeXInTarget(t *testing.T) {
-	line := `{"sentences":[{"source":"Let T be the followers of t in MVSG.","target":"令 $T_i$ 为 $t_i$ 在 $MVSG(s, \\ll)$ 中的后继，费用为 \\$5。"}]}`
-	sentences, err := parseTranslation(line, "Let T be the followers of t in MVSG.")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := `令 $T_i$ 为 $t_i$ 在 $MVSG(s, \ll)$ 中的后继，费用为 \$5。`; sentences[0].Target != want {
-		t.Fatalf("target %q", sentences[0].Target)
-	}
-}
-
-func TestComparableLettersIgnoreKaTeXCommands(t *testing.T) {
-	if got := string(comparableLetters(`dot $\frac{1}{\sqrt{d_k}}$`)); got != "dotdk" {
-		t.Fatalf("letters %q", got)
-	}
-}
-
-func TestSimilarTextIgnoresGreekVariablesOnBothSides(t *testing.T) {
-	if !similarText(`Let $\alpha, \beta, \gamma, \delta, \epsilon, \zeta, \eta, \theta$.`, "Let α, β, γ, δ, ε, ζ, η, θ.") {
-		t.Fatal("restored Greek variables must match the extracted Greek letters")
-	}
-}
-
-func TestTranslationPromptSplitsParagraphsIntoSentences(t *testing.T) {
-	doc := Document{Title: "t", Type: "pdf"}
-	prompt := translationPrompt(doc, layoutManifest{Pages: 1}, translationBatch{}, "")
-	for _, rule := range []string{"必须按原文句子拆分", "不能把整段放进一个元素", "不沿用已输出行的格式"} {
-		if !strings.Contains(prompt, rule) {
-			t.Fatalf("%s prompt lacks %q", doc.Type, rule)
+	for _, bad := range []string{target + p.Protected[0].Token, target + p.prefix + "1:1⟧", strings.Replace(target, p.Protected[0].Token, "", 1), target + "⟦NRforeign⟧"} {
+		if _, issue := validateTarget(p, bad); issue.code != "protected_mismatch" {
+			t.Error(bad, issue)
 		}
 	}
-	// The split rule is restated after the document data, the last thing read before output.
-	_, tail, _ := strings.Cut(prompt, "输入资料：\n")
-	if !strings.Contains(tail[strings.LastIndex(tail, "}")+1:], "多句段落必须输出多个元素") {
-		t.Fatalf("%s prompt does not restate the split rule after the data", doc.Type)
-	}
-	// Paragraph rules must not read as forbidding sentence splits.
-	if strings.Contains(prompt, "不合并、拆分或遗漏") {
-		t.Fatalf("%s prompt forbids splitting next to sentences", doc.Type)
+}
+func TestTargetQuality(t *testing.T) {
+	const garbled = "Let 𝑇 be a set of transactions that depend on directly or tran- 𝑖 𝑡 𝑖 sitively, where for all 𝑡 in 𝑇 , there exists a path from 𝑖 𝑡 to in 𝑖 𝑡 𝑀𝑉 𝑆𝐺 ( 𝑠, ≪) through any types of edges, wr , rw , and ww . We refer to 𝑇 as the followers of 𝑡 𝑖."
+	for _, c := range []struct{ src, dst, code string }{
+		{garbled, "令 $T$ 为直接或间接依赖该事务的事务集合。我们将其称为后继。", ""},
+		{"Greek α and β", "希腊变量 $\\alpha$ 与 $\\beta$。", ""},
+		{"$5 and $10", "$5 和 $10", ""},
+		{"See [1, 2] for 10 kg and 10 kg", "参见［１，２］，10kg 和 １０ kg。", ""},
+		{"See [1, 2]", "参见 [1,3]", "citation_mismatch"},
+		{"−5% and −5%", "-5%", "number_mismatch"},
+		{"10 kg", "10 mg", "number_mismatch"},
+		{"x", "$x", "invalid_math"}, {"x", "$x_{a$", "invalid_math"}, {"x", "\\(x", "invalid_math"},
+		{garbled, garbled, "incomplete_target"}, {garbled, "过短", "incomplete_target"},
+		{garbled, strings.Repeat("这是一段为了验证输出出现整段异常重复而专门构造的测试文本。", 3), "repeated_target"},
+	} {
+		p := prepareBlock(translationParagraph{Source: c.src}, "⟦NRtest:", 0)
+		if _, issue := validateTarget(p, c.dst); issue.code != c.code {
+			t.Errorf("%s: %+v", c.dst, issue)
+		}
 	}
 }

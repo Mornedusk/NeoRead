@@ -12,7 +12,6 @@ import { useStableHandlers } from "./useStableHandlers";
 
 type Destination = {
   anchor: PDFReadingAnchor;
-  sentence?: number;
   center?: boolean;
 };
 export function useTranslationGeometry(
@@ -97,16 +96,8 @@ export function useTranslationGeometry(
     if (i === undefined || i >= rows.length) return;
     const node = targetNode(d.anchor.blockId);
     const view = host.getBoundingClientRect();
-    const cached =
-      d.sentence === undefined && !d.center ? box(d.anchor.blockId) : undefined;
-    const rect = cached
-      ? undefined
-      : (d.sentence === undefined
-          ? node
-          : (node?.querySelector<HTMLElement>(
-              '[data-sentence="' + d.sentence + '"]',
-            ) ?? node)
-        )?.getBoundingClientRect();
+    const cached = !d.center ? box(d.anchor.blockId) : undefined;
+    const rect = cached ? undefined : node?.getBoundingClientRect();
     const height = cached?.height || rect?.height || rows.height(i);
     const top =
       cached?.top ??
@@ -115,8 +106,7 @@ export function useTranslationGeometry(
         : viewport.current.origin + rows.top(i));
     const offset = d.center
       ? Math.max(0, (view.height - height) / 2)
-      : view.height / 2 -
-        (d.sentence === undefined ? height * d.anchor.fraction : 0);
+      : view.height / 2 - height * d.anchor.fraction;
     return {
       top: top - offset,
       left:

@@ -137,7 +137,7 @@ func aggregateProcessing(p *Processing) {
 	}
 }
 
-func (s *processingService) translateContent(ctx context.Context, p *Processing, input translationInput) error {
+func (s *processingService) translateContent(ctx context.Context, p *Processing, input layoutManifest) error {
 	finish, err := s.startUsageStage(p.DocumentID, "translating")
 	if err != nil {
 		return err

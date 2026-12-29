@@ -9,12 +9,12 @@ function isBlock(value: unknown): value is TranslationBlock {
   const b = value as TranslationBlock;
   return (
     typeof b.blockId === "string" &&
+    b.blockId.trim() !== "" &&
     typeof b.sourceHash === "string" &&
+    b.sourceHash.trim() !== "" &&
     ["idle", "pending", "running", "complete", "failed"].includes(b.status) &&
-    Array.isArray(b.sentences) &&
-    b.sentences.every(
-      (s) => s && typeof s.source === "string" && typeof s.target === "string",
-    )
+    typeof b.target === "string" &&
+    !("sentences" in b)
   );
 }
 // Dispatch every complete SSE frame while the connection is still open.

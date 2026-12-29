@@ -84,129 +84,6 @@ func joinAnnotationQuotes(first, second string) string {
 	return strings.TrimSpace(first + "\n" + second)
 }
 
-// Links can be sparse while translations are incomplete. Combine their known
-// sentence order with unique anchors in the final quote; creation order and
-// opaque block IDs do not describe the document's reading order.
-func mergeSourceSentenceLinks(a, b Annotation, quote string) (json.RawMessage, bool) {
-	type sentenceLink struct {
-		Origin string            `json:"origin"`
-		Parts  []json.RawMessage `json:"parts"`
-	}
-	var left, right struct {
-		Link *sentenceLink `json:"sentenceLink"`
-	}
-	if json.Unmarshal(a.Location, &left) != nil || json.Unmarshal(b.Location, &right) != nil {
-		return nil, false
-	}
-	if left.Link == nil || right.Link == nil {
-		return nil, left.Link == nil && right.Link == nil
-	}
-	if left.Link.Origin != "source" || right.Link.Origin != "source" || len(left.Link.Parts) == 0 || len(right.Link.Parts) == 0 {
-		return nil, false
-	}
-	type partOrder struct {
-		BlockID string `json:"blockId"`
-		Index   *int   `json:"sentenceIndex"`
-		Source  string `json:"source"`
-		Anchor  string `json:"anchor"`
-	}
-	parts := []json.RawMessage{}
-	positions := []partOrder{}
-	seen := map[string]int{}
-	sequences := [2][]int{}
-	for side, input := range [][]json.RawMessage{left.Link.Parts, right.Link.Parts} {
-		for _, part := range input {
-			var normalized map[string]any
-			var position partOrder
-			if json.Unmarshal(part, &normalized) != nil || normalized == nil || json.Unmarshal(part, &position) != nil {
-				return nil, false
-			}
-			// Normalize object key order while retaining every original field.
-			key, _ := json.Marshal(normalized)
-			index, exists := seen[string(key)]
-			if !exists {
-				index = len(parts)
-				seen[string(key)] = index
-				parts = append(parts, part)
-				positions = append(positions, position)
-			}
-			sequences[side] = append(sequences[side], index)
-		}
-	}
-	// Preserve each selection's sentence order. Shared sentences connect
-	// backwards extensions without assuming either selection was saved first.
-	edges := make([]map[int]bool, len(parts))
-	incoming := make([]int, len(parts))
-	before := func(from, to int) {
-		if from == to || edges[from][to] {
-			return
-		}
-		if edges[from] == nil {
-			edges[from] = map[int]bool{}
-		}
-		edges[from][to] = true
-		incoming[to]++
-	}
-	for _, sequence := range sequences {
-		for i := 1; i < len(sequence); i++ {
-			before(sequence[i-1], sequence[i])
-		}
-	}
-	normalize := func(text string) string {
-		return strings.ReplaceAll(strings.Join(strings.Fields(text), ""), "\u00ad", "")
-	}
-	text := normalize(quote)
-	offsets := make([]int, len(positions))
-	for i, position := range positions {
-		anchor := position.Anchor
-		if anchor == "" {
-			anchor = position.Source
-		}
-		anchor = normalize(anchor)
-		offsets[i] = -1
-		if anchor != "" {
-			if offset := strings.Index(text, anchor); offset >= 0 && offset == strings.LastIndex(text, anchor) {
-				offsets[i] = offset
-			}
-		}
-	}
-	for i, a := range positions {
-		for j, b := range positions {
-			if offsets[i] >= 0 && offsets[j] >= 0 && offsets[i] < offsets[j] {
-				before(i, j)
-			}
-			if a.BlockID != "" && a.BlockID == b.BlockID && a.Index != nil && b.Index != nil && *a.Index < *b.Index {
-				before(i, j)
-			}
-		}
-	}
-	ordered := make([]json.RawMessage, 0, len(parts))
-	for len(ordered) < len(parts) {
-		next := -1
-		for i, count := range incoming {
-			if count != 0 {
-				continue
-			}
-			if next != -1 {
-				// Keep records separate when available positions cannot determine
-				// a unique order; insertion order would silently invent one.
-				return nil, false
-			}
-			next = i
-		}
-		if next == -1 {
-			return nil, false // Contradictory link orders.
-		}
-		ordered = append(ordered, parts[next])
-		incoming[next] = -1
-		for to := range edges[next] {
-			incoming[to]--
-		}
-	}
-	merged, _ := json.Marshal(sentenceLink{"source", ordered})
-	return merged, true
-}
-
 func compatibleAnnotationMarks(a, b Annotation) bool {
 	// Unresolved locations cannot safely participate in a range union.
 	for _, location := range []json.RawMessage{a.Location, b.Location} {
@@ -245,7 +122,7 @@ func mergeAnnotationMark(a, b Annotation) (Annotation, bool) {
 	for _, location := range []json.RawMessage{a.Location, b.Location} {
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(location, &fields) == nil {
-			if value := fields["translation"]; len(value) > 0 && string(value) != "null" {
+			if value := fields["translation"]; len(fields["sourceAnchors"]) > 0 || len(value) > 0 && string(value) != "null" {
 				return a, false
 			}
 		}
@@ -277,10 +154,6 @@ func mergeAnnotationMark(a, b Annotation) (Annotation, bool) {
 	default:
 		quote = joinAnnotationQuotes(b.Quote, a.Quote)
 	}
-	link, linked := mergeSourceSentenceLinks(a, b, quote)
-	if !linked {
-		return a, false
-	}
 	// Preserve extra location fields and any note text attached by an older client.
 	var location map[string]json.RawMessage
 	if json.Unmarshal(a.Location, &location) != nil {
@@ -288,9 +161,7 @@ func mergeAnnotationMark(a, b Annotation) (Annotation, bool) {
 	}
 	location["rects"], _ = json.Marshal(unionAnnotationRects(append(left.Rects, right.Rects...)))
 	location["quote"], _ = json.Marshal(quote)
-	if len(link) > 0 {
-		location["sentenceLink"] = link
-	}
+
 	a.Location, _ = json.Marshal(location)
 	a.Quote = quote
 	if b.Note != "" && b.Note != a.Note {

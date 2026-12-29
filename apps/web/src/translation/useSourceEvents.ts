@@ -69,7 +69,7 @@ export function useSourceEvents(
         syncEnabledRef.current
       )
         settled.follow(() => {
-          void followTranslation(anchor, undefined, {
+          void followTranslation(anchor, {
             smooth: true,
           });
         });
@@ -78,8 +78,6 @@ export function useSourceEvents(
       if (mode === "parallel") hover("source", block?.id);
     },
     blockAction: (block, action) => {
-      // The page shows extracted text; copying gives the source
-      // with the repairs its translation made.
       if (action === "copy" && !blockAsset(block)) {
         const translation = state.current.translationById.get(block.id);
         void copyText(reflowBlockText(block, translation, "source"));

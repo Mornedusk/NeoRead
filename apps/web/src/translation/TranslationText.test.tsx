@@ -2,27 +2,33 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type {
-  Annotation,
-  PDFBlock,
-  TranslationBlock,
-  ReaderAdapter,
-} from "@neoread/core";
+import type { PDFBlock, TranslationBlock } from "@neoread/core";
 import { MessageMarkdown } from "../chat/MessageMarkdown";
 import { figureTarget } from "../readers/figure-references";
 import { logicalSelection } from "./logical-selection";
 import { reflowBlockText } from "./reflow";
 import { readFileSync } from "node:fs";
-import { reflowSourceSelection } from "./reflow-selection";
-import { pdfSourceMarkRanges } from "./pdf-source-marks";
-import { translatedSelection } from "./selection";
-import { translatedAnnotationRanges } from "./annotations";
-import { SentenceIndex } from "./sentence-index";
-import { PDFTranslationRow } from "./PDFTranslationRow";
+import { readingSelection } from "./selection";
 import { defaultPolicy } from "./blocks/presentation";
-import { ReflowSource, TranslationText } from "./TranslationText";
+import { TranslationText } from "./TranslationText";
 import example from "../../../server/internal/neoread/example-paper/paper.json";
 import "../chat/MathFormula";
+import cases from "../../../server/internal/neoread/testdata/target_projection.json";
+import { blockTextCoordinates } from "./formula-coordinates";
+it.each(cases)(
+  "matches the Go UTF-16 projection for $target",
+  async ({ target, visible, start, end, quote }) => {
+    await render(paragraph, { ...complete, target });
+    const body = host.querySelector<HTMLElement>("[data-translation-block]")!;
+    const p = blockTextCoordinates(body);
+    expect(p.text).toBe(visible);
+    expect(p.text.slice(start, end)).toBe(quote);
+    const ranges = p.restore(start, end);
+    expect(ranges).toHaveLength(1);
+    expect(p.project(ranges[0])).toEqual({ start, end, quote });
+  },
+);
+
 let host: HTMLDivElement, root: Root;
 const nearby = new Map<Element, (visible: boolean) => void>();
 beforeEach(() => {
@@ -65,7 +71,10 @@ it("renders the bundled dot product as math while retaining its original PDF anc
   ) as TranslationBlock;
   await act(async () =>
     root.render(
-      <ReflowSource
+      <TranslationText
+        policy={{ ...defaultPolicy, reflow: true }}
+        documentId="doc"
+        retry={vi.fn()}
         block={{
           ...base,
           id: translation.blockId,
@@ -76,24 +85,24 @@ it("renders the bundled dot product as math while retaining its original PDF anc
       />,
     ),
   );
-  const sentence = host.querySelector('[data-source-sentence="1"]')!;
-  expect(sentence.querySelector(".katex")?.textContent).toContain("∑");
+  const sentence = host.querySelector("[data-reflow-source]")!;
+  expect(sentence.textContent).toContain("∑");
   expect(host.textContent).toContain("variance 1. Then their dot product");
-  expect(sentence.getAttribute("data-anchor")).toBe(
-    "Then their dot product, q · k = P d k q k , has mean 0 and variance d . i =1 i i k",
-  );
   expect(sentence.querySelector(".katex-error")).toBeNull();
 });
 
 it("renders every bundled mathematical source sentence without broken LaTeX", async () => {
-  const translations = example.translations.filter((item) =>
-    item.sentences?.some((sentence) => sentence.target.includes("$")),
+  const translations = example.translations.filter(
+    (item) => "sourceMarkdown" in item && item.sourceMarkdown?.includes("$"),
   ) as TranslationBlock[];
   await act(async () =>
     root.render(
       <>
         {translations.map((translation) => (
-          <ReflowSource
+          <TranslationText
+            policy={{ ...defaultPolicy, reflow: true }}
+            documentId="doc"
+            retry={vi.fn()}
             key={translation.blockId}
             block={{
               ...base,
@@ -107,21 +116,13 @@ it("renders every bundled mathematical source sentence without broken LaTeX", as
       </>,
     ),
   );
+  expect(translations.length).toBeGreaterThan(0);
   for (const translation of translations) {
-    for (const [index, sentence] of translation.sentences.entries()) {
-      if (!sentence.target.includes("$")) continue;
-      const source = host.querySelector(
-        `[data-reflow-source="${translation.blockId}"] [data-source-sentence="${index}"]`,
-      )!;
-      expect(
-        source.querySelector(".katex"),
-        `${translation.blockId}:${index}`,
-      ).not.toBeNull();
-      expect(
-        source.querySelector(".katex-error"),
-        `${translation.blockId}:${index}`,
-      ).toBeNull();
-    }
+    const body = host.querySelector(
+      '[data-reflow-source="' + translation.blockId + '"]',
+    )!;
+    expect(body.querySelector(".katex"), translation.blockId).not.toBeNull();
+    expect(body.querySelector(".katex-error")).toBeNull();
   }
 });
 beforeEach(async () => {
@@ -192,7 +193,7 @@ it("renders only the translated caption alongside the table image", async () => 
       blockId: base.id,
       sourceHash: "test",
       status: "complete",
-      sentences: [{ source: caption, target: "表 5. 结果。" }],
+      target: "表 5. 结果。",
     },
   );
   expect(host.querySelector("img")).not.toBeNull();
@@ -224,7 +225,7 @@ it("inserts the formula-only Markdown at the formula block", async () => {
       blockId: base.id,
       sourceHash: "formula",
       status: "complete",
-      sentences: [],
+      target: "",
       formulaMarkdown: "$$\nS(i,j)=\\frac{1}{2}\\log p_R(j\\mid i)\n$$\n",
     },
   );
@@ -246,7 +247,7 @@ it.each(["$   $", "$\n\\unknowncommand{x}\n$\n"])(
         blockId: base.id,
         sourceHash: "formula",
         status: "complete",
-        sentences: [],
+        target: "",
         formulaMarkdown,
       },
     );
@@ -266,7 +267,7 @@ it.each(["$$\n x=1\n$$", "$$\n\\unknowncommand{x}\n$$", ""])(
             blockId: base.id,
             sourceHash: "formula",
             status: "complete",
-            sentences: [],
+            target: "",
             formulaMarkdown,
           }
         : undefined,
@@ -293,7 +294,7 @@ it("shows the converted equation number once, ahead of a paired block", async ()
       blockId: base.id,
       sourceHash: "formula",
       status: "complete",
-      sentences: [],
+      target: "",
       formulaMarkdown: "$$\nx=1\n\\tag*{\\{B5\\}}\n$$\n",
     },
     "\uE001\uE002",
@@ -317,7 +318,7 @@ it("replaces the formula image placeholder when an asynchronous result arrives",
       blockId: block.id,
       sourceHash: "formula",
       status: "running",
-      sentences: [],
+      target: "",
     },
     "(6)",
   );
@@ -329,7 +330,7 @@ it("replaces the formula image placeholder when an asynchronous result arrives",
       blockId: block.id,
       sourceHash: "formula",
       status: "complete",
-      sentences: [],
+      target: "",
       formulaMarkdown: "$$x=1$$",
     },
     "(6)",
@@ -351,7 +352,7 @@ it("retains the placeholder and exposes an independent retry after failure", asy
           blockId: base.id,
           sourceHash: "formula",
           status: "failed",
-          sentences: [],
+          target: "",
           error: "图片识别失败",
         }}
         documentId="doc"
@@ -372,8 +373,7 @@ it.each(["text", "display_formula"])(
       blockId: base.id,
       sourceHash: "previous",
       status: "failed",
-      sentences:
-        label === "text" ? [{ source: "Original", target: "旧译文" }] : [],
+      target: label === "text" ? "旧译文" : "",
       formulaMarkdown: label === "display_formula" ? "$$x=1$$" : undefined,
       error: "重译失败",
     };
@@ -392,9 +392,9 @@ it.each(["text", "display_formula"])(
       ),
     );
     if (label === "text") {
-      expect(
-        host.querySelector(".translation-sentences")?.textContent,
-      ).toContain("旧译文");
+      expect(host.querySelector(".translation-target")?.textContent).toContain(
+        "旧译文",
+      );
     } else {
       expect(host.querySelector(".katex")).not.toBeNull();
     }
@@ -526,7 +526,12 @@ it("renders the image again after the reading theme changes", async () => {
   expect(renderImage).toHaveBeenCalledTimes(2);
 });
 
-const paragraph: PDFBlock = { ...base, label: "text", image: undefined };
+const paragraph: PDFBlock = {
+  ...base,
+  text: "A sentence.",
+  label: "text",
+  image: undefined,
+};
 const mismatch = "重新解析后匹配错误，需要重新翻译";
 it.each([
   ["a PDF paragraph", paragraph, "重新翻译此段"],
@@ -543,7 +548,7 @@ it.each([
             blockId: block.id,
             sourceHash: "new",
             status: "failed",
-            sentences: [],
+            target: "",
             error: mismatch,
           }}
           documentId="doc"
@@ -568,7 +573,7 @@ const complete: TranslationBlock = {
   blockId: paragraph.id,
   sourceHash: "h",
   status: "complete",
-  sentences: [{ source: "A sentence.", target: "一句话。" }],
+  target: "一句话。",
 };
 it("keeps nested inline and display scripts entirely in KaTeX in chat and reflow", async () => {
   const formulas = [
@@ -584,7 +589,13 @@ it("keeps nested inline and display scripts entirely in KaTeX in chat and reflow
     root.render(
       <>
         <MessageMarkdown content={text} citationBlockId="chat" />
-        <ReflowSource block={{ ...paragraph, text }} onCitation={vi.fn()} />
+        <TranslationText
+          policy={{ ...defaultPolicy, reflow: true }}
+          documentId="doc"
+          retry={vi.fn()}
+          block={{ ...paragraph, text }}
+          onCitation={vi.fn()}
+        />
       </>,
     ),
   );
@@ -597,94 +608,6 @@ it("keeps nested inline and display scripts entirely in KaTeX in chat and reflow
   expect(host.querySelectorAll(".katex")).toHaveLength(6);
   expect(host.querySelectorAll(".katex-display")).toHaveLength(2);
   expect(host.querySelector(".katex-error, sup, sub, a")).toBeNull();
-});
-
-it("preserves source and translated UTF-16 selections at repeated words", async () => {
-  const text = "📚 repeated b ˜ ⊥ and f RMF probe, 13 repeated.";
-  const block = { ...paragraph, text };
-  const translation = {
-    ...complete,
-    sentences: [{ source: text, target: text }],
-  };
-  const mark: Annotation = {
-    id: "x",
-    documentId: "doc",
-    kind: "highlight",
-    note: "",
-    color: "yellow",
-    quote: "repeated",
-    createdAt: "",
-    location: { type: "pdf", page: 1 },
-  };
-  for (const t of [undefined, translation]) {
-    await act(async () =>
-      root.render(
-        <TranslationText
-          block={block}
-          translation={t}
-          documentId="doc"
-          retry={vi.fn()}
-          policy={{ ...defaultPolicy, reflow: true }}
-          onCitation={vi.fn()}
-        />,
-      ),
-    );
-    const source = host.querySelector<HTMLElement>("[data-reflow-source]")!;
-    const range = document.createRange();
-    const select = (node: Element) => {
-      const child = document
-        .createTreeWalker(node, NodeFilter.SHOW_TEXT)
-        .nextNode()!;
-      range.setStart(child, text.lastIndexOf("repeated"));
-      range.setEnd(child, text.length - 1);
-    };
-    select(source);
-    Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
-    const selection = reflowSourceSelection(host, range, [block])!;
-    expect(selection.text).toBe("repeated");
-    expect(selection.location.quote).toBe("repeated");
-    const replay = (location: Annotation["location"]) =>
-      pdfSourceMarkRanges(
-        host,
-        { ...mark, location },
-        [block],
-        {} as ReaderAdapter,
-      );
-    expect(replay(selection.location).map(String)).toEqual([selection.text]);
-    expect(replay(selection.location)[0].startOffset).toBe(
-      text.lastIndexOf("repeated"),
-    );
-    if (!t) continue;
-    const target = host.querySelector("[data-translation-block]")!;
-    select(target);
-    const fresh = translatedSelection(host, range, [block], [t])!.selection;
-    const saved = fresh.location.translation!;
-    const part = saved.ranges![0];
-    const translated = (p: typeof part) =>
-      translatedAnnotationRanges(
-        host,
-        [
-          {
-            ...mark,
-            location: {
-              ...mark.location,
-              translation: { ...saved, ranges: [p] },
-            },
-          },
-        ],
-        [t],
-      )[0]?.range;
-    expect(translated(part).toString()).toBe(selection.text);
-    const prefix = "Status ";
-    const shifted = {
-      ...part,
-      renderedText: prefix + text,
-      start: part.start + prefix.length,
-      end: part.end + prefix.length,
-    };
-    expect(translated(shifted).toString()).toBe(selection.text);
-    expect(translated({ ...shifted, targetText: "changed" })).toBeUndefined();
-  }
 });
 
 it("offers a completed paragraph's retranslation outside its selectable text", async () => {
@@ -702,7 +625,7 @@ it("offers a completed paragraph's retranslation outside its selectable text", a
   const button = host.querySelector<HTMLElement>(
     'button[aria-label="重新翻译此段"]',
   )!;
-  expect(button.closest(".translation-sentences")).toBeNull();
+  expect(button.closest(".translation-target")).toBeNull();
   expect(host.querySelector("[data-translation-block]")?.textContent).toBe(
     "一句话。",
   );
@@ -737,7 +660,7 @@ it.each([
       root.render(
         <TranslationText
           block={paragraph}
-          translation={{ ...complete, status: "pending", sentences: [] }}
+          translation={{ ...complete, status: "pending", target: "" }}
           documentId="doc"
           retry={retry}
           policy={{ ...defaultPolicy, paused }}
@@ -786,7 +709,7 @@ it("replaces a captioned table image with its Markdown table and keeps the capti
       blockId: base.id,
       sourceHash: "caption",
       status: "complete",
-      sentences: [{ source: "Table 2. Results.", target: "表 2. 结果。" }],
+      target: "表 2. 结果。",
       table: { source: "image", status: "complete", markdown: tableMarkdown },
     },
   );
@@ -804,7 +727,7 @@ it("keeps a captioned table's conversion status apart from its caption", async (
       blockId: base.id,
       sourceHash: "caption",
       status: "complete",
-      sentences: [{ source: "Table 2. Results.", target: "表 2. 结果。" }],
+      target: "表 2. 结果。",
       table: { source: "image", status: "failed", error: "表格识别失败" },
     },
     retry,
@@ -829,7 +752,7 @@ it.each([
       blockId: base.id,
       sourceHash: "image",
       status,
-      sentences: [],
+      target: "",
       table: { source: "image" },
     });
     expect(host.querySelector("img")).not.toBeNull();
@@ -847,7 +770,7 @@ it("resizes one table column from its handle", async () => {
     blockId: base.id,
     sourceHash: "image",
     status: "complete",
-    sentences: [],
+    target: "",
     table: { source: "image", markdown: tableMarkdown },
   });
   const cells = host.querySelectorAll<HTMLElement>("tr:first-child > *");
@@ -884,9 +807,7 @@ it.each([
             blockId: base.id,
             sourceHash: "caption",
             status: "complete",
-            sentences: [
-              { source: "Table 2. Results.", target: "表 2. 结果。" },
-            ],
+            target: "表 2. 结果。",
             table,
           }}
           documentId="doc"
@@ -917,7 +838,7 @@ it.each([
             blockId: base.id,
             sourceHash: "formula",
             status,
-            sentences: [],
+            target: "",
             formulaMarkdown,
             error: status === "failed" ? "公式识别失败" : undefined,
           }}
@@ -945,7 +866,7 @@ it("does not repeat a merged equation number beside its original crop", async ()
           blockId: base.id,
           sourceHash: "formula",
           status: "complete",
-          sentences: [],
+          target: "",
           formulaMarkdown: "$$\nx=1\n\\tag*{(1)}\n$$\n",
         }}
         documentId="doc"
@@ -991,7 +912,7 @@ it.each(["reference", "reference_content"])(
             retry={vi.fn()}
             translation={{
               ...complete,
-              sentences: [{ source: "See [1].", target: "参见 [1]。" }],
+              target: "参见 [1]。",
             }}
           />
         </>,
@@ -1001,7 +922,7 @@ it.each(["reference", "reference_content"])(
     expect(host.querySelector(".translation-references a")).toBeNull();
     expect(host.querySelectorAll("[data-translation-block]")).toHaveLength(1);
     const link = host.querySelector<HTMLAnchorElement>(
-      ".translation-sentence a",
+      ".translation-target a",
     )!;
     expect(link.textContent).toBe("1");
     link.click();
@@ -1013,13 +934,13 @@ it.each([
   ["doc_title", '[role="heading"][aria-level="1"]'],
   ["paragraph_title", '[role="heading"][aria-level="2"]'],
   ["abstract", ".translation-abstract"],
-  ["content", ".translation-sentences"],
-  ["unknown_label", ".translation-sentences"],
+  ["content", ".translation-target"],
+  ["unknown_label", ".translation-target"],
   ["figure_title", ".translation-caption"],
   ["footnote", ".translation-footnote"],
   ["vision_footnote", ".translation-footnote"],
   ["aside_text", ".translation-footnote"],
-])("renders %s with shared sentence anchors", async (label, selector) => {
+])("renders %s with shared paragraph roots", async (label, selector) => {
   await act(async () =>
     root.render(
       <TranslationText
@@ -1032,12 +953,12 @@ it.each([
     ),
   );
   expect(host.querySelector(selector)).toBeTruthy();
-  expect(host.querySelector("[data-source-sentence]")?.textContent).toBe(
+  expect(host.querySelector("[data-reflow-source]")?.textContent).toBe(
     "A sentence.",
   );
-  expect(
-    host.querySelector("[data-translation-block] [data-sentence]")?.textContent,
-  ).toBe("一句话。");
+  expect(host.querySelector("[data-translation-block]")?.textContent).toBe(
+    "一句话。",
+  );
 });
 
 it.each([
@@ -1054,7 +975,7 @@ it.each([
           block={{ ...base, label: "chart", caption }}
           translation={{
             ...complete,
-            sentences: [{ source: caption, target: text }],
+            target: text,
           }}
           policy={{ ...defaultPolicy, reflow: true }}
           retry={vi.fn()}
@@ -1123,119 +1044,19 @@ it("keeps an unpaired formula number out of translation", async () => {
   expect(host.querySelector("[data-translation-block],button")).toBeNull();
 });
 
-it("replays UTF-16 caption selections in both directions across reflow, recognition and original images", async () => {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
-  const block = { ...base, caption: "Table 1. Results." };
-  const translation: TranslationBlock = {
-    ...complete,
-    sentences: [
-      { source: "Table 1.", target: "表 1. 📊Results" },
-      { source: "Results.", target: "Results" },
-    ],
-    table: { source: "image", status: "complete", markdown: tableMarkdown },
-  };
-  const layouts = [
-    { reflow: false, tableOriginal: false },
-    { reflow: true, tableOriginal: false },
-    { reflow: true, tableOriginal: true },
-    { reflow: false, tableOriginal: true },
-    { reflow: false, tableOriginal: false, pending: true },
-  ];
-  const events = {
-    register: vi.fn(),
-    retry: vi.fn(),
-    convertAsset: vi.fn(),
-    citation: vi.fn(),
-    figureHover: vi.fn(),
-    figureSelect: vi.fn(),
-    click: vi.fn(),
-    keyDown: vi.fn(),
-    pointer: vi.fn(),
-    leave: vi.fn(),
-  };
-  const annotations: Annotation[] = [];
-  for (const { reflow, tableOriginal, pending } of [
-    ...layouts,
-    ...[...layouts].reverse(),
-  ]) {
-    const current: TranslationBlock = pending
-      ? { ...translation, table: { source: "image", status: "running" } }
-      : translation;
-    await act(async () =>
-      root.render(
-        <PDFTranslationRow
-          block={block}
-          translation={current}
-          policy={{ ...defaultPolicy, reflow, tableOriginal }}
-          focused={false}
-          searchHit
-          annotated
-          imageTheme="light"
-          renderImage={undefined}
-          documentId="doc"
-          events={events}
-        />,
-      ),
-    );
-    const section = host.querySelector(
-      "section[data-reader-row][data-search-hit]",
-    )!;
-    expect(section.hasAttribute("data-reflow-block")).toBe(reflow);
-    expect(section.querySelector(":scope > .translation-body")).toBeTruthy();
-    expect(section.hasAttribute("data-translation-block")).toBe(false);
-    expect(host.querySelectorAll("[data-translation-block]")).toHaveLength(1);
-    expect(!!host.querySelector(".translation-table")).toBe(
-      !tableOriginal && !pending,
-    );
-    expect(!!host.querySelector(".translation-table-status")).toBe(!!pending);
-    const sentence = section.querySelector('[data-sentence="1"]')!;
-    const range = document.createRange();
-    range.selectNodeContents(sentence);
-    Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
-    const { selection } = translatedSelection(host, range, [block], [current])!;
-    expect(selection.location.translation?.ranges).toEqual([
-      expect.objectContaining({
-        start: "表 1. 📊Results".length,
-        end: "表 1. 📊ResultsResults".length,
-        renderedText: "表 1. 📊ResultsResults",
-        quote: "Results",
-        sentenceIndexes: [1],
-      }),
-    ]);
-    annotations.push({
-      id: String(annotations.length),
-      documentId: "doc",
-      kind: "highlight",
-      quote: selection.text,
-      location: selection.location,
-      note: "",
-      color: "yellow",
-      createdAt: "",
-    });
-    const replay = translatedAnnotationRanges(host, annotations, [current]);
-    expect(replay).toHaveLength(annotations.length);
-    for (const { range } of replay)
-      expect(sentence.contains(range.startContainer)).toBe(true);
-    range.selectNodeContents(section);
-    expect(
-      translatedSelection(host, range, [block], [current])?.selection.text,
-    ).toBe("表 1. 📊ResultsResults");
-  }
-});
-
 it("never paints raw inline TeX during cold mount and preserves the source anchor", async () => {
   const source = "😀 $R^{n}$";
   await act(async () =>
-    root.render(<ReflowSource block={{ ...base, text: source }} />),
+    root.render(
+      <TranslationText
+        policy={{ ...defaultPolicy, reflow: true }}
+        documentId="doc"
+        retry={vi.fn()}
+        block={{ ...paragraph, text: source }}
+      />,
+    ),
   );
-  const sentence = host.querySelector(".reflow-sentence")!;
-  expect(sentence.getAttribute("data-anchor")).toBe(source);
+  const sentence = host.querySelector(".reflow-source")!;
   expect(sentence.querySelector(".katex-html")?.textContent).toBe("Rn");
 });
 
@@ -1277,11 +1098,11 @@ const pendingMath = {
   ...complete,
   blockId: base.id,
   status: "pending" as const,
-  sentences: [],
+  target: "",
 };
 
 it.each(["FIG. 9.", "**FIG. 9.**"])(
-  "renders %s as one OCR caption with native formula and sentence anchors",
+  "renders %s as one OCR caption with native formula and paragraph roots",
   async (label) => {
     const first = "FIG. 9. n e profile for P rf = 1. ";
     const block = {
@@ -1295,10 +1116,7 @@ it.each(["FIG. 9.", "**FIG. 9.**"])(
       ...complete,
       blockId: block.id,
       ocrText: label + " " + body + " Next result.",
-      sentences: [
-        { source: "FIG. 9. " + body, target: "**图 9.** 分布。" },
-        { source: "Next result.", target: "下一项。" },
-      ],
+      target: "**图 9.** 分布。下一项。",
     };
     await act(async () =>
       root.render(
@@ -1314,47 +1132,17 @@ it.each(["FIG. 9.", "**FIG. 9.**"])(
     );
     expect(host.querySelector("img, .katex-error")).toBeNull();
     expect(host.textContent).not.toContain("**");
-    const source = host.querySelector('[data-source-sentence="0"]')!;
-    expect(source.getAttribute("data-anchor")).toBe(first);
+    const source = host.querySelector("[data-reflow-source]")!;
     expect(source.querySelector("strong")?.textContent).toBe("FIG. 9.");
-    expect(host.querySelector("[data-sentence] strong")?.textContent).toBe(
-      "图 9.",
-    );
+    expect(
+      host.querySelector("[data-translation-block] strong")?.textContent,
+    ).toBe("图 9.");
     expect(source.querySelectorAll(".katex")).toHaveLength(2);
     const atoms = source.querySelectorAll("[data-tex]");
     expect(Array.from(atoms, (a) => a.getAttribute("data-tex"))).toEqual([
       "n_{e}",
       "P_{rf} = 1",
     ]);
-    for (const [i, native] of ["n e", "P rf = 1"].entries()) {
-      const range = document.createRange();
-      range.selectNode(atoms[i]);
-      Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
-      const start = first.indexOf(native);
-      expect(
-        reflowSourceSelection(host, range, [block])?.location
-          .sourceAnchors?.[0],
-      ).toMatchObject({
-        source: native,
-        start,
-        end: start + native.length,
-      });
-    }
-    const index = new SentenceIndex(
-      host,
-      {} as ReaderAdapter,
-      new Map([[block.id, host]]),
-    );
-    try {
-      index.blocks.set(block.id, block);
-      index.translations.set(block.id, row);
-      expect(index.sourceRanges(row, 1).map(String).join("")).toBe(
-        "Next result.",
-      );
-      expect(index.linkedTargets(row, 1).map(String).join("")).toBe("下一项。");
-    } finally {
-      index.destroy();
-    }
     const panel = {
       ...base,
       id: "panel",
@@ -1380,41 +1168,10 @@ it("keeps OCR crops private until an empty scan needs a placeholder", async () =
   };
   await render(scan, recognized);
   expect(host.querySelector("img")).toBeNull();
-  expect(host.querySelector("[data-anchor]")?.getAttribute("data-anchor")).toBe(
-    recognized.ocrText,
+  expect(host.querySelector("[data-reflow-source]")?.textContent).toContain(
+    "Let",
   );
   expect(host.querySelector(".katex")).toBeTruthy();
-});
-
-it("maps a cross-formula selection to native UTF-16 and restores the second occurrence", async () => {
-  const row = {
-    ...pendingMath,
-    ocrText: String.raw`😀 Let \(\mathbb{R}^3\) be \(\mathbb{R}^3\).`,
-  };
-  await render(nativeMath, row);
-  const atoms = host.querySelectorAll("[data-tex]");
-  const range = document.createRange();
-  range.setStart(atoms[1].previousSibling!, 1);
-  range.setEndAfter(atoms[1]);
-  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
-  const selection = reflowSourceSelection(host, range, [nativeMath])!;
-  expect(selection.location.sourceAnchors?.[0]).toMatchObject({
-    text: nativeMath.text,
-    source: "be R3",
-    start: 10,
-    end: 15,
-  });
-  const mark = {
-    kind: "highlight",
-    location: selection.location,
-  } as Annotation;
-  const restore = () =>
-    pdfSourceMarkRanges(host, mark, [nativeMath], {} as ReaderAdapter);
-  expect(
-    restore().at(-1)?.cloneContents().querySelector("[data-tex]"),
-  ).toBeTruthy();
-  await render(nativeMath, pendingMath);
-  expect(restore().map(String).join("")).toBe("be R3");
 });
 
 it("renders Fortney math fragments once per worker key and isolates invalid TeX", async () => {
@@ -1438,7 +1195,10 @@ Question 2.25 \(2\frac{\partial}{\partial x}\) and \(2\frac{\partial}{\partial x
   const onCitation = vi.fn();
   await act(async () =>
     root.render(
-      <ReflowSource
+      <TranslationText
+        policy={{ ...defaultPolicy, reflow: true }}
+        documentId="doc"
+        retry={vi.fn()}
         block={nativeMath}
         translation={row}
         onCitation={onCitation}
@@ -1456,249 +1216,6 @@ Question 2.25 \(2\frac{\partial}{\partial x}\) and \(2\frac{\partial}{\partial x
   expect(host.innerText ?? host.textContent).not.toContain("\\unknownFortney");
 });
 
-it("keeps an ambiguous formula selection at paragraph scope", async () => {
-  const block = { ...nativeMath, text: "A x plus y plus z." };
-  const row = { ...pendingMath, ocrText: String.raw`A \(x\) plus \(y+z\).` };
-  await render(block, row);
-  const range = document.createRange();
-  range.selectNode(host.querySelector("[data-tex]")!);
-  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
-  const anchor = reflowSourceSelection(host, range, [block])!.location
-    .sourceAnchors![0];
-  expect(anchor.source).toBe(block.text);
-  expect(anchor.start).toBeUndefined();
-  expect(anchor.end).toBeUndefined();
-});
-
-it("links an untranslated OCR row to the same native passage in the visible PDF", async () => {
-  const row = {
-    ...pendingMath,
-    ocrText: String.raw`😀 Let \(R^3\) be \(R^3\).`,
-  };
-  await render(nativeMath, row);
-  const pane = document.createElement("div");
-  pane.className = "translation-source";
-  host.append(pane);
-  const pdf = document.createRange();
-  const sentenceRanges = vi.fn(() => [pdf]);
-  const index = new SentenceIndex(
-    host,
-    { sentenceRanges } as unknown as ReaderAdapter,
-    new Map([[nativeMath.id, host]]),
-  );
-  try {
-    index.blocks.set(nativeMath.id, nativeMath);
-    const source = index.hoverSource(nativeMath.id)!;
-    const both = index.sourceRanges(source, 0);
-    expect(both).toContain(pdf);
-    expect(both.length).toBeGreaterThan(1);
-    expect(sentenceRanges).toHaveBeenCalledWith([
-      { blockId: nativeMath.id, sources: [nativeMath.text], sourceOffset: 0 },
-    ]);
-    pane.setAttribute("inert", "");
-    expect(index.sourceRanges(source, 0)).not.toContain(pdf);
-  } finally {
-    index.destroy();
-    pane.remove();
-  }
-});
-
-it("keeps a local mark and selection precise across punctuation edits and a formula", async () => {
-  const text = "Before R³ choose only this word.";
-  const block = { ...nativeMath, text };
-  const row = {
-    ...pendingMath,
-    ocrText: String.raw`Before \(R^3\), choose only this word!`,
-  };
-  await render(block, row);
-  const start = text.indexOf("only");
-  const anchor = {
-    blockId: block.id,
-    page: block.page,
-    bounds: block.bounds,
-    text,
-    source: "only",
-    start,
-    end: start + 4,
-  };
-  const mark = {
-    kind: "highlight",
-    location: { type: "pdf", page: 1, sourceAnchors: [anchor] },
-  } as Annotation;
-  const ranges = pdfSourceMarkRanges(host, mark, [block], {} as ReaderAdapter);
-  expect(ranges.map(String)).toEqual(["only"]);
-  Object.assign(ranges[0], { getBoundingClientRect: () => new DOMRect() });
-  expect(
-    reflowSourceSelection(host, ranges[0], [block])!.location.sourceAnchors,
-  ).toEqual([anchor]);
-});
-
-it.each([false, true])(
-  "links both directions across OCR sentence boundaries (ambiguous=%s)",
-  async (ambiguous) => {
-    const block = {
-      ...nativeMath,
-      text: ambiguous ? "Unrelated native content." : "First R³ next term.",
-    };
-    const first = String.raw`First \(R^3\).`;
-    const row = {
-      ...complete,
-      blockId: block.id,
-      ocrText: first + " Next term!",
-      sentences: [
-        { source: first, target: "One." },
-        { source: "Next term!", target: "Two." },
-      ],
-    };
-    await act(async () =>
-      root.render(
-        <TranslationText
-          block={block}
-          translation={row}
-          documentId="doc"
-          policy={{ ...defaultPolicy, reflow: true }}
-          retry={() => {}}
-        />,
-      ),
-    );
-    const pane = document.createElement("div");
-    pane.className = "translation-source";
-    host.append(pane);
-    const pdf = document.createRange();
-    const sentenceRanges = vi.fn(([passage]: { sourceOffset?: number }[]) =>
-      passage.sourceOffset === 0 ? [] : [pdf],
-    );
-    const index = new SentenceIndex(
-      host,
-      { sentenceRanges } as unknown as ReaderAdapter,
-      new Map([[block.id, host]]),
-    );
-    try {
-      index.blocks.set(block.id, block);
-      index.translations.set(block.id, row);
-      const source = index.hoverSource(block.id)!;
-      const fromTranslation = index.sourceRanges(row, 1);
-      expect(fromTranslation).toContain(pdf);
-      expect(fromTranslation.map(String).join("")).toContain("Next term!");
-      expect(sentenceRanges).toHaveBeenCalledWith([
-        {
-          blockId: block.id,
-          sources: [ambiguous ? block.text : "next term."],
-          ...(ambiguous ? {} : { sourceOffset: "firstr³".length }),
-        },
-      ]);
-      const hit = source.sentences.findIndex((_, i) =>
-        index.sourceRanges(source, i).includes(pdf),
-      );
-      expect(index.linkedTargets(source, hit).map(String).join("")).toBe(
-        ambiguous ? "One.Two." : "Two.",
-      );
-    } finally {
-      index.destroy();
-      pane.remove();
-    }
-  },
-);
-
-it("anchors an isolated OCR semicolon to just the native period", async () => {
-  const block = { ...nativeMath, text: "Alpha. Beta." };
-  const row = { ...pendingMath, ocrText: "Alpha; Beta." };
-  await render(block, row);
-  const root = host.querySelector("[data-source-sentence]")!;
-  const text = document
-    .createTreeWalker(root, NodeFilter.SHOW_TEXT)
-    .nextNode()!;
-  const range = document.createRange();
-  range.setStart(text, 5);
-  range.setEnd(text, 6);
-  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
-  const selection = reflowSourceSelection(host, range, [block])!;
-  expect(selection.location.sourceAnchors).toEqual([
-    expect.objectContaining({
-      source: ".",
-      start: 5,
-      end: 6,
-      text: block.text,
-    }),
-  ]);
-  const mark = {
-    kind: "highlight",
-    location: selection.location,
-  } as Annotation;
-  expect(
-    pdfSourceMarkRanges(host, mark, [block], {} as ReaderAdapter).map(String),
-  ).toEqual([";"]);
-});
-
-it.each([
-  [true, false],
-  [true, true],
-  [false, true],
-])(
-  "renders TOC pages once per visible side (reflow %s, translate %s)",
-  async (reflow, translate) => {
-    const title = "𝑥 repeated repeated",
-      page = "465";
-    const block = {
-      ...base,
-      image: undefined,
-      label: "content",
-      text: "  " + title + ".".repeat(124) + page,
-      toc: { title, page },
-    };
-    const translation = {
-      ...complete,
-      blockId: block.id,
-      sentences: [{ source: title, target: "重复……465" }],
-    };
-    const render = (b: PDFBlock) =>
-      act(async () =>
-        root.render(
-          <TranslationText
-            documentId="d"
-            retry={() => {}}
-            block={b}
-            policy={{ ...defaultPolicy, reflow, translate }}
-            translation={b.toc ? translation : undefined}
-          />,
-        ),
-      );
-    await render(block);
-    const rows = host.querySelectorAll(".toc-row");
-    expect(rows).toHaveLength(Number(reflow) + Number(translate));
-    for (const row of rows) {
-      expect(row.querySelector('.toc-leader[aria-hidden="true"]')).toBeTruthy();
-      expect(row.textContent?.match(/465/g)).toHaveLength(1);
-      expect(row.textContent).not.toContain("...");
-    }
-    if (reflow) {
-      const node = host.querySelector("[data-source-sentence]")!;
-      expect(node.getAttribute("data-anchor")).toBe(title);
-      const range = document.createRange();
-      range.setStart(node.firstChild!, title.lastIndexOf("repeated"));
-      range.setEnd(node.firstChild!, title.length);
-      Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
-      const selection = reflowSourceSelection(host, range, [block])!;
-      expect(selection.text).toBe("repeated");
-      expect(selection.location.sourceAnchors?.[0]).toMatchObject({
-        text: block.text,
-        start: block.text.lastIndexOf("repeated"),
-        end: 2 + title.length,
-      });
-      const ranges = pdfSourceMarkRanges(
-        host,
-        { kind: "highlight", location: selection.location } as Annotation,
-        [block],
-        {} as ReaderAdapter,
-      );
-      expect(ranges[0].startOffset).toBe(title.lastIndexOf("repeated"));
-      await render({ ...block, toc: undefined, text: "Ordinary ... prose" });
-      expect(host.querySelector(".toc-row")).toBeNull();
-      expect(host.textContent).toContain("Ordinary ... prose");
-    }
-  },
-);
-
 it("reserves only one inline gap when a TOC leader collapses", () => {
   const css = readFileSync(`${import.meta.dirname}/translation.css`, "utf8");
   const rule = (name: string) => css.split("." + name + " {")[1].split("}")[0];
@@ -1709,13 +1226,12 @@ it("reserves only one inline gap when a TOC leader collapses", () => {
 });
 
 it.each([
-  { targets: [" "], expected: "" },
-  { targets: ["索引……3"], expected: "索引" },
-  { targets: ["索引", "3"], expected: "索引" },
-  { targets: ["第 3"], expected: "第 3" },
+  { target: " ", expected: "" },
+  { target: "索引", expected: "索引" },
+  { target: "第 3", expected: "第 3" },
 ])(
-  "projects an OCR contents title and target $targets without guessing numeric suffixes",
-  async ({ targets, expected }) => {
+  "projects an OCR contents title and target $target without guessing numeric suffixes",
+  async ({ target, expected }) => {
     const block = {
       ...base,
       ocr: true,
@@ -1727,7 +1243,7 @@ it.each([
       ...complete,
       blockId: block.id,
       ocrText: "Index......3",
-      sentences: targets.map((target) => ({ source: "Index......3", target })),
+      target,
     };
     await act(async () =>
       root.render(
@@ -1765,7 +1281,7 @@ it("copies an unmounted OCR contents row and saves only the translated title", (
     ...complete,
     blockId: block.id,
     ocrText: "Index......465",
-    sentences: [{ source: "Index", target: "索引……465" }],
+    target: "索引",
   };
   const rows = [{ ...base, id: "first" }, block, { ...base, id: "last" }];
   const translations = new Map([[block.id, translation]]);
@@ -1777,58 +1293,14 @@ it("copies an unmounted OCR contents row and saves only the translated title", (
   Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
   const logical = logicalSelection(container, range, rows, translations);
   expect(logical.text).toBe("start\n\nIndex 465\n\n索引 465\n\nend");
-  const selection = translatedSelection(
-    container,
-    range,
-    rows,
-    translations,
-    logical,
-  )!.selection;
-  expect(selection.location.translation?.ranges?.[0]).toMatchObject({
+  const selection = readingSelection(container, range, logical, translations)!;
+  const part = selection.parts!.find((p) => p.location.translation)!.location
+    .translation!.ranges[0];
+  expect(part).toMatchObject({
     targetText: "索引",
     quote: "索引",
-    sourceText: "Index",
-    start: 0,
-    end: 2,
+    wholeBlock: true,
   });
-});
-
-it("clips old whole-line and partial TOC marks to the visible title", async () => {
-  const block = {
-    ...base,
-    image: undefined,
-    label: "content",
-    text: "  Index......465",
-    toc: { title: "Index", page: "465" },
-  };
-  await act(async () =>
-    root.render(
-      <TranslationText
-        documentId="d"
-        block={block}
-        retry={() => {}}
-        policy={{ ...defaultPolicy, reflow: true, translate: false }}
-      />,
-    ),
-  );
-  for (const start of [0, 4]) {
-    const anchor = {
-      blockId: block.id,
-      page: block.page,
-      bounds: block.bounds,
-      text: block.text,
-      start,
-      end: block.text.length,
-      source: block.text.slice(start).trim(),
-    };
-    const annotation = {
-      kind: "highlight",
-      location: { type: "pdf", page: block.page, sourceAnchors: [anchor] },
-    } as Annotation;
-    expect(
-      pdfSourceMarkRanges(host, annotation, [block], {} as ReaderAdapter).map(
-        String,
-      ),
-    ).toEqual([start ? "dex" : "Index"]);
-  }
+  expect(part.start).toBeUndefined();
+  expect(part.end).toBeUndefined();
 });

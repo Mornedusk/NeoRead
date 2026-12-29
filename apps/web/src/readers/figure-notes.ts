@@ -38,7 +38,13 @@ export function figureBlock<B extends PDFBlock>(
   const location = annotation.location;
   if (annotation.kind === "bookmark") return;
   const rect = location.rects?.length === 1 ? location.rects[0] : undefined;
-  if (!rect || location.translation || location.sourceAnchors) return;
+  if (
+    !rect ||
+    location.unresolved ||
+    location.translation ||
+    location.sourceAnchors
+  )
+    return;
   return blocks.find(
     (block) =>
       blockAsset(block) &&

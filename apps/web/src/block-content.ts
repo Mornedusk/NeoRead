@@ -6,11 +6,5 @@ export function blockAsset(block?: Pick<PDFBlock, "image" | "ocr">) {
 }
 
 export function recognizedText(row?: TranslationBlock) {
-  if (
-    row &&
-    "ocrText" in row &&
-    typeof row.ocrText === "string" &&
-    row.ocrText.trim()
-  )
-    return row.ocrText;
+  return row?.ocrText?.trim() ? row.ocrText : undefined;
 }

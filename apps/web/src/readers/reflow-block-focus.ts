@@ -59,13 +59,11 @@ type OverlayBlock = { id: string; image?: string };
 
 export class ReflowBlockOverlay<Block extends OverlayBlock = PDFBlock> {
   private hover = this.box("neoread-block-hover");
-  private linked = this.box("neoread-block-hover neoread-block-counterpart");
   private focusBox = this.box("neoread-block-hover neoread-block-focus");
   private hovered?: string;
   private leaving?: ReturnType<typeof setTimeout>;
   private actions: Root;
   private actionsFor?: string;
-  private linkedId: string | null = null;
   private focusId: string | null = null;
   private pressed?: { id: string; x: number; y: number };
   private pendingFocus = new DeferredBlockFocus();
@@ -75,7 +73,6 @@ export class ReflowBlockOverlay<Block extends OverlayBlock = PDFBlock> {
 
   constructor(
     private container: HTMLElement,
-    private onHover: (id: string | null) => void,
     private onFocus: (id: string) => void,
     private blocks: () => Block[] = () => [],
     private onAction: (block: Block, action: PDFBlockAction) => void = () => {},
@@ -182,10 +179,7 @@ export class ReflowBlockOverlay<Block extends OverlayBlock = PDFBlock> {
       this.place(this.hover, id);
       this.showActions(id);
     } else this.hover.remove();
-    if (this.hovered !== id) {
-      this.hovered = id;
-      this.onHover(id);
-    }
+    this.hovered = id;
   };
 
   private showActions(id: string) {
@@ -247,10 +241,7 @@ export class ReflowBlockOverlay<Block extends OverlayBlock = PDFBlock> {
     clearTimeout(this.leaving);
     this.leaving = undefined;
     this.hideHover(immediate);
-    if (this.hovered) {
-      this.hovered = undefined;
-      this.onHover(null);
-    }
+    this.hovered = undefined;
   }
 
   private press = (event: PointerEvent) => {
@@ -280,12 +271,6 @@ export class ReflowBlockOverlay<Block extends OverlayBlock = PDFBlock> {
     });
   }
 
-  setLinkedBlock(id: string | null) {
-    this.linkedId = id;
-    if (!id || id === this.focusId || !this.place(this.linked, id))
-      this.linked.remove();
-  }
-
   /**
    * Smoothly center the block, or align a block taller than the viewport to
    * its top. The box shows while moving and fades once the block arrives.
@@ -296,7 +281,6 @@ export class ReflowBlockOverlay<Block extends OverlayBlock = PDFBlock> {
     this.focusId = id;
     delete this.focusBox.dataset.fading;
     this.hover.remove();
-    this.linked.remove();
     const target = () => {
       const rect = reflowBlockRect(this.container, id);
       if (!rect) return;
@@ -353,7 +337,6 @@ export class ReflowBlockOverlay<Block extends OverlayBlock = PDFBlock> {
     this.focusId = null;
     if (reducedMotion() || !this.focusBox.parentElement) this.focusBox.remove();
     else this.focusBox.dataset.fading = "";
-    if (this.linkedId) this.setLinkedBlock(this.linkedId);
   }
 
   cancel() {
@@ -371,7 +354,6 @@ export class ReflowBlockOverlay<Block extends OverlayBlock = PDFBlock> {
     this.actions.unmount();
     this.fade?.cancel();
     this.hover.remove();
-    this.linked.remove();
     this.focusBox.remove();
   }
 }

@@ -24,7 +24,19 @@ func configureTranslationTest(t *testing.T, s *Server, url string) {
 	configureTestStream(t, s, url, "")
 }
 func translationParagraphLine(p translationParagraph) string {
-	data, _ := json.Marshal(map[string]any{"blockId": p.BlockID, "sentences": []TranslationSentence{{Source: p.Source, Target: "译文。"}}})
+	target := "译文。"
+	source := p.Source
+	for _, part := range p.Protected {
+		source = strings.Replace(source, part.Token, " ", 1)
+		target += part.Token
+	}
+	if len(source) > 200 {
+		target = "这是该段落的完整中文译文。" + p.Source
+	} else {
+		source = citationPattern.ReplaceAllStringFunc(source, func(value string) string { target += value; return " " })
+		target += strings.Join(numberPattern.FindAllString(source, -1), " ")
+	}
+	data, _ := json.Marshal(map[string]any{"blockId": p.BlockID, "target": target})
 	return string(data) + "\n"
 }
 func translationLine(b PDFBlock) string {
@@ -260,8 +272,8 @@ func TestTranslationSubscriptionSnapshotAndLiveLine(t *testing.T) {
 	}
 	t1 := newTranslation(m.Blocks[0])
 	t1.Status = "complete"
-	t1.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "译文"}}
-	if err = s.translation.saveTranslation("doc", t1); err != nil {
+	t1.Target = "译文"
+	if err = s.translation.saveTranslation("doc", t1, layoutManifest{}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(next(), `"complete"`) {
@@ -374,13 +386,13 @@ func TestTranslationDeadlineDoesNotChangeChatDeadline(t *testing.T) {
 func TestTranslationJSONLRepairsUnescapedLatexBackslashes(t *testing.T) {
 	p := translationParagraph{BlockID: "p1-b2", SourceHash: "h2", Source: "Two."}
 	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{p}})
-	line := `{"blockId":"p1-b2","sourceHash":"h2","sentences":[{"source":"Two.","target":"$\pi$、$\eta$、$\ll$、$\log n$"}]}`
+	line := `{"blockId":"p1-b2","target":"$\pi$、$\eta$、$\ll$、$\log n$"}`
 	items, err := d.feed(line + "\n")
 	if err != nil || len(items) != 1 {
 		t.Fatal(items, err)
 	}
 	got := items[0]
-	if !d.received[p.BlockID] || len(got.Sentences) != 1 || got.Sentences[0].Target != `$\pi$、$\eta$、$\ll$、$\log n$` {
+	if !d.received[p.BlockID] || got.Target != `$\pi$、$\eta$、$\ll$、$\log n$` {
 		t.Fatalf("unescaped LaTeX was not repaired: decoder=%+v block=%+v", d, got)
 	}
 }
@@ -388,8 +400,10 @@ func TestTranslationJSONLRepairsUnescapedLatexBackslashes(t *testing.T) {
 func TestTranslationJSONLKeepsServerSourceHash(t *testing.T) {
 	p := translationParagraph{BlockID: "p1-b2", SourceHash: "h2", Source: "Two."}
 	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{p}})
-	// A model that still echoes a miscopied hash must not fail the paragraph.
-	line := `{"blockId":"p1-b2","sourceHash":"stale","sentences":[{"source":"Two.","target":"二。"}]}`
+	if items, _ := d.feed(`{"blockId":"p1-b2","sourceHash":"stale","target":"二。"}` + "\n"); len(items) != 0 {
+		t.Fatal(items)
+	}
+	line := `{"blockId":"p1-b2","target":"二。"}`
 	items, err := d.feed(line + "\n")
 	if err != nil || len(items) != 1 {
 		t.Fatal(items, err)
@@ -419,12 +433,12 @@ func TestRepairInvalidJSONEscapesPreservesValidEscapesAndOutsideText(t *testing.
 func TestTranslationJSONLNamesStructurallyBrokenLines(t *testing.T) {
 	a, b := translationParagraph{BlockID: "p1-b1", SourceHash: "h1", Source: "One."}, translationParagraph{BlockID: "p1-b2", SourceHash: "h2", Source: "Two."}
 	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{a, b}})
-	for _, line := range []string{"```jsonl", `{"blockId":"p1-b2","sourceHash":"h2","sentences":`, translationParagraphLine(a)} {
+	for _, line := range []string{"```jsonl", `{"blockId":"p1-b2","target":`, translationParagraphLine(a)} {
 		if _, err := d.feed(strings.TrimSuffix(line, "\n") + "\n"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !strings.HasPrefix(d.invalid["p1-b2"].message, "第 2 行不是合法的 JSON") || d.malformed != 1 || !strings.HasPrefix(d.firstMalformed, "第 1 行") || !d.received["p1-b1"] {
+	if !strings.HasPrefix(d.invalid["p1-b2"].message, "第 2 行不是合法的段落 JSON") || d.malformed != 1 || !strings.HasPrefix(d.firstMalformed, "第 1 行") || !d.received["p1-b1"] {
 		t.Fatalf("broken lines not attributed: %+v %d %q", d.invalid, d.malformed, d.firstMalformed)
 	}
 }
@@ -533,7 +547,7 @@ func TestTranslationFailureNamesTheCauseAndKeepsTheOutput(t *testing.T) {
 		t.Fatalf("individual failure interrupted processing: %v", err)
 	}
 	items, _ := s.translations("doc", m)
-	want := "补译后仍未完成：模型只返回了 0/1 段，另有 1 行无法解析（第 1 行不是合法的 JSON"
+	want := "补译后仍未完成：模型只返回了 0/1 段，另有 1 行无法解析（第 1 行不是合法的段落 JSON"
 	if items[0].Status != "complete" || items[1].Status != "failed" || !strings.HasPrefix(items[1].Error, want) {
 		t.Fatalf("failure cause not recorded: %+v", items[1])
 	}
@@ -563,7 +577,7 @@ func TestTranslationFailureNamesTheCauseAndKeepsTheOutput(t *testing.T) {
 	}
 }
 
-func TestTranslationPromptAndAlignmentUseExtractedText(t *testing.T) {
+func TestTranslationPromptAndValidationUseExtractedText(t *testing.T) {
 	text := "where L (1) i ( ξ ) are polynomials. They interpolate."
 	m := layoutManifest{Blocks: []PDFBlock{{ID: "p1-b1", Page: 1, Label: "text", Text: text}}}
 	paragraphs := m.translationParagraphs()
@@ -575,12 +589,12 @@ func TestTranslationPromptAndAlignmentUseExtractedText(t *testing.T) {
 		t.Fatalf("missing extracted source:\n%s", prompt)
 	}
 	d := newTranslationJSONL(translationBatch{Paragraphs: paragraphs})
-	line := `{"blockId":"p1-b1","sentences":[{"source":"where $L^{(1)}_i(\\xi)$ are polynomials.","target":"其中 $L^{(1)}_i(\\xi)$ 是多项式。"},{"source":"They interpolate.","target":"它们用于插值。"}]}` + "\n"
+	line := `{"blockId":"p1-b1","target":"其中 $L^{(1)}_i(\\xi)$ 是多项式。它们用于插值。"}` + "\n"
 	saved, err := d.feed(line)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(saved) != 1 || saved[0].SourceHash != translationHash(text) || len(saved[0].Sentences) != 2 {
+	if len(saved) != 1 || saved[0].SourceHash != translationHash(text) || saved[0].Target == "" {
 		t.Fatalf("saved = %+v", saved)
 	}
 }

@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 )
@@ -12,6 +13,24 @@ func validLocation(data json.RawMessage, kind string) bool {
 	}
 	if json.Unmarshal(data, &l) != nil || l.Type != kind {
 		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil {
+		return false
+	}
+	for name, value := range fields {
+		switch name {
+		case "type", "page", "x", "y", "rects", "quote", "quoteContext", "sourceAnchors", "reflowBlockId", "reflowPosition", "unresolved":
+		case "translation":
+			var mark translationMark
+			decoder := json.NewDecoder(bytes.NewReader(value))
+			decoder.DisallowUnknownFields()
+			if decoder.Decode(&mark) != nil || len(mark.Ranges) == 0 || len(mark.Ranges) > 512 {
+				return false
+			}
+		default:
+			return false
+		}
 	}
 	return kind == "pdf" && l.Page > 0
 }

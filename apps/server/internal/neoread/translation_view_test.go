@@ -95,13 +95,13 @@ func TestStreamNewChapterTable(t *testing.T) {
 		}
 		compareSnapshot(t, s, ch)
 		caption := newTranslation(table)
-		caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "表格"}}
+		caption.Status, caption.Target = "complete", "表格"
 		conv, _ := conversionItem(table)
 		conv.Status, conv.TableMarkdown = "complete", tableResult
 		var got TranslationBlock
 		for _, text := range []bool{captionFirst, !captionFirst} {
 			if text {
-				err = s.translation.saveTranslation("doc", caption)
+				err = s.translation.saveTranslation("doc", caption, layoutManifest{})
 			} else {
 				err = s.processing.saveConversionRow("doc", conv)
 			}
@@ -110,7 +110,7 @@ func TestStreamNewChapterTable(t *testing.T) {
 			}
 			got = compareSnapshot(t, s, ch)
 		}
-		if len(got.Sentences) != 1 || got.Table == nil || got.Table.Markdown != tableResult {
+		if got.Target == "" || got.Table == nil || got.Table.Markdown != tableResult {
 			t.Fatal(got)
 		}
 	}

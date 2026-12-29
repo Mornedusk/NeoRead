@@ -197,8 +197,8 @@ func TestBookChapterParsesOnlyItsPagesThenTranslates(t *testing.T) {
 	}
 	items, _ := s.translations(d.ID, m)
 	for _, item := range items {
-		item.Status, item.Sentences = "complete", []TranslationSentence{{Source: "x", Target: "译"}}
-		if err := s.translation.saveTranslation(d.ID, item); err != nil {
+		item.Status, item.Target = "complete", "译"
+		if err := s.translation.saveTranslation(d.ID, item, layoutManifest{}); err != nil {
 			t.Fatal(err)
 		}
 	}

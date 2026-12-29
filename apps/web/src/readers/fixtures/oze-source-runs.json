@@ -11,24 +11,6 @@
     },
     "text": "(2) Merging record-local graphs: If the version order can be de- termined for all records in the write set while keeping the graph acyclic, 𝑡 then merges the record-local graph for each record in 𝑖 the read set into its transaction-local graph. Each time 𝑡 merges a 𝑖 record-local graph, it checks the acyclicity of the resulting graph and identifies all its followers. If a follower of 𝑡 exists, 𝑖 𝑡 merges 𝑖 record-local graphs of the records read or written by that follower and repeats identifying its followers and merging the record-local graphs. If no cycle is found in 𝑆𝐺 ( 𝑠, 𝑡 ) , which is obtained by merg- 𝑖 ing all graphs on records read or written by all followers, 𝑡 proceeds 𝑖 to the finalizing phase for committing."
   },
-  "sentences": [
-    {
-      "source": "(2) Merging record-local graphs: If the version order can be de- termined for all records in the write set while keeping the graph acyclic, 𝑡 then merges the record-local graph for each record in 𝑖 the read set into its transaction-local graph.",
-      "target": "(2) 合并记录局部图：如果能够为写集合中的所有记录确定版本顺序，同时保持图无环，事务 𝑡 就将读集合中每条记录的记录局部图合并到自己的事务局部图中；原文中的下标 𝑖 随 OCR 排列分散。"
-    },
-    {
-      "source": "Each time 𝑡 merges a 𝑖 record-local graph, it checks the acyclicity of the resulting graph and identifies all its followers.",
-      "target": "每合并一个记录局部图，事务 𝑡 都会检查所得图是否无环，并识别自己的所有后继事务；原文中的下标 𝑖 随 OCR 排列分散。"
-    },
-    {
-      "source": "If a follower of 𝑡 exists, 𝑖 𝑡 merges 𝑖 record-local graphs of the records read or written by that follower and repeats identifying its followers and merging the record-local graphs.",
-      "target": "如果 𝑡 存在后继事务，就继续合并该后继事务所读写记录的记录局部图，并重复识别后继事务和合并记录局部图的过程；原文中的下标 𝑖 随 OCR 排列分散。"
-    },
-    {
-      "source": "If no cycle is found in 𝑆𝐺 ( 𝑠, 𝑡 ) , which is obtained by merg- 𝑖 ing all graphs on records read or written by all followers, 𝑡 proceeds 𝑖 to the finalizing phase for committing.",
-      "target": "如果合并所有后继事务所读写记录的图后得到的 𝑆𝐺 ( 𝑠, 𝑡 ) 中没有环，事务 𝑡 就进入最终处理阶段，以完成提交；原文中的下标 𝑖 随 OCR 排列分散。"
-    }
-  ],
   "runs": [
     {
       "text": "cannot be read by other transactions at this point) into the version",

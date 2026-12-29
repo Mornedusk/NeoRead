@@ -113,7 +113,6 @@ export function useParagraphTools({
     const value: ReflowBlockOverlay<PDFBlock> =
       new ReflowBlockOverlay<PDFBlock>(
         host,
-        () => {},
         (id) => {
           if (state.current.theme.blockFocus !== false) void value.focus(id);
         },
@@ -184,6 +183,7 @@ export function useParagraphTools({
       const pressed = pressedBlock.current;
       pressedBlock.current = undefined;
       if (
+        event.defaultPrevented ||
         (event.target as Element).closest(
           "a, button, input, textarea, select, [role=button], [contenteditable=true]",
         ) ||

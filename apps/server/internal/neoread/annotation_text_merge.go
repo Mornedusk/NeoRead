@@ -1,29 +1,25 @@
 package neoread
 
 import (
-	"bytes"
 	"encoding/json"
-	"slices"
 	"strings"
 )
 
 // textMarkPart records a range in a specific snapshot, in JavaScript UTF-16
 // offsets. Unknown fields are retained when the range is updated.
 type textMarkPart struct {
-	BlockID         string                     `json:"blockId"`
-	Start           *int                       `json:"start"`
-	End             *int                       `json:"end"`
-	Text            string                     `json:"text"`
-	Source          string                     `json:"source"`
-	TargetText      string                     `json:"targetText"`
-	RenderedText    string                     `json:"renderedText"`
-	SourceHash      string                     `json:"sourceHash"`
-	Quote           string                     `json:"quote"`
-	SentenceIndexes []int                      `json:"sentenceIndexes"`
-	SourceText      string                     `json:"sourceText"`
-	Unresolved      bool                       `json:"unresolved"`
-	Recovered       bool                       `json:"recovered"`
-	Raw             map[string]json.RawMessage `json:"-"`
+	BlockID      string                     `json:"blockId"`
+	Start        *int                       `json:"start"`
+	End          *int                       `json:"end"`
+	Text         string                     `json:"text"`
+	Source       string                     `json:"source"`
+	TargetText   string                     `json:"targetText"`
+	RenderedText string                     `json:"renderedText"`
+	SourceHash   string                     `json:"sourceHash"`
+	Quote        string                     `json:"quote"`
+	WholeBlock   bool                       `json:"wholeBlock"`
+	Unresolved   bool                       `json:"unresolved"`
+	Raw          map[string]json.RawMessage `json:"-"`
 }
 
 func textMarkParts(raw json.RawMessage) ([]textMarkPart, bool, map[string]json.RawMessage) {
@@ -58,7 +54,7 @@ func textMarkParts(raw json.RawMessage) ([]textMarkPart, bool, map[string]json.R
 	seen := map[string]bool{}
 	for _, value := range values {
 		var p textMarkPart
-		if json.Unmarshal(value, &p) != nil || json.Unmarshal(value, &p.Raw) != nil || p.BlockID == "" || seen[p.BlockID] || p.Start == nil || p.End == nil || *p.Start < 0 || *p.End <= *p.Start || p.Recovered || p.Unresolved {
+		if json.Unmarshal(value, &p) != nil || json.Unmarshal(value, &p.Raw) != nil || p.BlockID == "" || seen[p.BlockID] || p.Unresolved {
 			return nil, false, nil
 		}
 		seen[p.BlockID] = true
@@ -68,8 +64,31 @@ func textMarkParts(raw json.RawMessage) ([]textMarkPart, bool, map[string]json.R
 		if !translated && (p.Text == "" || p.Source == "") {
 			return nil, false, nil
 		}
-		if !translated {
-			if _, ok := textMarkSlice(p.Text, *p.Start, *p.End); !ok {
+		snapshot, value := p.Text, p.Source
+		if translated {
+			snapshot, value = p.TargetText, p.Quote
+			if p.RenderedText != "" {
+				snapshot = p.RenderedText
+			}
+		}
+		if p.WholeBlock {
+			if p.Start != nil || p.End != nil {
+				return nil, false, nil
+			}
+			if translated {
+				snapshot = projectTarget(p.TargetText).visible
+			}
+			if strings.TrimSpace(value) != strings.TrimSpace(snapshot) && (!translated || strings.TrimSpace(value) != strings.TrimSpace(p.TargetText)) {
+				return nil, false, nil
+			}
+			// Internal extent only. Raw remains endpoint-free.
+			p.Start, p.End = new(0), new(utf16Length(snapshot))
+		} else {
+			if p.Start == nil || p.End == nil {
+				return nil, false, nil
+			}
+			selected, ok := textMarkSlice(snapshot, *p.Start, *p.End)
+			if !ok || strings.TrimSpace(selected) != strings.TrimSpace(value) {
 				return nil, false, nil
 			}
 		}
@@ -94,13 +113,13 @@ func mergeTextParts(left, right []textMarkPart, translated bool) ([]textMarkPart
 			}
 			shift, found = i-j, true
 			if translated {
-				if a.SourceHash != b.SourceHash || a.TargetText != b.TargetText || a.RenderedText != b.RenderedText {
+				if a.SourceHash != b.SourceHash || a.TargetText != b.TargetText || !a.WholeBlock && !b.WholeBlock && a.RenderedText != b.RenderedText {
 					return nil, 0, false
 				}
-			} else if a.Text != b.Text {
+			} else if a.Text != b.Text || a.SourceHash != b.SourceHash {
 				return nil, 0, false
 			}
-			if *a.Start < *b.End && *b.Start < *a.End {
+			if a.WholeBlock || b.WholeBlock || *a.Start < *b.End && *b.Start < *a.End {
 				overlaps = true
 			}
 		}
@@ -124,89 +143,35 @@ func mergeTextParts(left, right []textMarkPart, translated bool) ([]textMarkPart
 		if a.BlockID != b.BlockID {
 			return nil, 0, false
 		}
+		if a.WholeBlock || b.WholeBlock {
+			if b.WholeBlock {
+				a = b
+			}
+			result = append(result, a)
+			continue
+		}
 		if *a.Start >= *b.End || *b.Start >= *a.End {
 			return nil, 0, false
 		}
-		aFirst := *a.Start <= *b.Start
 		start, end := min(*a.Start, *b.Start), max(*a.End, *b.End)
-		valueA, valueB, field := a.Source, b.Source, "source"
+		snapshot, field := a.Text, "source"
 		if translated {
-			valueA, valueB, field = a.Quote, b.Quote, "quote"
-		}
-		value := valueA
-		switch {
-		case *a.Start <= *b.Start && *a.End >= *b.End:
-		case *b.Start <= *a.Start && *b.End >= *a.End:
-			value = valueB
-		case *a.Start <= *b.Start:
-			value = joinAnnotationQuotes(valueA, valueB)
-		default:
-			value = joinAnnotationQuotes(valueB, valueA)
-		}
-		snapshot := a.Text
-		if translated {
-			snapshot = a.RenderedText
-			if snapshot == "" {
-				snapshot = a.TargetText
+			snapshot, field = a.TargetText, "quote"
+			if a.RenderedText != "" {
+				snapshot = a.RenderedText
 			}
 		}
-		aa, oka := textMarkSlice(snapshot, *a.Start, *a.End)
-		bb, okb := textMarkSlice(snapshot, *b.Start, *b.End)
-		exact := oka && okb && strings.TrimSpace(aa) == valueA && strings.TrimSpace(bb) == valueB
-		if exact {
-			if combined, ok := textMarkSlice(snapshot, start, end); ok {
-				value = strings.TrimSpace(combined)
-			}
-		}
-		if translated && !exact {
-			return nil, 0, false
-		}
-		if !translated && !exact && strings.Contains(value, "\n") {
-			return nil, 0, false
-		}
+		value, _ := textMarkSlice(snapshot, start, end)
 		putTextField(&a, "start", start)
 		putTextField(&a, "end", end)
-		putTextField(&a, field, value)
+		putTextField(&a, field, strings.TrimSpace(value))
 		a.Start, a.End = &start, &end
-		if translated {
-			indexes := append(slices.Clone(a.SentenceIndexes), b.SentenceIndexes...)
-			slices.Sort(indexes)
-			indexes = slices.Compact(indexes)
-			putTextField(&a, "sentenceIndexes", indexes)
-			source := a.SourceText
-			if source != b.SourceText && b.SourceText != "" {
-				if source == "" {
-					source = b.SourceText
-				} else if strings.Contains(source, b.SourceText) {
-				} else if strings.Contains(b.SourceText, source) {
-					source = b.SourceText
-				} else if aFirst {
-					source = joinAnnotationQuotes(source, b.SourceText)
-				} else {
-					source = joinAnnotationQuotes(b.SourceText, source)
-				}
-			}
-			putTextField(&a, "sourceText", source)
-			putTextField(&a, "wholeSentence", false)
-		}
 		result = append(result, a)
 	}
 	return result, shift, true
 }
 
 func mergeReflowTextMark(a, b Annotation) (Annotation, bool) {
-	var aLocation, bLocation map[string]json.RawMessage
-	if json.Unmarshal(a.Location, &aLocation) == nil && json.Unmarshal(b.Location, &bLocation) == nil &&
-		len(aLocation["sourceAnchors"]) > 0 && len(aLocation["translation"]) > 0 && a.Quote == b.Quote {
-		left, _ := json.Marshal(aLocation)
-		right, _ := json.Marshal(bLocation)
-		if bytes.Equal(left, right) {
-			if b.Note != "" && b.Note != a.Note {
-				a.Note = strings.TrimSpace(a.Note + "\n\n" + b.Note)
-			}
-			return a, true
-		}
-	}
 	left, lt, location := textMarkParts(a.Location)
 	right, rt, _ := textMarkParts(b.Location)
 	if len(left) == 0 || len(right) == 0 || lt != rt {
@@ -216,59 +181,28 @@ func mergeReflowTextMark(a, b Annotation) (Annotation, bool) {
 	if !ok {
 		return a, false
 	}
-	first, last := a, b
-	rightFirst := shift < 0 || (shift == 0 && *right[0].Start < *left[0].Start)
-	if rightFirst {
-		first, last = b, a
+	if shift < 0 || shift == 0 && *right[0].Start < *left[0].Start {
 		location = nil
-		json.Unmarshal(first.Location, &location)
+		json.Unmarshal(b.Location, &location)
 	}
-	quote := first.Quote
-	leftContains := shift >= 0 && (shift > 0 || *left[0].Start <= *right[0].Start) && shift+len(right) <= len(left) && (shift+len(right) < len(left) || *right[len(right)-1].End <= *left[len(left)-1].End)
-	rightContains := shift <= 0 && (shift < 0 || *right[0].Start <= *left[0].Start) && len(left) <= shift+len(right) && (len(left) < shift+len(right) || *left[len(left)-1].End <= *right[len(right)-1].End)
-	if leftContains {
-		quote = a.Quote
-	} else if rightContains {
-		quote = b.Quote
-	} else {
-		quote = joinAnnotationQuotes(first.Quote, last.Quote)
+	field, sep := "source", " "
+	if lt {
+		field, sep = "quote", "\n\n"
 	}
-	if len(left) == 1 && len(right) == 1 && len(parts) == 1 {
-		field := "source"
-		leftValue, rightValue := left[0].Source, right[0].Source
-		if lt {
-			field, leftValue, rightValue = "quote", left[0].Quote, right[0].Quote
-		}
-		if a.Quote == leftValue && b.Quote == rightValue {
-			_ = json.Unmarshal(parts[0].Raw[field], &quote)
-		}
+	values := make([]string, len(parts))
+	for i, part := range parts {
+		json.Unmarshal(part.Raw[field], &values[i])
 	}
-	link, linked := mergeSourceSentenceLinks(a, b, quote)
-	if !linked {
-		return a, false
-	}
-	if len(link) > 0 {
-		location["sentenceLink"] = link
-	}
+	quote := strings.Join(values, sep)
 	rawParts := make([]map[string]json.RawMessage, len(parts))
 	for i := range parts {
 		rawParts[i] = parts[i].Raw
 	}
 	if lt {
-		var mark map[string]json.RawMessage
-		json.Unmarshal(location["translation"], &mark)
-		for _, key := range []string{"blockId", "sourceHash", "sentenceIndexes", "start", "end"} {
-			mark[key] = parts[0].Raw[key]
-		}
-		mark["ranges"], _ = json.Marshal(rawParts)
-		location["translation"], _ = json.Marshal(mark)
+		location["translation"], _ = json.Marshal(map[string]any{"ranges": rawParts})
 	} else {
 		location["sourceAnchors"], _ = json.Marshal(rawParts)
-		values := make([]string, len(parts))
-		for i, part := range parts {
-			json.Unmarshal(part.Raw["source"], &values[i])
-		}
-		location["quote"], _ = json.Marshal(strings.Join(values, " "))
+		location["quote"], _ = json.Marshal(quote)
 	}
 	a.Location, _ = json.Marshal(location)
 	a.Quote = quote

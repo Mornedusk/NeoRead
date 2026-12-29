@@ -91,7 +91,7 @@ func TestConversionDoesNotBlockCaptionTranslation(t *testing.T) {
 		t.Fatal(err)
 	}
 	items, _ := s.translations("doc", m)
-	if items[1].Status != "complete" || len(items[1].Sentences) == 0 {
+	if items[1].Status != "complete" || items[1].Target == "" {
 		t.Fatalf("caption waited for the image queue: %+v", items[1])
 	}
 	if items[0].Conversion != conversionFormula || items[0].Table != nil || items[0].FormulaMarkdown != "" {

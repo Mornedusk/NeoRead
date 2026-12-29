@@ -10,22 +10,15 @@ import (
 	"strings"
 )
 
-type TranslationSentence struct {
-	// Source is the model's sentence, which may repair extraction errors.
-	Source string `json:"source"`
-	Target string `json:"target"`
-	// Anchor is the extracted text the sentence covers, set when it differs
-	// from Source. Readers locate sentences in the PDF text layer by it.
-	Anchor string `json:"anchor,omitempty"`
-}
 type TranslationBlock struct {
-	OCRText         string                `json:"ocrText,omitempty"`
-	OCRStatus       string                `json:"ocrStatus,omitempty"`
-	BlockID         string                `json:"blockId"`
-	SourceHash      string                `json:"sourceHash"`
-	Status          string                `json:"status"`
-	Sentences       []TranslationSentence `json:"sentences"`
-	FormulaMarkdown string                `json:"formulaMarkdown,omitempty"`
+	OCRText         string `json:"ocrText,omitempty"`
+	OCRStatus       string `json:"ocrStatus,omitempty"`
+	BlockID         string `json:"blockId"`
+	SourceHash      string `json:"sourceHash"`
+	Status          string `json:"status"`
+	Target          string `json:"target"`
+	SourceMarkdown  string `json:"sourceMarkdown,omitempty"`
+	FormulaMarkdown string `json:"formulaMarkdown,omitempty"`
 	// TableMarkdown is a table conversion row's result.
 	TableMarkdown string `json:"tableMarkdown,omitempty"`
 	// Table is the reader's view of the block's conversion, never stored.
@@ -35,6 +28,10 @@ type TranslationBlock struct {
 	// Priority above zero marks an explicit conversion request.
 	Priority int    `json:"priority,omitempty"`
 	Error    string `json:"error,omitempty"`
+}
+
+func (t TranslationBlock) readable() bool {
+	return (t.Status == "complete" || t.Status == "failed") && strings.TrimSpace(t.Target) != ""
 }
 
 func translatableBlock(b PDFBlock) bool {
@@ -69,12 +66,12 @@ func needsTranslation(b PDFBlock) bool { return translationSource(b) != "" }
 // conversion row when the block has no text of its own.
 func newTranslation(b PDFBlock) TranslationBlock {
 	if source := translationSource(b); source != "" {
-		return TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "pending", Sentences: []TranslationSentence{}}
+		return TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "pending"}
 	}
 	if item, ok := conversionItem(b); ok {
 		return item
 	}
-	return TranslationBlock{BlockID: b.ID, SourceHash: translationHash(""), Status: "pending", Sentences: []TranslationSentence{}}
+	return TranslationBlock{BlockID: b.ID, SourceHash: translationHash(""), Status: "pending"}
 }
 
 // Retry makes failed rows runnable together with their processing stage.
@@ -110,7 +107,7 @@ func (s *translationService) resumeTranslationLocked(p Processing, op processing
 		for _, item := range items {
 			runnable = runnable || item.Status == "pending" || item.Status == "running" || item.Status == "failed"
 			if item.Status == "failed" {
-				plan.pending = append(plan.pending, TranslationBlock{BlockID: item.BlockID, SourceHash: item.SourceHash, Status: "pending", Sentences: []TranslationSentence{}})
+				plan.pending = append(plan.pending, TranslationBlock{BlockID: item.BlockID, SourceHash: item.SourceHash, Status: "pending"})
 			}
 		}
 		if op == retryFailed && p.Phase == "translating" {
@@ -129,7 +126,7 @@ func (s *translationService) resumeTranslationLocked(p Processing, op processing
 	return s.commitTranslationPlan(plan)
 }
 
-func (s *translationService) saveTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
+func (s *translationService) saveTranslation(documentID string, t TranslationBlock, source layoutManifest) error {
 	// Anchor reconciliation shares the document mutation order with undo and recovery.
 	if t.Status == "complete" {
 		defer s.annotation.annotationWrites.lock(documentID)()
@@ -142,7 +139,7 @@ func (s *translationService) saveTranslation(documentID string, t TranslationBlo
 	defer tx.Rollback()
 	changed := 0
 	if t.Status == "complete" {
-		changed, err = reconcileRetranslatedAnnotations(tx, documentID, t, source...)
+		changed, err = reconcileRetranslatedAnnotations(tx, documentID, t, source)
 		if err != nil {
 			return err
 		}

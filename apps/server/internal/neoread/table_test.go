@@ -11,8 +11,8 @@ func TestTableCaptionAndConversionAreSeparateRows(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	table := m.Blocks[1]
 	caption := newTranslation(table)
-	caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "表 5. 结果。"}}
-	if err := s.translation.saveTranslation("doc", caption); err != nil {
+	caption.Status, caption.Target = "complete", "表 5. 结果。"
+	if err := s.translation.saveTranslation("doc", caption, layoutManifest{}); err != nil {
 		t.Fatal(err)
 	}
 	conv, _ := conversionItem(table)
@@ -25,7 +25,7 @@ func TestTableCaptionAndConversionAreSeparateRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := items[1]
-	if got.Status != "complete" || len(got.Sentences) != 1 || got.Table == nil || got.Table.Status != "complete" || got.Table.Markdown != "| A |\n| --- |\n" {
+	if got.Status != "complete" || got.Target == "" || got.Table == nil || got.Table.Status != "complete" || got.Table.Markdown != "| A |\n| --- |\n" {
 		t.Fatalf("%+v %+v", got, got.Table)
 	}
 	// The caption row keeps nothing of the conversion, so re-saving it cannot
@@ -86,8 +86,8 @@ func TestConversionRequestKeepsCaptionTranslation(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	table := m.Blocks[1]
 	caption := newTranslation(table)
-	caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "表 5. 结果。"}}
-	if err := s.translation.saveTranslation("doc", caption); err != nil {
+	caption.Status, caption.Target = "complete", "表 5. 结果。"
+	if err := s.translation.saveTranslation("doc", caption, layoutManifest{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.processing.queueConversions("doc", []PDFBlock{table}, true); err != nil {
@@ -99,7 +99,7 @@ func TestConversionRequestKeepsCaptionTranslation(t *testing.T) {
 	drainConversions(t, s)
 	items, _ := s.translations("doc", m)
 	got := items[1]
-	if got.Status != "complete" || len(got.Sentences) != 1 || got.Table == nil || got.Table.Markdown != "| A |\n| --- |\n| 1 |\n" {
+	if got.Status != "complete" || got.Target == "" || got.Table == nil || got.Table.Markdown != "| A |\n| --- |\n| 1 |\n" {
 		t.Fatalf("%+v %+v", got, got.Table)
 	}
 }

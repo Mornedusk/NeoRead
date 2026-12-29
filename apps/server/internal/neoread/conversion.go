@@ -45,7 +45,7 @@ func conversionItem(b PDFBlock) (TranslationBlock, bool) {
 	if !ok {
 		return TranslationBlock{}, false
 	}
-	return TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "idle", Conversion: kind, Sentences: []TranslationSentence{}}, true
+	return TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "idle", Conversion: kind}, true
 }
 
 func retryConversion(tx *sql.Tx, doc string, row TranslationBlock) (sql.Result, error) {
@@ -164,7 +164,7 @@ func writeConversionResult(tx *sql.Tx, doc string, claim conversionClaim, row Tr
 	if row.Status != "pending" && claim.ctx.Err() != nil {
 		return claim.ctx.Err()
 	}
-	row.Sentences, row.Table = []TranslationSentence{}, nil
+	row.Target, row.Table = "", nil
 	result, err := tx.Exec(`UPDATE translations SET status=?,body=?,ocr_required=CASE WHEN ?='pending' THEN ocr_required END
  WHERE document_id=? AND block_id=? AND source_hash=? AND status='running' AND json_extract(body,'$.claim')=?
  AND (?='pending' OR EXISTS(SELECT 1 FROM documents WHERE id=translations.document_id AND deleted_at=''))`, row.Status, jsonText(row), row.Status, doc, claim.BlockID, claim.SourceHash, claim.token, row.Status)

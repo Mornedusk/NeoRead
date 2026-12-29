@@ -62,9 +62,6 @@ func loadTranslationRows(db translationQuery, documentID string, ids []string, h
 			return result, errors.New("译文记录损坏")
 		}
 		item.Table = nil
-		if item.Sentences == nil {
-			item.Sentences = []TranslationSentence{}
-		}
 		if previous {
 			result.previous[item.key()] = item
 		} else {
@@ -80,7 +77,10 @@ func loadTranslationRows(db translationQuery, documentID string, ids []string, h
 func (r translationRows) project(base TranslationBlock, projection translationProjection, idle, replaced bool) TranslationBlock {
 	current, exists := r.current[base.key()]
 	if projection == readingView {
-		if previous, ok := r.previous[base.key()]; ok {
+		if current.Status != "complete" {
+			current.Target = ""
+		}
+		if previous, ok := r.previous[base.key()]; ok && previous.Status == "complete" {
 			if current.Status == "failed" {
 				previous.Status, previous.Error = current.Status, current.Error
 			}
@@ -125,12 +125,12 @@ func (rows translationRows) describeTranslation(b PDFBlock) translationDescripti
 func composeTranslation(d translationDescription, rows translationRows, projection translationProjection, idle, replaced bool) (TranslationBlock, bool) {
 	var item TranslationBlock
 	if d.textHash != "" {
-		item = rows.project(TranslationBlock{BlockID: d.id, SourceHash: d.textHash, Status: "pending", Sentences: []TranslationSentence{}}, projection, idle, replaced)
+		item = rows.project(TranslationBlock{BlockID: d.id, SourceHash: d.textHash, Status: "pending"}, projection, idle, replaced)
 	}
 	if d.conversionHash == "" {
 		return item, d.textHash != ""
 	}
-	conv := rows.project(TranslationBlock{BlockID: d.id, Conversion: d.kind, SourceHash: d.conversionHash, Status: "idle", Sentences: []TranslationSentence{}}, projection, true, false)
+	conv := rows.project(TranslationBlock{BlockID: d.id, Conversion: d.kind, SourceHash: d.conversionHash, Status: "idle"}, projection, true, false)
 	if d.textHash == "" {
 		item = conv
 	}
@@ -143,11 +143,11 @@ func composeTranslation(d translationDescription, rows translationRows, projecti
 	return item, true
 }
 
-func (s *documentAccess) translations(documentID string, m translationInput) ([]TranslationBlock, error) {
+func (s *documentAccess) translations(documentID string, m layoutManifest) ([]TranslationBlock, error) {
 	return s.translationRecords(documentID, m, workRows, nil)
 }
 
-func (s *documentAccess) visibleTranslations(documentID string, m translationInput) ([]TranslationBlock, error) {
+func (s *documentAccess) visibleTranslations(documentID string, m layoutManifest) ([]TranslationBlock, error) {
 	return s.translationRecords(documentID, m, readingView, nil)
 }
 
@@ -159,7 +159,7 @@ func (m layoutManifest) blockIDs() []string {
 	return ids
 }
 
-func (s *documentAccess) translationRecords(documentID string, m translationInput, projection translationProjection, ids []string) ([]TranslationBlock, error) {
+func (s *documentAccess) translationRecords(documentID string, m layoutManifest, projection translationProjection, ids []string) ([]TranslationBlock, error) {
 	var byChapter bool
 	if err := s.Store.DB.QueryRow("SELECT by_chapter FROM documents WHERE id=? AND type='pdf'", documentID).Scan(&byChapter); err != nil {
 		return nil, err
@@ -169,20 +169,14 @@ func (s *documentAccess) translationRecords(documentID string, m translationInpu
 		return nil, err
 	}
 	out := []TranslationBlock{}
-	if layout, ok := m.(layoutManifest); ok {
-		replaced := projection != workRows && layout.Run != ""
-		for _, b := range layout.Blocks {
-			d := rows.describeTranslation(b)
-			if projection == workRows && d.kind == conversionOCR && !translatableBlock(b) {
-				continue
-			}
-			if item, ok := composeTranslation(d, rows, projection, byChapter || replaced, replaced); ok {
-				out = append(out, item)
-			}
+	replaced := projection != workRows && m.Run != ""
+	for _, b := range m.Blocks {
+		d := rows.describeTranslation(b)
+		if projection == workRows && d.kind == conversionOCR && !translatableBlock(b) {
+			continue
 		}
-	} else {
-		for _, base := range m.translationItems() {
-			out = append(out, rows.project(base, projection, byChapter, false))
+		if item, ok := composeTranslation(d, rows, projection, byChapter || replaced, replaced); ok {
+			out = append(out, item)
 		}
 	}
 	return out, nil

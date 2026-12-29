@@ -16,7 +16,7 @@ export function annotationRequests(
   const parts =
     (kind === "highlight" || kind === "underline") && selection?.parts?.length
       ? selection.parts
-      : [selection];
+      : [selection?.parts?.[0] ?? selection];
   return parts.map((part) => ({
     kind,
     location: kind === "bookmark" ? target : (part?.location ?? target),

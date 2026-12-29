@@ -14,7 +14,7 @@ import {
   type BlockTool,
 } from "../BlockActions";
 import { copyText } from "../chat/clipboard";
-import { readingTranslation, reflowBlockText, translatedText } from "./reflow";
+import { reflowBlockText, translatedText } from "./reflow";
 
 /**
  * Translation-pane hover, kept out of React state so a hover never re-renders
@@ -127,15 +127,14 @@ export function blockTranslationQuote(
   block: PDFBlock,
   translation?: TranslationBlock,
 ): ReaderSelection | undefined {
-  translation = readingTranslation(block, translation);
   const text = translatedText(translation);
   if (!translation || !text) return;
   const mark = {
     blockId: block.id,
     sourceHash: translation.sourceHash,
-    sentenceIndexes: translation.sentences.map((_, index) => index),
-    start: 0,
-    end: text.length,
+    wholeBlock: true,
+    quote: text,
+    targetText: text,
   };
   return {
     text,
@@ -143,7 +142,7 @@ export function blockTranslationQuote(
       type: "pdf",
       page: block.page,
       rects: [block.bounds],
-      translation: mark,
+      translation: { ranges: [mark] },
     },
   };
 }

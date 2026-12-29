@@ -237,6 +237,9 @@ func TestExampleRepairsHistoricalTranslationsOnOpen(t *testing.T) {
 	if err = s.DB.QueryRow("SELECT json_array(title,progress,percentage,metadata) FROM documents WHERE id=?", paper.ID).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = s.DB.Exec("DELETE FROM settings WHERE key=?", blockMigrationKey); err != nil {
+		t.Fatal(err)
+	}
 	s.DB.Close()
 	var repaired string
 	for restart := range 2 {
@@ -252,12 +255,10 @@ func TestExampleRepairsHistoricalTranslationsOnOpen(t *testing.T) {
 		if err = json.Unmarshal([]byte(body), &block); err != nil {
 			t.Fatal(err)
 		}
-		if len(block.Sentences) != 2 || !strings.Contains(block.Sentences[1].Source, `\sum_{i=1}^{d_k}`) || !strings.Contains(block.Sentences[1].Source, `q_i k_i`) {
+		if block.Target == "" || !strings.Contains(block.SourceMarkdown, `\sum_{i=1}^{d_k}`) || !strings.Contains(block.SourceMarkdown, `q_i k_i`) {
 			t.Fatalf("dot-product source was not repaired: %+v", block)
 		}
-		if block.Sentences[1].Anchor != "Then their dot product, q · k = P d k q k , has mean 0 and variance d . i =1 i i k" {
-			t.Fatalf("dot-product positional anchor changed: %q", block.Sentences[1].Anchor)
-		}
+
 		if block.SourceHash != "15816b813333cdf29b3b937746c13455daa8fa122c11568924b2ff8078d32ec8" || block.Status != "complete" {
 			t.Fatalf("translation identity changed: %+v", block)
 		}
@@ -272,8 +273,8 @@ func TestExampleRepairsHistoricalTranslationsOnOpen(t *testing.T) {
 		if err = json.Unmarshal([]byte(body), &block); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(block.Sentences[0].Source, "$") || block.Sentences[0].Anchor != "While for small values of d the two mechanisms perform similarly, additive attention outperforms k dot product attention without scaling for larger values of d [3]." {
-			t.Fatalf("existing anchor was not retained: %+v", block.Sentences[0])
+		if !strings.Contains(block.SourceMarkdown, "$") || block.Target == "" {
+			t.Fatal(block)
 		}
 		var after, annotation string
 		if err = s.DB.QueryRow("SELECT json_array(title,progress,percentage,metadata) FROM documents WHERE id=?", paper.ID).Scan(&after); err != nil || after != before {
@@ -346,7 +347,17 @@ func TestExampleRepairPreservesNonmatchingRecords(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if _, err = s.DB.Exec("DELETE FROM settings WHERE key=?", blockMigrationKey); err != nil {
+				t.Fatal(err)
+			}
 			s.DB.Close()
+			if scenario == "body-hash" || scenario == "source-hash" || status != "complete" {
+				if bad, err := OpenLibrary(root); err == nil {
+					bad.Close()
+					t.Fatal("inconsistent translation key or status accepted")
+				}
+				return
+			}
 			for range 2 {
 				s, err = OpenLibrary(root)
 				if err != nil {
@@ -368,7 +379,16 @@ func TestExampleRepairPreservesNonmatchingRecords(t *testing.T) {
 					if err = s.DB.QueryRow("SELECT body,source_hash,status FROM translations WHERE document_id=? AND block_id='p4-b12'", id).Scan(&gotBody, &gotHash, &gotStatus); err != nil {
 						t.Fatal(err)
 					}
-					if gotBody != body || gotHash != hash || gotStatus != status {
+					var old oldText
+					var got TranslationBlock
+					if json.Unmarshal([]byte(body), &old) != nil || json.Unmarshal([]byte(gotBody), &got) != nil {
+						t.Fatal(gotBody)
+					}
+					var expected string
+					for _, part := range old.Sentences {
+						expected += *part.Target
+					}
+					if got.Target != expected || gotHash != hash || gotStatus != status || strings.Contains(got.SourceMarkdown, "\\sum") {
 						t.Fatal("repair overwrote a nonmatching translation")
 					}
 					if err = s.DB.QueryRow("SELECT deleted_at FROM documents WHERE id=?", id).Scan(&deleted); err != nil {

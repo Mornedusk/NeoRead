@@ -10,8 +10,8 @@ const tableResult = "| A |\n| --- |\n| 1 |\n"
 func saveCompleteTable(t *testing.T, s *Server, table PDFBlock) {
 	t.Helper()
 	caption := newTranslation(table)
-	caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "表 5. 结果。"}}
-	if err := s.translation.saveTranslation("doc", caption); err != nil {
+	caption.Status, caption.Target = "complete", "表 5. 结果。"
+	if err := s.translation.saveTranslation("doc", caption, layoutManifest{}); err != nil {
 		t.Fatal(err)
 	}
 	conv, _ := conversionItem(table)
@@ -80,7 +80,7 @@ func TestStreamComposesConversionAndCaptionUpdates(t *testing.T) {
 		if row.Conversion != "" {
 			err = s.processing.saveConversionRow("doc", row)
 		} else {
-			err = s.translation.saveTranslation("doc", row)
+			err = s.translation.saveTranslation("doc", row, layoutManifest{})
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -93,14 +93,14 @@ func TestStreamComposesConversionAndCaptionUpdates(t *testing.T) {
 		t.Fatalf("formula update sent stale: %+v", got)
 	}
 	caption := newTranslation(table)
-	caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "表 5. 新译文。"}}
+	caption.Status, caption.Target = "complete", "表 5. 新译文。"
 	got := apply(caption)
-	if got.Sentences[0].Target != "表 5. 新译文。" || got.Table == nil || got.Table.Markdown != tableResult {
+	if got.Target != "表 5. 新译文。" || got.Table == nil || got.Table.Markdown != tableResult {
 		t.Fatalf("caption update dropped the table: %+v %+v", got, got.Table)
 	}
 	conv, _ := conversionItem(table)
 	conv.Status = "running"
-	if got = apply(conv); got.Sentences[0].Target != "表 5. 新译文。" || got.Table == nil || got.Table.Status != "running" {
+	if got = apply(conv); got.Target != "表 5. 新译文。" || got.Table == nil || got.Table.Status != "running" {
 		t.Fatalf("conversion update lost the caption: %+v %+v", got, got.Table)
 	}
 }
@@ -191,7 +191,7 @@ func TestConversionStageSaveKeepsLaneProgress(t *testing.T) {
 	}
 }
 
-func TestConversionRowsKeepSentenceArray(t *testing.T) {
+func TestConversionRowsKeepTarget(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	formula := m.Blocks[0]
 	if err := s.processing.queueConversions("doc", []PDFBlock{formula}, true); err != nil {
@@ -202,7 +202,7 @@ func TestConversionRowsKeepSentenceArray(t *testing.T) {
 	if err := s.Store.DB.QueryRow("SELECT body FROM translations WHERE document_id='doc' AND block_id=? AND source_hash=?", formula.ID, conv.SourceHash).Scan(&body); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(body, `"sentences":[]`) {
+	if !strings.Contains(body, `"target":""`) {
 		t.Fatalf("stored row: %s", body)
 	}
 }

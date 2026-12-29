@@ -2,7 +2,7 @@ package neoread
 
 import (
 	"encoding/json"
-	"strings"
+
 	"testing"
 )
 
@@ -18,10 +18,10 @@ func scopedAnnotationFixture(t *testing.T, s *Server, m layoutManifest) Annotati
 	t.Helper()
 	parts := []translationMarkRange{}
 	for _, b := range m.Blocks {
-		parts = append(parts, translationMarkRange{BlockID: b.ID, SourceHash: translationHash(b.Text), SentenceIndexes: []int{0}, Start: 0, End: 3, Quote: "旧译文", SourceText: b.Text, TargetText: "旧译文", WholeSentence: true})
+		parts = append(parts, translationMarkRange{BlockID: b.ID, SourceHash: translationHash(b.Text), Start: new(0), End: new(3), Quote: "旧译文", SourceText: b.Text, TargetText: "旧译文"})
 	}
 	a := Annotation{ID: "multi", DocumentID: "doc", Kind: "note", Note: "keep note", Quote: "旧译文旧译文", CreatedAt: "2026-01-01"}
-	a.Location = json.RawMessage(jsonText(map[string]any{"type": "pdf", "page": 1, "translation": translationMark{translationMarkRange: parts[0], Ranges: parts}}))
+	a.Location = json.RawMessage(jsonText(map[string]any{"type": "pdf", "page": 1, "translation": translationMark{Ranges: parts}}))
 	if _, err := s.Store.DB.Exec("INSERT INTO annotations VALUES(?,?,?)", a.ID, a.DocumentID, jsonText(a)); err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestRetranslationRecoversOnlyCompletedParagraphRanges(t *testing.T) {
 	}
 	current := newTranslation(m.Blocks[0])
 	current.Status = "complete"
-	current.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "新的译文"}}
+	current.Target = "新的译文"
 	if err := s.translation.saveTranslation("doc", current, m); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestRetranslationMatchesReparsedBlockWithoutTouchingOtherRanges(t *testing.
 	m.Blocks[0].ID = "p1-b99"
 	current := newTranslation(m.Blocks[0])
 	current.Status = "complete"
-	current.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "前言旧译文"}}
+	current.Target = "前言旧译文"
 	if err := s.translation.saveTranslation("doc", current, m); err != nil {
 		t.Fatal(err)
 	}
@@ -92,44 +92,6 @@ func TestRetranslationMatchesReparsedBlockWithoutTouchingOtherRanges(t *testing.
 		t.Fatalf("incorrect scope: %+v", mark)
 	}
 }
-func TestLegacyAnnotationMigrationIsExplicitAndIdempotent(t *testing.T) {
-	s, _, m := completedTranslationFixture(t)
-	b := m.Blocks[0]
-	a := Annotation{ID: "legacy", DocumentID: "doc", Kind: "note", Note: "keep", Quote: "旧译文", CreatedAt: "2026-01-01"}
-	a.Location = json.RawMessage(jsonText(map[string]any{"type": "pdf", "page": 1, "translation": translationMark{translationMarkRange: translationMarkRange{BlockID: b.ID, SourceHash: translationHash(b.Text), SentenceIndexes: []int{0}, Start: 0, End: 3}}, "sentenceLink": legacySentenceLink{Origin: "translation", Parts: []legacySentencePart{{BlockID: b.ID, SourceHash: translationHash(b.Text), SentenceIndex: 0, Source: b.Text, Target: "旧译文"}}}}))
-	if _, err := s.Store.DB.Exec("INSERT INTO annotations VALUES(?,?,?)", a.ID, a.DocumentID, jsonText(a)); err != nil {
-		t.Fatal(err)
-	}
-	source := Annotation{ID: "source", DocumentID: "doc", Kind: "note", Location: json.RawMessage(`{"type":"pdf","page":1}`), Note: "source note"}
-	if _, err := s.Store.DB.Exec("INSERT INTO annotations VALUES(?,?,?)", source.ID, source.DocumentID, jsonText(source)); err != nil {
-		t.Fatal(err)
-	}
-	_ = request(t, s, "GET", "/api/documents/doc/annotations", nil)
-	if storedAnnotationBody(t, s, a.ID) != jsonText(a) {
-		t.Fatal("reading notes migrated legacy data")
-	}
-	response := request(t, s, "POST", "/api/annotations/migrate-legacy", nil)
-	var result annotationMigrationResult
-	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Migrated != 1 || result.Failed != 0 {
-		t.Fatal(response.Body.String())
-	}
-	if strings.Contains(storedAnnotationBody(t, s, a.ID), "sentenceLink") {
-		t.Fatal("legacy link remains")
-	}
-	if storedAnnotationBody(t, s, source.ID) != jsonText(source) {
-		t.Fatal("modern source note changed")
-	}
-	response = request(t, s, "POST", "/api/annotations/migrate-legacy", nil)
-	if json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Migrated != 0 || result.Failed != 0 {
-		t.Fatal("not idempotent", response.Body.String())
-	}
-	var count int
-	_ = s.Store.DB.QueryRow("SELECT count(*) FROM annotations WHERE document_id='doc'").Scan(&count)
-	if count != 3 {
-		t.Fatal("duplicate or lost annotations", count)
-	}
-}
-
 func TestScopedRecoveryAndTranslationCommitAtomically(t *testing.T) {
 	s, _, m := completedTranslationFixture(t)
 	a := scopedAnnotationFixture(t, s, m)
@@ -139,7 +101,7 @@ func TestScopedRecoveryAndTranslationCommitAtomically(t *testing.T) {
 	}
 	current := newTranslation(m.Blocks[0])
 	current.Status = "complete"
-	current.Sentences = []TranslationSentence{{Source: m.Blocks[0].Text, Target: "新译文"}}
+	current.Target = "新译文"
 	if err := s.translation.saveTranslation("doc", current, m); err == nil {
 		t.Fatal("expected rollback")
 	}
@@ -147,19 +109,4 @@ func TestScopedRecoveryAndTranslationCommitAtomically(t *testing.T) {
 		t.Fatal("annotation changed after rollback")
 	}
 	assertVisibleOldTranslation(t, s)
-}
-func TestManualMigrationPreservesUnmatchedLegacyAnnotations(t *testing.T) {
-	s, _, _ := completedTranslationFixture(t)
-	body := `{"id":"missing","documentId":"doc","kind":"note","note":"preserve","location":{"type":"pdf","page":50,"translation":{"blockId":"missing","sourceHash":"missing","sentenceIndexes":[0],"start":0,"end":2}}}`
-	if _, err := s.Store.DB.Exec("INSERT INTO annotations VALUES('missing','doc',?)", body); err != nil {
-		t.Fatal(err)
-	}
-	response := request(t, s, "POST", "/api/annotations/migrate-legacy", nil)
-	var result annotationMigrationResult
-	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Migrated != 0 || result.Skipped != 1 {
-		t.Fatal(response.Body.String())
-	}
-	if storedAnnotationBody(t, s, "missing") != body {
-		t.Fatal("unmatched note was altered")
-	}
 }

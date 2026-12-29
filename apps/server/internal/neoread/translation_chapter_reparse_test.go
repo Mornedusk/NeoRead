@@ -53,7 +53,7 @@ func TestChapterRequestsRejectReparseWithoutMutations(t *testing.T) {
 			items := m.translationItems()
 			items[0].Status = "failed"
 			items[0].Error = "previous failure"
-			if err := s.translation.saveTranslation("doc", items[0]); err != nil {
+			if err := s.translation.saveTranslation("doc", items[0], layoutManifest{}); err != nil {
 				t.Fatal(err)
 			}
 			p, err := s.Store.processing("doc")

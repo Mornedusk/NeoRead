@@ -55,7 +55,7 @@ func TestWholeReparseReplacesWaitingParagraphScope(t *testing.T) {
 			} else {
 				items := visibleTranslationItems(t, s)
 				for _, item := range items {
-					if item.Status != "complete" || len(item.Sentences) != 1 || item.Sentences[0].Target != "译文。" {
+					if item.Status != "complete" || item.Target != "译文。" {
 						t.Fatal("previously completed paragraph was skipped by whole retranslation", item)
 					}
 				}

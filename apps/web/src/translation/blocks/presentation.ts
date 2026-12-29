@@ -1,5 +1,5 @@
-import { readingTranslation } from "../reflow";
-import { blockAsset, recognizedText } from "../../block-content";
+import { restoredSource, translatedText } from "../reflow";
+import { blockAsset } from "../../block-content";
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
 
 export type DisplayBlock = Pick<PDFBlock, "id" | "label" | "text"> &
@@ -63,8 +63,7 @@ function translationState(
   const halted = paused && status === "pending";
   const failed = status === "failed";
   return {
-    sentences:
-      status === "complete" || failed ? translation?.sentences : undefined,
+    text: translatedText(translation),
     notice: failed
       ? translation?.error || "此段翻译失败"
       : status === "complete"
@@ -117,7 +116,6 @@ export function resolveBlockPresentation(
   translation: TranslationBlock | undefined,
   policy: BlockPolicy,
 ) {
-  translation = readingTranslation(block, translation);
   const label = kinds.get(block.label) ?? "paragraph";
   // Match the server's asset rule. A crop attached to scanned prose serves
   // OCR only. A non-OCR image uses its caption as the translation source.
@@ -129,11 +127,11 @@ export function resolveBlockPresentation(
   const asset = table || kind === "figure" || kind === "algorithm";
   const caption = block.caption?.trim();
   const ocr = !asset && !preserved && block.ocr;
-  const text = asset
-    ? caption
-    : ocr && !block.toc && !block.text.trim()
-      ? recognizedText(translation)
-      : (block.toc?.title ?? block.text);
+  const text = restoredSource(
+    block,
+    translation,
+    asset ? (caption ?? "") : block.text,
+  );
   const prose = !preserved && text?.trim() ? text : undefined;
   const placeholder = ocr && !prose;
   const target =
@@ -164,8 +162,7 @@ export function resolveBlockPresentation(
     caption,
     placeholder,
     image: asset || preserved || placeholder ? block.image : undefined,
-    source:
-      policy.reflow || (ocr && !target?.sentences?.length) ? prose : undefined,
+    source: policy.reflow || (ocr && !target?.text) ? prose : undefined,
     target,
     recognition: recognize
       ? recognition(kind, !!caption, translation)

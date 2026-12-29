@@ -67,8 +67,6 @@ export function useAnnotationActions({
   const { setRight, setRightTab } = readerPanels;
   const recordSaved = (saved: Annotation) =>
     setAnnotations((items) => applySavedAnnotation(items, saved));
-  const prepare = async (source: ReaderSelection) =>
-    (await adapter?.prepareAnnotation?.(source)) ?? source;
 
   // Marks own only the selection they started with. A mixed mark's retry
   // cursor lives in that selection's parts, independently of any open note.
@@ -98,7 +96,7 @@ export function useAnnotationActions({
       }
       if (!selection) return;
       const saved = await saveAnnotationParts(
-        await prepare(selection),
+        selection,
         (part) =>
           api.annotate(
             doc.id,
@@ -150,7 +148,7 @@ export function useAnnotationActions({
             doc.id,
             annotationRequests(
               draft.kind,
-              await prepare(draft.selection),
+              draft.selection,
               draft.selection.location,
               draft.text,
               markColor,

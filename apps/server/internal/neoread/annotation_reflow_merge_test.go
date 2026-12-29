@@ -13,14 +13,16 @@ func TestReflowHighlightMergeAPI(t *testing.T) {
 			name = "translation"
 		}
 		t.Run(name, func(t *testing.T) {
-			s := testServer(t)
-			var doc Document
-			if err := json.Unmarshal(upload(t, s, "reading-notes.pdf", sample(t, "reading-notes.pdf")).Body.Bytes(), &doc); err != nil {
-				t.Fatal(err)
-			}
-			path := "/api/documents/" + doc.ID + "/annotations"
+			s, _, m := completedTranslationFixture(t)
+			saveExportTranslation(t, s, m.Blocks[0], "one two three")
+			path := "/api/documents/doc/annotations"
 			var id string
 			for _, mark := range []Annotation{reflowTestMark("a", "one two three", 0, 7, translated), reflowTestMark("b", "one two three", 4, 13, translated)} {
+				if translated {
+					part := recoveredMark(t, mark).Ranges[0]
+					part.BlockID, part.SourceHash = m.Blocks[0].ID, newTranslation(m.Blocks[0]).SourceHash
+					mark.Location = json.RawMessage(jsonText(map[string]any{"type": "pdf", "page": 1, "translation": translationMark{Ranges: []translationMarkRange{part}}}))
+				}
 				body, _ := json.Marshal(mark)
 				w := request(t, s, "POST", path, bytes.NewReader(body))
 				if w.Code != 201 {
@@ -48,8 +50,8 @@ func reflowTestMark(id, text string, start, end int, translated bool) Annotation
 	quote := text[start:end]
 	location := map[string]any{"type": "pdf", "page": 1}
 	if translated {
-		part["sourceHash"], part["targetText"], part["renderedText"], part["quote"], part["sentenceIndexes"] = "h", text, text, quote, []int{0}
-		location["translation"] = map[string]any{"blockId": "a", "sourceHash": "h", "start": start, "end": end, "ranges": []any{part}}
+		part["sourceHash"], part["targetText"], part["renderedText"], part["quote"] = "h", text, text, quote
+		location["translation"] = map[string]any{"ranges": []any{part}}
 	} else {
 		part["source"], part["text"], part["page"] = quote, text, 1
 		location["sourceAnchors"] = []any{part}
@@ -61,7 +63,7 @@ func reflowTestMark(id, text string, start, end int, translated bool) Annotation
 func TestReflowHighlightMerge(t *testing.T) {
 	for _, tt := range []struct{ name, left, right string }{
 		{"source", `{"type":"pdf","page":1,"sourceAnchors":[{"blockId":"a","source":"one two","page":1,"start":0,"end":7,"text":"one two three"}]}`, `{"type":"pdf","page":1,"sourceAnchors":[{"blockId":"a","source":"two three","page":1,"start":4,"end":13,"text":"one two three"}]}`},
-		{"translation", `{"type":"pdf","page":1,"translation":{"blockId":"a","sourceHash":"h","start":0,"end":7,"ranges":[{"blockId":"a","sourceHash":"h","start":0,"end":7,"quote":"one two","targetText":"one two three"}]}}`, `{"type":"pdf","page":1,"translation":{"blockId":"a","sourceHash":"h","start":4,"end":13,"ranges":[{"blockId":"a","sourceHash":"h","start":4,"end":13,"quote":"two three","targetText":"one two three"}]}}`},
+		{"translation", `{"type":"pdf","page":1,"translation":{"ranges":[{"blockId":"a","sourceHash":"h","start":0,"end":7,"quote":"one two","targetText":"one two three"}]}}`, `{"type":"pdf","page":1,"translation":{"ranges":[{"blockId":"a","sourceHash":"h","start":4,"end":13,"quote":"two three","targetText":"one two three"}]}}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			a := Annotation{DocumentID: "d", Kind: "highlight", Quote: "one two", Location: json.RawMessage(tt.left)}
@@ -156,15 +158,6 @@ func TestReflowCrossParagraphMerge(t *testing.T) {
 	}
 }
 
-func TestTranslationRenderedTextSurvivesEnrichment(t *testing.T) {
-	a := reflowTestMark("a", "word word", 0, 4, true)
-	a = enrichTranslationAnnotation(a, nil)
-	parts, translated, _ := textMarkParts(a.Location)
-	if !translated || len(parts) != 1 || parts[0].RenderedText != "word word" {
-		t.Fatalf("lost rendered text: %s", a.Location)
-	}
-}
-
 func TestReflowMergeUsesUTF16Offsets(t *testing.T) {
 	makeMark := func(id, quote string, start, end int) Annotation {
 		anchor := map[string]any{"blockId": "a", "page": 1, "text": "😀x😀", "source": quote, "start": start, "end": end}
@@ -185,16 +178,15 @@ func TestMixedReflowMarkPreservesBothSides(t *testing.T) {
 	json.Unmarshal(target.Location, &targetLoc)
 	sourceLoc["translation"] = targetLoc["translation"]
 	source.Location, _ = json.Marshal(sourceLoc)
-	source = enrichTranslationAnnotation(source, nil)
+
 	if !bytes.Contains(source.Location, []byte(`"sourceAnchors"`)) || !bytes.Contains(source.Location, []byte(`"translation"`)) {
 		t.Fatal("saving translation metadata discarded a side")
 	}
 	duplicate := source
 	duplicate.ID = "duplicate"
 	duplicate.Note = "note"
-	merged, ok := mergeAnnotationMark(source, duplicate)
-	if !ok || merged.Note != "note" || !bytes.Contains(merged.Location, []byte(`"sourceAnchors"`)) || !bytes.Contains(merged.Location, []byte(`"translation"`)) {
-		t.Fatalf("duplicate: %v %+v", ok, merged)
+	if _, ok := mergeAnnotationMark(source, duplicate); ok {
+		t.Fatal("mixed marks must stay independent")
 	}
 	if _, ok := mergeAnnotationMark(source, target); ok {
 		t.Fatal("mixed mark merged as translation-only, losing source")

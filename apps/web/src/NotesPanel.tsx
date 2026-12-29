@@ -168,6 +168,10 @@ function NoteCard({
           <Trash2 />
         </Button>
       </div>
+      {(a.location.unresolved ||
+        a.location.translation?.ranges.some((r) => r.unresolved)) && (
+        <span className="text-xs text-muted-foreground">含未定位摘录</span>
+      )}
       {image ? (
         <Button
           variant="ghost"
@@ -194,10 +198,7 @@ function NoteCard({
           }
           onClick={onGo}
         >
-          <AnnotationQuote
-            quote={a.quote || locationLabel(a.location)}
-            location={a.location}
-          />
+          <AnnotationQuote quote={a.quote || locationLabel(a.location)} />
         </Button>
       )}
       {editing ? (

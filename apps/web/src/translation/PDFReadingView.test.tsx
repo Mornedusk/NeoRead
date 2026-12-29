@@ -127,7 +127,6 @@ const adapter = {
   flashReference: vi.fn(),
   cancelBlockFocus: vi.fn(),
   followBlock: vi.fn(async () => {}),
-  focusSentences: vi.fn(async () => {}),
   hoverBlock: vi.fn(),
 } as unknown as ReaderAdapter;
 vi.mock("../ReaderView", () => ({
@@ -209,10 +208,7 @@ beforeEach(async () => {
       blockId: "p1-b1",
       sourceHash: "hash",
       status: "complete",
-      sentences: [
-        { source: "First sentence.", target: "第一句。" },
-        { source: "Second sentence.", target: "第二句。" },
-      ],
+      target: "第一句。第二句。",
     },
   ];
   host = document.createElement("div");
@@ -394,7 +390,9 @@ it("uses repaired text for search and focuses the matching block", async () => {
       .querySelector('[data-reader-row="p1-b1"]')
       ?.hasAttribute("data-search-hit"),
   ).toBe(true);
-  await act(async () => fixture.ready!.focusLocation!(results[0].location));
+  await act(async () =>
+    fixture.ready!.focusLocation!(results[0].location, results[0].side),
+  );
   expect(adapter.focusBlock).toHaveBeenCalledWith("p1-b1", "parallel");
   expect(adapter.flashReference).not.toHaveBeenCalled();
 });
@@ -444,11 +442,14 @@ async function press(target: Element, button = 0) {
   });
 }
 
-async function dragSentence(selector = '[data-sentence="1"] p') {
-  const sentence = host.querySelector(selector)!;
+async function dragParagraph(selector?: string) {
+  const sentence = host.querySelector(
+    selector ?? "[data-translation-block] p",
+  )!;
   await press(sentence);
   const range = document.createRange();
   range.selectNodeContents(sentence);
+  if (!selector) range.setStart(sentence.firstChild!, 4);
   Object.assign(range, {
     getBoundingClientRect: () => new DOMRect(50, 50, 80, 20),
   });
@@ -463,8 +464,8 @@ async function dragSentence(selector = '[data-sentence="1"] p') {
   };
 }
 
-async function selectSentenceText() {
-  const drag = await dragSentence();
+async function selectSecondPhrase() {
+  const drag = await dragParagraph();
   await act(async () => {
     drag.sentence.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
   });
@@ -480,8 +481,8 @@ it.each(["译文", "重排", "对照"])(
   "clears a settled %s selection on displacement, even within a drag scroll burst",
   async (mode) => {
     await click(mode);
-    const { sentence, pane, selected } = await dragSentence(
-      mode === "重排" ? "[data-source-sentence]" : "[data-sentence] p",
+    const { sentence, pane, selected } = await dragParagraph(
+      mode === "重排" ? "[data-reflow-source]" : "[data-translation-block] p",
     );
     const scroll = async (top: number) =>
       act(async () => {
@@ -508,12 +509,12 @@ it("clears a selection on external, paragraph action and image presses", async (
     { ...textPage(2), label: "chart", text: "", image: "figure.png" },
   ]);
   await click("对照");
-  const { pane, selected, sentence } = await selectSentenceText();
+  const { pane, selected, sentence } = await selectSecondPhrase();
   expect(fixture.ready!.getSelection()?.text).toBe("第二句。");
   await press(host.querySelector('[role="tab"]')!, 2);
   expectSelectionCleared();
   expect(selected.rangeCount).toBe(0);
-  await selectSentenceText();
+  await selectSecondPhrase();
   await act(async () => {
     sentence.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
   });
@@ -524,7 +525,7 @@ it("clears a selection on external, paragraph action and image presses", async (
   await act(async () => {
     image.dispatchEvent(new Event("load"));
   });
-  await selectSentenceText();
+  await selectSecondPhrase();
   await press(image);
   expectSelectionCleared();
   expect(selected.rangeCount).toBe(0);
@@ -532,7 +533,7 @@ it("clears a selection on external, paragraph action and image presses", async (
 
 it("clears a double-clicked sentence on Escape without reopening on keyup", async () => {
   await click("重排");
-  const sentence = host.querySelector("[data-source-sentence]")!;
+  const sentence = host.querySelector("[data-reflow-source]")!;
   const createRange = document.createRange.bind(document);
   vi.spyOn(document, "createRange").mockImplementation(() =>
     Object.assign(createRange(), {
@@ -540,6 +541,10 @@ it("clears a double-clicked sentence on Escape without reopening on keyup", asyn
     }),
   );
   await act(async () => {
+    const word = document.createRange();
+    word.setStart(sentence.firstChild!, 0);
+    word.setEnd(sentence.firstChild!, 5);
+    window.getSelection()!.addRange(word);
     sentence.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
   });
   expect(fixture.ready!.getSelection()?.text).toBe("First sentence.");
@@ -564,7 +569,7 @@ it.each([
   "dismisses the toolbar on %s selectionchange without clearing another range",
   async (reason) => {
     await click("译文");
-    const { sentence, selected, pane } = await selectSentenceText();
+    const { sentence, selected, pane } = await selectSecondPhrase();
     document.dispatchEvent(new Event("selectionchange"));
     expect(fixture.ready!.getSelection()?.text).toBe("第二句。");
     const outside = host.querySelector('[role="tab"]')!;
@@ -600,7 +605,7 @@ it("lets the owning PDF clear after translation input, and ignores stale PDF cle
   expectSelectionCleared();
   fixture.events!.selection(source);
   expectSelectionCleared();
-  await selectSentenceText();
+  await selectSecondPhrase();
   fixture.events!.selection(null);
   expect(fixture.ready!.getSelection()?.text).toBe("第二句。");
 });
@@ -609,7 +614,7 @@ it.each(["inactive", "source", "reflow", "unmount"] as const)(
   "ends the pane selection on %s",
   async (transition) => {
     await click("译文");
-    const { selected } = await selectSentenceText();
+    const { selected } = await selectSecondPhrase();
     expect(fixture.ready!.getSelection()?.text).toBe("第二句。");
     if (transition === "inactive")
       await renderView(
@@ -630,7 +635,7 @@ it.each(["inactive", "source", "reflow", "unmount"] as const)(
 
 it("never removes a foreground range when an adapter is cleared", async () => {
   await click("译文");
-  const { selected } = await selectSentenceText();
+  const { selected } = await selectSecondPhrase();
   const outside = host.querySelector('[role="tab"]')!;
   selected.selectAllChildren(outside);
   fixture.ready!.clearSelection();
@@ -723,7 +728,7 @@ it.each([false, true])(
           </TooltipProvider>,
         ),
       );
-      const { sentence, selected, pane } = await selectSentenceText();
+      const { sentence, selected, pane } = await selectSecondPhrase();
       const toolbar = () =>
         host.querySelector('.selection-bar[aria-label="选中文字操作"]');
       expect(!!toolbar()).toBe(!contextMenu);
@@ -747,7 +752,7 @@ it.each([false, true])(
       });
       expect(toolbar()).toBeNull();
       expect(selected.rangeCount).toBe(0);
-      await selectSentenceText();
+      await selectSecondPhrase();
       expect(!!toolbar()).toBe(!contextMenu);
       await press(host.querySelector("aside")!);
       expect(toolbar()).toBeNull();
@@ -759,6 +764,50 @@ it.each([false, true])(
   },
 );
 
+it("follows a committed selection once, preserving the owner and ignoring recapture when sync is off", async () => {
+  await click("对照");
+  vi.mocked(adapter.followBlock!).mockClear();
+  const { sentence, selected, pane } = await selectSecondPhrase();
+  expect(adapter.followBlock).toHaveBeenCalledTimes(1);
+  const top = pane.scrollTop;
+  await act(async () => {
+    sentence.dispatchEvent(
+      new MouseEvent("pointerup", { button: 2, bubbles: true }),
+    );
+    sentence.dispatchEvent(
+      new KeyboardEvent("keyup", { key: "Control", bubbles: true }),
+    );
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  expect(selected.toString()).toBe("第二句。");
+  expect(pane.scrollTop).toBe(top);
+  expect(adapter.followBlock).toHaveBeenCalledTimes(1);
+  await click("关闭同步滚动");
+  await selectSecondPhrase();
+  expect(adapter.followBlock).toHaveBeenCalledTimes(1);
+});
+it("uses only the historical page when a translated annotation points at a reused ID", async () => {
+  await click("对照");
+  vi.mocked(adapter.focusBlock!).mockClear();
+  await act(async () =>
+    fixture.ready!.focusLocation!({
+      type: "pdf",
+      page: 1,
+      translation: {
+        ranges: [
+          {
+            blockId: "p1-b1",
+            sourceHash: "obsolete",
+            quote: "历史摘录",
+            unresolved: true,
+          },
+        ],
+      },
+    }),
+  );
+  expect(adapter.focusBlock).not.toHaveBeenCalled();
+  expect(adapter.goTo).toHaveBeenCalledWith({ type: "pdf", page: 1 });
+});
 it("switches modes without recreating the PDF or marking the opposite selection", async () => {
   await click("对照");
   expect(adapter.focusBlock).not.toHaveBeenCalled();
@@ -772,11 +821,6 @@ it("switches modes without recreating the PDF or marking the opposite selection"
       },
     }),
   );
-  const marked = host.querySelector('[data-sentence="1"]');
-  expect(marked?.hasAttribute("data-linked")).toBe(false);
-  expect(
-    host.querySelector('[data-sentence="0"]')?.hasAttribute("data-linked"),
-  ).toBe(false);
   await click("译文");
   expect(host.querySelector(".translation-source")?.hasAttribute("inert")).toBe(
     true,
@@ -797,12 +841,13 @@ it("keeps the translated selection and navigation metadata without marking the o
     },
   );
   await click("对照");
-  const sentence = host.querySelector('[data-sentence="1"] p')!;
+  const sentence = host.querySelector("[data-translation-block] p")!;
   await act(async () =>
     sentence.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })),
   );
   const range = document.createRange();
   range.selectNodeContents(sentence);
+  range.setStart(sentence.firstChild!, 4);
   Object.assign(range, {
     getBoundingClientRect: () => new DOMRect(200, 100, 80, 20),
   });
@@ -824,27 +869,29 @@ it("keeps the translated selection and navigation metadata without marking the o
     expect.objectContaining({
       text: "第二句。",
       location: expect.objectContaining({
-        quote: "Second sentence.",
         translation: expect.objectContaining({
-          blockId: "p1-b1",
-          sentenceIndexes: [1],
+          ranges: [
+            expect.objectContaining({
+              blockId: "p1-b1",
+              start: 4,
+              end: 8,
+              quote: "第二句。",
+            }),
+          ],
         }),
       }),
     }),
   );
-  expect(adapter.focusSentences).not.toHaveBeenCalledWith(
-    "p1-b1",
-    ["Second sentence."],
-    true,
-  );
-  const selected = fixture.ready!.getSelection()!;
-  expect(selected.location.sentenceLink).toBeUndefined();
-  const prepared = await fixture.ready!.prepareAnnotation!(selected);
-  expect(prepared.location.translation).toEqual(selected.location.translation);
-  expect(prepared.location.sentenceLink).toBeUndefined();
+  expect(adapter.followBlock).toHaveBeenCalledWith({
+    blockId: "p1-b1",
+    fraction: 0.5,
+  });
+  expect(window.getSelection()?.toString()).toBe("第二句。");
   await click("关闭同步滚动");
   vi.mocked(adapter.focusBlock!).mockClear();
-  await act(async () => fixture.ready!.focusLocation!(prepared.location));
+  await act(async () =>
+    fixture.ready!.focusLocation!(fixture.ready!.getSelection()!.location),
+  );
   expect(adapter.focusBlock).toHaveBeenCalledExactlyOnceWith(
     "p1-b1",
     "parallel",
@@ -929,7 +976,7 @@ it("renders an incoming paragraph while the subscription remains open", async ()
   await act(async () =>
     fixture.push!({
       event: "snapshot",
-      data: [{ ...block, status: "pending", sentences: [] }],
+      data: [{ ...block, status: "pending", target: "" }],
     }),
   );
   expect(host.textContent).toContain("翻译中");
@@ -944,7 +991,6 @@ it("renders an incoming paragraph while the subscription remains open", async ()
 
 it("links block hover in both directions and clears it without changing sentence selections", async () => {
   await click("对照");
-  vi.mocked(adapter.focusSentences!).mockClear();
   await act(async () =>
     fixture.events!.blockHover?.({
       id: "p1-b1",
@@ -968,7 +1014,6 @@ it("links block hover in both directions and clears it without changing sentence
   await waitHold();
   expect(adapter.hoverBlock).toHaveBeenLastCalledWith(null);
   expect(block.hasAttribute("data-hovered")).toBe(false);
-  expect(adapter.focusSentences).not.toHaveBeenCalled();
   expect(adapter.clearSelection).not.toHaveBeenCalled();
   await act(async () =>
     block.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })),
@@ -1078,11 +1123,15 @@ it("focuses the paragraph containing a saved annotation like clicking it", async
       type: "pdf",
       page: 1,
       translation: {
-        blockId: "p1-b1",
-        sourceHash: "hash",
-        sentenceIndexes: [1],
-        start: 0,
-        end: 3,
+        ranges: [
+          {
+            blockId: "p1-b1",
+            sourceHash: "hash",
+            start: 0,
+            end: 3,
+            quote: "第一句",
+          },
+        ],
       },
     }),
   );
@@ -1730,7 +1779,7 @@ it.each(["原文", "对照"])(
 );
 
 it("focuses the image from a translated figure reference even with sync disabled", async () => {
-  fixture.translations[0].sentences[0].target = "如图三";
+  fixture.translations[0].target = "如图三";
   await renderView(defaultTheme, [
     {
       id: "figure-3",
@@ -1838,27 +1887,16 @@ it.each(["left", "right"] as const)(
   },
 );
 
-it("strips legacy cross-side links when preparing a mark without losing its position", async () => {
+it("centers the native selection even with scroll synchronization disabled", async () => {
   const location = {
     type: "pdf" as const,
     page: 1,
     rects: [{ x: 0.1, y: 0.25, width: 0.2, height: 0.02 }],
-    sentenceLink: { origin: "source" as const, parts: [] },
   };
-  const prepared = await fixture.ready!.prepareAnnotation!({
-    text: "Second",
-    location,
-  });
-  expect(prepared.location.sentenceLink).toBeUndefined();
-  expect(prepared.location).toEqual({
-    type: "pdf",
-    page: 1,
-    rects: location.rects,
-  });
   await click("对照");
   await click("关闭同步滚动");
   vi.mocked(adapter.focusBlock!).mockClear();
-  await act(async () => fixture.ready!.focusLocation!(prepared.location));
+  await act(async () => fixture.ready!.focusLocation!(location));
   expect(adapter.focusBlock).toHaveBeenCalledExactlyOnceWith(
     "p1-b1",
     "parallel",
@@ -1914,7 +1952,7 @@ it("offers exactly four controlled modes with bilingual content only in reflow",
   );
   await click("译文");
   expect(host.querySelector("[data-reflow-source]")).toBeNull();
-  expect(host.querySelectorAll("[data-sentence]")).toHaveLength(2);
+  expect(host.querySelectorAll("[data-translation-block]")).toHaveLength(1);
   await click("原文");
   expect(host.querySelector(".translation-document")).toBeNull();
 });
@@ -1984,9 +2022,10 @@ it.each(["reflow", "source"] as const)(
   async (mode) => {
     if (mode === "reflow") await renderReflowView(defaultTheme);
     else await renderView({ ...defaultTheme, sourceReflow: true });
-    const sentence = host.querySelector('[data-source-sentence="1"]')!;
+    const sentence = host.querySelector("[data-reflow-source]")!;
     const range = document.createRange();
     range.selectNodeContents(sentence);
+    range.setStart(sentence.firstChild!, 16);
     Object.assign(range, {
       getBoundingClientRect: () => new DOMRect(0, 0, 100, 20),
     });
@@ -2028,15 +2067,11 @@ it("keeps both sides of a selection spanning reflowed paragraphs", async () => {
     blockId: second.id,
     sourceHash: "hash2",
     status: "complete",
-    sentences: [{ source: second.text, target: "第三句。" }],
+    target: "第三句。",
   });
   await renderReflowView(defaultTheme, [second]);
-  const first = host.querySelector(
-    '[data-reflow-source="p1-b1"] [data-source-sentence="0"]',
-  )!;
-  const last = host.querySelector(
-    '[data-reflow-source="p1-b2"] [data-source-sentence="0"]',
-  )!;
+  const first = host.querySelector('[data-reflow-source="p1-b1"]')!;
+  const last = host.querySelector('[data-reflow-source="p1-b2"]')!;
   const range = document.createRange();
   range.setStart(first.firstChild!, 0);
   range.setEnd(last.firstChild!, 5);
@@ -2068,9 +2103,7 @@ it("keeps both sides of a selection spanning reflowed paragraphs", async () => {
   expect(fixture.ready!.getSelection()?.parts?.[1].location).not.toHaveProperty(
     "sourceAnchors",
   );
-  const translated = host.querySelector(
-    '[data-translation-block="p1-b1"] [data-sentence="0"]',
-  )!;
+  const translated = host.querySelector('[data-translation-block="p1-b1"]')!;
   range.setStart(translated.firstChild!, 0);
   window.getSelection()!.removeAllRanges();
   window.getSelection()!.addRange(range);
@@ -2096,7 +2129,7 @@ it("offers paragraph actions and focuses reflowed paragraphs unless disabled", a
     .mockResolvedValue(true);
   try {
     await renderReflowView({ ...defaultTheme, blockFocus: false });
-    const sentence = host.querySelector('[data-source-sentence="0"]')!;
+    const sentence = host.querySelector("[data-reflow-source]")!;
     const press = async () => {
       await act(async () => {
         sentence.dispatchEvent(
@@ -2180,9 +2213,13 @@ it("copies the translation and asks with both sides from the translation pane", 
           type: "pdf",
           page: 1,
           translation: expect.objectContaining({
-            blockId: "p1-b1",
-            sourceHash: "hash",
-            sentenceIndexes: [0, 1],
+            ranges: [
+              expect.objectContaining({
+                blockId: "p1-b1",
+                sourceHash: "hash",
+                wholeBlock: true,
+              }),
+            ],
           }),
         }),
       },
@@ -2203,14 +2240,8 @@ it("copies a PDF paragraph with the formulas its translation restored", async ()
             blockId: "p1-b1",
             sourceHash: "hash",
             status: "complete",
-            sentences: [
-              {
-                source: "First $x_1$.",
-                anchor: "First sentence.",
-                target: "第一 $x_1$。",
-              },
-              { source: "Second sentence.", target: "第二句。" },
-            ],
+            sourceMarkdown: "First $x_1$. Second sentence.",
+            target: "第一 $x_1$。第二句。",
           },
         ],
       } as never),
@@ -3282,7 +3313,7 @@ it.each(["parallel", "reflow"] as const)(
           blockId: "p2-b1",
           sourceHash: "sibling",
           status: "complete",
-          sentences: [{ source: "Sibling.", target: "相邻段落" }],
+          target: "相邻段落",
         },
       }),
     );
@@ -3296,7 +3327,7 @@ it.each(["parallel", "reflow"] as const)(
         event: "translation",
         data: {
           ...fixture.translations[0],
-          sentences: [{ source: "First sentence.", target: "更新段落" }],
+          target: "更新段落",
         },
       }),
     );
@@ -3327,7 +3358,7 @@ it("keeps first-language reflow tools in sync with text and local recognition pr
     blockId: block.id,
     sourceHash: "hash",
     status: "idle",
-    sentences: [],
+    target: "",
   }));
   const draw = async (formulaOriginal: boolean) =>
     act(async () =>
@@ -3452,7 +3483,7 @@ it.each([
 it.each(["对照", "译文"])(
   "aligns a merged citation to the outer row in %s",
   async (mode) => {
-    fixture.translations[0].sentences[0].target = "离子速度。[27,28]";
+    fixture.translations[0].target = "离子速度。[27,28]";
     const reference = {
       id: "refs",
       page: 9,
@@ -3656,7 +3687,7 @@ it("prevents a cancelled reference from triggering the workspace fallback or a l
   );
 });
 
-it("holds the same command through block focus and drops its late progress and flash on a sentence jump", async () => {
+it("holds the same command through block focus and drops its late progress and flash on a new jump", async () => {
   let release!: () => void;
   vi.mocked(adapter.focusBlock!).mockReturnValueOnce(
     new Promise((done) => {
@@ -3678,19 +3709,16 @@ it("holds the same command through block focus and drops its late progress and f
     });
     expect(beginNavigation).toHaveBeenCalledOnce();
     await act(async () => {
-      await fixture.ready!.focusSentences!("p1-b1", ["First sentence."], true);
+      await fixture.ready!.goTo({ type: "pdf", page: 1 });
       release();
       await pending;
     });
     expect(beginNavigation.mock.calls[0][0].cancelled).toBe(true);
     expect(beginNavigation.mock.calls[1][0].cancelled).toBe(false);
-    expect(adapter.focusSentences).toHaveBeenLastCalledWith(
-      "p1-b1",
-      ["First sentence."],
-      true,
-    );
     expect(adapter.flashReference).not.toHaveBeenCalled();
-    expect(events.location).not.toHaveBeenCalled();
+    expect(events.location).not.toHaveBeenCalledWith(
+      expect.objectContaining({ quote: "old" }),
+    );
   } finally {
     Reflect.deleteProperty(adapter, "beginNavigation");
   }
@@ -4014,7 +4042,7 @@ it("resolves duplicate chapter citations before mounting the linked remote entry
     text: "[7] First.",
     bounds,
   };
-  fixture.translations[0].sentences[0].target = "Prior work [7].";
+  fixture.translations[0].target = "Prior work [7].";
   await renderView(defaultTheme, [
     ref,
     ...Array.from({ length: 300 }, (_, i) => ({
@@ -4078,17 +4106,13 @@ it("copies and annotates a virtual bilingual span including a detached caption",
           blockId: "row100",
           sourceHash: "figure",
           status: "complete",
-          sentences: [
-            { source: "Figure 7. Offscreen caption.", target: "图七。" },
-          ],
+          target: "图七。",
         },
       ],
     }),
   );
   const pane = host.querySelector<HTMLElement>(".translation-document")!;
-  const start = pane.querySelector(
-    '[data-translation-block="p1-b1"] [data-sentence]',
-  )!;
+  const start = pane.querySelector('[data-translation-block="p1-b1"]')!;
   const selected = window.getSelection()!;
   const range = document.createRange();
   range.selectNodeContents(start);
@@ -4099,9 +4123,7 @@ it("copies and annotates a virtual bilingual span including a detached caption",
     pane.dispatchEvent(new Event("scroll"));
   });
   expect(pane.querySelector('[data-reader-row="row100"]')).toBeNull();
-  const end = pane.querySelector(
-    '[data-reflow-source="row199"] [data-source-sentence]',
-  )!;
+  const end = pane.querySelector('[data-reflow-source="row199"]')!;
   range.setEnd(end.firstChild!, 6);
   Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
   const setData = vi.fn();
@@ -4345,7 +4367,7 @@ it("compensates an OCR SSE resize above the viewport without moving the reading 
     blockId: "math",
     sourceHash: "h",
     status: "pending" as const,
-    sentences: [],
+    target: "",
     ocrText: String.raw`Let \(R^3\).`,
   };
   await act(async () => {

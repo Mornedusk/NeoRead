@@ -2,39 +2,32 @@ import { useLayoutEffect, useRef, useId, type RefObject } from "react";
 import type {
   Annotation,
   PDFBlock,
-  ReaderAdapter,
   ReaderEvents,
   SearchResult,
-  TranslationBlock,
 } from "@neoread/core";
-import { SentenceIndex, type MarkData } from "./sentence-index";
-import { sentenceHighlights } from "./sentence-highlights";
-import { sentenceNotes } from "./sentence-notes";
-import { installSentencePointer } from "./sentence-pointer";
-import { observeSentenceText } from "./sentence-mutations";
+import { ReadingMarkIndex, type MarkData } from "./reading-mark-index";
+import { readingHighlights } from "./reading-highlights";
+import { readingNotes } from "./reading-notes";
+import { installAnnotationPointer } from "./annotation-pointer";
+import { observeReadingText } from "./reading-mutations";
 const noResults: SearchResult[] = [];
-/** Saved marks stay on their origin side; hover may still link sentences. */
-export function useSentenceMarks(
+export function useReadingMarks(
   root: RefObject<HTMLDivElement | null>,
-  engine: ReaderAdapter | undefined,
   blocks: PDFBlock[],
-  translations: TranslationBlock[],
+  store: MarkData["store"],
   annotations: Annotation[],
-  linked: boolean,
   mode: string,
   events: ReaderEvents,
   rowNodes: RefObject<Map<string, HTMLElement>>,
   searchQuery = "",
   searchResults: SearchResult[] = noResults,
-  store?: MarkData["store"],
 ) {
-  const prefix = `neoread-sentences-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  const prefix = `neoread-reading-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
 
   const data = {
     blocks,
-    translations,
     store,
-    version: store?.version,
+    version: store.version,
     annotations,
     events,
     searchQuery,
@@ -47,13 +40,12 @@ export function useSentenceMarks(
   });
   useLayoutEffect(() => {
     const host = root.current;
-    if (!host || !engine || typeof Highlight === "undefined" || !CSS.highlights)
-      return;
+    if (!host || typeof Highlight === "undefined" || !CSS.highlights) return;
     const pane = host.querySelector<HTMLElement>(".translation-document");
-    const index = new SentenceIndex(host, engine, rowNodes.current);
-    const highlights = sentenceHighlights(host, prefix, index);
-    const pointer = installSentencePointer(host, index, latest, linked);
-    const notes = sentenceNotes(host, pane);
+    const index = new ReadingMarkIndex(host, rowNodes.current);
+    const highlights = readingHighlights(host, prefix, index);
+    const pointer = installAnnotationPointer(host, index, latest);
+    const notes = readingNotes(host, pane);
     let frame = 0,
       dirty = false;
     function commit() {
@@ -73,7 +65,7 @@ export function useSentenceMarks(
       dirty = true;
       layout();
     }
-    const observer = observeSentenceText(host, index, invalidate);
+    const observer = observeReadingText(host, index, invalidate);
     const resize = new ResizeObserver(layout);
     resize.observe(host);
     if (pane) resize.observe(pane);
@@ -89,17 +81,9 @@ export function useSentenceMarks(
       pointer.destroy();
       notes.destroy();
       highlights.destroy();
-      index.destroy();
     };
-  }, [root, engine, rowNodes, linked, mode, prefix]);
+  }, [root, rowNodes, mode, prefix]);
   useLayoutEffect(() => {
     repaint.current?.();
-  }, [
-    blocks,
-    translations,
-    store?.version,
-    annotations,
-    searchQuery,
-    searchResults,
-  ]);
+  }, [blocks, store, store.version, annotations, searchQuery, searchResults]);
 }

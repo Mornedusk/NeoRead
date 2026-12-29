@@ -9,7 +9,7 @@ const block = {
   blockId: "1",
   sourceHash: "h",
   status: "complete",
-  sentences: [{ source: "原文", target: "中文" }],
+  target: "中文",
 };
 const encode = (s: string) => new TextEncoder().encode(s);
 function stream(bytes: Uint8Array, split = false) {

@@ -75,7 +75,7 @@ func TestTranslationStreamResetDropsOldGeneration(t *testing.T) {
 			for _, b := range m.Blocks {
 				item := newTranslation(b)
 				item.Status = "running"
-				if err := s.translation.saveTranslation("doc", item); err != nil {
+				if err := s.translation.saveTranslation("doc", item, layoutManifest{}); err != nil {
 					t.Fatal(err)
 				}
 			}

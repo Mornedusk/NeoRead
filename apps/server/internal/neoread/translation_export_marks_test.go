@@ -10,43 +10,40 @@ func TestTranslationExportPlacesTranslatedMarks(t *testing.T) {
 	s, _, m := translationFixture(t)
 	first := newTranslation(m.Blocks[0])
 	first.Status = "complete"
-	first.Sentences = []TranslationSentence{
-		{Source: "First sentence.", Target: "第一句话包含 $x^2$ 公式。"},
-		{Source: "Second sentence.", Target: "第二句话结束。"},
-	}
-	if err := s.translation.saveTranslation("doc", first); err != nil {
+	first.Target = "第一句话包含 $x^2$ 公式。第二句话结束。"
+	if err := s.translation.saveTranslation("doc", first, layoutManifest{}); err != nil {
 		t.Fatal(err)
 	}
 	saveExportTranslation(t, s, m.Blocks[1], "另一段落。")
 	if err := s.Store.saveMessage(Message{ID: "answer", DocumentID: "doc", Role: "assistant", Content: "因为它是平方。"}); err != nil {
 		t.Fatal(err)
 	}
-	mark := func(id, kind, note, quote string, indexes string, start, end int, hash string) {
+	mark := func(id, kind, note, quote string, start, end int, hash string) {
 		t.Helper()
 		answer := ""
 		if kind == "question" {
 			answer = `,"answerId":"answer"`
 		}
 		body := `{"id":"` + id + `","documentId":"doc","kind":"` + kind + `","quote":"` + quote + `","note":"` + note + `","color":"#6cc58c","createdAt":"2026-11-19T00:00:00Z"` + answer + `,
-"location":{"type":"pdf","page":1,"translation":{"blockId":"p1-b1","sourceHash":"` + hash + `","sentenceIndexes":` + indexes + `,"start":` + strconv.Itoa(start) + `,"end":` + strconv.Itoa(end) + `}}}`
+"location":{"type":"pdf","page":1,"translation":{"ranges":[{"blockId":"p1-b1","sourceHash":"` + hash + `","quote":"` + quote + `","start":` + strconv.Itoa(start) + `,"end":` + strconv.Itoa(end) + `}]}}}`
 		if _, err := s.Store.DB.Exec("INSERT INTO annotations(id,document_id,body) VALUES(?,?,?)", id, "doc", body); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// Inline highlight with a note.
-	mark("a1", "note", "重点", "包含", "[0]", 3, 5, first.SourceHash)
-	// Spans the sentence boundary; marked in both sentences, no note text.
-	mark("a2", "underline", "", "公式。第二", "[0,1]", 11, 16, first.SourceHash)
+	mark("a1", "note", "重点", "包含", 4, 6, first.SourceHash)
+	// One continuous span across punctuation.
+	mark("a2", "underline", "", "公式。第二", 13, 18, first.SourceHash)
 	// Inside math: cannot be wrapped, so the quote is listed.
-	mark("a3", "question", "为什么？", "x^2", "[0]", 7, 10, first.SourceHash)
+	mark("a3", "question", "为什么？", "x^2", 8, 11, first.SourceHash)
 	// Regenerated source: never attached to unrelated text.
-	mark("a4", "highlight", "旧批注", "第二句", "[1]", 14, 17, "stale")
+	mark("a4", "highlight", "旧批注", "第二句", 15, 18, "stale")
 	// A later highlight over the noted text: drawn on top, the number stays.
-	mark("a5", "highlight", "", "话包含", "[0]", 2, 5, first.SourceHash)
+	mark("a5", "highlight", "", "话包含", 3, 6, first.SourceHash)
 
 	text := request(t, s, "GET", "/api/documents/doc/translations/export?annotations=1", nil).Body.String()
 	for _, want := range []string{
-		"第一句[话](#neoread-mark-0-highlight-6cc58c)[包含](#neoread-mark-0-highlight-6cc58c)[](#neoread-mark-1-note-6cc58c) $x^2$ [公式。](#neoread-mark-0-underline-6cc58c)\n[第二](#neoread-mark-0-underline-6cc58c)句话结束。",
+		"第一句[话](#neoread-mark-0-highlight-6cc58c)[包含](#neoread-mark-0-highlight-6cc58c)[](#neoread-mark-1-note-6cc58c) $x^2$ [公式。第二](#neoread-mark-0-underline-6cc58c)句话结束。",
 		"> **1 · 批注**\n>\n> 重点\n",
 		"> **2 · 问题** 「x^2」\n>\n> **问：** 为什么？\n>\n> **AI 答：**\n>\n> 因为它是平方。\n",
 		"## 未定位的译文批注\n\n> **3 · 高亮** 「第二句」\n>\n> 旧批注\n",
@@ -97,15 +94,14 @@ func TestMarkSpansFollowMarkdownSyntax(t *testing.T) {
 		{`a \* b`, "*", 2, ""},
 		{`a \* b`, "b", 4, `a \* [b` + link},
 	} {
-		targets := []string{c.text}
-		spans, ok := markSpans(newMarkTextModel(targets), targets, translationMarkRange{SentenceIndexes: []int{0}, Start: c.start, End: c.start + utf16Length(c.quote), TargetText: c.text, RenderedText: projectTarget(c.text).visible, Quote: c.quote})
+
+		spans, ok := markSpans(projectTarget(c.text), c.text, translationMarkRange{Start: new(c.start), End: new(c.start + utf16Length(c.quote)), TargetText: c.text, RenderedText: projectTarget(c.text).visible, Quote: c.quote})
 		got := ""
 		if ok {
 			for i := range spans {
 				spans[i].note = note
 			}
-			applyMarkSpans(targets, spans, nil)
-			got = targets[0]
+			got = applyMarkSpans(c.text, spans, nil)
 		}
 		if got != c.want {
 			t.Errorf("%q / %q: got %q, want %q", c.text, c.quote, got, c.want)
@@ -121,9 +117,9 @@ func TestTranslationExportKeepsFallbackForLaterParagraphs(t *testing.T) {
 	mark := func(id, kind, note string) {
 		t.Helper()
 		body := `{"id":"` + id + `","documentId":"doc","kind":"` + kind + `","quote":"文字。第二段 x","note":"` + note + `","color":"#6cc58c","createdAt":"",
-"location":{"type":"pdf","page":1,"translation":{"blockId":"p1-b1","sourceHash":"` + hash(m.Blocks[0]) + `","sentenceIndexes":[0],"start":2,"end":5,"ranges":[
-{"blockId":"p1-b1","sourceHash":"` + hash(m.Blocks[0]) + `","sentenceIndexes":[0],"start":2,"end":5,"quote":"文字。"},
-{"blockId":"p1-b2","sourceHash":"` + hash(m.Blocks[1]) + `","sentenceIndexes":[0],"start":4,"end":5,"quote":"x"}]}}}`
+"location":{"type":"pdf","page":1,"translation":{"ranges":[
+{"blockId":"p1-b1","sourceHash":"` + hash(m.Blocks[0]) + `","start":3,"end":6,"quote":"文字。"},
+{"blockId":"p1-b2","sourceHash":"` + hash(m.Blocks[1]) + `","start":4,"end":5,"quote":"x"}]}}}`
 		if _, err := s.Store.DB.Exec("INSERT INTO annotations(id,document_id,body) VALUES(?,?,?)", id, "doc", body); err != nil {
 			t.Fatal(err)
 		}

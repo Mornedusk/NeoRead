@@ -5,10 +5,8 @@ import type {
   PDFLocation,
   ReadingAnchor,
   PDFReadingAnchor,
-  PDFPassage,
-  PDFSentenceLink,
 } from "./location";
-import type { PDFBlock, TranslationBlock } from "./processing";
+import type { PDFBlock } from "./processing";
 import type { ReaderTheme } from "./settings";
 
 export interface SelectionAnchor {
@@ -75,7 +73,7 @@ export interface ReaderEvents {
     translation?: ReaderSelection,
   ) => void;
   location: (location: DocumentLocation, percentage: number) => void;
-  selection: (selection: ReaderSelection | null) => void;
+  selection: (selection: ReaderSelection | null, committed?: boolean) => void;
 }
 export interface ReaderAdapter {
   open(document: Document): Promise<void>;
@@ -116,21 +114,12 @@ export interface ReaderAdapter {
     blockId: string,
     label: string,
   ): Promise<PDFLocation | undefined>;
-  focusSentences?(
-    blockId: string,
-    sources: string[],
-    scroll?: boolean,
-  ): Promise<void>;
-  sentenceRanges?(passages: PDFPassage[]): Range[];
-  prepareAnnotation?(selection: ReaderSelection): Promise<ReaderSelection>;
-  focusPassages?(passages: PDFPassage[], scroll?: boolean): Promise<void>;
-  matchSentences?(
-    location: PDFLocation,
-    translations: TranslationBlock[],
-  ): Promise<PDFSentenceLink[]>;
   focusBlock?(blockId: string, layout: "source" | "parallel"): Promise<void>;
   /** Center the paragraph containing a saved location, like clicking it. */
-  focusLocation?(location: DocumentLocation): Promise<void>;
+  focusLocation?(
+    location: DocumentLocation,
+    side?: "source" | "translation",
+  ): Promise<void>;
   /** Scroll a saved annotation into view at once, keeping the zoom. */
   jumpToAnnotation?(location: DocumentLocation): Promise<void>;
   /** Center the source block for a chat reference when one can be located. */

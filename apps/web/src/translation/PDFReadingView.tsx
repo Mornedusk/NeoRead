@@ -45,7 +45,7 @@ import { TranslationPanes } from "./TranslationPanes";
 import { TranslationText } from "./TranslationText";
 import { ImageLightbox, type PreviewImage } from "./blocks/ImageLightbox";
 import { useSourceEvents } from "./useSourceEvents";
-import { useSentenceMarks } from "./useSentenceMarks";
+import { useReadingMarks } from "./useReadingMarks";
 
 import { sourceFont, translationFont } from "../appearance";
 import { selectSentence } from "../readers/sentence-selection";
@@ -120,7 +120,6 @@ export function PDFReadingView({
   });
   const {
     error,
-    translations,
     byId,
     equationNumbers,
     blockImages,
@@ -198,6 +197,7 @@ export function PDFReadingView({
     ],
   );
   const translationSelection = useTranslationSelection({
+    followSelection: readingSync.followSelection,
     readingSession,
     translationContent,
     active,
@@ -275,23 +275,26 @@ export function PDFReadingView({
   });
   const { autoCenterButton, toolbar } = readingToolbar;
 
-  useSentenceMarks(
+  useReadingMarks(
     root,
-    engine,
     blocks,
-    translations,
+    translationContent.store,
     annotations,
-    !sourceOnly && theme.linkTranslationAnnotations !== false,
     paneMode,
     paneEvents,
     readingSession.rowNodes,
     searchQuery,
     searchResults,
-    translationContent.store,
   );
 
   const sourceAnnotations = useMemo(
-    () => annotations.filter((a) => !a.location.translation),
+    () =>
+      annotations.filter(
+        (a) =>
+          !a.location.translation &&
+          !a.location.unresolved &&
+          !a.location.sourceAnchors?.length,
+      ),
     [annotations],
   );
   const source = useStableHandlers({ ready, outlineChange });
@@ -375,30 +378,25 @@ export function PDFReadingView({
                 if (!beginSelection(event.nativeEvent)) return;
                 input("translation");
                 hover("translation");
-                void engine?.focusSentences?.("", []);
               }}
-              onPointerUp={translatedSelection}
+              onPointerUp={(event) =>
+                translatedSelection(event.button === 0 && event.detail < 2)
+              }
               onDoubleClick={(event) => {
-                // Select the translated sentence; untranslated text falls
-                // back to the sentence around the word.
                 const target = event.target as Element;
-                const sentence = target.closest(
-                  ".translation-sentence, .reflow-sentence",
+                if (target.closest("pre,code,button,a,[data-tex]")) return;
+                const body = target.closest(
+                  "[data-translation-block],[data-reflow-source]",
                 );
-                const selected = window.getSelection();
-                if (sentence && selected) {
-                  const range = document.createRange();
-                  range.selectNodeContents(sentence);
-                  selected.removeAllRanges();
-                  selected.addRange(range);
-                } else {
-                  const section = target.closest("section");
-                  if (section) selectSentence(selected, section);
-                }
-                translatedSelection();
+                if (body) selectSentence(window.getSelection(), body);
+                translatedSelection(true);
               }}
               onKeyDownCapture={() => input("translation")}
-              onKeyUp={translatedSelection}
+              onKeyUp={(event) =>
+                translatedSelection(
+                  event.shiftKey && /^(Arrow|Home|End|Page)/.test(event.key),
+                )
+              }
               onClick={(event) => overlay.current?.click(event.nativeEvent)}
               style={{
                 ...(reflow &&

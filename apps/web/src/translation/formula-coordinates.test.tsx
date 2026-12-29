@@ -5,7 +5,8 @@ import { it, expect, vi } from "vitest";
 import type { Annotation, TranslationBlock } from "@neoread/core";
 import MathFormula from "../chat/MathFormula";
 import { compileMath, type Expression } from "../chat/compile-math";
-import { translatedSelection } from "./selection";
+import { logicalSelection } from "./logical-selection";
+import { readingSelection } from "./selection";
 import { translatedAnnotationRanges } from "./annotations";
 
 it("restores the selected suffix through a delayed worker commit and a failed replacement", async () => {
@@ -35,21 +36,17 @@ it("restores the selected suffix through a delayed worker commit and a failed re
     blockId: "a",
     sourceHash: "h",
     status: "complete",
-    sentences: [
-      { source: "a", target: "A " },
-      { source: "x", target: "$x^2$" },
-      { source: "b", target: " B" },
-    ],
+    target: "A $x^2$ B",
   };
   const mount = (value: string) =>
     act(async () =>
       root.render(
         <div data-translation-block="a">
-          <span data-sentence="0">A </span>
-          <span data-sentence="1">
+          <span data-piece="0">A </span>
+          <span data-piece="1">
             <MathFormula value={value} display={false} />
           </span>
-          <span data-sentence="2"> B</span>
+          <span data-piece="2"> B</span>
         </div>,
       ),
     );
@@ -57,42 +54,43 @@ it("restores the selected suffix through a delayed worker commit and a failed re
     await mount("x^2");
     expect(host.querySelector("[aria-busy]")).toBeTruthy();
     const range = document.createRange();
-    const tail = host.querySelector('[data-sentence="2"]')!.lastChild!;
+    const tail = host.querySelector('[data-piece="2"]')!.lastChild!;
     Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
     range.selectNodeContents(host.querySelector("[data-tex]")!);
     expect(range.toString().trim()).toBeTruthy();
+    const rows = new Map([["a", host]]),
+      translations = new Map([["a", translation]]);
     const select = () =>
-      translatedSelection(host, range, [block], [translation])!.selection
-        .location;
+      readingSelection(
+        host,
+        range,
+        logicalSelection(host, range, [block], translations),
+        translations,
+      )!.location;
     const atom = select();
-    expect(atom.translation).toMatchObject({
-      sentenceIndexes: [1],
+    expect(atom.translation?.ranges[0]).toMatchObject({
       start: 2,
       end: 7,
+      quote: "$x^2$",
     });
     range.selectNodeContents(host.firstChild!);
-    expect(select().translation?.sentenceIndexes).toEqual([0, 1, 2]);
+    expect(select().translation?.ranges[0].quote).toBe(translation.target);
     range.setStart(tail, 1);
     range.setEnd(tail, 2);
-    const { location } = translatedSelection(
-      host,
-      range,
-      [block],
-      [translation],
-    )!.selection;
+    const location = select();
     await act(async () => reply(compileMath(request)));
     expect(host.querySelector(".katex-mathml")).toBeTruthy();
     const [mark] = translatedAnnotationRanges(
-      host,
-      [{ location } as Annotation],
-      [translation],
+      rows,
+      { location } as Annotation,
+      translations,
     );
     expect(mark.range.toString()).toBe("B");
     expect(
       translatedAnnotationRanges(
-        host,
-        [{ location: atom } as Annotation],
-        [translation],
+        rows,
+        { location: atom } as Annotation,
+        translations,
       )[0].range.toString(),
     ).toContain("x");
     await mount("invalid");

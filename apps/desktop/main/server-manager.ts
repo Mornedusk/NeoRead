@@ -24,6 +24,35 @@ export interface LibraryMove {
 }
 
 // The first stdout line must identify the listener launched with our own secret.
+// Only forward progress during library migration may extend the ready deadline.
+export function startupWatchdog(timeout: () => void) {
+  const deadline = Date.now() + 15 * 60_000;
+  let progress = 0,
+    closed = false;
+  function expire() {
+    closed = true;
+    timeout();
+  }
+  let timer = setTimeout(expire, 20_000);
+  return {
+    advance(line: string) {
+      const match = /^NEOREAD_BLOCK_MIGRATION ([1-9][0-9]*)$/.exec(line);
+      if (!match || closed) return false;
+      const next = Number(match[1]);
+      if (Number.isSafeInteger(next) && next > progress) {
+        progress = next;
+        clearTimeout(timer);
+        timer = setTimeout(expire, Math.min(20_000, deadline - Date.now()));
+      }
+      return true;
+    },
+    stop() {
+      closed = true;
+      clearTimeout(timer);
+    },
+  };
+}
+
 export function readyOrigin(line: string, token: string) {
   const ready = JSON.parse(line);
   const endpoint = new URL(ready.url);
@@ -173,20 +202,21 @@ export function createServerManager({
       },
     );
     child = server;
-    const stderrLines = createInterface({ input: server.stderr });
-    stderrLines.on("line", (line) =>
-      diagnostics.logs.record("server-stderr", {
-        level: "error",
-        event: "server.stderr",
-        detail: line.slice(0, 16000),
-      }),
-    );
     return new Promise<string>((accept, reject) => {
       let started = false;
-      const timer = setTimeout(() => {
+      const watchdog = startupWatchdog(() => {
         void terminate(server);
         reject(new Error("本地服务启动超时"));
-      }, 20000);
+      });
+      const stderrLines = createInterface({ input: server.stderr });
+      stderrLines.on("line", (line) => {
+        if (watchdog.advance(line)) return;
+        diagnostics.logs.record("server-stderr", {
+          level: "error",
+          event: "server.stderr",
+          detail: line.slice(0, 16000),
+        });
+      });
       const processError = (err: Error) => {
         // A failed kill also emits error. Only a failed spawn has no PID.
         if (server.pid !== undefined) {
@@ -199,7 +229,7 @@ export function createServerManager({
           event: "server.spawn_failed",
           ...serverSpawnDiagnostics(launcher, err),
         });
-        clearTimeout(timer);
+        watchdog.stop();
         reject(err);
       };
       server.on("error", processError);
@@ -214,7 +244,7 @@ export function createServerManager({
           event: "server.exited",
           exitCode: code,
         });
-        clearTimeout(timer);
+        watchdog.stop();
         reject(new Error(`本地服务已退出 (${code})`));
         if (started && !signal.aborted) onExit();
       });
@@ -224,11 +254,11 @@ export function createServerManager({
           const origin = readyOrigin(line, serverToken);
           started = true;
           diagnostics.record("server.ready");
-          clearTimeout(timer);
+          watchdog.stop();
 
           accept(origin);
         } catch {
-          clearTimeout(timer);
+          watchdog.stop();
           reject(new Error("本地服务返回了无效启动信息"));
         } finally {
           lines.close();

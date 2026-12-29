@@ -30,7 +30,7 @@ it("does not drive annotation refresh from chapter snapshots or translation even
       blockId: "p1-b1",
       sourceHash: "hash",
       status: "complete" as const,
-      sentences: [],
+      target: "",
     };
     await act(async () => receive({ event: "snapshot", data: [data] }));
     expect(changed).not.toHaveBeenCalled();
@@ -66,7 +66,7 @@ it("replaces the subscription and drops old translations when the layout revisio
     blockId: "p1-b1",
     sourceHash: status,
     status,
-    sentences: [],
+    target: "",
   });
   const root = createRoot(document.createElement("div"));
   try {
@@ -99,7 +99,7 @@ it("updates only streamed slots across a large snapshot", () => {
     blockId: String(i),
     sourceHash: "h",
     status: "pending" as const,
-    sentences: [],
+    target: "",
   }));
   store.apply(rows);
   const original = store.translations;
@@ -143,7 +143,7 @@ it("publishes one latest-value batch and drops pending work when the document ch
       data: {
         blockId: id,
         status: "complete",
-        sentences: [],
+        target: "",
         sourceHash: hash,
       },
     });

@@ -123,11 +123,15 @@ describe("annotated PDF export", () => {
           quote: "A claim is not the same as evidence.",
           rects: [{ x: 0, y: 0, width: 1, height: 1 }],
           translation: {
-            blockId: "p1-b2",
-            sourceHash: "h",
-            sentenceIndexes: [0],
-            start: 0,
-            end: 0,
+            ranges: [
+              {
+                blockId: "p1-b2",
+                sourceHash: "h",
+                start: 0,
+                end: 0,
+                quote: "译文",
+              },
+            ],
           },
         },
       }),
@@ -147,16 +151,10 @@ describe("annotated PDF export", () => {
         rects: [page],
         quote: "",
         translation: {
-          blockId: "p1-b8",
-          sourceHash: "h1",
-          sentenceIndexes: [0],
-          start: 0,
-          end: 0,
           ranges: [
             {
               blockId: "p1-b8",
               sourceHash: "h1",
-              sentenceIndexes: [0],
               start: 0,
               end: 0,
               quote: "",
@@ -164,29 +162,9 @@ describe("annotated PDF export", () => {
             {
               blockId: "p2-b3",
               sourceHash: "h2",
-              sentenceIndexes: [0],
               start: 0,
               end: 0,
-              quote: "",
-            },
-          ],
-        },
-        sentenceLink: {
-          origin: "translation",
-          parts: [
-            {
-              blockId: "p1-b8",
-              sourceHash: "h1",
-              sentenceIndex: 0,
-              source: "A claim is not the same as evidence.",
-              target: "",
-            },
-            {
-              blockId: "p2-b3",
-              sourceHash: "h2",
-              sentenceIndex: 0,
-              source: second,
-              target: "",
+              quote: second,
             },
           ],
         },
@@ -218,11 +196,15 @@ describe("annotated PDF export", () => {
           page: 1,
           rects: [{ x: 0, y: 0, width: 1, height: 1 }],
           translation: {
-            blockId: "p1-b2",
-            sourceHash: "h",
-            sentenceIndexes: [0],
-            start: 0,
-            end: 0,
+            ranges: [
+              {
+                blockId: "p1-b2",
+                sourceHash: "h",
+                start: 0,
+                end: 0,
+                quote: "译文",
+              },
+            ],
           },
         },
       }),
@@ -345,11 +327,15 @@ it("exports independently split source sentences across pages, but never the tra
       type: "pdf",
       page: 1,
       translation: {
-        blockId: "p1-b8",
-        sourceHash: "h",
-        sentenceIndexes: [0],
-        start: 0,
-        end: 1,
+        ranges: [
+          {
+            blockId: "p1-b8",
+            sourceHash: "h",
+            start: 0,
+            end: 1,
+            quote: "译文",
+          },
+        ],
       },
     },
   });

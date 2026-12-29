@@ -13,8 +13,6 @@ import {
 } from "./blocks/presentation";
 import { renderers, type RendererProps } from "./blocks/registry";
 
-export { ReflowSource } from "./blocks/Sentences";
-
 type TranslationTextProps = Omit<
   RendererProps,
   "view" | "image" | "imageStyle"

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,7 +23,7 @@ func (s *processingService) queueConversions(documentID string, blocks []PDFBloc
 
 func writeConversionRow(tx *sql.Tx, documentID string, t TranslationBlock) error {
 	// The reader reads an entry's sentences unguarded: keep them an array.
-	t.Sentences, t.Table = []TranslationSentence{}, nil
+	t.Target, t.Table = "", nil
 	body, err := json.Marshal(t)
 	if err != nil {
 		return err
@@ -380,7 +381,11 @@ func serveOCRTranslation(t *testing.T, s *Server, source string) {
 		input := readTranslationInput(t, r)
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, para := range input.Batch.Paragraphs {
-			if para.Source != source {
+			unmasked := para.Source
+			for _, part := range para.Protected {
+				unmasked = strings.Replace(unmasked, part.Token, part.Value, 1)
+			}
+			if unmasked != source {
 				t.Errorf("wrong input %q", para.Source)
 			}
 			sendTranslationDelta(w, translationParagraphLine(para))
@@ -409,8 +414,8 @@ func TestDeferredOCRReplacePreservesHistory(t *testing.T) {
 			source = `Let \(x\) be real.`
 		}
 		serveOCRTranslation(t, s, source)
-		old := TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "complete", Sentences: []TranslationSentence{{Source: source, Target: "旧译文。"}}}
-		if err := s.translation.saveTranslation("doc", old); err != nil {
+		old := TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "complete", Target: "旧译文。"}
+		if err := s.translation.saveTranslation("doc", old, layoutManifest{}); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.processing.queueConversions("doc", m.Blocks, true); err != nil {
@@ -447,7 +452,11 @@ func TestDeferredOCRReplacePreservesHistory(t *testing.T) {
 		}
 		rows, err = loadTranslationRows(s.Store.DB, "doc", nil, true)
 		got := rows.current[old.key()]
-		if err != nil || got.Status != "complete" || len(got.Sentences) != 1 || got.Sentences[0].Target != "译文。" || len(rows.previous) != 0 {
+		want := "译文。"
+		if success {
+			want += `\(x\)`
+		}
+		if err != nil || got.Status != "complete" || got.Target != want || len(rows.previous) != 0 {
 			t.Fatal(rows, err)
 		}
 	}

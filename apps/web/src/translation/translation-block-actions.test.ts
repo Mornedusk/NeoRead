@@ -33,7 +33,7 @@ it("shows and refreshes a paragraph's tools in the hover capsule", async () => {
     blockId: table.id,
     sourceHash: "caption",
     status: "complete",
-    sentences: [{ source: "Table 2. Results.", target: "表 2. 结果。" }],
+    target: "表 2. 结果。",
     table: { source: "image", status: "failed", error: "表格识别失败" },
   };
   let translation = caption;
@@ -86,7 +86,7 @@ it.each([
       blockId: block.id,
       sourceHash: "source",
       status: "complete",
-      sentences: [],
+      target: "",
     };
     const hover = new TranslationHover<PDFBlock>(
       () => {},

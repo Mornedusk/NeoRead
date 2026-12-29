@@ -1,7 +1,7 @@
 import { recognizedText } from "../../block-content";
 import type { ReactNode } from "react";
-import type { TranslationBlock } from "@neoread/core";
-import { captionPrefix, reflowSourceParts } from "../reflow";
+
+import { captionPrefix } from "../reflow";
 import {
   citationHref,
   readingLinkTokens,
@@ -9,7 +9,7 @@ import {
 } from "../../reading-links";
 import { MessageMarkdown } from "../../chat/MessageMarkdown";
 import { markdownSource } from "../../chat/markdown-syntax";
-import type { DisplayBlock } from "./presentation";
+
 import type { RendererProps } from "./registry";
 
 export function ReadingMarkdown({
@@ -85,49 +85,7 @@ function captionText(text: string, render: (body: string) => ReactNode) {
   );
 }
 
-export function ReflowSource({
-  block,
-  translation,
-  onCitation,
-  text = block.text,
-  caption,
-}: {
-  block: DisplayBlock;
-  translation?: TranslationBlock;
-  onCitation?: RendererProps["onCitation"];
-  text?: string;
-  caption?: boolean;
-}) {
-  const ocr = recognizedText(translation);
-  if (!text.trim() && !ocr) return null;
-  const render = (part: string) =>
-    sourceText(part, block.id, onCitation, !!ocr);
-  return (
-    <div className="reflow-source" data-reflow-source={block.id}>
-      {reflowSourceParts(
-        text,
-        block.ocr && !block.toc && !ocr ? undefined : translation,
-      ).map(({ text: part, display }, i) => (
-        <span
-          key={i}
-          className="reflow-sentence"
-          data-source-sentence={i}
-          data-anchor={
-            block.toc || block.ocr || display || markdownSource.test(part)
-              ? part
-              : undefined
-          }
-        >
-          {caption && !i
-            ? captionText(display ?? part, render)
-            : render(display ?? part)}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-export function Sentences(props: RendererProps & { caption?: boolean }) {
+export function Paragraph(props: RendererProps & { caption?: boolean }) {
   const {
     block,
     view: { source, target, translation },
@@ -141,6 +99,8 @@ export function Sentences(props: RendererProps & { caption?: boolean }) {
       onCitation={onCitation}
     />
   );
+  const renderSource = (text: string) =>
+    sourceText(text, block.id, onCitation, !!recognizedText(translation));
   const row = (children: ReactNode) =>
     block.toc ? (
       <div className="toc-row">
@@ -155,25 +115,14 @@ export function Sentences(props: RendererProps & { caption?: boolean }) {
     <>
       {source &&
         row(
-          <ReflowSource
-            block={block}
-            text={source}
-            caption={caption}
-            translation={translation}
-            onCitation={onCitation}
-          />,
+          <div className="reflow-source" data-reflow-source={block.id}>
+            {caption ? captionText(source, renderSource) : renderSource(source)}
+          </div>,
         )}
-      {!!target?.sentences?.length &&
+      {target?.text &&
         row(
-          <div
-            className="translation-sentences"
-            data-translation-block={block.id}
-          >
-            {target.sentences.map(({ target: text }, i) => (
-              <div key={i} className="translation-sentence" data-sentence={i}>
-                {caption && !i ? captionText(text, render) : render(text)}
-              </div>
-            ))}
+          <div className="translation-target" data-translation-block={block.id}>
+            {caption ? captionText(target.text, render) : render(target.text)}
           </div>,
         )}
       {target?.notice && (

@@ -41,7 +41,7 @@ func textFixture(t *testing.T) *Server {
 		t.Fatal(err)
 	}
 	source := "Long-running transactions block short ones."
-	if err := s.translation.saveTranslation("doc", TranslationBlock{BlockID: "p1-b2", SourceHash: translationHash(source), Status: "complete", Sentences: []TranslationSentence{{Source: source, Target: "长事务会阻塞短事务。"}}}); err != nil {
+	if err := s.translation.saveTranslation("doc", TranslationBlock{BlockID: "p1-b2", SourceHash: translationHash(source), Status: "complete", Target: "长事务会阻塞短事务。"}, layoutManifest{}); err != nil {
 		t.Fatal(err)
 	}
 	return s

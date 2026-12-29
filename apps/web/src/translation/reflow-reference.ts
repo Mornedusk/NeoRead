@@ -1,39 +1,11 @@
+import { resolveSourceSpan } from "../readers/pdf-source-ranges";
+import { blockTextCoordinates } from "./formula-coordinates";
 const name = "neoread-reference-flash";
-const normalize = (value: string) =>
-  value.toLowerCase().replace(/[\s\u00ad]/g, "");
-
-/**
- * The range of `quote` inside `element`, compared without whitespace or soft
- * hyphens like the PDF location highlight; undefined when it is not present.
- */
-export function quoteRange(element: Element, quote: string) {
-  const needle = normalize(quote);
-  if (!needle) return;
-  const positions: { node: Text; offset: number }[] = [];
-  let text = "";
-  const walker = element.ownerDocument.createTreeWalker(
-    element,
-    NodeFilter.SHOW_TEXT,
-  );
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const value = node.textContent ?? "";
-    for (let offset = 0; offset < value.length; offset++) {
-      const kept = normalize(value[offset]);
-      if (!kept) continue;
-      text += kept;
-      positions.push({ node: node as Text, offset });
-    }
-  }
-  const start = text.indexOf(needle);
-  if (start < 0) return;
-  const first = positions[start],
-    last = positions[start + needle.length - 1];
-  const range = element.ownerDocument.createRange();
-  range.setStart(first.node, first.offset);
-  range.setEnd(last.node, last.offset + 1);
-  return range;
+export function quoteRange(element: HTMLElement, quote: string) {
+  const p = blockTextCoordinates(element);
+  const span = resolveSourceSpan(p.text, { source: quote });
+  if (span) return p.restore(span.start, span.end)[0];
 }
-
 let clearCurrent: (() => void) | undefined;
 
 /**
@@ -51,8 +23,8 @@ export function flashReflowReference(
   if (!registry || typeof Highlight === "undefined") return;
   const id = CSS.escape(blockId);
   const element =
-    host.querySelector(`[data-reflow-source="${id}"]`) ??
-    host.querySelector(`[data-reflow-block="${id}"]`);
+    host.querySelector<HTMLElement>(`[data-reflow-source="${id}"]`) ??
+    host.querySelector<HTMLElement>(`[data-reflow-block="${id}"]`);
   if (!element) return;
   let range = quoteRange(element, quote);
   if (!range) {

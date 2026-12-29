@@ -107,7 +107,8 @@ func (db *storeDB) Close() error {
 }
 func (s *Store) Close() error { return s.DB.Close() }
 
-func OpenStore(root string) (*Store, error) {
+func OpenStore(root string) (*Store, error) { return openStore(root, nil) }
+func openStore(root string, progress func(int)) (*Store, error) {
 	path := root
 	if root != ":memory:" {
 		path = filepath.Join(root, "neoread.sqlite")
@@ -204,6 +205,10 @@ func OpenStore(root string) (*Store, error) {
 	// A process restart cannot resume an in-flight provider call. Preserve the
 	// transcript; the UI may explicitly retry the unanswered question.
 	if _, err = db.Exec(`UPDATE chat_runs SET body=json_set(body,'$.status',CASE WHEN EXISTS(SELECT 1 FROM messages m WHERE m.document_id=json_extract(chat_runs.body,'$.documentId') AND json_extract(m.body,'$.sessionId')=chat_runs.session_id AND m.rowid>(SELECT rowid FROM messages WHERE id=json_extract(chat_runs.body,'$.userMessageId')) AND json_extract(m.body,'$.role')='assistant') THEN 'completed' ELSE 'interrupted' END,'$.error','应用已重启，请同步会话记录') WHERE json_extract(body,'$.status')='running'`); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = store.migrateBlockTranslations(progress); err != nil {
 		db.Close()
 		return nil, err
 	}

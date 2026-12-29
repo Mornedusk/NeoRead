@@ -1,5 +1,5 @@
-import { readingTranslation } from "./reflow";
-import { blockAsset, recognizedText } from "../block-content";
+import { restoredSource, translatedText } from "./reflow";
+import { blockAsset } from "../block-content";
 import { searchExcerpt } from "../readers/search-excerpt";
 import {
   isPDFPageDecoration,
@@ -20,42 +20,20 @@ export function searchPDFBlocks(
   const results: SearchResult[] = [];
   for (const block of blocks) {
     if (blockAsset(block) || isPDFPageDecoration(block)) continue;
-    const translation = readingTranslation(block, translated.get(block.id));
-    const complete =
-      translation?.status === "complete" && translation.sentences.length > 0;
-    const texts = complete
-      ? [
-          {
-            side: "source" as const,
-            text: translation.sentences.map((s) => s.source).join(" "),
-          },
-          {
-            side: "translation" as const,
-            text: translation.sentences.map((s) => s.target).join(" "),
-          },
-        ]
-      : [
-          {
-            side: "source" as const,
-            text: block.toc?.title ?? recognizedText(translation) ?? block.text,
-          },
-        ];
+    const translation = translated.get(block.id);
+    const texts = [
+      {
+        side: "source",
+        text: restoredSource(block, translation),
+      },
+      { side: "translation", text: translatedText(translation) },
+    ] as const;
     for (const { side, text } of texts) {
       const lower = text.toLocaleLowerCase();
       let from = 0;
       while (from < lower.length && results.length < 100) {
         const index = lower.indexOf(needle, from);
         if (index < 0) break;
-        let sentenceStart = 0;
-        const sentenceIndexes =
-          translation?.sentences.flatMap((sentence, i) => {
-            const length = sentence.target.length;
-            const hit =
-              index < sentenceStart + length &&
-              index + needle.length > sentenceStart;
-            sentenceStart += length + 1;
-            return hit ? [i] : [];
-          }) ?? [];
         results.push({
           id: `${block.id}:${side}:${index}`,
           blockId: block.id,
@@ -66,17 +44,7 @@ export function searchPDFBlocks(
             page: block.page,
             quote: query.trim(),
             quoteContext: { text, start: index },
-            ...(side === "translation"
-              ? {
-                  translation: {
-                    blockId: block.id,
-                    sourceHash: translation!.sourceHash,
-                    sentenceIndexes,
-                    start: index - (sentenceIndexes[0] ?? 0),
-                    end: index + needle.length - (sentenceIndexes.at(-1) ?? 0),
-                  },
-                }
-              : {}),
+            reflowPosition: { page: block.page, blockId: block.id },
             x: block.bounds.x + block.bounds.width / 2,
             y: block.bounds.y + block.bounds.height / 2,
           },
