@@ -89,7 +89,7 @@ func (s *processingService) refreshRetranslationLayout(ctx context.Context, p *P
 		if stageErr != nil {
 			return stageErr
 		}
-		parseErr := s.runLayout(ctx, d, work, 0, 0, p)
+		parseErr := s.runCheckpointedLayout(ctx, d, work, options.LayoutRun+":"+fingerprint, p)
 		if err = errors.Join(parseErr, finish()); err != nil {
 			return err
 		}

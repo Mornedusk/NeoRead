@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,20 +24,18 @@ func init() {
 	}
 
 	testLayoutJobs(func(args []string) {
-		out := ""
-		for i, arg := range args {
-			if arg == "--from-page" || arg == "--to-page" {
+		arg := func(key string) string {
+			i := slices.Index(args, key)
+			if i < 0 || i+1 >= len(args) {
 				os.Exit(9)
 			}
-			if arg == "--output" && i+1 < len(args) {
-				out = args[i+1]
-			}
+			return args[i+1]
 		}
-		if out == "" {
-			os.Exit(8)
-		}
+		out := arg("--output")
+		from, _ := strconv.Atoi(arg("--from-page"))
+		to, _ := strconv.Atoi(arg("--to-page"))
 		f, _ := os.OpenFile(os.Getenv("NEOREAD_REPARSE_CALLS"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-		_, _ = f.WriteString("parse\n")
+		_, _ = fmt.Fprintf(f, "%d-%d\n", from, to)
 		_ = f.Close()
 		_ = os.MkdirAll(filepath.Join(out, "assets"), 0700)
 		if mode == "fail" {
@@ -43,31 +43,41 @@ func init() {
 			os.Exit(3)
 		}
 		data, _ := os.ReadFile(os.Getenv("NEOREAD_REPARSE_FIXTURE"))
-		_ = os.WriteFile(filepath.Join(out, "manifest.json"), data, 0600)
 		var m layoutManifest
-		_ = json.Unmarshal(data, &m)
-		if mode == "progress" {
-			fmt.Printf("{\"event\":\"page\",\"page\":87,\"total\":%d}\n", m.Pages)
-			deadline := time.Now().Add(15 * time.Second)
-			for {
-				if _, err := os.Stat(os.Getenv("NEOREAD_REPARSE_CALLS") + ".continue"); err == nil {
-					break
+		if json.Unmarshal(data, &m) != nil || from < 1 || from > to || to-from >= bookLayoutPages {
+			os.Exit(10)
+		}
+		to = min(to, m.Pages)
+		m.Blocks = slices.DeleteFunc(m.Blocks, func(b PDFBlock) bool { return b.Page < from || b.Page > to })
+		m.ParsedPages = nil
+		pauseAt, _ := strconv.Atoi(os.Getenv("NEOREAD_REPARSE_PAUSE_PAGE"))
+		for page := from; page <= to; page++ {
+			m.ParsedPages = append(m.ParsedPages, page)
+			fmt.Printf(`{"event":"page","page":%d,"total":%d}`+"\n", page, m.Pages)
+			if page == pauseAt {
+				deadline := time.Now().Add(15 * time.Second)
+				for {
+					if _, err := os.Stat(os.Getenv("NEOREAD_REPARSE_CALLS") + ".continue"); err == nil {
+						break
+					}
+					if time.Now().After(deadline) {
+						os.Exit(4)
+					}
+					time.Sleep(10 * time.Millisecond)
 				}
-				if time.Now().After(deadline) {
-					os.Exit(4)
-				}
-				time.Sleep(10 * time.Millisecond)
 			}
 		}
+		_ = os.WriteFile(filepath.Join(out, "manifest.json"), []byte(jsonText(m)), 0600)
+		var paper strings.Builder
+		fmt.Fprintf(&paper, "pages %d-%d\n", from, to)
 		image, _, _ := testPNG()
 		for _, b := range m.Blocks {
 			if b.Image != "" {
 				_ = os.WriteFile(filepath.Join(out, b.Image), image, 0600)
+				fmt.Fprintf(&paper, "[algorithm](%s)\n", b.Image)
 			}
 		}
-		_ = os.WriteFile(filepath.Join(out, "paper.md"), []byte("new paper\n[algorithm](assets/p1-b3.png)"), 0600)
-		fmt.Printf("{\"event\":\"page\",\"page\":%d,\"total\":%d}\n", m.Pages, m.Pages)
-		return
+		_ = os.WriteFile(filepath.Join(out, "paper.md"), []byte(paper.String()), 0600)
 	})
 }
 
@@ -134,7 +144,7 @@ func TestRetranslationReparsesBeforeSendingNewTextAndAlgorithmImage(t *testing.T
 		t.Fatal("new algorithm crop not published", m, err)
 	}
 	data, _ := os.ReadFile(calls)
-	if string(data) != "parse\n" {
+	if string(data) != "1-30\n" {
 		t.Fatal("did not perform one full parse", string(data))
 	}
 }
@@ -192,7 +202,7 @@ func TestRetranslationResumesPublishedLayoutWithoutParsingAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(calls)
-	if strings.Count(string(data), "parse\n") != 1 {
+	if strings.Count(string(data), "1-30\n") != 1 {
 		t.Fatal("resume repeated layout inference", string(data))
 	}
 	if v := processingSnapshot(t, s); v.Reparsing || !v.Retranslating || v.LayoutRevision == "" || v.Translating.Status != "queued" {

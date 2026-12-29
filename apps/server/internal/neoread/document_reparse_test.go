@@ -49,7 +49,7 @@ func TestReparsePDFPublishesNewLayoutAndKeepsTranslations(t *testing.T) {
 			if err != nil || parsed.Blocks[0].Text != "Newly parsed text." {
 				t.Fatal("new layout not published", err)
 			}
-			if data, err := os.ReadFile(calls); err != nil || string(data) != "parse\n" {
+			if data, err := os.ReadFile(calls); err != nil || string(data) != "1-30\n" {
 				t.Fatal("expected one full parse", err, string(data))
 			}
 			var count int

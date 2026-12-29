@@ -41,7 +41,7 @@ INSERT INTO book_layout_jobs(document_id,status,pages_done,pages_total) VALUES('
 		t.Fatal(err)
 	}
 	calls := reparseFixture(t, m)
-	t.Setenv("NEOREAD_REPARSE_TEST_CHILD", "progress")
+	t.Setenv("NEOREAD_REPARSE_PAUSE_PAGE", "87")
 	queued := queueReparseForTest(t, s, "doc")
 	if !queued.Reparsing || queued.PagesDone != 0 {
 		t.Fatal("stale restart response", queued)

@@ -161,14 +161,21 @@ func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work 
 		return 0, false, fault.New(fault.ErrorLocalParse, model.Error)
 	}
 	base := 0
-	if from > 0 {
+	whole := p != nil && p.Chapter == nil
+	if whole {
+		base = max(0, from-1)
+	} else if from > 0 {
 		if m, e := s.cachedLayout(d.ID); e == nil {
 			base = len(m.ParsedPages)
 		}
 	}
 	done := base
-	s.Store.recordLayout(d.ID, done, true, false)
-	defer func() { s.Store.recordLayout(d.ID, done, false, result == nil && from == 0) }()
+	s.Store.recordLayout(d.ID, done, true, whole && from > 1)
+	defer func() {
+		if !whole || from == 0 {
+			s.Store.recordLayout(d.ID, done, false, result == nil && from == 0)
+		}
+	}()
 	config := layoutConfig{node, worker, ortProvider, model.Path}
 	var err error
 	exitCode, signal, err = s.layoutJob(child, config, runID, d.ID, args, stderr, func(event layoutDiagnostic) error {
@@ -193,7 +200,7 @@ func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work 
 				"totalMemoryBytes", event.TotalMemoryBytes)
 			return nil
 		case "page":
-			if event.Page < 1 || event.Total < event.Page {
+			if event.Page < max(1, from) || event.Total < event.Page || to > 0 && event.Page > to {
 				return nil
 			}
 			idle.Reset(idleTimeout)
@@ -204,7 +211,7 @@ func (s *processingService) runLayoutOnce(ctx context.Context, d Document, work 
 			}
 			p.PagesDone, p.PagesTotal = event.Page, event.Total
 			p.Detail = fmt.Sprintf("已解析 %d / %d 页", event.Page, event.Total)
-			if from > 0 {
+			if from > 0 && !whole {
 				p.PagesDone, p.PagesTotal = event.Page-from+1, min(to, event.Total)-from+1
 				p.Detail = fmt.Sprintf("正在解析本章 · %d / %d 页", p.PagesDone, p.PagesTotal)
 			}

@@ -82,7 +82,7 @@ func TestReparseAutomaticPaperPolicy(t *testing.T) {
 			if err := s.processing.processTranslation(t.Context(), &p); err != nil || p.Status != "complete" || paragraphs.Load() != 2 {
 				t.Fatal("manual start did not use prepared source", p, err)
 			}
-			if data, err := os.ReadFile(calls); err != nil || string(data) != "parse\n" {
+			if data, err := os.ReadFile(calls); err != nil || strings.Count(string(data), "\n") != (tc.pages+bookLayoutPages-1)/bookLayoutPages {
 				t.Fatal("manual start reparsed the source", string(data), err)
 			}
 		})

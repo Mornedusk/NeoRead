@@ -14,6 +14,7 @@ const (
 	controlProgress
 	learningFailure
 	chapterLayoutProgress
+	checkpointProgress
 	reparseLayoutProgress
 	translationProgress
 	conversionProgress
@@ -26,6 +27,10 @@ const (
 // The translation lane owns its counters and state. Serialize read/merge/write in
 // Store so lane progress and queue requests never overwrite each other.
 func mergeProcessing(current, update Processing, op processingUpdate) Processing {
+	if op == checkpointProgress {
+		current.PagesDone, current.PagesTotal = update.PagesDone, update.PagesTotal
+		return current
+	}
 	if op != controlProgress && op != conversionProgress && (current.isPaused(current.queueStage()) || current.Status == "paused") {
 		return current
 	}

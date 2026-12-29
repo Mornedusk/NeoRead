@@ -615,8 +615,15 @@ func (s *processingService) learnPDF(ctx context.Context, p *Processing) error {
 	_, e = s.cachedLayout(d.ID)
 	if errors.Is(e, os.ErrNotExist) && !d.ByChapter {
 		work := filepath.Join(s.Store.Root, "cache", d.ID, "analysis-work")
-		if e = s.runLayout(ctx, d, work, 0, 0, p); e != nil {
+		fingerprint, err := s.corpusFingerprint(d)
+		if err != nil {
+			return err
+		}
+		if e = s.runCheckpointedLayout(ctx, d, work, fingerprint, p); e != nil {
 			return e
+		}
+		if current, err := s.corpusFingerprint(d); err != nil || current != fingerprint {
+			return errors.New("原文或版面已更新，请重新解析")
 		}
 		if e = s.publishLayout(ctx, d.ID, work, layoutTarget{pages: p.PagesTotal}); e != nil {
 			return e

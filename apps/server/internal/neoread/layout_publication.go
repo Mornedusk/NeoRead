@@ -92,9 +92,10 @@ func (r pdfPageBounds) valid() bool {
 }
 
 type layoutTarget struct {
-	pages int
-	span  PageRange
-	run   string
+	checkpoint bool
+	pages      int
+	span       PageRange
+	run        string
 }
 
 func (t layoutTarget) check(m layoutManifest) error {
@@ -164,6 +165,7 @@ func (fields *layoutFields) merge(current, added layoutManifest, extra layoutFie
 }
 
 type layoutDraft struct {
+	pages  int
 	data   []byte
 	images map[string]string // published name -> work file
 	paper  []byte
@@ -179,28 +181,35 @@ func prepareLayout(dir, work string, target layoutTarget) (layoutDraft, error) {
 	if err = target.check(added); err != nil {
 		return draft, err
 	}
+	draft.pages = added.Pages
 	blocks := added.Blocks
 	var currentFields layoutFields
 	if target.span.From != 0 {
 		current, readErr := readManifest(filepath.Join(dir, "manifest.json"), &currentFields)
 		if readErr == nil {
+			if target.checkpoint && (len(current.ParsedPages) != target.span.From-1 || (layoutTarget{span: PageRange{1, target.span.From - 1}}).check(current) != nil) {
+				return draft, errInvalidLayout
+			}
 			blocks, err = currentFields.merge(current, added, fields)
 			if err != nil {
 				return draft, err
 			}
 			fields = currentFields
-		} else if !errors.Is(readErr, os.ErrNotExist) {
+		} else if !errors.Is(readErr, os.ErrNotExist) || target.checkpoint && target.span.From != 1 {
 			return draft, readErr
 		}
+	}
+	if target.checkpoint && target.span.To >= added.Pages {
+		delete(fields.root, "parsedPages")
 	}
 	if target.run != "" {
 		if err = fields.set("retranslationRun", target.run); err != nil {
 			return draft, err
 		}
 	}
-	if currentFields.root == nil {
+	if currentFields.root == nil || target.checkpoint {
 		draft.paper, err = os.ReadFile(filepath.Join(work, "paper.md"))
-		if err != nil && (target.run != "" || !errors.Is(err, os.ErrNotExist)) {
+		if err != nil && (target.run != "" || target.checkpoint || !errors.Is(err, os.ErrNotExist)) {
 			return draft, err
 		}
 	}
@@ -241,25 +250,34 @@ func prepareLayout(dir, work string, target layoutTarget) (layoutDraft, error) {
 	if err != nil {
 		return draft, err
 	}
-	for _, b := range final.Blocks {
+	// Earlier private crops were checked when admitted (and on recovery).
+	// The public installer still validates the complete image set.
+	if target.checkpoint {
+		return draft, validateLayoutImages(added, work, "", nil)
+	}
+	return draft, validateLayoutImages(final, dir, work, draft.images)
+}
+
+func validateLayoutImages(m layoutManifest, dir, work string, images map[string]string) error {
+	for _, b := range m.Blocks {
 		if b.Image == "" {
 			continue
 		}
 		root, path := dir, b.Image
-		if src, ok := draft.images[path]; ok {
+		if src, ok := images[path]; ok {
 			root, path = work, src
 		}
 		f, err := os.OpenInRoot(root, path)
 		if err != nil {
-			return draft, errors.New("版面图片缺失或不可读")
+			return errors.New("版面图片缺失或不可读")
 		}
 		info, err := f.Stat()
 		f.Close()
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return draft, errors.New("版面图片无效")
+			return errors.New("版面图片无效")
 		}
 	}
-	return draft, nil
+	return nil
 }
 
 func installCrop(root *os.Root, work, src, name string) error {
@@ -313,6 +331,32 @@ func (s *processingService) publishLayoutLocked(ctx context.Context, documentID,
 		return err
 	}
 	phase = "publish"
+	// Stage and sync outside the feed lock. Only the rename changes generation.
+	var retired translationSubscribers
+	if err = draft.install(ctx, dir, work, "paper.md", func(tmp, path string) error {
+		s.translation.feed.mu.Lock()
+		defer s.translation.feed.mu.Unlock()
+		if err := os.Rename(tmp, path); err != nil {
+			return err
+		}
+		s.manifests.invalidate(documentID)
+		if target.span.From == 0 {
+			retired = s.translation.feed.resetLocked(documentID)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	retired.waitWrites()
+	if os.RemoveAll(work) != nil {
+		s.diagnosticEvent(slog.LevelWarn, "pdf.publish.cleanup_failed", "documentId", documentID)
+	}
+	return nil
+}
+
+// The manifest is the commit point for a private checkpoint and for the
+// published layout. Only publication has subscribers and a manifest cache.
+func (draft layoutDraft) install(ctx context.Context, dir, work, paperName string, commit func(string, string) error) (err error) {
 	if err = ctx.Err(); err != nil {
 		return err
 	}
@@ -348,7 +392,7 @@ func (s *processingService) publishLayoutLocked(ctx context.Context, documentID,
 		return err
 	}
 	if draft.paper != nil {
-		path := filepath.Join(dir, "paper.md")
+		path := filepath.Join(dir, paperName)
 		old, readErr := os.ReadFile(path)
 		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 			return readErr
@@ -366,25 +410,5 @@ func (s *processingService) publishLayoutLocked(ctx context.Context, documentID,
 			}
 		}()
 	}
-	// Stage and sync outside the feed lock. Only the rename changes generation.
-	var retired translationSubscribers
-	if err = commitFile(filepath.Join(dir, "manifest.json"), draft.data, func(tmp, path string) error {
-		s.translation.feed.mu.Lock()
-		defer s.translation.feed.mu.Unlock()
-		if err := os.Rename(tmp, path); err != nil {
-			return err
-		}
-		s.manifests.invalidate(documentID)
-		if target.span.From == 0 {
-			retired = s.translation.feed.resetLocked(documentID)
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	retired.waitWrites()
-	if os.RemoveAll(work) != nil {
-		s.diagnosticEvent(slog.LevelWarn, "pdf.publish.cleanup_failed", "documentId", documentID)
-	}
-	return nil
+	return commitFile(filepath.Join(dir, "manifest.json"), draft.data, commit)
 }
