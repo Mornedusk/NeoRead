@@ -59,11 +59,24 @@ const bridge: DesktopBridge = {
   writeClipboardImage: (data, text) =>
     ipcRenderer.invoke("neoread:clipboard-write-image", data, text),
   onBeforeClose: (callback) => {
-    const acknowledge = () => ipcRenderer.send("neoread:flush-ack");
-    const listener = async () => {
+    let active: number | undefined;
+    const acknowledge = (_event: unknown, id: number) => {
+      if (active === id) ipcRenderer.send("neoread:flush-ack", id);
+    };
+    const clear = () => {
+      active = undefined;
+      ipcRenderer.removeListener("neoread:flush-ping", acknowledge);
+      ipcRenderer.removeListener("neoread:flush-cancel", cancel);
+    };
+    const cancel = (_event: unknown, id: number) => {
+      if (active === id) clear();
+    };
+    const listener = async (event: unknown, id: number) => {
       // Respond on the renderer thread even while an asynchronous write is pending.
+      active = id;
       ipcRenderer.on("neoread:flush-ping", acknowledge);
-      acknowledge();
+      ipcRenderer.on("neoread:flush-cancel", cancel);
+      acknowledge(event, id);
       let result: FlushResult;
       try {
         const saved = await callback();
@@ -76,13 +89,17 @@ const bridge: DesktopBridge = {
           ok: false,
           error: String(error ?? "").trim() || "保存失败，请重试。",
         };
-      } finally {
-        ipcRenderer.removeListener("neoread:flush-ping", acknowledge);
       }
-      ipcRenderer.send("neoread:flushed", result);
+      // A timed-out callback may settle while a later close is in progress.
+      if (active !== id) return;
+      clear();
+      ipcRenderer.send("neoread:flushed", id, result);
     };
     ipcRenderer.on("neoread:flush", listener);
-    return () => ipcRenderer.removeListener("neoread:flush", listener);
+    return () => {
+      clear();
+      ipcRenderer.removeListener("neoread:flush", listener);
+    };
   },
   setAppearance: (appearance, palettes) =>
     ipcRenderer.invoke("neoread:appearance", appearance, palettes),

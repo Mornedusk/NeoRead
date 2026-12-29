@@ -14,6 +14,8 @@ export interface Launch {
 }
 export type AppLifecycle = ReturnType<typeof installLifecycle>;
 
+const flushTimeoutMs = 60_000;
+
 // The lock and queue must exist before Electron is ready and the main bundle loads.
 export function claimInstance() {
   if (!app.requestSingleInstanceLock()) {
@@ -123,6 +125,7 @@ export function installLifecycle(
     unresponsive = false;
   });
   let flush: (() => void) | undefined;
+  let flushSequence = 0;
   window.on("close", (event) => {
     if (phase === "stopped" || phase === "stopping") return;
     event.preventDefault();
@@ -133,6 +136,7 @@ export function installLifecycle(
   function bindClose(origin: string, savePlacement: () => Promise<void>) {
     flush = () => {
       phase = "flushing";
+      const requestId = ++flushSequence;
       const savingPlacement = savePlacement();
       // Close the visible UI immediately, but keep its renderer and local
       // server alive until the final save acknowledges completion.
@@ -144,18 +148,20 @@ export function installLifecycle(
       const probe = (channel: "neoread:flush" | "neoread:flush-ping") => {
         timer = setTimeout(() => forceClose?.("ack_timeout"), 2000);
         try {
-          window.webContents.send(channel);
+          window.webContents.send(channel, requestId);
         } catch {
           forceClose?.("send_failed");
         }
       };
-      const ack = ipc.listen(() => {
+      const ack = ipc.listen((id: number) => {
+        if (id !== requestId) return;
         clearTimeout(timer);
         timer = setTimeout(() => probe("neoread:flush-ping"), 1000);
       });
       const closed = () => forceClose?.("window_closed");
       const cleanup = () => {
         clearTimeout(timer);
+        clearTimeout(saveDeadline);
         window.removeListener("closed", closed);
         ipcMain.removeListener("neoread:flush-ack", ack);
         forceClose = undefined;
@@ -175,8 +181,10 @@ export function installLifecycle(
         // Leave the native close / before-quit stack before quitting again.
         queueMicrotask(() => app.quit());
       };
-      const handler = ipc.listen((result: FlushResult) => void finish(result));
-      const finish = async (saved: FlushResult) => {
+      const handler = ipc.listen((id: number, result: FlushResult) => {
+        if (id === requestId) void finish(result);
+      });
+      const finish = async (saved: FlushResult, timedOut = false) => {
         cleanup();
         if (phase !== "flushing") return;
         if (saved?.ok !== true) {
@@ -184,19 +192,33 @@ export function installLifecycle(
           // A failed flush must never produce a migrated, stale snapshot.
           pendingLibraryMove?.resolve(false);
           pendingLibraryMove = undefined;
-          diagnostics.record("reading.flush_failed", new Error(error));
+          restartRequested = false;
+          if (timedOut) {
+            diagnostics.logs.record("desktop", {
+              level: "warn",
+              event: "reading.flush_timeout",
+              durationMs: flushTimeoutMs,
+            });
+          } else {
+            diagnostics.record("reading.flush_failed", new Error(error));
+          }
           window.show();
-          const result = await dialog.showMessageBox(window, {
-            type: "warning",
-            message: "阅读数据尚未保存",
-            detail: error,
-            buttons: ["返回阅读", "仍然退出"],
-            defaultId: 0,
-            cancelId: 0,
-          });
+          const result = await dialog
+            .showMessageBox(window, {
+              type: "warning",
+              message: "阅读数据尚未保存",
+              detail: error,
+              buttons: ["返回阅读", "仍然退出"],
+              defaultId: 0,
+              cancelId: 0,
+            })
+            .catch((error) => {
+              diagnostics.record("desktop.failure_dialog_failed", error);
+              return { response: 0 };
+            });
+          if (phase !== "flushing") return;
           if (result.response === 0) {
             phase = "running";
-            restartRequested = false;
             windows.focus();
             return;
           }
@@ -241,6 +263,23 @@ export function installLifecycle(
         phase = "flushed";
         app.quit();
       };
+      // Heartbeats prove only that preload can run. They never extend the
+      // save deadline, and the deadline ends before any native decision.
+      const saveDeadline = setTimeout(() => {
+        try {
+          window.webContents.send("neoread:flush-cancel", requestId);
+        } catch {
+          return forceClose?.("send_failed");
+        }
+        void finish(
+          {
+            ok: false,
+            error:
+              "保存阅读数据超时。可以返回阅读后重试，仍然退出可能丢失未保存的修改。",
+          },
+          true,
+        );
+      }, flushTimeoutMs);
       window.once("closed", closed);
       ipcMain.on("neoread:flush-ack", ack);
       ipcMain.on("neoread:flushed", handler);
