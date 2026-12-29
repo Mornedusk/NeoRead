@@ -126,6 +126,7 @@ func checkChapterExtension(t *testing.T, failFirst bool) {
 
 func TestBookFailureClosesWaitingVisionUntilRetry(t *testing.T) {
 	s, _, m := formulaFixture(t)
+	saveCompleteTable(t, s, m.Blocks[1])
 	if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1 WHERE id='doc'"); err != nil {
 		t.Fatal(err)
 	}

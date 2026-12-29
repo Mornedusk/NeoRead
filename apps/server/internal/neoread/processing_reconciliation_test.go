@@ -79,6 +79,7 @@ func TestRecoverConversionWithoutPendingWork(t *testing.T) {
 			}
 			row, _ := conversionItem(m.Blocks[0])
 			row.Status = "complete"
+			saveCompleteTable(t, s, m.Blocks[1])
 			if err := s.processing.saveConversionRow("doc", row); err != nil {
 				t.Fatal(err)
 			}
@@ -88,7 +89,7 @@ func TestRecoverConversionWithoutPendingWork(t *testing.T) {
 			}
 			s.processing.recoverConversions()
 			got, err := s.Store.processing("doc")
-			if err != nil || got.ConversionsDone != 1 || got.ConversionsTotal != 1 {
+			if err != nil || got.ConversionsDone != 2 || got.ConversionsTotal != 2 {
 				t.Fatal(got, err)
 			}
 			if book {

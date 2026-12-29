@@ -295,15 +295,10 @@ func (s *processingService) publishLayout(ctx context.Context, documentID, work 
 	if err != nil {
 		return err
 	}
-	added := m
-	if target.span.From != 0 {
-		added = m.inRange(target.span)
-	}
-	if err = s.queueConversionsLocked(documentID, added.Blocks, false); err != nil {
+	if err = s.reconcilePublishedLocked(documentID, m, false); err != nil {
 		s.diagnosticEvent(slog.LevelError, "pdf.publish.failed", "documentId", documentID, "phase", "conversion_queue")
-		return err
 	}
-	return s.reconcileConversionsLocked(documentID, m, nil)
+	return err
 }
 func (s *processingService) publishLayoutLocked(ctx context.Context, documentID, work string, target layoutTarget) (err error) {
 	phase := "validation"

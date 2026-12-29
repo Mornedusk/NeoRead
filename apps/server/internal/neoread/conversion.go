@@ -551,7 +551,7 @@ func (s *processingService) commitConversionProgress(doc string, m layoutManifes
 		}
 	}
 	var counts conversionTotals
-	if v, ok := s.counts.Load(doc); result != "" && ok {
+	if v, ok := s.counts.Load(doc); result != "" && ok && v.(conversionTotals).total == p.ConversionsTotal {
 		counts = v.(conversionTotals)
 		counts.running--
 		switch result {
@@ -656,10 +656,84 @@ func (c conversionTotals) project(db conversionReader, p *Processing) error {
 	return nil
 }
 
+// A published manifest survives a failed SQL commit. Look up just the gaps
+// by exact source key, keeping terminal results and live claims untouched.
+func repairPublishedConversions(tx *sql.Tx, p *Processing, m layoutManifest) ([]TranslationBlock, error) {
+	doc := p.DocumentID
+	keys := make([][2]string, 0)
+	var positions []int
+	var dependencies []translationKey
+	waiting := strings.HasPrefix(p.WaitReason, ocrWaitPrefix)
+	selected := make(map[string]bool, len(p.TranslationBlocks))
+	for _, id := range p.TranslationBlocks {
+		selected[id] = true
+	}
+	for i, b := range m.Blocks {
+		item, ok := conversionItem(b)
+		if !ok {
+			continue
+		}
+		keys = append(keys, [2]string{b.ID, item.SourceHash})
+		positions = append(positions, i)
+		if (selected[b.ID] || waiting && len(selected) == 0) && item.Conversion == conversionOCR && translatableBlock(b) {
+			dependencies = append(dependencies, item.key())
+		}
+	}
+	rows, err := tx.Query(`SELECT k.key, t.status FROM json_each(?) k LEFT JOIN translations t
+ ON t.document_id=? AND t.block_id=json_extract(k.value,'$[0]') AND t.source_hash=json_extract(k.value,'$[1]')
+ WHERE t.conversion_page IS NULL OR t.status='idle'`, jsonText(keys), doc)
+	if err != nil {
+		return nil, err
+	}
+	var missing, unindexed []int
+	for rows.Next() {
+		var i int
+		var status sql.NullString
+		if err = rows.Scan(&i, &status); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if !status.Valid || status.String == "idle" {
+			missing = append(missing, positions[i])
+		} else {
+			unindexed = append(unindexed, positions[i])
+		}
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, pos := range unindexed {
+		b := m.Blocks[pos]
+		item, _ := conversionItem(b)
+		if _, err = tx.Exec("UPDATE translations SET conversion_page=?,layout_order=? WHERE document_id=? AND block_id=? AND source_hash=?", b.Page, pos, doc, b.ID, item.SourceHash); err != nil {
+			return nil, err
+		}
+	}
+	var queued []TranslationBlock
+	for _, pos := range missing {
+		b := m.Blocks[pos]
+		item, _ := conversionItem(b)
+		item.Status = "pending"
+		if _, err = admitConversion(tx, doc, item, b.Page, pos, false); err != nil {
+			return nil, err
+		}
+		queued = append(queued, item)
+	}
+	if waiting || len(selected) > 0 {
+		if err = markOCRDependencies(tx, doc, dependencies, true); err != nil {
+			return nil, err
+		}
+		err = wakeResolvedOCR(tx, p)
+	}
+	return queued, err
+}
+
 // Include settled rows: a crash may have happened after the last result or
 // layout seal, leaving no pending work to drive another progress update.
 func (s *processingService) recoverConversions() {
 	rows, err := s.Store.DB.Query(`SELECT document_id FROM document_processing WHERE json_extract(body,'$.converting') IS NOT NULL
+ UNION SELECT p.document_id FROM document_processing p JOIN documents d ON d.id=p.document_id WHERE d.by_chapter=1 AND d.type='pdf'
  UNION SELECT document_id FROM translations WHERE json_extract(body,'$.conversion') IN (?,?,?)`, conversionFormula, conversionTable, conversionOCR)
 	if err != nil {
 		s.diagnosticEvent(slog.LevelError, "paddle_vl.recovery_failed", "phase", "list")
@@ -678,7 +752,7 @@ func (s *processingService) recoverConversions() {
 		s.diagnosticEvent(slog.LevelError, "paddle_vl.recovery_failed", "phase", "scan")
 	}
 	for _, doc := range documents {
-		if err := s.recoverDocumentConversions(doc); err != nil {
+		if err := s.recoverDocumentConversions(doc); err != nil && !errors.Is(err, os.ErrNotExist) {
 			s.diagnosticEvent(slog.LevelError, "paddle_vl.recovery_failed", "phase", "reconcile", "documentId", doc)
 		}
 	}
@@ -690,52 +764,33 @@ func (s *processingService) recoverDocumentConversions(doc string) error {
 	if err != nil {
 		return err
 	}
-	current, err := s.Store.processing(doc)
-	if err != nil {
-		return err
-	}
-	waiting := strings.HasPrefix(current.WaitReason, ocrWaitPrefix)
-	var scope translationScopeState
-	if waiting {
-		scope, err = s.inspectTranslationScope(current, nil)
-		if err != nil {
-			return err
-		}
-	}
-	return s.reconcileConversionsLocked(doc, m, func(tx *sql.Tx, p *Processing) error {
-		p.Converting = nil
-		// Pre-index databases and interrupted admissions can have no flags or
-		// obsolete ones. Rebuild the complete selection before deciding to wake.
-		if waiting {
-			if err := markOCRDependencies(tx, doc, scope.dependencies, true); err != nil {
-				return err
-			}
-		}
-		var missing bool
-		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM translations WHERE document_id=? AND conversion_page IS NULL AND json_extract(body,'$.conversion') IS NOT NULL)", doc).Scan(&missing); err != nil {
-			return err
-		}
-		if missing {
-			for i, b := range m.Blocks {
-				if item, ok := conversionItem(b); ok {
-					if _, err := tx.Exec("UPDATE translations SET conversion_page=?,layout_order=? WHERE document_id=? AND block_id=? AND source_hash=? AND conversion_page IS NULL", b.Page, i, doc, b.ID, item.SourceHash); err != nil {
-						return err
-					}
-				}
-			}
+	return s.reconcilePublishedLocked(doc, m, true)
+}
 
-			if _, err := tx.Exec(`UPDATE translations SET status='idle',ocr_required=NULL,body=json_set(json_remove(body,'$.claim'),'$.status','idle')
- WHERE document_id=? AND status IN ('running','pending') AND conversion_page IS NULL AND json_extract(body,'$.conversion') IS NOT NULL`, doc); err != nil {
-				return err
-			}
-		}
-		if err := wakeResolvedOCR(tx, p); err != nil {
+// Only startup owns abandoned claims. Live publication and foreground repair
+// never revoke leases on crops that still belong to the current manifest.
+func (s *processingService) reconcilePublishedLocked(doc string, m layoutManifest, startup bool) error {
+	var queued []TranslationBlock
+	err := s.reconcileConversionsLocked(doc, m, func(tx *sql.Tx, p *Processing) error {
+		var err error
+		queued, err = repairPublishedConversions(tx, p, m)
+		if err != nil || !startup {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE translations SET status='pending',body=json_set(json_remove(body,'$.claim','$.error','$.tableMarkdown','$.formulaMarkdown'),'$.status','pending')
+		p.Converting = nil
+		if _, err = tx.Exec(`UPDATE translations SET status='idle',ocr_required=NULL,body=json_set(json_remove(body,'$.claim'),'$.status','idle')
+ WHERE document_id=? AND status IN ('running','pending') AND conversion_page IS NULL AND json_extract(body,'$.conversion') IS NOT NULL`, doc); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE translations SET status='pending',body=json_set(json_remove(body,'$.claim','$.error','$.tableMarkdown','$.formulaMarkdown'),'$.status','pending')
  WHERE document_id=? AND status='running' AND json_extract(body,'$.conversion') IN (?,?,?)`, doc, conversionFormula, conversionTable, conversionOCR)
 		return err
 	})
+	if err == nil && len(queued) > 0 {
+		signalWork(s.conversionWake)
+		s.translation.publishChanges(doc, queued)
+	}
+	return err
 }
 
 // requestConversions queues one block's image work immediately: it neither

@@ -526,6 +526,78 @@ func TestPublishedCropAdmissionSerializesTranslation(t *testing.T) {
 	}
 }
 
+func TestBookPublishedBeforeConversionCommit(t *testing.T) {
+	for _, mode := range []string{"startup", "chapter"} {
+		t.Run(mode, func(t *testing.T) {
+			s, p := processingFixture(t)
+			if _, err := s.Store.DB.Exec("UPDATE documents SET by_chapter=1"); err != nil {
+				t.Fatal(err)
+			}
+			work := t.TempDir()
+			b := PDFBlock{ID: "p1-b1", Page: 1, Label: "text", OCR: true, Image: "assets/p1-b1.png", Bounds: pdfPageBounds{Width: 1, Height: 1}}
+			formula := b
+			formula.ID, formula.Label, formula.Image, formula.OCR = "p1-b2", "display_formula", "assets/p1-b2.png", false
+			m := layoutManifest{Pages: 1, Blocks: []PDFBlock{b, formula}}
+			for name, body := range map[string]string{"manifest.json": jsonText(m), b.Image: "scan", formula.Image: "formula"} {
+				if err := atomicFile(filepath.Join(work, name), []byte(body)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Abort the counter write after the rename and both row inserts.
+			if _, err := s.Store.DB.Exec(`CREATE TRIGGER abort_progress BEFORE UPDATE ON document_processing BEGIN SELECT RAISE(ABORT,'interrupted'); END`); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.processing.publishLayout(t.Context(), "doc", work, layoutTarget{pages: 1}); err == nil {
+				t.Fatal("expected interrupted publication")
+			}
+			if _, err := s.Store.DB.Exec("DROP TRIGGER abort_progress"); err != nil {
+				t.Fatal(err)
+			}
+			if rows, err := loadTranslationRows(s.Store.DB, "doc", nil, false); err != nil || len(rows.current) != 0 {
+				t.Fatal("partial admission", rows, err)
+			}
+			if mode == "startup" {
+				p.Phase, p.Status, p.WaitReason = "translating", "waiting", ocrWait(b.ID)
+				p.Translating = &ProcessingStage{Status: "waiting"}
+				p.TranslationBlocks = []string{b.ID}
+				if err := s.Store.saveProcessing(p); err != nil {
+					t.Fatal(err)
+				}
+				s.processing.recoverConversions()
+				s.processing.recoverConversions()
+			} else {
+				if result, err := s.translation.submitTranslation(translationRequest{document: "doc", chapter: &PageRange{1, 1}}); err != nil || result.Queued != 1 {
+					t.Fatal(result, err)
+				}
+			}
+			p, err := s.Store.processing("doc")
+			if err != nil || p.ConversionsTotal != 2 || p.ConversionsDone != 0 || mode == "startup" && p.Status != "waiting" {
+				t.Fatal(p, err)
+			}
+			var required int
+			if err = s.Store.DB.QueryRow("SELECT count(*) FROM translations WHERE ocr_required=1 AND block_id=?", b.ID).Scan(&required); err != nil || required != 1 {
+				t.Fatal(required, err)
+			}
+			doc, block, claim, ok := s.processing.claimForTest(t)
+			if !ok || block.ID != b.ID {
+				t.Fatal(block)
+			}
+			if _, err := s.Store.DB.Exec("DELETE FROM translations WHERE block_id=?", formula.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.translation.submitTranslation(translationRequest{document: doc, chapter: &PageRange{1, 1}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.processing.conversionReady(doc, claim); err != nil {
+				t.Fatal("live claim revoked", err)
+			}
+			if _, block, _, ok := s.processing.claimForTest(t); !ok || block.ID != formula.ID {
+				t.Fatal("missing formula", block)
+			}
+		})
+	}
+}
+
 func TestMixedChapterIncludesAlreadyFailedScan(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	scan, plain := m.Blocks[0], m.Blocks[1]

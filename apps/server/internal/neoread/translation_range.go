@@ -81,6 +81,8 @@ func (s *translationService) respondTranslation(w http.ResponseWriter, req trans
 // A plan is a proposed state transition. Constructing it neither cancels a
 // worker nor writes anything. Only an accepted plan may cross the join barrier.
 type translationPlan struct {
+	repairLayout               *layoutManifest
+	conversions                []TranslationBlock
 	ocrKeys                    []translationKey
 	newTranslation             bool
 	restart                    *translationRunOptions
@@ -249,6 +251,14 @@ func (s *translationService) planTranslation(req translationRequest, afterLayout
 	if err != nil {
 		return plan, err
 	}
+	for _, b := range input.Blocks {
+		if item, ok := conversionItem(b); ok {
+			if row, found := rows.current[item.key()]; !found || row.Status == "idle" {
+				plan.repairLayout = &m
+				break
+			}
+		}
+	}
 	if plan.preempt {
 		previous := layout.selectIDs(p.TranslationBlocks)
 		if err := s.applyOCR(d.ID, previous.Blocks); err != nil {
@@ -296,9 +306,6 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 		if b.ocrDependency == "" {
 			continue
 		}
-		if b.ocrDependency == "idle" {
-			return translationPlan{}, translationRejection{409, "文字识别任务尚未就绪"}
-		}
 		if b.ocrDependency != "failed" {
 			item, _ := conversionItem(b)
 			plan.ocrKeys = append(plan.ocrKeys, item.key())
@@ -330,6 +337,10 @@ func (plan translationPlan) queueText(req translationRequest, p Processing, inpu
 		}
 	}
 	if len(scope) == 0 && !afterLayout {
+		if plan.repairLayout != nil && !plan.preempt {
+			plan.state, plan.newTranslation = p, false
+			return plan, nil
+		}
 		return translationPlan{}, nil
 	}
 	p.Chapter = nil

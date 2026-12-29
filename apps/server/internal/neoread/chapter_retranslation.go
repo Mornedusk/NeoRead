@@ -31,7 +31,7 @@ func writeTextRow(tx *sql.Tx, id string, item TranslationBlock) error {
 	return err
 }
 
-func (plan translationPlan) write(tx *sql.Tx) error {
+func (plan *translationPlan) write(tx *sql.Tx) error {
 	id := plan.state.DocumentID
 	var active bool
 	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM documents WHERE id=? AND type='pdf' AND deleted_at='')", id).Scan(&active); err != nil {
@@ -39,6 +39,20 @@ func (plan translationPlan) write(tx *sql.Tx) error {
 	}
 	if !active {
 		return translationRejection{404, "文档不存在"}
+	}
+	if plan.repairLayout != nil {
+		queued, err := repairPublishedConversions(tx, &plan.state, *plan.repairLayout)
+		if err != nil {
+			return err
+		}
+		plan.conversions = queued
+		counts, err := readConversionCounts(tx, id, *plan.repairLayout)
+		if err != nil {
+			return err
+		}
+		if err := counts.project(tx, &plan.state); err != nil {
+			return err
+		}
 	}
 	if err := plan.writeRows(tx, id); err != nil {
 		return err
@@ -108,7 +122,7 @@ func (s *translationService) commitTranslationPlan(plan translationPlan) error {
 		return err
 	}
 	s.Store.recordProcessing(plan.state, &plan)
-	s.publishChanges(plan.state.DocumentID, append(plan.restore, plan.pending...))
+	s.publishChanges(plan.state.DocumentID, append(append(plan.restore, plan.pending...), plan.conversions...))
 	return nil
 }
 
