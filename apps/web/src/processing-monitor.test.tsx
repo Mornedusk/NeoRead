@@ -75,11 +75,7 @@ function Probe({
   return (
     <>
       <div onClick={selectDocument} onDoubleClick={openDocument}>
-        <ProcessingMonitor
-          placement={placement}
-          job={jobs[0]}
-          onSettings={settings}
-        />
+        <ProcessingMonitor placement={placement} job={jobs[0]} />
       </div>
       <Manager jobs={jobs} />
     </>
@@ -142,9 +138,45 @@ it.each(["row", "cover", "reader"] as const)(
     expect(host.querySelector("#processing-center")).toBeNull();
   },
 );
-it("lets the reader receive pointer events underneath the floating progress except on quick actions", () => {
+it.each(["row", "cover", "reader"] as const)(
+  "keeps the measured %s bar read-only across translation states",
+  async (placement) => {
+    for (const status of ["running", "paused", "failed", "waiting"] as const) {
+      job = {
+        ...initial,
+        phase: "translating",
+        status,
+        startedAt: "2026-12-28T00:00:00Z",
+        translationsDone: 4,
+        translationsTotal: 10,
+        telemetry: { translation: metrics(4, 2, 2000) },
+      };
+      await act(async () =>
+        root.render(<ProcessingMonitor job={job} placement={placement} />),
+      );
+      const bar = host.querySelector<HTMLElement>(".monitor-summary")!;
+      expect(host.querySelector("button, [data-row-action]")).toBeNull();
+      expect(bar.dataset.active).toBe(String(status === "running"));
+      expect(bar.querySelector<HTMLElement>(".monitor-fill")!.style.width).toBe(
+        "40%",
+      );
+      expect(
+        bar.querySelector<HTMLElement>(".monitor-ridge")!.style.clipPath,
+      ).toMatch(/^polygon\(0% 100%,0% 100%,40% [\d.]+%,40% 100%\)$/);
+    }
+  },
+);
+it("passes pointer events through all three progress surfaces", () => {
   expect(css).toMatch(/\.recognition-progress\s*{[^}]*pointer-events: none;/);
-  expect(css).toMatch(/\.monitor-quick\s*{[^}]*pointer-events: auto;/);
+  expect(readFileSync("apps/web/src/styles/covers.css", "utf8")).toMatch(
+    /\.cover-processing\s*{[^}]*pointer-events: none;/,
+  );
+  expect(readFileSync("apps/web/src/styles/papers.css", "utf8")).toMatch(
+    /\.paper-title-processing\s*{[^}]*pointer-events: none;/,
+  );
+  expect(css).toMatch(
+    /\.monitor-summary\[data-active="true"\] \.monitor-fill::after\s*{[^}]*animation: processing-light/,
+  );
 });
 it("shares measurements across inline progress and the task center without opening the paper", async () => {
   await act(async () => root.render(<Probe />));
@@ -335,22 +367,20 @@ it("routes assistant waits to AI settings", async () => {
   await act(async () => root.render(<Probe />));
   await expand();
   await act(async () =>
-    panel().querySelector<HTMLButtonElement>(".monitor-quick")!.click(),
+    panel()
+      .querySelector<HTMLButtonElement>('[aria-label="前往 AI 设置"]')!
+      .click(),
   );
   expect(settings).toHaveBeenCalledOnce();
   expect(openDocument).not.toHaveBeenCalled();
 });
-it("reserves separate grid cells for narrow cover labels, percentages and controls", () => {
+it("lays out narrow cover labels, percentages, counts and rates in two columns", () => {
   const container = (width: number) =>
     css.split(`@container (width < ${width}px) {`)[1].split(/\n}/)[0];
   const narrow = container(172);
-  expect(narrow).toContain("grid-template-columns: minmax(0, 1fr) auto auto;");
+  expect(narrow).toContain("grid-template-columns: minmax(0, 1fr) auto;");
   expect(narrow).not.toContain("margin-right: auto");
-  const cells = [
-    ".monitor-label",
-    ".monitor-line strong",
-    ".monitor-line > .monitor-quick",
-  ];
+  const cells = [".monitor-label", ".monitor-line strong"];
   cells.forEach((selector, index) => {
     const rule = narrow.split(selector + " {")[1].split("}")[0];
     expect(rule).toContain(`grid-column: ${index + 1};`);
@@ -358,8 +388,8 @@ it("reserves separate grid cells for narrow cover labels, percentages and contro
   });
   expect(narrow).toMatch(/\.monitor-label\s*{[^}]*margin-right: 0;/);
   expect(narrow).toMatch(/\.monitor-label\s*{[^}]*max-width: 100%;/);
-  expect(narrow).toMatch(/\.monitor-count\s*{[^}]*grid-column: 1 \/ 3;/);
-  expect(narrow).toMatch(/\.monitor-rate\s*{[^}]*grid-column: 3 \/ -1;/);
+  expect(narrow).toMatch(/\.monitor-count\s*{[^}]*grid-column: 1 \/ 2;/);
+  expect(narrow).toMatch(/\.monitor-rate\s*{[^}]*grid-column: 2 \/ -1;/);
   const tiny = container(117);
   expect(tiny).toMatch(/\.monitor-count\s*{[^}]*grid-column: 1 \/ -1;/);
   expect(tiny).toMatch(/\.monitor-rate\s*{[^}]*grid-row: 3;/);
@@ -370,9 +400,7 @@ it("uses the app motion preference and drops a completed cover immediately", asy
   expect(document.documentElement.dataset.reducedMotion).toBe("true");
   const draw = () =>
     act(async () =>
-      root.render(
-        <ProcessingMonitor placement="cover" job={job} onSettings={settings} />,
-      ),
+      root.render(<ProcessingMonitor placement="cover" job={job} />),
     );
   await draw();
   expect(host.querySelector(".cover-processing")).toBeTruthy();
@@ -388,22 +416,20 @@ it("uses the app motion preference and drops a completed cover immediately", asy
   expect(css).toContain("prefers-reduced-motion");
 });
 
-it("shares the retry lock between the failed stage and its task row", async () => {
+it("locks the only retry action in the task center until refresh", async () => {
   job = { ...initial, status: "failed", detail: "解析失败" };
   await act(async () => root.render(<Probe />));
   await expand();
   expect(panel().dataset.tone).toBe("critical");
-  act(() =>
-    panel().querySelector<HTMLButtonElement>(".monitor-quick")!.click(),
-  );
+  const retry = panel().querySelector<HTMLButtonElement>(
+    '[aria-label="重试解析"]',
+  )!;
+  act(() => retry.click());
   expect(api.process).toHaveBeenCalledExactlyOnceWith("doc");
-  expect(
-    panel().querySelector<HTMLButtonElement>(".monitor-quick")!.disabled,
-  ).toBe(true);
-  expect(
-    host.querySelector<HTMLButtonElement>('[aria-label="重试解析"]')!.disabled,
-  ).toBe(true);
+  expect(host.querySelectorAll('[aria-label="重试解析"]')).toHaveLength(1);
+  expect(retry.disabled).toBe(true);
   await act(async () => {});
+  expect(retry.disabled).toBe(false);
   expect(openDocument).not.toHaveBeenCalled();
 });
 async function checkIsolatedAction(selector: string) {
@@ -414,18 +440,6 @@ async function checkIsolatedAction(selector: string) {
   expect(openDocument).not.toHaveBeenCalled();
   expect(host.querySelector("#processing-center")).toBeNull();
 }
-it("isolates the row retry button", async () => {
-  job = { ...initial, status: "failed" };
-  await act(async () => root.render(<Probe />));
-  await checkIsolatedAction('button[aria-label="重试解析"]');
-  expect(api.process).toHaveBeenCalledExactlyOnceWith("doc");
-});
-it("keeps the reader settings button interactive", async () => {
-  job = { ...initial, phase: "translating", status: "waiting" };
-  await act(async () => root.render(<Probe placement="reader" />));
-  await checkIsolatedAction('button[aria-label="前往 AI 设置"]');
-  expect(settings).toHaveBeenCalledOnce();
-});
 it.each(["row", "cover"] as const)(
   "isolates manual translation on the %s",
   async (placement) => {
@@ -652,11 +666,7 @@ it("updates only the subscribed document on a telemetry-only poll", async () => 
               if (id === "other") other();
             }}
           >
-            <ProcessingMonitor
-              placement="row"
-              job={row}
-              onSettings={settings}
-            />
+            <ProcessingMonitor placement="row" job={row} />
           </Profiler>
         ))}
         <Manager jobs={jobs} />
@@ -689,7 +699,7 @@ it.each(["waiting", "running"] as const)(
     const pause = () =>
       panel().querySelector<HTMLButtonElement>('[aria-label="暂停翻译"]');
     expect(pause()).toBeNull();
-    expect(host.querySelector(".monitor-quick")).toBeNull();
+    expect(host.querySelector(".monitor-summary button")).toBeNull();
     await act(async () =>
       panel().querySelectorAll<HTMLButtonElement>("ol button")[2].click(),
     );

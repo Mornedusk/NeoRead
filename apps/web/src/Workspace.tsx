@@ -340,9 +340,6 @@ export function Workspace({
                 placement="reader"
                 key={doc.id}
                 job={processing}
-                onSettings={() =>
-                  openSettings({ tab: "agent", anchor: "settings-task-models" })
-                }
               />
             )}
             <SelectionTools

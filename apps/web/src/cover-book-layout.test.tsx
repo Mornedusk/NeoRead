@@ -24,11 +24,7 @@ const book = (bookLayout?: Processing["bookLayout"]): Processing => ({
 });
 let root: Root, host: HTMLDivElement;
 const render = (job: Processing) =>
-  act(() =>
-    root.render(
-      <ProcessingMonitor placement="cover" job={job} onSettings={() => {}} />,
-    ),
-  );
+  act(() => root.render(<ProcessingMonitor placement="cover" job={job} />));
 beforeEach(() => {
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -85,16 +81,8 @@ it("shows local recognition from warmup through completion while translation is 
     act(() =>
       root.render(
         <>
-          <ProcessingMonitor
-            placement="reader"
-            onSettings={() => {}}
-            job={job}
-          />
-          <ProcessingMonitor
-            placement="cover"
-            job={job}
-            onSettings={() => {}}
-          />
+          <ProcessingMonitor placement="reader" job={job} />
+          <ProcessingMonitor placement="cover" job={job} />
         </>,
       ),
     );
@@ -127,7 +115,6 @@ it("does not flash completed recognition when opening a document", () => {
     root.render(
       <ProcessingMonitor
         placement="reader"
-        onSettings={() => {}}
         job={{
           ...book(),
           converting: { status: "complete", detail: "" },

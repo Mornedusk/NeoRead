@@ -15,7 +15,6 @@ export function PaperCard({
   translationLine,
   authorLine,
   percent,
-  onSettings,
 }: {
   doc: Document;
   job?: Processing;
@@ -23,7 +22,6 @@ export function PaperCard({
   translationLine: React.ReactNode;
   authorLine: React.ReactNode;
   percent: number;
-  onSettings: () => void;
 }) {
   return (
     <>
@@ -34,13 +32,7 @@ export function PaperCard({
           <BookCoverImage doc={doc} />
           <div className="cover-title">{doc.title}</div>
         </div>
-        {job && (
-          <ProcessingMonitor
-            placement="cover"
-            job={job}
-            onSettings={onSettings}
-          />
-        )}
+        {job && <ProcessingMonitor placement="cover" job={job} />}
       </div>
       <div className="paper-card-titles">
         {title}

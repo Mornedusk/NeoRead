@@ -416,9 +416,6 @@ export function App() {
                 openDocument={openDocument}
                 navOpen={nav}
                 onToggleNav={() => setNav(!nav)}
-                onSettings={() =>
-                  openSettings({ tab: "agent", anchor: "settings-task-models" })
-                }
               />
             </div>
           </LibraryIndex>

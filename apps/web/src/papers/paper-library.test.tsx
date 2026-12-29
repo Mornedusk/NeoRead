@@ -1010,7 +1010,7 @@ it("tags a paper and collects it in a smart tag category", async () => {
 });
 
 it.each(["card", "table"] as const)(
-  "retries a failed translation in %s view without opening the paper or posting twice",
+  "passes clicks on a failed translation through to the paper in %s view",
   async (layout) => {
     jobs = new Map([
       [
@@ -1038,15 +1038,16 @@ it.each(["card", "table"] as const)(
       });
       root.render(<Harness />);
     });
-    const retry = row(
+    const progress = row(
       "Attention Is All You Need",
-    ).querySelector<HTMLButtonElement>('[aria-label="重试翻译"]')!;
-    expect(retry).not.toBeNull();
+    ).querySelector<HTMLElement>(".monitor-summary")!;
+    expect(progress.textContent).toContain("翻译失败");
+    expect(progress.querySelector("button")).toBeNull();
     if (layout === "card") {
       const frame = row("Attention Is All You Need").querySelector(
         ".paper-cover-frame",
       )!;
-      expect(frame.querySelector(".cover-processing")?.contains(retry)).toBe(
+      expect(frame.querySelector(".cover-processing")?.contains(progress)).toBe(
         true,
       );
       expect(
@@ -1056,21 +1057,18 @@ it.each(["card", "table"] as const)(
       ).not.toBeNull();
       expect(frame.querySelector('[aria-label$="的更多操作"]')).toBeNull();
     }
-    act(() => {
-      retry.click();
-      retry.click();
-    });
-    expect(api.process).toHaveBeenCalledExactlyOnceWith("a");
-    expect(retry.disabled).toBe(true);
-    await act(async () => {});
-    expect(retry.disabled).toBe(false);
-    expect(usePaperUI.getState().selectedId).toBeNull();
-    expect(open).not.toHaveBeenCalled();
+    await act(async () => progress.click());
+    expect(usePaperUI.getState().selectedId).toBe("a");
+    await act(async () =>
+      progress.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
+    );
+    expect(open).toHaveBeenCalledExactlyOnceWith(docs[0]);
+    expect(api.process).not.toHaveBeenCalled();
   },
 );
 
 it.each(["card", "table"] as const)(
-  "shows an icon-only parsing retry beside the failure in %s view",
+  "shows a read-only parsing failure in %s view",
   async (layout) => {
     jobs = new Map([
       [
@@ -1097,19 +1095,9 @@ it.each(["card", "table"] as const)(
       root.render(<Harness />);
     });
     const paper = row("Attention Is All You Need");
-    const retry = paper.querySelector<HTMLButtonElement>(
-      '[aria-label="重试解析"]',
-    )!;
-    expect(retry.textContent).toBe("");
-    expect(retry.parentElement?.textContent).toContain("解析失败");
-    act(() => {
-      retry.click();
-      retry.click();
-    });
-    expect(api.process).toHaveBeenCalledExactlyOnceWith("a");
-    expect(retry.disabled).toBe(true);
-    await act(async () => {});
-    expect(retry.disabled).toBe(false);
+    expect(paper.querySelector(".monitor-label")?.textContent).toBe("解析失败");
+    expect(paper.querySelector(".monitor-summary button")).toBeNull();
+    expect(api.process).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
   },
 );

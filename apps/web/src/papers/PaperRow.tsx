@@ -90,7 +90,6 @@ export const PaperRow = memo(function PaperRow({
   showBilingualTitles: boolean;
   fillTableSpace: boolean;
   events: {
-    onSettings: () => void;
     dragIds: (id: string) => string[];
     onActivate: (
       doc: Document,
@@ -200,13 +199,7 @@ export const PaperRow = memo(function PaperRow({
   );
   const counts = (
     <>
-      {!columns && (
-        <ProcessingMonitor
-          placement="row"
-          job={job}
-          onSettings={events.onSettings}
-        />
-      )}
+      {!columns && <ProcessingMonitor placement="row" job={job} />}
       {doc.noteCount > 0 && (
         <span title={`${doc.noteCount} 条批注`}>
           <StickyNote className="size-3" />
@@ -382,11 +375,7 @@ export const PaperRow = memo(function PaperRow({
                   <div className="paper-table-title-stack">
                     <div className="paper-table-title-content">
                       {title}
-                      <ProcessingMonitor
-                        placement="row"
-                        job={job}
-                        onSettings={events.onSettings}
-                      />
+                      <ProcessingMonitor placement="row" job={job} />
                     </div>
                     {translationLine}
                     {authorLine}
@@ -440,7 +429,6 @@ export const PaperRow = memo(function PaperRow({
               translationLine={translationLine}
               authorLine={authorLine}
               percent={percent}
-              onSettings={events.onSettings}
             />
           </>
         ) : (

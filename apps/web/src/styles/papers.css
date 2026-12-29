@@ -440,6 +440,7 @@ body[data-resizing] * {
 }
 .paper-title-processing {
   position: relative;
+  pointer-events: none;
   flex: 0 1 186px;
   min-width: 88px;
   width: 186px;

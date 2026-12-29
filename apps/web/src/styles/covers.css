@@ -50,6 +50,7 @@
 }
 .cover-processing {
   position: absolute;
+  pointer-events: none;
   left: 12px;
   right: 12px;
   bottom: 12px;
@@ -115,5 +116,6 @@
 }
 
 .cover-processing > .cover-analyze {
+  pointer-events: auto;
   bottom: calc(100% + 6px);
 }

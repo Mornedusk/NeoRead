@@ -244,7 +244,6 @@ export default function CoverProcessingPreview() {
             <ProcessingMonitor
               placement="reader"
               job={jobsById.get(reading.id)}
-              onSettings={settings}
             />
           </div>
           <h2>{reading.title}</h2>
@@ -273,7 +272,6 @@ export default function CoverProcessingPreview() {
                 <ProcessingMonitor
                   placement="cover"
                   job={jobsById.get(doc.id)}
-                  onSettings={settings}
                 />
               </div>
             ))}

@@ -53,7 +53,6 @@ export interface PaperLibraryProps {
   openDocuments?: OpenBatch;
   navOpen: boolean;
   onToggleNav: () => void;
-  onSettings?: () => void;
 }
 
 export function PaperLibrary({
@@ -65,7 +64,6 @@ export function PaperLibrary({
   openDocuments,
   navOpen,
   onToggleNav,
-  onSettings,
 }: PaperLibraryProps) {
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
   // Default to recent activity, newest first; an import counts as the first open.
@@ -292,7 +290,6 @@ export function PaperLibrary({
             ui={ui}
             selected={selected}
             jobs={jobs}
-            onSettings={onSettings}
             journalRankConfig={journalRankConfig}
             openDocument={openDocument}
             actions={actions}

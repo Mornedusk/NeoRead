@@ -62,7 +62,6 @@ export function PaperList({
   ui,
   selected,
   jobs,
-  onSettings,
   journalRankConfig,
   openDocument,
   actions,
@@ -86,7 +85,6 @@ export function PaperList({
   ui: ReturnType<typeof usePaperUI.getState>;
   selected: Document | undefined;
   jobs: Map<string, Processing>;
-  onSettings: (() => void) | undefined;
   journalRankConfig: RankSnapshot | null;
   openDocument: (doc: Document) => void;
   actions: PaperMenuActions;
@@ -195,7 +193,6 @@ export function PaperList({
           ? tagFilter.tags
           : [...tagFilter.tags, tag],
       }),
-    onSettings: () => onSettings?.(),
     dragIds: (id: string) => (picked.has(id) ? [...picked] : [id]),
   });
   const renderRow = (

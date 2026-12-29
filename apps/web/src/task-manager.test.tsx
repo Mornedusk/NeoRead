@@ -113,7 +113,6 @@ function Window({
             key={j.documentId}
             placement={view === "library" ? "cover" : "reader"}
             job={j}
-            onSettings={openSettings}
           />
         ))}
       </main>

@@ -19,7 +19,6 @@ import {
 type MonitorProps = {
   job?: Processing;
   placement: "reader" | "row" | "cover";
-  onSettings: () => void;
 };
 function shortLabel(s: Stage, job: Processing, reader: boolean) {
   const name =
@@ -47,7 +46,7 @@ export function TaskAction({
 }: {
   job: Processing;
   stage: Stage;
-  onSettings: () => void;
+  onSettings?: () => void;
   compact?: boolean;
 }) {
   const command = pipeline(job).commands[stage.key];
@@ -75,13 +74,13 @@ export function TaskAction({
       variant={compact ? "ghost" : "secondary"}
       aria-label={label}
       title={label}
-      className={compact ? "monitor-quick" : "disabled:pointer-events-auto"}
+      className={compact ? "text-(--tone)" : "disabled:pointer-events-auto"}
       data-row-action
       disabled={command !== "settings" && disabled}
       onDoubleClick={(e) => e.stopPropagation()}
       onClick={(e) => {
         e.stopPropagation();
-        if (command === "settings") onSettings();
+        if (command === "settings") onSettings?.();
         else void runTask(job, command).catch((e) => toast.error(e.message));
       }}
     >
@@ -91,11 +90,7 @@ export function TaskAction({
   );
 }
 
-export function ProcessingMonitor({
-  job,
-  placement,
-  onSettings,
-}: MonitorProps) {
+export function ProcessingMonitor({ job, placement }: MonitorProps) {
   const flow = job && pipeline(job);
   const current = flow?.current?.key;
   const [last, setLast] = useState(current);
@@ -123,12 +118,7 @@ export function ProcessingMonitor({
   if (!job || !flow) return null;
   const translate =
     !reader && !current && flow.commands.translation === "start" ? (
-      <TaskAction
-        job={job}
-        stage={flow.translation}
-        onSettings={onSettings}
-        compact={false}
-      />
+      <TaskAction job={job} stage={flow.translation} compact={false} />
     ) : null;
   const manual =
     cover && translate ? (
@@ -170,7 +160,6 @@ export function ProcessingMonitor({
         stage={stage}
         reader={reader}
         leaving={leaving}
-        onSettings={onSettings}
       />
     </div>
   );
@@ -181,13 +170,11 @@ function MonitorContent({
   stage,
   reader,
   leaving,
-  onSettings,
 }: {
   job: Processing;
   stage: Stage;
   reader: boolean;
   leaving: boolean;
-  onSettings: () => void;
 }) {
   const telemetry = useTelemetry((state) => state.get(job.documentId));
   const data = telemetry?.[stage.key] ?? stage.telemetry;
@@ -217,10 +204,6 @@ function MonitorContent({
         )}
         {rate && <span className="monitor-rate">{rate}</span>}
         <strong>{percent}</strong>
-        {!leaving &&
-          (stage.status === "failed" || stage.status === "waiting") && (
-            <TaskAction job={job} stage={stage} onSettings={onSettings} />
-          )}
       </div>
       <MiniProgress label={label} stage={stage} chart={chart} />
     </div>
