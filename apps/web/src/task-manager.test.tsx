@@ -18,7 +18,7 @@ vi.mock("@neoread/api", () => ({
   api: {
     processing: vi.fn(),
     setAssistance: vi.fn(),
-    process: vi.fn(),
+    controlProcessing: vi.fn(),
     localEngine: vi.fn(),
   },
 }));
@@ -291,10 +291,10 @@ it("waits for independent recognition, flashes for three seconds, reopens and cl
   await refresh();
   expect(panel().textContent).toContain("当前没有处理任务");
   expect(api.setAssistance).not.toHaveBeenCalled();
-  expect(api.process).not.toHaveBeenCalled();
+  expect(api.controlProcessing).not.toHaveBeenCalled();
 });
 
-it("groups actionable faults above OCR, excludes scoped actions and reports a partial retry", async () => {
+it("groups actionable faults above OCR, targets waiting translations and reports a partial retry", async () => {
   rows = [
     layout,
     { ...text, status: "waiting", waitReason: "authentication" },
@@ -318,7 +318,10 @@ it("groups actionable faults above OCR, excludes scoped actions and reports a pa
     1,
   );
   expect(panel().textContent).toContain("等待本地文字识别");
-  expect(panel().querySelector('[aria-label="暂停翻译"]')).toBeNull();
+  expect(query('[aria-label="前往 AI 设置"]').textContent).toBe("设置");
+  expect(
+    panel().querySelector('[aria-label="暂停 AI 翻译"]')?.textContent,
+  ).toBe("暂停");
   await click('[aria-label="批量操作"]');
   expect(query("[role=menu]").textContent).toContain("继续已暂停任务（1）");
   expect(query("[role=menu]").textContent).toContain("重试可重试失败项（2）");
@@ -326,14 +329,21 @@ it("groups actionable faults above OCR, excludes scoped actions and reports a pa
   expect(panel()).toBeTruthy();
   await tick(250);
   await click('[aria-label="批量操作"]');
-  vi.mocked(api.process).mockRejectedValueOnce(new Error("offline"));
+  vi.mocked(api.controlProcessing).mockRejectedValueOnce(new Error("offline"));
   await click("[role=menuitem]:last-child");
-  expect(api.process).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(api.controlProcessing).mock.calls).toEqual([
+    ["E", "translation", "retry"],
+    ["F", "layout", "retry"],
+  ]);
   expect(toast.warning).toHaveBeenCalledWith("成功 1 · 跳过 0 · 失败 1");
   await tick(250);
   await click('[aria-label="批量操作"]');
-  await click("[role=menuitem]");
-  expect(api.setAssistance).toHaveBeenCalledExactlyOnceWith("C", "resume");
+  await click("[role=menuitem]:nth-child(2)");
+  expect(api.controlProcessing).toHaveBeenLastCalledWith(
+    "C",
+    "translation",
+    "resume",
+  );
 });
 
 it.each(["queued", "running"] as const)(
@@ -349,19 +359,20 @@ it.each(["queued", "running"] as const)(
     rows = [ocr];
     await render();
     await click(".task-toggle");
-    expect(query('[aria-label="暂停识别"]').title).toBe("暂停识别");
+    expect(query('[aria-label="暂停本地识别"]').title).toBe("暂停本地识别");
     expect(query("main button")).toBeNull();
     rows = [
       {
         ...ocr,
-        conversionsPaused: true,
+        paused: { vision: true },
         converting: { status: "paused", detail: "识别已暂停" },
       },
     ];
-    await click('[aria-label="暂停识别"]');
-    expect(api.setAssistance).toHaveBeenCalledExactlyOnceWith(
+    await click('[aria-label="暂停本地识别"]');
+    expect(api.controlProcessing).toHaveBeenCalledExactlyOnceWith(
       "B",
-      "pause_conversion",
+      "vision",
+      "pause",
     );
     expect(query(".task-alert")).toBeNull();
     expect(query(".task-group h3").textContent).toBe("已暂停（1）");
@@ -370,18 +381,19 @@ it.each(["queued", "running"] as const)(
     );
     expect(query("main .monitor-label").textContent).toBe("识别已暂停");
     expect(query("main button")).toBeNull();
-    expect(query('[aria-label="继续识别"]').title).toBe("继续识别");
+    expect(query('[aria-label="继续本地识别"]').title).toBe("继续本地识别");
     await click(".task-row li:nth-child(3) button");
     expect(query(".monitor-speed").textContent).toBe("识别已暂停");
     expect(panel().textContent).not.toContain("等待本地文字识别");
     expect(query('[aria-label="前往 AI 设置"]')).toBeNull();
-    expect(query('[aria-label="继续翻译"]')).toBeNull();
+    expect(query('[aria-label="继续 AI 翻译"]')).toBeNull();
     await click(".task-row li:nth-child(2) button");
     rows = [ocr];
-    await click('[aria-label="继续识别"]');
-    expect(api.setAssistance).toHaveBeenLastCalledWith(
+    await click('[aria-label="继续本地识别"]');
+    expect(api.controlProcessing).toHaveBeenLastCalledWith(
       "B",
-      "resume_conversion",
+      "vision",
+      "resume",
     );
     expect(query(".task-group h3").textContent).toBe("进行中（1）");
     expect(panel().textContent).toContain("等待本地文字识别");
@@ -392,19 +404,20 @@ it("keeps an independently running translation active and exposes recognition on
   rows = [
     {
       ...parallel,
-      conversionsPaused: true,
+      paused: { vision: true },
       converting: { status: "paused", detail: "识别已暂停" },
     },
   ];
   await render();
   await click(".task-toggle");
   expect(query(".task-group h3").textContent).toBe("进行中（1）");
-  expect(query('[aria-label="暂停翻译"]').title).toBe("暂停翻译");
+  expect(query('[aria-label="暂停 AI 翻译"]').title).toBe("暂停 AI 翻译");
   await click(".task-row li:nth-child(2) button");
-  await click('[aria-label="继续识别"]');
-  expect(api.setAssistance).toHaveBeenCalledExactlyOnceWith(
+  await click('[aria-label="继续本地识别"]');
+  expect(api.controlProcessing).toHaveBeenCalledExactlyOnceWith(
     "B",
-    "resume_conversion",
+    "vision",
+    "resume",
   );
 });
 
@@ -417,32 +430,40 @@ it.each(["pause", "resume"] as const)(
           ...parallel,
           status: "paused",
           enabled: false,
-          conversionsPaused: true,
+          paused: { vision: true, translation: true },
           converting: { status: "paused", detail: "识别已暂停" },
         }
       : parallel;
     rows = [
-      job,
+      {
+        ...job,
+        bookLayout: {
+          status: paused ? "paused" : "running",
+          pagesDone: 30,
+          pagesTotal: 400,
+        },
+      },
       {
         ...job,
         documentId: "C",
         converting: undefined,
-        conversionsPaused: false,
+        paused: paused ? { translation: true } : undefined,
       },
     ];
     await render();
     await click(".task-toggle");
     await click('[aria-label="批量操作"]');
     expect(query("[role=menuitem]").textContent).toBe(
-      paused ? "继续已暂停任务（3）" : "暂停可暂停任务（3）",
+      paused ? "继续已暂停任务（4）" : "暂停可暂停任务（4）",
     );
     await click("[role=menuitem]");
-    expect(vi.mocked(api.setAssistance).mock.calls).toEqual([
-      ["B", paused ? "resume_conversion" : "pause_conversion"],
-      ["C", command],
-      ["B", command],
+    expect(vi.mocked(api.controlProcessing).mock.calls).toEqual([
+      ["B", "layout", command],
+      ["C", "translation", command],
+      ["B", "vision", command],
+      ["B", "translation", command],
     ]);
-    expect(toast.success).toHaveBeenCalledWith("成功 3 · 跳过 0 · 失败 0");
+    expect(toast.success).toHaveBeenCalledWith("成功 4 · 跳过 0 · 失败 0");
     expect(useTaskCenter.getState().locks.size).toBe(0);
   },
 );
@@ -454,9 +475,9 @@ it("retains stale data, locks writes until retry, and never celebrates a removal
   vi.mocked(api.processing).mockRejectedValueOnce(new Error("offline"));
   await tick(1200);
   expect(panel().textContent).toContain("进度更新失败");
-  expect(query('.task-row [aria-label="暂停翻译"]').disabled).toBe(true);
+  expect(query('.task-row [aria-label="暂停 AI 翻译"]').disabled).toBe(true);
   await click(".task-error button");
-  expect(query('.task-row [aria-label="暂停翻译"]').disabled).toBe(false);
+  expect(query('.task-row [aria-label="暂停 AI 翻译"]').disabled).toBe(false);
   await render("library", []);
   expect(useTaskCenter.getState().completed).toBe(false);
   expect(panel().textContent).toContain("当前没有处理任务");
@@ -564,7 +585,13 @@ it("never flashes on pause, total recognition failure or a disconnected transiti
   await click(".task-toggle");
   expect(query(".task-group h3").textContent).toBe("待处理（1）");
   expect(panel().textContent).toContain("识别失败");
-  expect(query('[aria-label="批量操作"]')).toBeNull();
+  expectAction("重试", "重试识别");
+  await click('[aria-label="重试识别"]');
+  expect(api.controlProcessing).toHaveBeenCalledExactlyOnceWith(
+    "B",
+    "vision",
+    "retry",
+  );
   rows = [text];
   await refresh();
   vi.mocked(api.processing).mockRejectedValueOnce(new Error("offline"));
@@ -572,4 +599,126 @@ it("never flashes on pause, total recognition failure or a disconnected transiti
   rows = [{ ...done, documentId: "B" }];
   await tick(1200);
   expect(useTaskCenter.getState().completed).toBe(false);
+});
+
+function expectAction(text: string, label: string) {
+  const buttons = panel().querySelectorAll<HTMLButtonElement>(
+    ".task-line [data-row-action]",
+  );
+  expect(buttons).toHaveLength(1);
+  const [button] = buttons;
+  expect(button.title).toBe(label);
+  expect(button.getAttribute("aria-label")).toBe(label);
+  expect(button.textContent).toBe(text);
+  expect(button.querySelector("svg.size-3")).toBeTruthy();
+  expect(button.nextElementSibling?.hasAttribute("aria-expanded")).toBe(true);
+}
+
+const bookLayout = {
+  status: "running",
+  pagesDone: 120,
+  pagesTotal: 470,
+} as const;
+const cases: [string, Processing, "layout" | "translation"][] = [
+  ["initial layout", layout, "layout"],
+  [
+    "reparse",
+    { ...text, reparsing: true, pagesDone: 120, pagesTotal: 470 },
+    "layout",
+  ],
+  ["book layout", { ...done, bookLayout }, "layout"],
+  ["running", text, "translation"],
+  [
+    "queued",
+    { ...text, status: "queued", startedAt: undefined },
+    "translation",
+  ],
+  [
+    "waiting on OCR",
+    { ...text, status: "waiting", waitReason: "ocr" },
+    "translation",
+  ],
+  ["alongside book layout", { ...text, bookLayout }, "translation"],
+  [
+    "chapter",
+    {
+      ...text,
+      chapter: { fromPage: 5, toPage: 10 },
+      translationScopeKind: "chapter",
+    },
+    "translation",
+  ],
+  [
+    "paragraph",
+    {
+      ...text,
+      enabled: false,
+      translationBlocks: ["p1"],
+      translationScopeKind: "paragraph",
+      manualTranslation: true,
+    },
+    "translation",
+  ],
+];
+it.each(cases)(
+  "targets a single visible pause and resume button for %s",
+  async (_, job, stage) => {
+    rows = [job];
+    await render();
+    await click(".task-toggle");
+    if (stage === "translation" && job.bookLayout) {
+      expectAction("暂停", "暂停版面解析");
+      await click(".task-row li:nth-child(3) button");
+    }
+    const name = stage === "layout" ? "版面解析" : " AI 翻译";
+    expectAction("暂停", "暂停" + name);
+    rows = [
+      {
+        ...job,
+        paused: { [stage]: true },
+        ...(stage === "layout" && job.bookLayout
+          ? { bookLayout: { ...job.bookLayout, status: "paused" } }
+          : { status: "paused" }),
+      },
+    ];
+    await click(".task-line [data-row-action]");
+    expectAction("继续", "继续" + name);
+    if (job.reparsing) {
+      expect(query("[aria-current=step]").textContent).toBe("版面已暂停");
+      expect(panel().textContent).toContain("120/470");
+    }
+    rows = [job];
+    await click(".task-line [data-row-action]");
+    expect(vi.mocked(api.controlProcessing).mock.calls).toEqual([
+      [job.documentId, stage, "pause"],
+      [job.documentId, stage, "resume"],
+    ]);
+    expect(api.setAssistance).not.toHaveBeenCalled();
+  },
+);
+
+it("only toggles recognition at 10% when translation was already paused", async () => {
+  const job: Processing = {
+    ...parallel,
+    status: "paused",
+    paused: { translation: true },
+    conversionsDone: 4,
+  };
+  rows = [job];
+  await render();
+  await click(".task-toggle");
+  expect(query("[aria-current=step]").textContent).toBe("公式10%");
+  expectAction("暂停", "暂停本地识别");
+  rows = [{ ...job, paused: { vision: true, translation: true } }];
+  await click(".task-line [data-row-action]");
+  expectAction("继续", "继续本地识别");
+  rows = [job];
+  await click(".task-line [data-row-action]");
+  expect(vi.mocked(api.controlProcessing).mock.calls).toEqual([
+    ["B", "vision", "pause"],
+    ["B", "vision", "resume"],
+  ]);
+  expect(api.setAssistance).not.toHaveBeenCalled();
+  await click(".task-row li:nth-child(3) button");
+  expectAction("继续", "继续 AI 翻译");
 });

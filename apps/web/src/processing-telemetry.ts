@@ -1,4 +1,8 @@
-import type { Processing, ProcessingStageTelemetry } from "@neoread/core";
+import type {
+  Processing,
+  ProcessingControlAction,
+  ProcessingStageTelemetry,
+} from "@neoread/core";
 import type { Tone } from "./tone";
 
 export const stages = {
@@ -89,23 +93,26 @@ function stage(
   };
 }
 
-// Mirrors claimProcessingSQL. This gate applies only to the main queue,
-// never to book layout or recognition, which have independent workers.
-function mainEnabled(job: Processing) {
-  return job.enabled !== false || !!job.translationBlocks?.length;
+// The foreground queue owns either layout or translation. Book layout and
+// recognition may advance independently of that queue.
+export function queueStage(job?: Processing) {
+  return job?.phase === "learning" || job?.reparsing ? "layout" : "translation";
 }
 
-function translationPaused(job: Processing) {
-  return (
-    job.status === "paused" ||
-    (!mainEnabled(job) && job.phase === "translating")
+function translationStarted(job: Processing) {
+  return Boolean(
+    job.paused?.translation ||
+    job.startedAt ||
+    job.chapter ||
+    job.translationBlocks?.length,
   );
 }
 
 export function translationWait(job: Processing) {
   if (
     job.reparsing ||
-    translationPaused(job) ||
+    job.paused?.translation ||
+    job.status === "paused" ||
     job.phase !== "translating" ||
     job.status === "failed"
   )
@@ -115,10 +122,13 @@ export function translationWait(job: Processing) {
 }
 
 function translationStatus(job: Processing): Stage["status"] {
-  if (job.reparsing) return job.status === "paused" ? "paused" : "queued";
-  if (job.phase === "learning") return "queued";
-  if (translationPaused(job))
-    return job.manualTranslation ? "unused" : "paused";
+  if (job.paused?.translation) return "paused";
+  if (queueStage(job) === "layout") return "queued";
+  if (job.status === "paused")
+    return job.phase === "translating" &&
+      (!job.manualTranslation || job.chapter || job.translationBlocks?.length)
+      ? "paused"
+      : "unused";
   if (job.status === "failed" || job.status === "waiting") return job.status;
   if (job.translating) return job.translating.status;
   if (job.phase === "ready")
@@ -126,85 +136,66 @@ function translationStatus(job: Processing): Stage["status"] {
   return job.status;
 }
 
-export type TaskCommand = "pause" | "resume" | "start" | "retry" | "settings";
+export type TaskCommand = ProcessingControlAction | "start" | "settings";
 
 function taskCommand(
   job: Processing,
   step: Stage,
   wait: ReturnType<typeof translationWait>,
 ): TaskCommand | undefined {
-  if (step.key === "vision") {
-    if (job.reparsing || !job.converting) return;
-    if (step.status === "running" || step.status === "queued") return "pause";
-    if (step.status === "paused") return "resume";
-    return;
+  if (step.key === "vision" && (job.reparsing || !job.converting)) return;
+  if (step.key === "translation") {
+    if (queueStage(job) === "layout") return;
+    if (wait === "assistant") return "settings";
+    if (wait === "ocr") return "pause";
+    if (step.status === "unused" && job.manualTranslation) return "start";
+    if (step.status === "paused" && !translationStarted(job)) return;
   }
-  if (step.key === "translation" && wait)
-    return wait === "assistant" ? "settings" : undefined;
-  const scoped =
-    job.translationScopeKind || job.translationBlocks?.length || job.chapter;
-  if (scoped) return;
-  if (
-    step.status === "failed" &&
-    job.enabled &&
-    job.status === "failed" &&
-    (step.key === "translation" || job.phase === "learning" || job.reparsing)
-  )
-    return "retry";
-  if (
-    step.key !== "translation" ||
-    job.phase !== "translating" ||
-    job.reparsing ||
-    job.bookLayout
-  )
-    return;
-  if (job.manualTranslation && step.status === "unused") return "start";
-  if (step.status === "paused" && job.startedAt) return "resume";
-  if (step.status === "running" && job.enabled) return "pause";
+  if (step.status === "running" || step.status === "queued") return "pause";
+  if (step.status === "paused") return "resume";
+  if (step.status === "failed") return "retry";
+}
+
+function layoutStatus(job: Processing): Stage["status"] {
+  if (job.bookLayout?.status === "paused") return "paused";
+  if (queueStage(job) !== "layout") return job.bookLayout?.status ?? "complete";
+  if (job.paused?.layout || job.status === "paused") return "paused";
+  // A disabled queue entry without an explicit scope cannot be claimed.
+  if (job.status === "queued" && !job.enabled && !job.translationBlocks?.length)
+    return "unused";
+  return job.status === "waiting" ? "queued" : job.status;
 }
 
 // Only published lanes participate. Placeholder stages behind layout must not
 // keep a failed or paused job in the active count.
 export function pipeline(job: Processing) {
-  const learning = job.phase === "learning" || job.reparsing;
-  const book = !learning && job.bookLayout;
-  const layoutStatus = !learning
-    ? "complete"
-    : !mainEnabled(job) && job.status === "queued"
-      ? "paused"
-      : job.status === "waiting"
-        ? "queued"
-        : job.status;
-  const layout = book
-    ? stage(
-        job,
-        "layout",
-        book.status,
-        book.pagesDone,
-        book.pagesTotal,
-        book.status === "failed" ? "打开图书或重启应用后会重新识别" : undefined,
-      )
-    : stage(
-        job,
-        "layout",
-        layoutStatus,
-        job.pagesDone,
-        job.pagesTotal,
-        learning ? job.detail : job.warning,
-      );
+  const learning = queueStage(job) === "layout";
+  const book = learning ? undefined : job.bookLayout;
+  const layout = stage(
+    job,
+    "layout",
+    layoutStatus(job),
+    book?.pagesDone ?? job.pagesDone,
+    book?.pagesTotal ?? job.pagesTotal,
+    learning
+      ? job.detail
+      : book?.status === "failed"
+        ? "可重试版面解析"
+        : job.warning,
+  );
   const vision = job.reparsing
     ? stage(job, "vision", "waiting")
     : stage(
         job,
         "vision",
-        job.converting && job.conversionsPaused
+        job.converting && job.paused?.vision
           ? "paused"
           : (job.converting?.status ?? (learning ? "queued" : "unused")),
         job.conversionsDone,
         job.conversionsTotal,
         job.converting?.detail,
       );
-  // A translation blocked on OCR follows recognition and has no independent action.
+  // OCR can block translation without pausing its own queue.
   const wait = translationWait(job);
   const ocrPaused = wait === "ocr" && vision.status === "paused";
   const translation = stage(
@@ -239,9 +230,9 @@ export function pipeline(job: Processing) {
   const failed = participating.some((s) => s.status === "failed");
   const needsAttention = failed || wait === "assistant";
   const paused =
+    layout.status === "paused" ||
     vision.status === "paused" ||
-    (translation.status === "paused" &&
-      (Boolean(job.startedAt) || job.reparsing === true));
+    (translation.status === "paused" && translationStarted(job));
   const pending = participating.some((s) => s.status === "waiting");
   const settled =
     !active &&
@@ -250,15 +241,11 @@ export function pipeline(job: Processing) {
     !pending &&
     layout.status === "complete";
   const tracked = active || needsAttention || paused || pending;
-  const order = learning ? participating : [vision, layout, translation];
   const current =
-    order.find(
-      (s) =>
-        s.status !== "complete" &&
-        s.status !== "unused" &&
-        s.status !== "paused",
+    participating.find(
+      (s) => s.status !== "complete" && s.status !== "paused",
     ) ??
-    (vision.status === "paused" ? vision : paused ? translation : undefined);
+    (paused ? participating.find((s) => s.status === "paused") : undefined);
   return {
     layout,
     vision,

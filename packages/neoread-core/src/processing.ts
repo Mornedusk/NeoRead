@@ -6,6 +6,11 @@ export type ProcessingStageTelemetry = Schemas["ProcessingStageTelemetry"];
 export type ProcessingTelemetry = Schemas["ProcessingTelemetry"];
 export type ProcessingStage = Schemas["ProcessingStage"];
 export type Processing = Schemas["Processing"];
+export type ProcessingPause = NonNullable<Processing["paused"]>;
+type ProcessingControl =
+  paths["/api/documents/{id}/processing/control"]["post"]["requestBody"]["content"]["application/json"];
+export type ProcessingControlStage = ProcessingControl["stage"];
+export type ProcessingControlAction = ProcessingControl["action"];
 export type AssistanceAction =
   paths["/api/documents/{id}/assistance"]["post"]["requestBody"]["content"]["application/json"]["action"];
 

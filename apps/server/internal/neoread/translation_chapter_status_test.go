@@ -44,6 +44,10 @@ func TestBookPDFChapterStatusReportsUnparsedAndParsingPages(t *testing.T) {
 	if _, got = requestChapterStatus(t, s, `{"fromPage":2,"toPage":5}`); !got.Parsing {
 		t.Fatalf("%+v", got)
 	}
+	controlRequest(t, s, stageLayout, "pause")
+	if _, got = requestChapterStatus(t, s, `{"fromPage":2,"toPage":5}`); !got.Parsing {
+		t.Fatal("paused chapter lost its pending layout request", got)
+	}
 	if _, got = requestChapterStatus(t, s, `{"fromPage":1,"toPage":2}`); got.Parsing || got.Unparsed != 0 {
 		t.Fatalf("%+v", got)
 	}

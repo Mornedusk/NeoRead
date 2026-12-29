@@ -24,7 +24,7 @@ type translationChapterStatus struct {
 	// Unparsed counts book PDF pages in the range that layout parsing has not
 	// reached; their paragraphs are not known yet.
 	Unparsed int `json:"unparsed"`
-	// Parsing reports that the chapter's pages are being parsed on request.
+	// Parsing includes an outstanding chapter request paused during layout.
 	Parsing bool `json:"parsing"`
 }
 
@@ -82,7 +82,7 @@ func (s *translationService) translationChapterState(w http.ResponseWriter, r *h
 	}
 	out.Unparsed = (PageRange{req.FromPage, req.ToPage}).unparsed(known)
 	if p, err := s.Store.processing(d.ID); err == nil && p.Chapter != nil &&
-		p.Phase == "learning" && (p.Status == "queued" || p.Status == "running") &&
+		p.Phase == "learning" && (p.Status == "queued" || p.Status == "running" || p.isPaused(stageLayout)) &&
 		p.Chapter.From <= req.ToPage && p.Chapter.To >= req.FromPage {
 		out.Parsing = true
 	}

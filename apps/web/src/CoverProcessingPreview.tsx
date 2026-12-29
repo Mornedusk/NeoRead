@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   defaultTheme,
-  type AssistanceAction,
   type Processing,
   type Document as Paper,
 } from "@neoread/core";
@@ -14,6 +13,7 @@ import {
   applyDocumentTheme,
   useResolvedTheme,
 } from "./appearance";
+import { pipeline } from "./processing-telemetry";
 import { ProcessingMonitor } from "./ProcessingStatus";
 import { TaskSlot } from "./TaskSlot";
 import { TaskManager } from "./TaskManager";
@@ -118,7 +118,12 @@ function mixed(): Processing[] {
   return [
     base,
     { ...text, documentId: "1", status: "failed", detail: "翻译失败" },
-    { ...text, documentId: "2", status: "paused", enabled: false },
+    {
+      ...text,
+      documentId: "2",
+      status: "paused",
+      paused: { translation: true },
+    },
     {
       ...text,
       documentId: "3",
@@ -130,7 +135,7 @@ function mixed(): Processing[] {
       documentId: "4",
       status: "waiting",
       waitReason: "ocr",
-      conversionsPaused: true,
+      paused: { vision: true },
       converting: { status: "paused", detail: "识别已暂停" },
       conversionsDone: 6,
       conversionsTotal: 12,
@@ -140,28 +145,35 @@ function mixed(): Processing[] {
 }
 function simulation(stopPlayback: () => void) {
   const data = { rows: parallel(), offline: false };
-  const change = (id: string, command: AssistanceAction | "retry") => {
+  const controlProcessing: ProcessingClient["controlProcessing"] = async (
+    id,
+    stage,
+    action,
+  ) => {
     stopPlayback();
-    const index = data.rows.findIndex((job) => job.documentId === id);
-    const job = data.rows[index];
-    if (command === "pause_conversion" || command === "resume_conversion") {
-      const paused = command === "pause_conversion";
-      data.rows[index] = {
-        ...job,
-        conversionsPaused: paused,
-        converting: {
-          status: paused ? "paused" : "running",
-          detail: paused ? "识别已暂停" : "",
-        },
-      };
-    } else {
-      data.rows[index] = {
-        ...job,
-        status: command === "pause" ? "paused" : "running",
-        enabled: command !== "pause",
-      };
+    const index = data.rows.findIndex((j) => j.documentId === id);
+    let job = structuredClone(data.rows[index]);
+    const flow = pipeline(job);
+    for (const { key } of flow.steps) {
+      if ((stage !== "all" && key !== stage) || flow.commands[key] !== action)
+        continue;
+      const pause = action === "pause";
+      const status = pause ? "paused" : "running";
+      const flags = { ...job.paused };
+      if (pause) flags[key] = true;
+      else delete flags[key];
+      job = { ...job, paused: Object.keys(flags).length ? flags : undefined };
+      if (key === "vision")
+        job.converting = { status, detail: pause ? "识别已暂停" : "" };
+      else if (key === "layout" && job.bookLayout)
+        job.bookLayout.status = status;
+      else {
+        job.status = !pause && job.waitReason === "ocr" ? "waiting" : status;
+        if (job.translating) job.translating.status = job.status;
+      }
     }
-    return data.rows[index];
+    data.rows[index] = job;
+    return job;
   };
   const plan = { device: "gpu", slots: 8 };
   const client: ProcessingClient = {
@@ -169,8 +181,17 @@ function simulation(stopPlayback: () => void) {
       if (data.offline) throw new Error("模拟断联");
       return structuredClone(data.rows);
     },
-    process: async (id) => change(id, "retry"),
-    setAssistance: async (id, command) => change(id, command),
+    controlProcessing,
+    setAssistance: async (id) => {
+      stopPlayback();
+      const index = data.rows.findIndex((j) => j.documentId === id);
+      data.rows[index] = {
+        ...data.rows[index],
+        status: "running",
+        manualTranslation: false,
+      };
+      return data.rows[index];
+    },
     localEngine: async () => ({
       phase: "ready",
       active: plan,

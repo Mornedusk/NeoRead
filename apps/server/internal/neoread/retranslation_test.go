@@ -82,7 +82,7 @@ func TestRetranslationPreservesTextFormulasAndSnapshotAcrossRestart(t *testing.T
 	if out := request(t, s, "POST", "/api/documents/doc/assistance", strings.NewReader(`{"action":"retranslate"}`)); out.Code != 409 {
 		t.Fatal("duplicate restart accepted", out.Code)
 	}
-	p = assistanceRequest(t, s, "pause")
+	p = controlRequest(t, s, stageLayout, "pause").Processing
 	if !p.isPaused(stageLayout) || !p.Retranslating {
 		t.Fatal(p)
 	}
@@ -104,7 +104,7 @@ func TestRetranslationPreservesTextFormulasAndSnapshotAcrossRestart(t *testing.T
 	if *frozen.TranslationPrompt != oldPrompt || frozen.TranslationModels["codex"] != "chosen-model" || c.TranslationModels["codex"] != "other-model" {
 		t.Fatal("snapshot not isolated")
 	}
-	p = assistanceRequest(t, reopened, "resume")
+	p = controlRequest(t, reopened, stageLayout, "resume").Processing
 	if p.Phase != "translating" || !p.Retranslating {
 		t.Fatal("resume scheduled layout again", p)
 	}

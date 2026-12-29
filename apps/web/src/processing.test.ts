@@ -91,8 +91,9 @@ it("tracks full layout publication separately from the translation queue and boo
   expect(ready.current).toBe(ready.vision);
   expect(ready.layout.status).toBe("complete");
   const paused = pipeline({ ...restart, status: "paused", enabled: false });
-  expect(paused.current).toBe(paused.translation);
-  expect(paused.translation.status).toBe("paused");
+  expect(paused.current).toBe(paused.layout);
+  expect(paused.layout.stateLabel).toBe("已暂停");
+  expect(paused.commands).toEqual({ layout: "resume" });
 });
 
 it("formats time and per-stage speed", () => {
@@ -154,7 +155,7 @@ it("classifies real lanes independently of policy, placeholders and stale transl
   expect(pipeline(text).commands).toEqual({ translation: "pause" });
   expect(
     pipeline({ ...text, enabled: false, translationBlocks: ["p"] }),
-  ).toMatchObject({ active: true, commands: {} });
+  ).toMatchObject({ active: true, commands: { translation: "pause" } });
   expect(pipeline({ ...text, status: "paused", enabled: false })).toMatchObject(
     { active: false, paused: true, commands: { translation: "resume" } },
   );
@@ -168,7 +169,11 @@ it("classifies real lanes independently of policy, placeholders and stale transl
   });
   expect(
     pipeline({ ...text, status: "waiting", waitReason: "ocr" }),
-  ).toMatchObject({ active: true, needsAttention: false, commands: {} });
+  ).toMatchObject({
+    active: true,
+    needsAttention: false,
+    commands: { translation: "pause" },
+  });
   expect(
     pipeline({ ...text, status: "waiting", waitReason: "authentication" }),
   ).toMatchObject({
@@ -179,11 +184,13 @@ it("classifies real lanes independently of policy, placeholders and stale transl
   expect(
     pipeline({ ...text, status: "failed", translationScopeKind: "chapter" })
       .commands,
-  ).toEqual({});
-  expect(pipeline({ ...text, reparsing: true }).commands).toEqual({});
+  ).toEqual({ translation: "retry" });
+  expect(pipeline({ ...text, reparsing: true }).commands).toEqual({
+    layout: "pause",
+  });
 });
 
-it("treats book layout and recognition as independent lanes without exposing main retries", () => {
+it("treats book layout and recognition as independent lanes with stage-specific retries", () => {
   const ready = {
     ...job,
     phase: "ready" as const,
@@ -194,7 +201,7 @@ it("treats book layout and recognition as independent lanes without exposing mai
       ...ready,
       bookLayout: { status: "failed", pagesDone: 0, pagesTotal: 1 },
     }),
-  ).toMatchObject({ failed: true, commands: {} });
+  ).toMatchObject({ failed: true, commands: { layout: "retry" } });
   expect(
     pipeline({ ...ready, converting: { status: "waiting", detail: "" } }),
   ).toMatchObject({ needsAttention: false, settled: false, commands: {} });
@@ -207,7 +214,7 @@ it("treats book layout and recognition as independent lanes without exposing mai
   });
 });
 
-it("pauses an OCR dependency without a translation action or assistant warning", () => {
+it("keeps an OCR-dependent translation pausable without an assistant warning", () => {
   const waiting: Processing = {
     ...job,
     phase: "translating",
@@ -216,7 +223,7 @@ it("pauses an OCR dependency without a translation action or assistant warning",
     translating: { status: "waiting", detail: "等待本地文字识别" },
     waitReason: "ocr",
     converting: { status: "paused", detail: "识别已暂停" },
-    conversionsPaused: true,
+    paused: { vision: true },
   };
   expect(translationWait(waiting)).toBe("ocr");
   const flow = pipeline(waiting);
@@ -228,15 +235,15 @@ it("pauses an OCR dependency without a translation action or assistant warning",
     needsAttention: false,
     translation: { stateLabel: "识别已暂停", detail: undefined },
   });
-  expect(flow.commands).toEqual({ vision: "resume" });
+  expect(flow.commands).toEqual({ vision: "resume", translation: "pause" });
   const resumed = pipeline({
     ...waiting,
-    conversionsPaused: false,
+    paused: undefined,
     converting: { status: "queued", detail: "" },
   });
   expect(resumed.active).toBe(true);
   expect(resumed.translation.stateLabel).toBe("等待本地文字识别");
-  expect(resumed.commands).toEqual({ vision: "pause" });
+  expect(resumed.commands).toEqual({ vision: "pause", translation: "pause" });
 });
 
 it("controls published recognition independently of the main queue and scoped translation", () => {
@@ -251,7 +258,7 @@ it("controls published recognition independently of the main queue and scoped tr
   expect(flow.paused).toBe(true);
   expect(flow.commands).toEqual({ vision: "resume" });
   expect(pipeline({ ...paused, reparsing: true }).commands).toEqual({});
-  expect(pipeline(job).commands).toEqual({});
+  expect(pipeline(job).commands).toEqual({ layout: "pause" });
   const parallel = pipeline({
     ...paused,
     phase: "translating",
@@ -260,7 +267,7 @@ it("controls published recognition independently of the main queue and scoped tr
   });
   expect(parallel.current).toBe(parallel.translation);
   expect(parallel.active).toBe(true);
-  expect(parallel.commands).toEqual({ vision: "resume" });
+  expect(parallel.commands).toEqual({ vision: "resume", translation: "pause" });
 });
 
 const recognition: Processing = {
@@ -340,8 +347,43 @@ it("flags recognition when every block failed without exposing a main retry", ()
     needsAttention: true,
     settled: false,
     tracked: true,
-    commands: {},
+    commands: { vision: "retry" },
   });
   expect(flow.current).toBe(flow.vision);
   expect(stageTone(flow.vision)).toBe("critical");
+});
+
+it("prioritizes active work, then paused layout, recognition and translation", () => {
+  const all: Processing = {
+    ...job,
+    phase: "translating",
+    status: "queued",
+    paused: { layout: true, vision: true, translation: true },
+    bookLayout: { status: "paused", pagesDone: 120, pagesTotal: 470 },
+    converting: { status: "running", detail: "" },
+    translating: { status: "waiting", detail: "" },
+    manualTranslation: true,
+    translationBlocks: ["p1"],
+    enabled: false,
+  };
+  const flow = pipeline(all);
+  expect(flow.current).toBe(flow.layout);
+  expect(flow.commands).toEqual({
+    layout: "resume",
+    vision: "resume",
+    translation: "resume",
+  });
+  expect(flow.needsAttention).toBe(false);
+  expect(flow.steps.map((s) => s.stateLabel)).toEqual([
+    "已暂停",
+    "已暂停",
+    "已暂停",
+  ]);
+  expect(pipeline({ ...all, bookLayout: undefined }).current?.key).toBe(
+    "vision",
+  );
+  expect(
+    pipeline({ ...all, paused: { layout: true, translation: true } }).current
+      ?.key,
+  ).toBe("vision");
 });

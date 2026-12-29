@@ -51,7 +51,7 @@ func TestAssistancePauseSurvivesRestart(t *testing.T) {
 	if err := s.Store.saveProcessing(p); err != nil {
 		t.Fatal(err)
 	}
-	p = assistanceRequest(t, s, "pause")
+	p = controlRequest(t, s, stageTranslation, "pause").Processing
 	s.StartProcessing(ctx)()
 	got, _ = s.Store.processing("doc")
 	if !got.isPaused(stageTranslation) || got.Status != "paused" {
@@ -81,7 +81,7 @@ func TestAssistanceJoinsProcessingWithoutCancellingChat(t *testing.T) {
 		_ = s.Store.updateProcessing(p, translationProgress)
 		s.processing.queue.finish("doc", task)
 	}()
-	got := assistanceRequest(t, s, "pause")
+	got := controlRequest(t, s, stageTranslation, "pause").Processing
 	if !got.isPaused(stageTranslation) || got.Status != "paused" {
 		t.Fatalf("stale worker overwrote pause: %+v", got)
 	}
@@ -279,5 +279,16 @@ func TestStartupKeepsLegacyProcessingRunnable(t *testing.T) {
 	s.Token = "test-secret"
 	if r := request(t, s, "POST", "/api/documents/doc/processing", nil); r.Code != 200 {
 		t.Fatalf("legacy retry: %d %s", r.Code, r.Body.String())
+	}
+}
+
+func TestAssistanceRejectsStageControl(t *testing.T) {
+	s, _ := processingFixture(t)
+	s.Token = "test-secret"
+	for _, action := range []string{"pause", "resume", "pause_conversion", "resume_conversion"} {
+		w := request(t, s, "POST", "/api/documents/doc/assistance", strings.NewReader(jsonText(map[string]string{"action": action})))
+		if w.Code != http.StatusBadRequest {
+			t.Fatal(action, w.Code, w.Body.String())
+		}
 	}
 }

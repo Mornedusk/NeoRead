@@ -5,6 +5,7 @@ import type { Processing } from "@neoread/core";
 import { api, type ChapterTranslationStatus } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import { toast } from "sonner";
+import { queueStage } from "../processing-telemetry";
 import { chapterPhase } from "./chapterTranslation";
 import {
   AlertDialog,
@@ -57,18 +58,15 @@ export function BookChapterControls({
       Date.parse(saved.updatedAt) > Date.parse(processing.updatedAt))
       ? saved
       : processing;
-  const phase = status
-    ? chapterPhase(status, job?.enabled === true)
-    : undefined;
+  const stage = queueStage(job);
+  const paused = job?.paused?.[stage] || job?.status === "paused";
+  const phase = status ? chapterPhase(status, !paused) : undefined;
   useEffect(() => setConfirming(false), [status?.key]);
-  const act = async (run: () => Promise<unknown>) => {
+  const act = async (run: () => Promise<Processing>) => {
     const operation = ++serial.current;
 
     try {
-      const next = await writeProcessing(documentId, async () => {
-        await run();
-        return api.assistance(documentId);
-      });
+      const next = await writeProcessing(documentId, run);
       if (operation === serial.current) setSaved(next);
     } catch (e) {
       if (operation === serial.current) toast.error((e as Error).message);
@@ -107,6 +105,7 @@ export function BookChapterControls({
                   void act(async () => {
                     await onRequest(true);
                     setConfirming(false);
+                    return api.assistance(documentId);
                   })
                 }
               >
@@ -123,21 +122,31 @@ export function BookChapterControls({
     !!job?.translationBlocks?.length && job.translationScopeKind !== "chapter";
   const action = paragraphTask && phase ? "untranslated" : phase;
   const working = action === "translating";
+  const control = working
+    ? "pause"
+    : action === "paused"
+      ? "resume"
+      : undefined;
   return (
     <div className="assistance-controls">
       <Button
         variant="ghost"
         size="sm"
         disabled={busy || stale || !phase}
-        title={working ? undefined : "翻译本章未译内容"}
+        title={control ? undefined : "翻译本章未译内容"}
         onClick={() =>
-          void act(
-            working ? () => api.setAssistance(documentId, "pause") : onRequest,
-          )
+          void act(async () => {
+            if (control)
+              return api.controlProcessing(documentId, stage, control);
+            await onRequest();
+            return api.assistance(documentId);
+          })
         }
       >
         {working ? <Pause /> : <Languages />}
-        {working ? "暂停翻译" : action === "paused" ? "继续翻译" : "翻译本章"}
+        {control
+          ? (working ? "暂停" : "继续") + (stage === "layout" ? "解析" : "翻译")
+          : "翻译本章"}
       </Button>
     </div>
   );

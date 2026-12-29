@@ -250,6 +250,7 @@ function TaskRow({
           <TaskAction
             job={job}
             stage={stage}
+            command={flow.commands[key]}
             onSettings={() =>
               openSettings({ tab: "agent", anchor: "settings-task-models" })
             }

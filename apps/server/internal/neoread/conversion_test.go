@@ -145,7 +145,7 @@ func TestConversionPauseDoesNotInterruptImage(t *testing.T) {
 	}
 	s.processing.vision = vision.FromInference(func(ctx context.Context, prompt string, crop []byte, ready func()) (string, error) {
 		ready()
-		assistanceRequest(t, s, "pause")
+		controlRequest(t, s, stageTranslation, "pause")
 		return "x=1", ctx.Err()
 	})
 	doc, b, row, ok := s.processing.claimConversion(t.Context())

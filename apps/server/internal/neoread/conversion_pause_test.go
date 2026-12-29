@@ -81,7 +81,7 @@ func TestConversionPauseReleasesSlotsAndResumesRemainingCrops(t *testing.T) {
 		}
 	}
 	saved := conversionStatus(t, s, first)
-	p := assistanceRequest(t, s, "pause_conversion")
+	p := controlRequest(t, s, stageVision, "pause").Processing
 	if !p.isPaused(stageVision) || p.Converting == nil || p.Converting.Status != "paused" || p.Converting.Detail != "识别已暂停" || p.ConversionsDone != 1 {
 		t.Fatal(p, p.Converting)
 	}
@@ -116,7 +116,7 @@ func TestConversionPauseReleasesSlotsAndResumesRemainingCrops(t *testing.T) {
 		}
 	}
 	close(resume)
-	p = assistanceRequest(t, s, "resume_conversion")
+	p = controlRequest(t, s, stageVision, "resume").Processing
 	if p.isPaused(stageVision) || p.Converting == nil || p.Converting.Status != "queued" || p.Converting.Detail != "等待本地识别" {
 		t.Fatal(p, p.Converting)
 	}
@@ -124,7 +124,7 @@ func TestConversionPauseReleasesSlotsAndResumesRemainingCrops(t *testing.T) {
 	if p.isPaused(stageVision) || p.ConversionsDone != 3 || p.ConversionsFailed != 0 || firstCalls.Load() != 1 || saved.Status != "complete" || jsonText(saved) != jsonText(conversionStatus(t, s, first)) {
 		t.Fatal(p, saved, firstCalls.Load())
 	}
-	if p = assistanceRequest(t, s, "pause_conversion"); p.isPaused(stageVision) || p.Converting == nil || p.Converting.Status != "complete" {
+	if p = controlRequest(t, s, stageVision, "pause").Processing; p.isPaused(stageVision) || p.Converting == nil || p.Converting.Status != "complete" {
 		t.Fatal(p)
 	}
 }
@@ -139,7 +139,7 @@ func TestConversionPauseRecoveryAndExplicitRetry(t *testing.T) {
 		t.Fatal("no claim")
 	}
 	defer claim.release()
-	assistanceRequest(t, s, "pause_conversion")
+	controlRequest(t, s, stageVision, "pause")
 	if claim.ctx.Err() == nil {
 		t.Fatal("background claim still active")
 	}
@@ -173,8 +173,8 @@ func TestConversionPauseRecoveryAndExplicitRetry(t *testing.T) {
 		ready()
 		if string(crop) == m.Blocks[0].ID {
 			// Toggling the background queue cannot interrupt an explicit retry.
-			assistanceRequest(t, restarted, "resume_conversion")
-			assistanceRequest(t, restarted, "pause_conversion")
+			controlRequest(t, restarted, stageVision, "resume")
+			controlRequest(t, restarted, stageVision, "pause")
 		}
 		return "recognized text", ctx.Err()
 	})
@@ -207,13 +207,13 @@ func TestConversionPauseCommitBoundary(t *testing.T) {
 	if _, err := s.Store.DB.Exec("CREATE TRIGGER reject_pause BEFORE UPDATE ON document_processing BEGIN SELECT RAISE(ABORT,'blocked'); END"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.processing.controlAssistance(doc, "pause_conversion"); err == nil || c.ctx.Err() != nil {
+	if _, err := s.processing.controlProcessing(doc, stageVision, "pause"); err == nil || c.ctx.Err() != nil {
 		t.Fatal("failed write must leave the claim active", err, c.ctx.Err())
 	}
 	if _, err := s.Store.DB.Exec("DROP TRIGGER reject_pause"); err != nil {
 		t.Fatal(err)
 	}
-	assistanceRequest(t, s, "pause_conversion")
+	controlRequest(t, s, stageVision, "pause")
 	if c.ctx.Err() == nil {
 		t.Fatal("failed pause lost the cancellation registration")
 	}
@@ -240,7 +240,7 @@ func TestConversionPauseBetweenSelectionAndClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assistanceRequest(t, s, "pause_conversion")
+	controlRequest(t, s, stageVision, "pause")
 	// A translation control that read an earlier snapshot must preserve the pause.
 	before.Status = "complete"
 	if err := s.Store.updateProcessing(before, controlProgress); err != nil {

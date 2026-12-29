@@ -5,11 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"strings"
 )
 
-// Controls serialize with worker claims. Cancellation joins processing only,
-// leaving independent chat requests and already published results intact.
 func (s *processingService) getAssistance(w http.ResponseWriter, r *http.Request) {
 	d, e := s.Store.ActiveDocument(r.PathValue("id"))
 	if e != nil {
@@ -49,16 +46,6 @@ func respondProcessing(w http.ResponseWriter, p any, err error) {
 
 func (s *processingService) controlAssistance(id, action string) (Processing, error) {
 	switch action {
-	case "pause_conversion", "resume_conversion":
-		view, err := s.controlProcessing(id, stageVision, strings.TrimSuffix(action, "_conversion"))
-		return view.Processing, err
-	case "pause", "resume":
-		p, err := s.Store.processing(id)
-		if err != nil {
-			return p, err
-		}
-		view, err := s.controlProcessing(id, p.queueStage(), action)
-		return view.Processing, err
 	case "retranslate":
 		return s.translation.submitRestart(id, true)
 	case "start":

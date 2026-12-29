@@ -51,8 +51,8 @@ func TestReparseAutomaticPaperPolicy(t *testing.T) {
 			if !tc.manual {
 				reparseSettings(t, s, `{"autoTranslateMaxPages":0}`)
 			}
-			p = assistanceRequest(t, s, "pause")
-			p = assistanceRequest(t, s, "resume")
+			p = controlRequest(t, s, stageLayout, "pause").Processing
+			p = controlRequest(t, s, stageLayout, "resume").Processing
 			if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 				t.Fatal(err)
 			}

@@ -178,7 +178,7 @@ export function PDFReadingView({
   const { geometry, input, translatedScroll, changeMode, activePopup } =
     readingSync;
   const paused =
-    processing?.enabled === false || processing?.status === "paused";
+    processing?.paused?.translation === true || processing?.status === "paused";
   const policy = useMemo<BlockPolicy>(
     () => ({
       reflow,

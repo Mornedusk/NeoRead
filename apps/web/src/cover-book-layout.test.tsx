@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Processing } from "@neoread/core";
 import { ProcessingMonitor } from "./ProcessingStatus";
-vi.mock("@neoread/api", () => ({ api: { process: vi.fn() } }));
+vi.mock("@neoread/api", () => ({ api: { controlProcessing: vi.fn() } }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
 // A book PDF waits for chapter requests, so its translation stays ready.

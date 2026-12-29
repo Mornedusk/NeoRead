@@ -1,7 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { create } from "zustand";
 import { api } from "@neoread/api";
-import type { Document, Processing, ProcessingTelemetry } from "@neoread/core";
+import type {
+  Document,
+  Processing,
+  ProcessingControlAction,
+  ProcessingTelemetry,
+} from "@neoread/core";
 import {
   pipeline,
   type StageKey,
@@ -91,7 +96,7 @@ function newRun(
 
 export type ProcessingClient = Pick<
   typeof api,
-  "processing" | "setAssistance" | "process" | "localEngine"
+  "processing" | "setAssistance" | "controlProcessing" | "localEngine"
 >;
 function createSession(client: ProcessingClient) {
   let sequence = 0;
@@ -304,7 +309,7 @@ export function useProcessing(
   return { jobs, error };
 }
 
-export type BatchCommand = "pause" | "resume" | "retry";
+export type BatchCommand = ProcessingControlAction;
 type Write = Exclude<TaskCommand, "settings">;
 export async function runTask(
   job: Processing,
@@ -322,15 +327,11 @@ export async function runTask(
   )
     return "skipped";
   const client = processingClient();
-  await writeProcessing(id, () => {
-    if (command === "retry") return client.process(id);
-    if (stage === "vision")
-      return client.setAssistance(
-        id,
-        command === "pause" ? "pause_conversion" : "resume_conversion",
-      );
-    return client.setAssistance(id, command);
-  });
+  await writeProcessing(id, () =>
+    command === "start"
+      ? client.setAssistance(id, "start")
+      : client.controlProcessing(id, stage, command),
+  );
   return "success";
 }
 

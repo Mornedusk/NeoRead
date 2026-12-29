@@ -15,8 +15,7 @@ import {
 } from "@neoread/ui/components/alert-dialog";
 import { toast } from "sonner";
 import { trackReparsePublication } from "../reparse-document";
-
-type Action = "start" | "pause" | "resume";
+import { pipeline, queueStage } from "../processing-telemetry";
 
 /**
  * Papers translate the whole document with start, pause and resume. Books use
@@ -58,35 +57,24 @@ export function AssistanceControls({
       serial.current++;
     };
   }, [documentId]);
-  const complete = job?.status === "complete";
-  const paperParsing =
-    job?.phase === "learning" && !job.retranslating && !complete;
-  if (!showTranslation && !paperParsing) return null;
-  const parsingPending = paperParsing && job.status !== "failed";
-  const [action, label]: [Action, string] =
-    job?.enabled && (job.status === "failed" || job.status === "paused")
-      ? ["resume", job.status === "failed" ? "重试翻译" : "继续翻译"]
-      : job?.enabled && !complete
-        ? ["pause", "暂停翻译"]
-        : !job?.enabled
-          ? job?.startedAt && !job.manualTranslation
-            ? ["resume", "继续翻译"]
-            : ["start", "翻译"]
-          : ["start", "翻译完成"];
-  const finished = complete;
-  const actionLabel = paperParsing
-    ? job.status === "failed"
-      ? "重试识别"
-      : job.status === "running"
-        ? "识别中"
-        : "等待识别"
-    : job?.retranslating
-      ? action === "pause"
-        ? "暂停重译"
-        : "继续重译"
-      : label;
+  const finished = job?.status === "complete";
+  const stage = queueStage(job);
+  const parsing = stage === "layout";
+  if (!showTranslation && !parsing) return null;
+  const command = job && pipeline(job).commands[stage];
+  // The reader can also pause a translation awaiting assistant setup.
+  const action = command === "settings" ? "pause" : (command ?? "start");
+  const subject = parsing ? "解析" : job?.retranslating ? "重译" : "翻译";
+  const actionLabel =
+    action === "start"
+      ? "翻译"
+      : { pause: "暂停", resume: "继续", retry: "重试" }[action] + subject;
   const run = () =>
-    writeProcessing(documentId, () => api.setAssistance(documentId, action));
+    writeProcessing(documentId, () =>
+      action === "start"
+        ? api.setAssistance(documentId, action)
+        : api.controlProcessing(documentId, stage, action),
+    );
   return (
     <div className="assistance-controls">
       {!finished && (
@@ -94,14 +82,8 @@ export function AssistanceControls({
           variant="ghost"
           size="sm"
           aria-label={actionLabel}
-          disabled={
-            busy ||
-            !job ||
-            parsingPending ||
-            (action === "pause" &&
-              (job.reparsing || !!job.translationBlocks?.length))
-          }
-          title={job?.enabled ? job.detail : "翻译正文"}
+          disabled={busy || !job}
+          title={job?.detail || actionLabel}
           onClick={async () => {
             const operation = ++serial.current;
 
@@ -114,11 +96,11 @@ export function AssistanceControls({
             }
           }}
         >
-          {paperParsing ? (
+          {parsing ? (
             <FileSearch />
           ) : action === "pause" ? (
             <Pause />
-          ) : action === "resume" && job?.status === "failed" ? (
+          ) : action === "retry" ? (
             <RotateCcw aria-hidden="true" />
           ) : (
             <Languages />

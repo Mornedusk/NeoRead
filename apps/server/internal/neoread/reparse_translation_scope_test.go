@@ -69,7 +69,7 @@ func TestReparsePublishesSourceThenWaitsForProviderConfiguration(t *testing.T) {
 			controlRequest(t, s, stageTranslation, "pause")
 			var paragraphs atomic.Int32
 			defer reparseTranslationProvider(t, s, &paragraphs)()
-			p = assistanceRequest(t, s, "resume")
+			p = controlRequest(t, s, stageTranslation, "resume").Processing
 			if err := s.processing.processTranslation(t.Context(), &p); err != nil {
 				t.Fatal(err)
 			}

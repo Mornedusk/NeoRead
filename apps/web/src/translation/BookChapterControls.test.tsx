@@ -17,7 +17,7 @@ vi.mock("sonner", () => ({
 vi.mock("@neoread/api", () => ({
   api: {
     assistance: vi.fn(),
-    setAssistance: vi.fn(),
+    controlProcessing: vi.fn(),
     chapterTranslationStatus: vi.fn(),
   },
 }));
@@ -106,23 +106,32 @@ it("waits for the chapter, then requests it", async () => {
   expect(host.textContent).toBe("翻译本章");
   await act(async () => button().click());
   expect(onRequest).toHaveBeenCalledOnce();
-  expect(api.setAssistance).not.toHaveBeenCalled();
+  expect(api.controlProcessing).not.toHaveBeenCalled();
   expect(onChange).toHaveBeenCalled();
 });
 
-it("pauses a chapter in progress and continues it through a chapter request", async () => {
+it("pauses a chapter in progress and resumes the original scope", async () => {
   await render(counts({ pending: 2, complete: 2 }));
   expect(host.textContent).toBe("暂停翻译");
   await act(async () => button().click());
-  expect(api.setAssistance).toHaveBeenCalledWith("book", "pause");
+  expect(api.controlProcessing).toHaveBeenCalledWith(
+    "book",
+    "translation",
+    "pause",
+  );
   await render(counts({ pending: 2, complete: 2 }), {
     ...job,
-    enabled: false,
+    paused: { translation: true },
     status: "paused",
   });
   expect(host.textContent).toBe("继续翻译");
   await act(async () => button().click());
-  expect(onRequest).toHaveBeenCalledOnce();
+  expect(api.controlProcessing).toHaveBeenLastCalledWith(
+    "book",
+    "translation",
+    "resume",
+  );
+  expect(onRequest).not.toHaveBeenCalled();
 });
 
 it("offers the chapter while a single paragraph is queued, running, or waiting", async () => {
@@ -145,7 +154,7 @@ it("offers the chapter while a single paragraph is queued, running, or waiting",
     await act(async () => button().click());
     expect(onRequest).toHaveBeenCalledOnce();
   }
-  expect(api.setAssistance).not.toHaveBeenCalled();
+  expect(api.controlProcessing).not.toHaveBeenCalled();
 });
 
 it("keeps pause and continue for a chapter scope", async () => {
@@ -159,11 +168,15 @@ it("keeps pause and continue for a chapter scope", async () => {
   await render(counts({ running: 1, pending: 1, complete: 2 }), chapter);
   expect(host.textContent).toBe("暂停翻译");
   await act(async () => button().click());
-  expect(api.setAssistance).toHaveBeenCalledWith("book", "pause");
+  expect(api.controlProcessing).toHaveBeenCalledWith(
+    "book",
+    "translation",
+    "pause",
+  );
   expect(onRequest).not.toHaveBeenCalled();
   const paused: Processing = {
     ...chapter,
-    enabled: false,
+    paused: { translation: true },
     status: "paused",
     updatedAt: "2026-11-09T00:00:00Z",
   };
@@ -171,7 +184,12 @@ it("keeps pause and continue for a chapter scope", async () => {
   await render(counts({ pending: 2, complete: 2 }), paused);
   expect(host.textContent).toBe("继续翻译");
   await act(async () => button().click());
-  expect(onRequest).toHaveBeenCalledOnce();
+  expect(api.controlProcessing).toHaveBeenLastCalledWith(
+    "book",
+    "translation",
+    "resume",
+  );
+  expect(onRequest).not.toHaveBeenCalled();
 });
 
 it("keeps a finished chapter finished and stale counts inert during a paragraph task", async () => {
@@ -269,4 +287,29 @@ it("hides counts once the anchor leaves the page range", async () => {
   expect(seen?.stale).toBe(true);
   await act(async () => vi.advanceTimersByTimeAsync(300));
   expect(seen?.status?.key).toBe("2");
+});
+
+it("continues a chapter paused during parsing without submitting another request", async () => {
+  const parsing: Processing = {
+    ...job,
+    phase: "learning",
+    status: "running",
+    chapter: { fromPage: 1, toPage: 30 },
+  };
+  const status = counts({ parsing: true, unparsed: 30 });
+  await render(status, parsing);
+  expect(button().textContent).toBe("暂停解析");
+  await act(async () => button().click());
+  await render(status, {
+    ...parsing,
+    status: "paused",
+    paused: { layout: true },
+  });
+  expect(button().textContent).toBe("继续解析");
+  await act(async () => button().click());
+  expect(vi.mocked(api.controlProcessing).mock.calls).toEqual([
+    ["book", "layout", "pause"],
+    ["book", "layout", "resume"],
+  ]);
+  expect(onRequest).not.toHaveBeenCalled();
 });

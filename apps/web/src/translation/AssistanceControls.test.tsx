@@ -13,6 +13,7 @@ vi.mock("@neoread/api", () => ({
   api: {
     assistance: vi.fn(async () => undefined),
     setAssistance: vi.fn(),
+    controlProcessing: vi.fn(),
     aiConfig: vi.fn(async () => ({ primary: "codex" })),
   },
 }));
@@ -84,7 +85,7 @@ it("a paused whole-book job resumes instead of restarting its scope", async () =
     ...paused,
     startedAt: "2026-10-07T00:00:01Z",
   };
-  vi.mocked(api.setAssistance).mockResolvedValue({
+  vi.mocked(api.controlProcessing).mockResolvedValue({
     ...job,
     enabled: true,
     status: "queued",
@@ -94,7 +95,11 @@ it("a paused whole-book job resumes instead of restarting its scope", async () =
   await act(async () =>
     host.querySelector<HTMLButtonElement>("button")!.click(),
   );
-  expect(api.setAssistance).toHaveBeenCalledWith("book", "resume");
+  expect(api.controlProcessing).toHaveBeenCalledWith(
+    "book",
+    "translation",
+    "resume",
+  );
 });
 
 it("uses chronological status ordering for variable timestamp precision", async () => {
@@ -152,6 +157,8 @@ it("shows only retranslation once complete and confirms it", async () => {
   expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
   vi.mocked(api.setAssistance).mockResolvedValueOnce({
     ...ready,
+    phase: "translating",
+    reparsing: true,
     retranslating: true,
     status: "queued",
     updatedAt: "2026-10-17T00:00:00Z",
@@ -159,7 +166,7 @@ it("shows only retranslation once complete and confirms it", async () => {
   await act(async () => dialogButton("开始重新识别并翻译").click());
   expect(api.setAssistance).toHaveBeenLastCalledWith("book", "retranslate");
   expect(toast.success).toHaveBeenCalledWith("已开始重新识别并翻译全文");
-  expect(host.textContent).toContain("暂停重译");
+  expect(host.textContent).toContain("暂停解析");
   expect(host.querySelector('[aria-label="重新识别并翻译"]')).toBeNull();
 });
 
@@ -179,10 +186,15 @@ it.each([
 ] as const)(
   "an enabled but inactive %s paper resumes only on request",
   async (status, label) => {
-    await render({ ...paused, enabled: true, status });
+    await render({
+      ...paused,
+      enabled: true,
+      status,
+      paused: status === "paused" ? { translation: true } : undefined,
+    });
     expect(host.textContent).toContain(label);
     expect(host.textContent).not.toContain("暂停翻译");
-    vi.mocked(api.setAssistance).mockResolvedValue({
+    vi.mocked(api.controlProcessing).mockResolvedValue({
       ...paused,
       enabled: true,
       status: "queued",
@@ -191,7 +203,11 @@ it.each([
     await act(async () =>
       host.querySelector<HTMLButtonElement>("button")!.click(),
     );
-    expect(api.setAssistance).toHaveBeenCalledWith("book", "resume");
+    expect(api.controlProcessing).toHaveBeenCalledWith(
+      "book",
+      "translation",
+      status === "failed" ? "retry" : "resume",
+    );
   },
 );
 
@@ -211,16 +227,21 @@ it("offers manual translation after local parsing instead of resuming a translat
   expect(api.setAssistance).toHaveBeenCalledWith("book", "start");
 });
 
-it.each(["queued", "running"] as const)(
-  "keeps mandatory paper parsing %s without a pause action",
+it.each(["queued", "running", "paused"] as const)(
+  "controls %s paper layout independently of translation",
   async (status) => {
     await render({ ...paused, phase: "learning", enabled: true, status });
     expect(host.textContent).toContain(
-      status === "queued" ? "等待识别" : "识别中",
+      status === "paused" ? "继续解析" : "暂停解析",
     );
-    const button = host.querySelector<HTMLButtonElement>("button")!;
-    expect(button.disabled).toBe(true);
-    await act(async () => button.click());
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>("button")!.click(),
+    );
+    expect(api.controlProcessing).toHaveBeenCalledWith(
+      "book",
+      "layout",
+      status === "paused" ? "resume" : "pause",
+    );
     expect(api.setAssistance).not.toHaveBeenCalled();
   },
 );
@@ -233,9 +254,9 @@ it("retries paper parsing without labelling it as translation", async () => {
     status: "failed",
     autoTranslateMaxPages: 0,
   });
-  expect(host.textContent).toContain("重试识别");
+  expect(host.textContent).toContain("重试解析");
   await act(async () =>
     host.querySelector<HTMLButtonElement>("button")!.click(),
   );
-  expect(api.setAssistance).toHaveBeenCalledWith("book", "resume");
+  expect(api.controlProcessing).toHaveBeenCalledWith("book", "layout", "retry");
 });

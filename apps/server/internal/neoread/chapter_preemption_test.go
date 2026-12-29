@@ -422,7 +422,7 @@ func TestPausingScopedTranslationRetainsScopeKind(t *testing.T) {
 			if err := s.Store.saveProcessing(p); err != nil {
 				t.Fatal(err)
 			}
-			p = assistanceRequest(t, s, "pause")
+			p = controlRequest(t, s, stageTranslation, "pause").Processing
 			if !p.isPaused(stageTranslation) || len(p.TranslationBlocks) == 0 || p.TranslationScopeKind != kind {
 				t.Fatal("pause lost the scope", p)
 			}

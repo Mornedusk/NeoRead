@@ -16,7 +16,7 @@ vi.mock("@neoread/api", () => ({
   api: {
     localEngine: vi.fn(),
     processing: vi.fn(),
-    process: vi.fn(),
+    controlProcessing: vi.fn(),
     setAssistance: vi.fn(),
   },
 }));
@@ -425,7 +425,11 @@ it("locks the only retry action in the task center until refresh", async () => {
     '[aria-label="重试解析"]',
   )!;
   act(() => retry.click());
-  expect(api.process).toHaveBeenCalledExactlyOnceWith("doc");
+  expect(api.controlProcessing).toHaveBeenCalledExactlyOnceWith(
+    "doc",
+    "layout",
+    "retry",
+  );
   expect(host.querySelectorAll('[aria-label="重试解析"]')).toHaveLength(1);
   expect(retry.disabled).toBe(true);
   await act(async () => {});
@@ -457,7 +461,7 @@ it.each(["row", "cover"] as const)(
   },
 );
 
-it("shows the configured translation instance and allows pausing only resumable translation", async () => {
+it("shows the configured translation instance and controls full and chapter translation", async () => {
   useReaderStore.setState({
     aiConfig: {
       primary: "cli-id",
@@ -492,26 +496,35 @@ it("shows the configured translation instance and allows pausing only resumable 
   expect(panel().textContent).toContain("My CLI · local-model");
   await act(async () =>
     panel()
-      .querySelector<HTMLButtonElement>('[aria-label="暂停翻译"]')!
+      .querySelector<HTMLButtonElement>('[aria-label="暂停 AI 翻译"]')!
       .click(),
   );
-  expect(api.setAssistance).toHaveBeenCalledWith("doc", "pause");
-  job = { ...job, status: "paused", enabled: false };
+  expect(api.controlProcessing).toHaveBeenCalledWith(
+    "doc",
+    "translation",
+    "pause",
+  );
+  job = { ...job, status: "paused", paused: { translation: true } };
   await tick();
-  await act(async () =>
-    panel()
-      .querySelector<HTMLButtonElement>('[aria-label="继续翻译"]')!
-      .click(),
-  );
-  expect(api.setAssistance).toHaveBeenCalledWith("doc", "resume");
   job = {
     ...job,
     status: "running",
-    enabled: true,
+    paused: undefined,
     translationScopeKind: "chapter",
   };
-  await tick();
-  expect(panel().querySelector('[aria-label="暂停翻译"]')).toBeNull();
+  await act(async () =>
+    panel()
+      .querySelector<HTMLButtonElement>('[aria-label="继续 AI 翻译"]')!
+      .click(),
+  );
+  expect(api.controlProcessing).toHaveBeenCalledWith(
+    "doc",
+    "translation",
+    "resume",
+  );
+  expect(
+    panel().querySelector('[aria-label="暂停 AI 翻译"]')?.textContent,
+  ).toBe("暂停");
 });
 it.each([
   ["running", 1200],
@@ -598,6 +611,14 @@ it("keeps independent histories selectable while book recognition waits and resu
   await act(async () => root.render(<Probe />));
   await expand();
   const line = () => panel().querySelector("polyline")!.getAttribute("points");
+  expect(panel().querySelector("[aria-current=step]")?.textContent).toBe(
+    "版面50%",
+  );
+  const select = async (index: number) =>
+    act(async () =>
+      panel().querySelectorAll<HTMLButtonElement>("ol button")[index].click(),
+    );
+  await select(1);
   const frozen = line();
   expect(frozen).toMatch(/350,100$/);
   expect(panel().textContent).toContain("等待版面");
@@ -605,10 +626,6 @@ it("keeps independent histories selectable while book recognition waits and resu
     "公式等待版面",
   );
   expect(panel().querySelector('[aria-label="前往 AI 设置"]')).toBeNull();
-  const select = async (index: number) =>
-    act(async () =>
-      panel().querySelectorAll<HTMLButtonElement>("ol button")[index].click(),
-    );
   await select(0);
   expect(line()).toContain(" 175,");
   expect(panel().textContent).toContain("已用 00:11");
@@ -697,15 +714,45 @@ it.each(["waiting", "running"] as const)(
     await act(async () => root.render(<Probe />));
     await expand();
     const pause = () =>
-      panel().querySelector<HTMLButtonElement>('[aria-label="暂停翻译"]');
+      panel().querySelector<HTMLButtonElement>('[aria-label="暂停 AI 翻译"]');
     expect(pause()).toBeNull();
     expect(host.querySelector(".monitor-summary button")).toBeNull();
     await act(async () =>
       panel().querySelectorAll<HTMLButtonElement>("ol button")[2].click(),
     );
     act(() => pause()!.click());
-    expect(api.setAssistance).toHaveBeenCalledWith("doc", "pause");
+    expect(api.controlProcessing).toHaveBeenCalledWith(
+      "doc",
+      "translation",
+      "pause",
+    );
     expect(pause()!.disabled).toBe(true);
     await act(async () => {});
+  },
+);
+
+it.each([
+  [
+    "layout",
+    "解析已暂停",
+    { bookLayout: { status: "paused", pagesDone: 120, pagesTotal: 470 } },
+  ],
+  ["vision", "识别已暂停", { converting: { status: "running", detail: "" } }],
+  ["translation", "翻译已暂停", { phase: "translating", status: "paused" }],
+] as const)(
+  "names paused %s while keeping the progress bar read-only",
+  async (key, label, overrides) => {
+    job = {
+      ...initial,
+      phase: "ready",
+      status: "complete",
+      ...overrides,
+      paused: { [key]: true },
+    };
+    await act(async () =>
+      root.render(<ProcessingMonitor job={job} placement="row" />),
+    );
+    expect(host.querySelector(".monitor-label")?.textContent).toBe(label);
+    expect(host.querySelector("button, [data-row-action]")).toBeNull();
   },
 );

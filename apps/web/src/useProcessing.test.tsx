@@ -287,16 +287,22 @@ it("rechecks eligibility under shared document locks with at most two in flight"
     phase: "translating",
     status: "running",
   }));
+  rows[0] = {
+    ...rows[0],
+    bookLayout: { status: "running", pagesDone: 30, pagesTotal: 300 },
+  };
+  rows[1] = { ...rows[1], converting: { status: "running", detail: "" } };
   await mount();
   const resolvers: ((job: Processing) => void)[] = [];
   const write = vi
-    .spyOn(api, "setAssistance")
+    .spyOn(api, "controlProcessing")
     .mockImplementation(
       () => new Promise((resolve) => resolvers.push(resolve)),
     );
-  const targets = latest().jobs.map((job) => ({
+  const stages = ["layout", "vision", "translation", "translation"] as const;
+  const targets = latest().jobs.map((job, index) => ({
     job,
-    stage: "translation" as const,
+    stage: stages[index],
   }));
   const result = runBatch(targets, "pause");
   expect(write).toHaveBeenCalledTimes(2);
@@ -313,6 +319,10 @@ it("rechecks eligibility under shared document locks with at most two in flight"
     resolvers[1](completed);
     expect(await result).toEqual({ success: 2, failed: 1, skipped: 1 });
   });
-  expect(write.mock.calls.map(([id]) => id)).toEqual(["a", "b", "d"]);
+  expect(write.mock.calls).toEqual([
+    ["a", "layout", "pause"],
+    ["b", "vision", "pause"],
+    ["d", "translation", "pause"],
+  ]);
   expect(useTaskCenter.getState().locks.size).toBe(0);
 });

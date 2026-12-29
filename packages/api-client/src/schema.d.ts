@@ -2897,10 +2897,10 @@ export interface paths {
                 content: {
                     "application/json": {
                         /**
-                         * @description pause_conversion and resume_conversion control background OCR, formula and table recognition for this document independently of translation. Explicit single-block recognition remains available. retranslate is an explicit manual request for a completed PDF paper: it queues a background reparse and then retranslates every unit of the new layout with saved current translation choices, even above the automatic translation page limit. Previous translations stay visible until replacement succeeds.
+                         * @description retranslate is an explicit manual request for a completed PDF paper: it queues a background reparse and then retranslates every unit of the new layout with saved current translation choices, even above the automatic translation page limit. Previous translations stay visible until replacement succeeds.
                          * @enum {string}
                          */
-                        action: "start" | "pause" | "resume" | "retranslate" | "pause_conversion" | "resume_conversion";
+                        action: "start" | "retranslate";
                     };
                 };
             };
@@ -2950,6 +2950,61 @@ export interface paths {
                 cookie?: never;
             };
             requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Processing"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{id}/processing/control": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        stage: "layout" | "vision" | "translation" | "all";
+                        /** @enum {string} */
+                        action: "pause" | "resume" | "retry";
+                    };
+                };
+            };
             responses: {
                 /** @description Success */
                 200: {
@@ -3541,7 +3596,7 @@ export interface paths {
                             failed: number;
                             /** @description Book PDF pages in the range not yet parsed. */
                             unparsed: number;
-                            /** @description The range's pages are being parsed on request. */
+                            /** @description A requested chapter layout is queued, running or paused for pages in this range. */
                             parsing: boolean;
                         };
                     };
@@ -5630,8 +5685,11 @@ export interface components {
              */
             waitReason?: "ocr" | "configuration" | "authentication" | "permission" | "billing" | "upstream" | "model" | "context_limit" | "content_policy" | "capability" | "busy" | "protocol" | "limit" | "network" | "timeout" | "canceled" | "save" | "local_parse";
             converting?: components["schemas"]["ProcessingStage"];
-            /** @description Background recognition is paused across restarts until resumed, reparsed or all current blocks settle. Omitted when false. */
-            readonly conversionsPaused?: boolean;
+            readonly paused?: {
+                layout?: boolean;
+                vision?: boolean;
+                translation?: boolean;
+            };
             conversionsDone?: number;
             /** @description Failed recognition blocks, excluded from conversionsDone. Omitted when zero. */
             conversionsFailed?: number;
@@ -5656,7 +5714,7 @@ export interface components {
             /** @description Background layout parsing of a book PDF, independent of translation. A finished job stays as complete with its final page count. */
             readonly bookLayout?: {
                 /** @enum {string} */
-                status: "queued" | "running" | "failed" | "complete";
+                status: "queued" | "running" | "paused" | "failed" | "complete";
                 pagesDone: number;
                 pagesTotal: number;
             };

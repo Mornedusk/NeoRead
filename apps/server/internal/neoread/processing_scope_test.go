@@ -259,7 +259,7 @@ func TestTranslationControlIsolatedAcrossDocuments(t *testing.T) {
 			blocked := make(chan error, 1)
 			go func() {
 				if command == "resume" {
-					_, err := s.processing.controlAssistance("doc", "resume")
+					_, err := s.processing.controlProcessing("doc", stageTranslation, "resume")
 					blocked <- err
 					return
 				}

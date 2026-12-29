@@ -14,6 +14,7 @@ import {
   stages,
   throughput,
   type Stage,
+  type TaskCommand,
 } from "./processing-telemetry";
 
 type MonitorProps = {
@@ -33,24 +34,29 @@ function shortLabel(s: Stage, job: Processing, reader: boolean) {
   if (s.status === "waiting") return s.stateLabel;
   if (s.status === "complete") return s.partial ? s.stateLabel : name + "完成";
   if (s.status === "paused")
-    return s.key === "vision" ? "识别已暂停" : "已暂停";
+    return s.key === "layout" ? "解析已暂停" : name + "已暂停";
   if (s.status === "queued" && s.key !== "layout") return s.stateLabel;
   if (s.key === "vision" && reader) return "本地识别公式与表格";
   return s.status === "queued" ? "等待" + name : name + "中";
 }
 
+const controlName = {
+  layout: "版面解析",
+  vision: "本地识别",
+  translation: " AI 翻译",
+};
+
 export function TaskAction({
   job,
   stage,
   onSettings,
-  compact = true,
+  command,
 }: {
   job: Processing;
   stage: Stage;
   onSettings?: () => void;
-  compact?: boolean;
+  command: TaskCommand | undefined;
 }) {
-  const command = pipeline(job).commands[stage.key];
   const disabled = useTaskCenter(
     (s) => !!s.error || s.locks.has(job.documentId),
   );
@@ -62,20 +68,27 @@ export function TaskAction({
     settings: Settings2,
     retry: RefreshCw,
   }[command];
-  const label = {
-    pause: stage.key === "vision" ? "暂停识别" : "暂停翻译",
-    resume: stage.key === "vision" ? "继续识别" : "继续翻译",
+  const text = {
+    pause: "暂停",
+    resume: "继续",
     start: "翻译",
+    settings: "设置",
+    retry: "重试",
+  }[command];
+  const label = {
+    pause: text + controlName[stage.key],
+    resume: text + controlName[stage.key],
+    start: text,
     settings: "前往 AI 设置",
     retry: stages[stage.key].retry,
   }[command];
   return (
     <Button
-      size={compact ? "icon-xs" : "xs"}
-      variant={compact ? "ghost" : "secondary"}
+      size="xs"
+      variant="secondary"
       aria-label={label}
       title={label}
-      className={compact ? "text-(--tone)" : "disabled:pointer-events-auto"}
+      className="shrink-0 whitespace-nowrap disabled:pointer-events-auto"
       data-row-action
       disabled={command !== "settings" && disabled}
       onDoubleClick={(e) => e.stopPropagation()}
@@ -88,8 +101,8 @@ export function TaskAction({
           );
       }}
     >
-      <Icon />
-      {!compact && label}
+      <Icon className="size-3" />
+      {text}
     </Button>
   );
 }
@@ -122,7 +135,11 @@ export function ProcessingMonitor({ job, placement }: MonitorProps) {
   if (!job || !flow) return null;
   const translate =
     !reader && !current && flow.commands.translation === "start" ? (
-      <TaskAction job={job} stage={flow.translation} compact={false} />
+      <TaskAction
+        job={job}
+        stage={flow.translation}
+        command={flow.commands.translation}
+      />
     ) : null;
   const manual =
     cover && translate ? (

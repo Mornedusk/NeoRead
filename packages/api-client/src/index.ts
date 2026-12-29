@@ -35,6 +35,8 @@ import type {
   SourceReference,
   Processing,
   AssistanceAction,
+  ProcessingControlStage,
+  ProcessingControlAction,
   PDFBlock,
   AIConfig,
   AgentModel,
@@ -502,11 +504,11 @@ export const api = {
       },
     ),
   assistance: (id: string) =>
-    request<Processing>(`/api/documents/${id}/assistance`),
+    json("get", "/api/documents/{id}/assistance", { path: { id } }),
   setAssistance: (id: string, action: AssistanceAction) =>
-    request<Processing>(`/api/documents/${id}/assistance`, {
-      method: "POST",
-      body: JSON.stringify({ action }),
+    json("post", "/api/documents/{id}/assistance", {
+      path: { id },
+      body: { action },
     }),
   setReadingFocus: (focus: ReadingFocus) =>
     request<void>("/api/reading-focus", {
@@ -526,8 +528,15 @@ export const api = {
     request<Processing>(`/api/documents/${encodeURIComponent(id)}/reparse`, {
       method: "POST",
     }),
-  process: (id: string) =>
-    request<Processing>(`/api/documents/${id}/processing`, { method: "POST" }),
+  controlProcessing: (
+    id: string,
+    stage: ProcessingControlStage,
+    action: ProcessingControlAction,
+  ) =>
+    json("post", "/api/documents/{id}/processing/control", {
+      path: { id },
+      body: { stage, action },
+    }),
   blocks: (id: string, signal?: AbortSignal) =>
     request<PDFBlock[]>(`/api/documents/${id}/blocks`, { signal }),
   /** Whether the document already reads in the reader's first language. */

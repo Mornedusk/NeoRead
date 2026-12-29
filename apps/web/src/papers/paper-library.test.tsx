@@ -45,7 +45,7 @@ vi.mock("@neoread/api", () => ({
     mergeDocuments: vi.fn(async () => ({ trashed: [] })),
     relateDocuments: vi.fn(async () => ({})),
     unrelateDocuments: vi.fn(async () => ({})),
-    process: vi.fn(async () => ({})),
+    controlProcessing: vi.fn(async () => ({})),
     setAssistance: vi.fn(async () => ({})),
   },
   coverURL: (id: string) => `/covers/${id}`,
@@ -1063,7 +1063,7 @@ it.each(["card", "table"] as const)(
       progress.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
     );
     expect(open).toHaveBeenCalledExactlyOnceWith(docs[0]);
-    expect(api.process).not.toHaveBeenCalled();
+    expect(api.controlProcessing).not.toHaveBeenCalled();
   },
 );
 
@@ -1097,7 +1097,7 @@ it.each(["card", "table"] as const)(
     const paper = row("Attention Is All You Need");
     expect(paper.querySelector(".monitor-label")?.textContent).toBe("解析失败");
     expect(paper.querySelector(".monitor-summary button")).toBeNull();
-    expect(api.process).not.toHaveBeenCalled();
+    expect(api.controlProcessing).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
   },
 );
@@ -1230,7 +1230,7 @@ it("resizes table columns at their shared boundary", async () => {
 });
 
 it.each(["card", "table"] as const)(
-  "does not show paused Zotero imports as parsing in %s view",
+  "labels paused layout without counting the Zotero import as active in %s view",
   async (layout) => {
     jobs = new Map([
       [
@@ -1240,6 +1240,7 @@ it.each(["card", "table"] as const)(
           enabled: false,
           phase: "learning",
           status: "paused",
+          paused: { layout: true },
           pagesDone: 0,
           pagesTotal: 0,
           incomplete: false,
@@ -1256,13 +1257,18 @@ it.each(["card", "table"] as const)(
       });
       root.render(<Harness />);
     });
-    expect(
-      row("Attention Is All You Need").querySelector(".paper-title-processing"),
-    ).toBeNull();
+    expect(row("Attention Is All You Need").textContent).toContain(
+      "解析已暂停",
+    );
     expect(navButton("处理中")).toBeUndefined();
-    expect(api.process).not.toHaveBeenCalled();
+    expect(api.controlProcessing).not.toHaveBeenCalled();
     // When explicitly started, both the row progress and sidebar return.
-    jobs.set("a", { ...jobs.get("a")!, enabled: true, status: "running" });
+    jobs.set("a", {
+      ...jobs.get("a")!,
+      enabled: true,
+      paused: undefined,
+      status: "running",
+    });
     await act(async () => root.render(<Harness />));
     expect(row("Attention Is All You Need").textContent).toContain("解析中");
     expect(navButton("处理中")).toBeDefined();

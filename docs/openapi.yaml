@@ -3050,15 +3050,8 @@
                                     {
                                       "type": "string",
                                       "enum":
-                                        [
-                                          "start",
-                                          "pause",
-                                          "resume",
-                                          "retranslate",
-                                          "pause_conversion",
-                                          "resume_conversion",
-                                        ],
-                                      "description": "pause_conversion and resume_conversion control background OCR, formula and table recognition for this document independently of translation. Explicit single-block recognition remains available. retranslate is an explicit manual request for a completed PDF paper: it queues a background reparse and then retranslates every unit of the new layout with saved current translation choices, even above the automatic translation page limit. Previous translations stay visible until replacement succeeds.",
+                                        ["start", "retranslate"],
+                                      "description": "retranslate is an explicit manual request for a completed PDF paper: it queues a background reparse and then retranslates every unit of the new layout with saved current translation choices, even above the automatic translation page limit. Previous translations stay visible until replacement succeeds.",
                                     },
                                 },
                             },
@@ -3080,6 +3073,68 @@
                     "schema": { "type": "string" },
                   },
                 ],
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Success",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Processing" },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "Error",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/api/documents/{id}/processing/control":
+        {
+          "post":
+            {
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string" },
+                  },
+                ],
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "required": ["stage", "action"],
+                              "properties":
+                                {
+                                  "stage": { "type": "string", "enum": ["layout", "vision", "translation", "all"] },
+                                  "action": { "type": "string", "enum": ["pause", "resume", "retry"] },
+                                },
+                            },
+                        },
+                    },
+                },
               "responses":
                 {
                   "200":
@@ -3770,7 +3825,7 @@
                                       "parsing":
                                         {
                                           "type": "boolean",
-                                          "description": "The range's pages are being parsed on request.",
+                                          "description": "A requested chapter layout is queued, running or paused for pages in this range.",
                                         },
                                     },
                                 },
@@ -6983,7 +7038,17 @@
                       "enum": ["ocr", "configuration", "authentication", "permission", "billing", "upstream", "model", "context_limit", "content_policy", "capability", "busy", "protocol", "limit", "network", "timeout", "canceled", "save", "local_parse"],
                     },
                   "converting": { "$ref": "#/components/schemas/ProcessingStage" },
-                  "conversionsPaused": { "type": "boolean", "readOnly": true, "description": "Background recognition is paused across restarts until resumed, reparsed or all current blocks settle. Omitted when false." },
+                  "paused":
+                    {
+                      "type": "object",
+                      "readOnly": true,
+                      "properties":
+                        {
+                          "layout": { "type": "boolean" },
+                          "vision": { "type": "boolean" },
+                          "translation": { "type": "boolean" },
+                        },
+                    },
                   "conversionsDone": { "type": "integer" },
                   "conversionsFailed": { "type": "integer", "minimum": 0, "description": "Failed recognition blocks, excluded from conversionsDone. Omitted when zero." },
                   "conversionsTotal": { "type": "integer" },
@@ -7031,7 +7096,7 @@
                             {
                               "type": "string",
                               "enum":
-                                ["queued", "running", "failed", "complete"],
+                                ["queued", "running", "paused", "failed", "complete"],
                             },
                           "pagesDone": { "type": "integer" },
                           "pagesTotal": { "type": "integer" },
