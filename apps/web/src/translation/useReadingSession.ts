@@ -112,7 +112,12 @@ export function useReadingSession({
   const state = useRef(snapshot);
   state.current = snapshot;
   const selecting = useRef(false),
-    selection = useRef<ReaderSelection | null>(null),
+    // Input can move to the other pane before the origin reports a clear.
+    selection = useRef<
+      | { owner: "source"; value: ReaderSelection }
+      | { owner: "translation"; value: ReaderSelection; scrollTop: number }
+      | null
+    >(null),
     scrollFrame = useRef(0);
   const facade = useRef<ReaderAdapter | undefined>(undefined);
   const outline = useMemo(() => ({ current: [] as TOCItem[] }), [doc.id]);

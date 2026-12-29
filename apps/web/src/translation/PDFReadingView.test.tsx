@@ -4,6 +4,9 @@ import type { NavigationToken } from "../readers/navigation-token";
 import { copyText } from "../chat/clipboard";
 import { blockActionsHold } from "../BlockActions";
 import { useReaderStore } from "../store";
+import { TooltipProvider } from "@neoread/ui/components/tooltip";
+import { Workspace } from "../Workspace";
+import { paper } from "../papers/fixtures";
 import { act, useEffect, useMemo, useState, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -39,6 +42,13 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock("@neoread/api", () => ({
   api: {
+    annotationStream: vi.fn(async (_id, signal) => {
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    }),
+    chatSessions: vi.fn(async () => []),
+    navigation: vi.fn(async () => ({ revision: 0, entries: {} })),
     assistance: vi.fn(async () => undefined),
     setReadingFocus: vi.fn(async () => undefined),
     clearReadingFocus: vi.fn(async () => undefined),
@@ -68,6 +78,16 @@ vi.mock("@neoread/api", () => ({
     translate: vi.fn(async () => ({ queued: true })),
   },
   blockImageURL: (_doc: string, _id: string, path: string) => path,
+}));
+vi.mock("../workspace/ReaderSidebar", () => ({
+  ReaderSidebar: () => <aside />,
+}));
+vi.mock("../workspace/AssistantSidebar", () => ({
+  AssistantSidebar: () => null,
+}));
+vi.mock("../workspace/ReaderOverlays", () => ({ ReaderOverlays: () => null }));
+vi.mock("../workspace/WorkspaceToolbar", () => ({
+  WorkspaceToolbar: () => null,
 }));
 vi.mock("../chat/clipboard", () => ({
   copyText: vi.fn(async () => true),
@@ -142,7 +162,7 @@ vi.mock("../progress", () => ({
 import { PDFReadingView } from "./PDFReadingView";
 import { ReflowBlockOverlay } from "../readers/reflow-block-focus";
 let root: Root, host: HTMLDivElement;
-const events = { location: vi.fn(), selection: vi.fn() };
+const events = { location: vi.fn(), selection: vi.fn(), annotation: vi.fn() };
 const batchResize = new Map<Element, ResizeObserverCallback>();
 const rowResizes = new Map<Element, () => void>();
 beforeEach(async () => {
@@ -236,11 +256,13 @@ async function renderView(
   sidebarsOpen = { left: true, right: true },
   progress?: Document["progress"],
   requestedMode?: ReadingMode,
+  active = true,
 ) {
   await act(async () =>
     root.render(
       <ControlledPDFReadingView
         initialMode={requestedMode}
+        active={active}
         document={{ id: "doc", type: "pdf", progress } as Document}
         theme={{
           ...theme,
@@ -414,6 +436,329 @@ async function click(label: string) {
     });
   }
 }
+async function press(target: Element, button = 0) {
+  await act(async () => {
+    target.dispatchEvent(
+      new MouseEvent("pointerdown", { bubbles: true, button }),
+    );
+  });
+}
+
+async function dragSentence(selector = '[data-sentence="1"] p') {
+  const sentence = host.querySelector(selector)!;
+  await press(sentence);
+  const range = document.createRange();
+  range.selectNodeContents(sentence);
+  Object.assign(range, {
+    getBoundingClientRect: () => new DOMRect(50, 50, 80, 20),
+  });
+  const selected = window.getSelection()!;
+  selected.removeAllRanges();
+  selected.addRange(range);
+  expect(selected.toString().trim()).toBeTruthy();
+  return {
+    sentence,
+    selected,
+    pane: sentence.closest<HTMLElement>(".translation-document")!,
+  };
+}
+
+async function selectSentenceText() {
+  const drag = await dragSentence();
+  await act(async () => {
+    drag.sentence.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+  });
+  return drag;
+}
+
+function expectSelectionCleared() {
+  expect(events.selection).toHaveBeenLastCalledWith(null);
+  expect(fixture.ready!.getSelection()).toBeNull();
+}
+
+it.each(["译文", "重排", "对照"])(
+  "clears a settled %s selection on displacement, even within a drag scroll burst",
+  async (mode) => {
+    await click(mode);
+    const { sentence, pane, selected } = await dragSentence(
+      mode === "重排" ? "[data-source-sentence]" : "[data-sentence] p",
+    );
+    const scroll = async (top: number) =>
+      act(async () => {
+        pane.scrollTop = top;
+        pane.dispatchEvent(new Event("scroll"));
+      });
+    await scroll(100);
+    expect(selected.toString()).toBe(sentence.textContent);
+    await act(async () => {
+      sentence.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    });
+    await scroll(100);
+    expect(fixture.ready!.getSelection()?.text).toBe(
+      sentence.textContent?.trim(),
+    );
+    await scroll(101);
+    expectSelectionCleared();
+    expect(selected.rangeCount).toBe(0);
+  },
+);
+
+it("clears a selection on external, paragraph action and image presses", async () => {
+  await renderView(defaultTheme, [
+    { ...textPage(2), label: "chart", text: "", image: "figure.png" },
+  ]);
+  await click("对照");
+  const { pane, selected, sentence } = await selectSentenceText();
+  expect(fixture.ready!.getSelection()?.text).toBe("第二句。");
+  await press(host.querySelector('[role="tab"]')!, 2);
+  expectSelectionCleared();
+  expect(selected.rangeCount).toBe(0);
+  await selectSentenceText();
+  await act(async () => {
+    sentence.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+  });
+  await press(pane.querySelector(".block-actions button")!);
+  expectSelectionCleared();
+  expect(selected.rangeCount).toBe(0);
+  const image = pane.querySelector("button.translation-image img")!;
+  await act(async () => {
+    image.dispatchEvent(new Event("load"));
+  });
+  await selectSentenceText();
+  await press(image);
+  expectSelectionCleared();
+  expect(selected.rangeCount).toBe(0);
+});
+
+it("clears a double-clicked sentence on Escape without reopening on keyup", async () => {
+  await click("重排");
+  const sentence = host.querySelector("[data-source-sentence]")!;
+  const createRange = document.createRange.bind(document);
+  vi.spyOn(document, "createRange").mockImplementation(() =>
+    Object.assign(createRange(), {
+      getBoundingClientRect: () => new DOMRect(0, 0, 100, 20),
+    }),
+  );
+  await act(async () => {
+    sentence.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  });
+  expect(fixture.ready!.getSelection()?.text).toBe("First sentence.");
+  await act(async () => {
+    for (const type of ["keydown", "keyup"])
+      sentence.dispatchEvent(
+        new KeyboardEvent(type, { bubbles: true, key: "Escape" }),
+      );
+  });
+  expectSelectionCleared();
+  expect(window.getSelection()!.rangeCount).toBe(0);
+});
+
+it.each([
+  "empty",
+  "collapsed",
+  "unmounted",
+  "outside",
+  "cross-pane",
+  "whitespace",
+])(
+  "dismisses the toolbar on %s selectionchange without clearing another range",
+  async (reason) => {
+    await click("译文");
+    const { sentence, selected, pane } = await selectSentenceText();
+    document.dispatchEvent(new Event("selectionchange"));
+    expect(fixture.ready!.getSelection()?.text).toBe("第二句。");
+    const outside = host.querySelector('[role="tab"]')!;
+    if (reason === "empty") selected.removeAllRanges();
+    if (reason === "collapsed") selected.collapseToStart();
+    if (reason === "unmounted")
+      sentence.closest("[data-virtual-row]")!.remove();
+    if (reason === "outside") selected.selectAllChildren(outside);
+    if (reason === "cross-pane") selected.extend(outside, 0);
+    if (reason === "whitespace") {
+      const spaces = document.createTextNode("   ");
+      pane.append(spaces);
+      selected.selectAllChildren(spaces);
+    }
+    const before = selected.toString();
+    document.dispatchEvent(new Event("selectionchange"));
+    expectSelectionCleared();
+    expect(selected.toString()).toBe(before);
+  },
+);
+
+it("lets the owning PDF clear after translation input, and ignores stale PDF clears for translated text", async () => {
+  await click("对照");
+  const source = { text: "First", location: { type: "pdf" as const, page: 1 } };
+  fixture.events!.selection(source);
+  const pane = host.querySelector(".translation-document")!;
+  await act(async () => {
+    pane.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+    pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+  });
+  expect(fixture.ready!.getSelection()).toBe(source);
+  fixture.events!.selection(null);
+  expectSelectionCleared();
+  fixture.events!.selection(source);
+  expectSelectionCleared();
+  await selectSentenceText();
+  fixture.events!.selection(null);
+  expect(fixture.ready!.getSelection()?.text).toBe("第二句。");
+});
+
+it.each(["inactive", "source", "reflow", "unmount"] as const)(
+  "ends the pane selection on %s",
+  async (transition) => {
+    await click("译文");
+    const { selected } = await selectSentenceText();
+    expect(fixture.ready!.getSelection()?.text).toBe("第二句。");
+    if (transition === "inactive")
+      await renderView(
+        defaultTheme,
+        [],
+        [],
+        undefined,
+        undefined,
+        "translation",
+        false,
+      );
+    else if (transition === "unmount") await act(async () => root.render(null));
+    else await act(async () => fixture.setReadingMode!(transition));
+    expectSelectionCleared();
+    expect(selected.toString()).toBe("");
+  },
+);
+
+it("never removes a foreground range when an adapter is cleared", async () => {
+  await click("译文");
+  const { selected } = await selectSentenceText();
+  const outside = host.querySelector('[role="tab"]')!;
+  selected.selectAllChildren(outside);
+  fixture.ready!.clearSelection();
+  expectSelectionCleared();
+  expect(selected.toString()).toBe(outside.textContent);
+});
+
+it("dismisses a reflow annotation on displacement or an outside press", async () => {
+  const image = {
+    ...textPage(2),
+    label: "chart",
+    text: "",
+    image: "figure.png",
+  };
+  await act(async () =>
+    root.render(
+      <ControlledPDFReadingView
+        document={paper({ id: "doc" })}
+        theme={defaultTheme}
+        blocks={[image]}
+        events={events}
+        annotations={[
+          {
+            id: "figure",
+            documentId: "doc",
+            kind: "highlight",
+            quote: "",
+            note: "图片批注",
+            color: "#6cc58c",
+            createdAt: "",
+            location: { type: "pdf", page: 2, rects: [image.bounds] },
+          },
+        ]}
+        onReady={() => {}}
+        onOutlineChange={() => {}}
+      />,
+    ),
+  );
+  await click("重排");
+  const badge = host.querySelector<HTMLButtonElement>(
+    '[data-figure-note="figure"]',
+  )!;
+  const pane = badge.closest<HTMLElement>(".translation-document")!;
+  const open = async () => {
+    await press(badge);
+    await act(async () => {
+      badge.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+      badge.click();
+      pane.dispatchEvent(new Event("scroll"));
+    });
+    expect(events.annotation).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ids: ["figure"] }),
+    );
+  };
+  await open();
+  await act(async () => {
+    pane.scrollTop = 40;
+    pane.dispatchEvent(new Event("scroll"));
+  });
+  expect(events.annotation).toHaveBeenLastCalledWith(null);
+  await open();
+  await press(document.body);
+  expect(events.annotation).toHaveBeenLastCalledWith(null);
+});
+
+it.each([false, true])(
+  "keeps the workspace toolbar usable with context menu mode %s",
+  async (contextMenu) => {
+    const theme = useReaderStore.getState().theme;
+    const doc = paper({ id: "toolbar" });
+    const readingTheme: ReaderTheme = {
+      ...defaultTheme,
+      documentReadingModes: { [doc.id]: "translation" },
+      selectionToolbarOnContextMenu: contextMenu,
+    };
+    vi.mocked(api.blocks).mockResolvedValueOnce([
+      { ...textPage(1), id: "p1-b1", text: "First sentence. Second sentence." },
+    ]);
+    useReaderStore.setState({ theme: readingTheme });
+    try {
+      await act(async () =>
+        root.render(
+          <TooltipProvider>
+            <Workspace
+              document={doc}
+              theme={readingTheme}
+              onBack={() => {}}
+              onSettings={() => {}}
+            />
+          </TooltipProvider>,
+        ),
+      );
+      const { sentence, selected, pane } = await selectSentenceText();
+      const toolbar = () =>
+        host.querySelector('.selection-bar[aria-label="选中文字操作"]');
+      expect(!!toolbar()).toBe(!contextMenu);
+      await press(sentence, 2);
+      const menu = new MouseEvent("contextmenu", {
+        bubbles: true,
+        button: 2,
+        cancelable: true,
+      });
+      await act(async () => {
+        sentence.dispatchEvent(menu);
+      });
+      expect(menu.defaultPrevented).toBe(contextMenu);
+      expect(toolbar()).toBeTruthy();
+      await press(toolbar()!.querySelector("button")!);
+      expect(toolbar()).toBeTruthy();
+      expect(selected.toString()).toBe("第二句。");
+      await act(async () => {
+        pane.scrollTop += 100;
+        pane.dispatchEvent(new Event("scroll"));
+      });
+      expect(toolbar()).toBeNull();
+      expect(selected.rangeCount).toBe(0);
+      await selectSentenceText();
+      expect(!!toolbar()).toBe(!contextMenu);
+      await press(host.querySelector("aside")!);
+      expect(toolbar()).toBeNull();
+      expect(selected.rangeCount).toBe(0);
+    } finally {
+      await act(async () => root.render(null));
+      useReaderStore.setState({ theme });
+    }
+  },
+);
+
 it("switches modes without recreating the PDF or marking the opposite selection", async () => {
   await click("对照");
   expect(adapter.focusBlock).not.toHaveBeenCalled();

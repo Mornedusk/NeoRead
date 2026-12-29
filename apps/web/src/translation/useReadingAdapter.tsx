@@ -87,6 +87,7 @@ export function useReadingAdapter({
   readingSync,
   readingSession,
   readingPosition,
+  clearActiveSelection,
   engine,
   blocks,
   mode,
@@ -98,6 +99,7 @@ export function useReadingAdapter({
   readingSync: ReturnType<typeof useReadingSync>;
   readingSession: ReturnType<typeof useReadingSession>;
   readingPosition: ReturnType<typeof useReadingPosition>;
+  clearActiveSelection: (clearDOM: boolean) => void;
   engine: ReaderAdapter | undefined;
   blocks: PDFBlock[];
   mode: "source" | "parallel" | "translation";
@@ -334,13 +336,11 @@ export function useReadingAdapter({
         return { ...value, location };
       },
       clearSelection() {
-        window.getSelection()?.removeAllRanges();
-        selection.current = null;
+        clearActiveSelection(true);
         void target.focusSentences?.("", []);
-        state.current.events.selection(null);
         target.clearSelection();
       },
-      getSelection: () => selection.current ?? target.getSelection(),
+      getSelection: () => selection.current?.value ?? null,
     };
     facade.current = { ...sourceCommands(target), ...commands };
     onReady(facade.current);

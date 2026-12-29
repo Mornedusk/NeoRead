@@ -151,8 +151,7 @@ export function PDFReadingView({
     processing,
     sourceOnly,
   });
-  const { focusedBlock, root, settled, pressedBlock, selecting, selection } =
-    readingSession;
+  const { focusedBlock, root, settled } = readingSession;
   const readingPosition = useReadingPosition({
     readingSession,
     doc,
@@ -178,19 +177,6 @@ export function PDFReadingView({
   });
   const { geometry, input, translatedScroll, changeMode, activePopup } =
     readingSync;
-  const readingAdapter = useReadingAdapter({
-    readingSync,
-    readingSession,
-    readingPosition,
-    engine,
-    blocks,
-    mode,
-    events,
-    setEngine,
-    onReady,
-    onOutlineChange,
-  });
-  const { visitCitation, ready, outlineChange } = readingAdapter;
   const paused =
     processing?.enabled === false || processing?.status === "paused";
   const policy = useMemo<BlockPolicy>(
@@ -214,11 +200,33 @@ export function PDFReadingView({
   const translationSelection = useTranslationSelection({
     readingSession,
     translationContent,
+    active,
     events,
     policy,
   });
-  const { sourceSelection, translatedSelection, bindPane } =
-    translationSelection;
+  const {
+    sourceSelection,
+    translatedSelection,
+    bindPane,
+    clearActiveSelection,
+    selectionScroll,
+    beginSelection,
+    paneEvents,
+  } = translationSelection;
+  const readingAdapter = useReadingAdapter({
+    readingSync,
+    readingSession,
+    readingPosition,
+    clearActiveSelection,
+    engine,
+    blocks,
+    mode,
+    events,
+    setEngine,
+    onReady,
+    onOutlineChange,
+  });
+  const { visitCitation, ready, outlineChange } = readingAdapter;
   const paragraphTools = useParagraphTools({
     readingSession,
     translationContent,
@@ -228,7 +236,7 @@ export function PDFReadingView({
     mode,
     doc,
     policy,
-    events,
+    events: paneEvents,
     theme,
   });
   const { hover, overlay, rowEvents } = paragraphTools;
@@ -275,7 +283,7 @@ export function PDFReadingView({
     annotations,
     !sourceOnly && theme.linkTranslationAnnotations !== false,
     paneMode,
-    events,
+    paneEvents,
     readingSession.rowNodes,
     searchQuery,
     searchResults,
@@ -358,36 +366,15 @@ export function PDFReadingView({
               aria-label={sourceOnly ? "PDF 原文" : "论文译文"}
               onScroll={(event) => {
                 if (recordScroll(event.currentTarget)) hover("translation");
+                selectionScroll(event.currentTarget);
                 translatedScroll();
               }}
               onPointerLeave={rowEvents.leave}
               onWheelCapture={() => input("translation")}
               onPointerDownCapture={(event) => {
-                // Row controls handle their own presses.
-                if (
-                  (event.target as Element).closest(
-                    ".block-actions, button.translation-image",
-                  )
-                )
-                  return;
-                const section = (event.target as Element).closest<HTMLElement>(
-                  "section[data-reader-row]",
-                );
-                pressedBlock.current =
-                  section && event.button === 0
-                    ? {
-                        id: section.dataset.readerRow!,
-                        x: event.clientX,
-                        y: event.clientY,
-                      }
-                    : undefined;
+                if (!beginSelection(event.nativeEvent)) return;
                 input("translation");
                 hover("translation");
-                // The viewport itself receives scrollbar presses. Keep following
-                // those scrolls while the pointer is down; only text drags select.
-                selecting.current = !!section && event.button === 0;
-                selection.current = null;
-                events.selection(null);
                 void engine?.focusSentences?.("", []);
               }}
               onPointerUp={translatedSelection}
