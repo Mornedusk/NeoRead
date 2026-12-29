@@ -1,4 +1,6 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { api } from "@neoread/api";
+import { useReadingFocus } from "../workspace/useReadingFocus";
 
 import type {
   Document as ReaderDocument,
@@ -9,6 +11,13 @@ import type {
 } from "@neoread/core";
 
 import type { useReadingSession } from "./useReadingSession";
+
+type PendingLocation = {
+  documentId: string;
+  location: DocumentLocation;
+  defaultFraction: number;
+  empty?: boolean;
+};
 
 export function useReadingPosition({
   readingSession,
@@ -41,6 +50,66 @@ export function useReadingPosition({
   // is ready for heading inference, unlike the initial, unresolved outline.
   const [loadedOutline, setLoadedOutline] = useState<typeof outline.current>();
 
+  // Parsing follows the requested page. Only a settled location is published
+  // to the workspace for persistence.
+  const focusTarget = useMemo(() => ({ current: doc.progress }), [doc.id]);
+  const lease = useReadingFocus(active ? doc.id : "", focusTarget);
+  const focusLocation = (location: DocumentLocation) => {
+    focusTarget.current = location;
+    lease(location.page);
+  };
+  const [request, setRequest] = useState<PendingLocation>();
+  const waiting = request?.documentId === doc.id ? request : undefined;
+  const waitForPage = (location: DocumentLocation, defaultFraction = 0) => {
+    readingSession.pendingRestore.current = true;
+    readingSession.reflowRestored.current = false;
+    focusLocation(location);
+    setRequest({ documentId: doc.id, location, defaultFraction });
+  };
+  const cancelWait = () => setRequest(undefined);
+  const blocks = state.current.blocks;
+  const { parsedPages, lastPage } = useMemo(() => {
+    const parsedPages = new Set<number>();
+    let lastPage = 1;
+    for (const { page } of blocks) {
+      parsedPages.add(page);
+      lastPage = Math.max(lastPage, page);
+    }
+    return { parsedPages, lastPage };
+  }, [blocks]);
+  const isParsed = (page: number) =>
+    parsedPages.has(page) ||
+    (waiting?.empty === true && waiting.location.page === page) ||
+    (!doc.byChapter &&
+      !!blocks.length &&
+      state.current.processing?.phase === "ready");
+  useEffect(() => {
+    if (!active || !waiting || !doc.byChapter) return;
+    const page = waiting.location.page;
+    if (isParsed(page)) return;
+    // /blocks omits completely blank pages. Check just this page's coverage,
+    // then verify against a snapshot taken *after* parsing was confirmed:
+    // the workspace may still be displaying an older batch.
+    const controller = new AbortController();
+    const { signal } = controller;
+    void (async () => {
+      const status = await api.chapterTranslationStatus(
+        doc.id,
+        { fromPage: page, toPage: page },
+        signal,
+      );
+      if (signal.aborted || status.unparsed !== 0 || status.total !== 0) return;
+      const snapshot = await api.blocks(doc.id, signal);
+      if (!signal.aborted && !snapshot.some((block) => block.page === page))
+        setRequest((current) =>
+          current === waiting ? { ...waiting, empty: true } : current,
+        );
+    })().catch(() => {
+      // Keep the destination until the next layout batch. The API logs failures.
+    });
+    return () => controller.abort();
+  }, [active, waiting, doc.id, doc.byChapter, parsedPages]);
+
   // The PDF can stop on a page with no text counterpart.
   const nativeLocation = useRef<DocumentLocation | undefined>(undefined);
   const recordReading = (anchor: PDFReadingAnchor) => {
@@ -58,15 +127,11 @@ export function useReadingPosition({
     reflowPosition: { page: block.page, blockId: block.id },
     ...(state.current.reflow ? { reflowBlockId: block.id } : {}),
   });
-  const blocks = state.current.blocks;
-  const parsedPages = useMemo(
-    () => blocks.reduce((last, block) => Math.max(last, block.page), 1),
-    [blocks],
-  );
   const publishLocation = (location: DocumentLocation) => {
+    focusLocation(location);
     state.current.events.location(
       location,
-      location.page / (engine?.getPageCount?.() || parsedPages),
+      location.page / (engine?.getPageCount?.() || lastPage),
     );
   };
   const publishReading = (anchor: PDFReadingAnchor) => {
@@ -102,7 +167,12 @@ export function useReadingPosition({
     chapterOutline:
       loadedOutline === outline.current ? loadedOutline : undefined,
     setLoadedOutline,
-    parsedPages,
+    isParsed,
+    lastPage,
+    focusLocation,
+    waiting,
+    waitForPage,
+    cancelWait,
     nativeLocation,
     chapterPage,
     setChapterPage,

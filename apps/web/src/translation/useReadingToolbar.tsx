@@ -63,7 +63,7 @@ export function useReadingToolbar({
 }) {
   const { syncEnabled } = readingSession;
   const { toggleSync, changeMode } = readingSync;
-  const { chapterPage, chapterOutline } = readingPosition;
+  const { chapterPage, chapterOutline, lastPage } = readingPosition;
   const { store } = translationContent;
   const autoCenterButton = (
     <Tooltip>
@@ -87,10 +87,6 @@ export function useReadingToolbar({
     </Tooltip>
   );
   const book = doc.byChapter;
-  const lastPage = useMemo(
-    () => blocks.reduce((max, b) => Math.max(max, b.page), 1),
-    [blocks],
-  );
   const pageCount = engine?.getPageCount?.() || lastPage;
   const headings = useMemo(
     () => (book ? headingPages(blocks) : undefined),

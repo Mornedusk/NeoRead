@@ -1,4 +1,3 @@
-import { useReadingFocus } from "./useReadingFocus";
 import { useShortcut } from "../shortcuts/shortcuts";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -96,7 +95,6 @@ export function useReaderNavigation({
     pdfModeLocation(doc.progress, theme.textReflow === true),
   );
   const pdfProgress = useRef(doc.progress);
-  const focusPage = useReadingFocus(active ? doc.id : "", pdfProgress);
   // Save every anchor, but publish only the latest viewport to the outline
   // and page field. A fast drag can cross many paragraphs in a single page.
   const displayTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -179,7 +177,6 @@ export function useReaderNavigation({
     if (!active) return;
     if (translationSelection) setTranslationSelection(null);
     pdfProgress.current = savePDFProgress(next);
-    focusPage(next.page);
     if (displayTimer.current === undefined) {
       displayTimer.current = setTimeout(() => {
         displayTimer.current = undefined;

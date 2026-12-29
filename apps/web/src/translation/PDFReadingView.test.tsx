@@ -40,6 +40,9 @@ const fixture = vi.hoisted(() => ({
 vi.mock("@neoread/api", () => ({
   api: {
     assistance: vi.fn(async () => undefined),
+    setReadingFocus: vi.fn(async () => undefined),
+    clearReadingFocus: vi.fn(async () => undefined),
+    blocks: vi.fn(async () => []),
     chapterTranslationStatus: vi.fn(async () => ({
       key: "chapter",
       pending: 0,
@@ -3497,6 +3500,7 @@ it("skips empty reference runs and navigates only to readable pages", async () =
       text: "  ",
       bounds,
     })),
+    { id: "footer", page: 3, label: "footer", text: "3", bounds },
     { id: "last", page: 4, label: "text", text: "Last", bounds },
   ]);
   await click("重排");
@@ -3688,6 +3692,137 @@ it("copies and annotates a virtual bilingual span including a detached caption",
   expect(
     parts[1].location.translation?.ranges?.some((a) => a.blockId === "row100"),
   ).toBe(true);
+});
+
+it.each(["reflow", "translation"] as const)(
+  "leases an unparsed %s destination without saving a substitute, then follows its exact coordinates",
+  async (mode) => {
+    const pages = Array.from({ length: 9 }, (_, i) => textPage(i + 2));
+    adapter.getPageCount = () => 1000;
+    try {
+      await renderView(defaultTheme, pages);
+      await click(mode === "reflow" ? "重排" : "译文");
+      events.location.mockClear();
+      await act(async () =>
+        fixture.ready!.goTo({ type: "pdf", page: 500, y: 0.04 }),
+      );
+      await renderView(defaultTheme, [...pages, textPage(800)]);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+      });
+      expect(api.setReadingFocus).toHaveBeenLastCalledWith(
+        expect.objectContaining({ documentId: "doc", page: 500 }),
+      );
+      expect(events.location).not.toHaveBeenCalled();
+      await renderView(defaultTheme, [...pages, textPage(500), textPage(800)]);
+      expect(events.location).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          page: 500,
+          y: 0.04,
+          reflowPosition: { page: 500, blockId: "p500" },
+        }),
+        0.5,
+      );
+      expect(fixture.ready!.getLocation().page).toBe(500);
+    } finally {
+      delete adapter.getPageCount;
+    }
+  },
+);
+
+it("retains page-only progress in a gap and lets a later search supersede it", async () => {
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  const progress = { type: "pdf" as const, page: 500 };
+  const show = (...pages: number[]) =>
+    renderReflowView(
+      defaultTheme,
+      pages.map(textPage),
+      [],
+      undefined,
+      progress,
+    );
+  events.location.mockClear();
+  await show(10, 800);
+  expect(events.location).not.toHaveBeenCalled();
+  await act(async () =>
+    fixture.ready!.focusLocation!({ type: "pdf", page: 600, quote: "match" }),
+  );
+  await show(10, 500, 800);
+  expect(events.location).not.toHaveBeenCalled();
+  await show(10, 500, 600, 800);
+  expect(events.location).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ page: 600, reflowBlockId: "p600" }),
+    expect.any(Number),
+  );
+});
+
+async function showBook(pages: number[], active = true) {
+  await act(async () =>
+    root.render(
+      <ControlledPDFReadingView
+        key="background-book"
+        initialMode="reflow"
+        active={active}
+        document={{ id: "book", type: "pdf", byChapter: true } as Document}
+        theme={defaultTheme}
+        annotations={[]}
+        blocks={pages.map(textPage)}
+        events={events}
+        onReady={(reader) => {
+          fixture.ready = reader;
+        }}
+        onOutlineChange={() => {}}
+      />,
+    ),
+  );
+}
+
+it("keeps a pending book jump across tab suspension and ignores an earlier page arriving in the background", async () => {
+  await showBook([1, 10]);
+  events.location.mockClear();
+  await act(async () => fixture.ready!.goTo({ type: "pdf", page: 500 }));
+  await act(async () => fixture.ready!.goTo({ type: "pdf", page: 700 }));
+  await showBook([1, 10, 500], false);
+  await showBook([1, 10, 500]);
+  expect(api.setReadingFocus).toHaveBeenLastCalledWith(
+    expect.objectContaining({ documentId: "book", page: 700 }),
+  );
+  expect(events.location).not.toHaveBeenCalled();
+  await showBook([1, 10, 500, 700]);
+  expect(events.location).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ page: 700, reflowBlockId: "p700" }),
+    expect.any(Number),
+  );
+});
+
+it("uses a nearby page only after confirming a missing book page is parsed and still has no blocks", async () => {
+  const status = {
+    key: "pages:500-500",
+    title: "",
+    total: 0,
+    complete: 0,
+    pending: 0,
+    running: 0,
+    failed: 0,
+    idle: 0,
+    unparsed: 0,
+    parsing: false,
+  };
+  vi.mocked(api.chapterTranslationStatus)
+    .mockResolvedValueOnce({ ...status, unparsed: 1 })
+    .mockResolvedValueOnce(status);
+  await showBook([1, 10]);
+  events.location.mockClear();
+  await act(async () => fixture.ready!.goTo({ type: "pdf", page: 500 }));
+  expect(events.location).not.toHaveBeenCalled();
+  expect(api.blocks).not.toHaveBeenCalled();
+  await showBook([1, 10, 501]);
+  expect(api.blocks).toHaveBeenCalledOnce();
+  expect(events.location).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ page: 501, reflowBlockId: "p501" }),
+    expect.any(Number),
+  );
 });
 
 it.each(["cold", "switch", "focus"])(

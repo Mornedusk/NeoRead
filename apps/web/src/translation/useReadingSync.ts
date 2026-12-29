@@ -85,6 +85,8 @@ export function useReadingSync({
   } = readingSession;
   const { setChapterPage, recordReading, publishLocation, publishReading } =
     readingPosition;
+  const { isParsed, waiting, waitForPage, cancelWait, focusLocation } =
+    readingPosition;
   const { byId } = translationContent;
   const geometry = useTranslationGeometry(
     readingSession,
@@ -229,6 +231,16 @@ export function useReadingSync({
     [pages],
   );
   function readablePage(page: number, direction: -1 | 0 | 1 = 0) {
+    if (direction) {
+      const last = engine?.getPageCount?.() || readingPosition.lastPage;
+      let next = (waiting?.location.page ?? page) + direction;
+      while (next >= 1 && next <= last) {
+        if (pages.has(next) || !isParsed(next)) return next;
+        next += direction;
+      }
+      return;
+    }
+    if (!isParsed(page)) return;
     let lo = 0,
       hi = pageNumbers.length;
     while (lo < hi) {
@@ -236,9 +248,6 @@ export function useReadingSync({
       if (pageNumbers[mid] < page) lo = mid + 1;
       else hi = mid;
     }
-    if (direction === -1) return pageNumbers[lo - 1];
-    if (direction === 1)
-      return pageNumbers[lo + (pageNumbers[lo] === page ? 1 : 0)];
     const left = pageNumbers[lo - 1],
       right = pageNumbers[lo];
     return right === undefined || page - left < right - page ? left : right;
@@ -299,11 +308,48 @@ export function useReadingSync({
     );
   }
   function recordNative(location: DocumentLocation) {
+    focusLocation(location);
     readingPosition.nativeLocation.current = location;
     const block = readableLocation(location);
     reading.current = block && { blockId: block.id, fraction: 0 };
     progressSeeded.current = true;
     setChapterPage(location.page);
+  }
+  function locationAnchor(
+    block: PDFBlock,
+    location: DocumentLocation,
+    defaultFraction = 0,
+  ) {
+    return {
+      blockId: block.id,
+      fraction:
+        block.page !== location.page
+          ? 0
+          : location.y === undefined
+            ? defaultFraction
+            : Math.max(
+                0,
+                Math.min(
+                  1,
+                  (location.y - block.bounds.y) / (block.bounds.height || 1),
+                ),
+              ),
+    };
+  }
+  function landOnBlock(
+    block: PDFBlock,
+    location: DocumentLocation,
+    defaultFraction = 0,
+    token?: NavigationToken,
+  ) {
+    const anchor = locationAnchor(block, location, defaultFraction);
+    recordReading(anchor);
+    pendingRestore.current = false;
+    reflowRestored.current = true;
+    followTranslation(anchor, location.translation?.sentenceIndexes[0], {
+      token,
+    });
+    publishReading(anchor);
   }
   const move = async (
     { token, source }: Jump,
@@ -325,7 +371,10 @@ export function useReadingSync({
         ? readableLocation(location)
         : locationBlock(location);
     if (!block) {
-      if (paneMode === "translation") return;
+      if (paneMode === "translation") {
+        waitForPage(location);
+        return;
+      }
       recordNative(location);
       publishLocation(location);
       return;
@@ -335,25 +384,7 @@ export function useReadingSync({
       await layoutSettled();
       if (token.cancelled) return;
     }
-    const anchor = {
-      blockId: block.id,
-      fraction: Math.max(
-        0,
-        Math.min(
-          1,
-          ((block.page === location.page
-            ? (location.y ?? block.bounds.y)
-            : block.bounds.y) -
-            block.bounds.y) /
-            (block.bounds.height || 1),
-        ),
-      ),
-    };
-    recordReading(anchor);
-    followTranslation(anchor, location.translation?.sentenceIndexes[0], {
-      token,
-    });
-    publishReading(anchor);
+    landOnBlock(block, location, 0, token);
   };
   const go = (location: DocumentLocation, annotation = false) =>
     runJump((jump) => move(jump, location, { annotation }));
@@ -384,6 +415,19 @@ export function useReadingSync({
     });
   const input = (active: typeof side.current, automatic = false) => {
     geometry.lock();
+    if (!automatic) {
+      cancelWait();
+      progressSeeded.current = true;
+      if (waiting) {
+        const current =
+          reading.current &&
+          state.current.blockById.get(reading.current.blockId);
+        const location = current
+          ? readingPosition.blockLocation(current)
+          : engine?.getLocation();
+        if (location) focusLocation(location);
+      }
+    }
     if (!automatic && sourceView.current) {
       if (readingMode !== "source") sourceView.current.changedFrom = active;
       else if (sourceReturnToken.current !== undefined) {
@@ -409,6 +453,7 @@ export function useReadingSync({
   };
   const captureTranslatedReading = () => {
     if (
+      waiting ||
       selecting.current ||
       explicitFocus.current.moving ||
       translationMotion.current ||
@@ -485,6 +530,8 @@ export function useReadingSync({
   };
   return {
     geometry,
+    landOnBlock,
+    locationAnchor,
     readableLocation,
     readableBlock,
     recordNative,

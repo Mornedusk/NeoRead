@@ -72,21 +72,14 @@ export function useRestoreReading({
   const { locationBlock, input, followTranslation } = readingSync;
   const { hoverOwner, paragraphHover } = paragraphTools;
   const { setChapterPage, publishReading, recordReading } = readingPosition;
+  const { waiting, waitForPage, cancelWait } = readingPosition;
   const { visibleBlocks } = translationContent;
   useLayoutEffect(() => {
-    if (progressSeeded.current || reading.current) return;
+    if (waiting || progressSeeded.current || reading.current) return;
     if (doc.progress?.type !== "pdf") {
       progressSeeded.current = true;
       return;
     }
-    // A saved block beyond the parsed prefix is still pending, not a blank page.
-    const saved = doc.progress.reflowPosition;
-    if (
-      saved?.page === doc.progress.page &&
-      !state.current.blockById.has(saved.blockId) &&
-      saved.page > readingPosition.parsedPages
-    )
-      return;
     const block =
       paneMode === "translation"
         ? readingSync.readableLocation(doc.progress)
@@ -95,23 +88,11 @@ export function useRestoreReading({
       readingSync.recordNative(doc.progress);
       return;
     }
-    if (!block) return;
-    reading.current = {
-      blockId: block.id,
-      fraction:
-        block.page !== doc.progress.page
-          ? 0
-          : doc.progress.y === undefined
-            ? 0.5
-            : Math.max(
-                0,
-                Math.min(
-                  1,
-                  (doc.progress.y - block.bounds.y) /
-                    (block.bounds.height || 1),
-                ),
-              ),
-    };
+    if (!block) {
+      if (paneMode === "translation") waitForPage(doc.progress, 0.5);
+      return;
+    }
+    reading.current = readingSync.locationAnchor(block, doc.progress, 0.5);
     progressSeeded.current = true;
   }, [blocks, doc.id, paneMode]);
   useLayoutEffect(() => {
@@ -138,7 +119,16 @@ export function useRestoreReading({
     };
   }, [readingMode, paneMode, active, doc.id]);
   useLayoutEffect(() => {
-    if (!engine || !active) return;
+    if (!waiting || !engine || !active) return;
+    if (paneMode === "translation") {
+      const block = readingSync.readableLocation(waiting.location);
+      if (!block) return;
+      readingSync.landOnBlock(block, waiting.location, waiting.defaultFraction);
+    }
+    cancelWait();
+  });
+  useLayoutEffect(() => {
+    if (!engine || !active || (waiting && paneMode === "translation")) return;
     hoverOwner.current = undefined;
     paragraphHover.current?.clear();
     engine.hoverBlock?.(null);
@@ -158,6 +148,10 @@ export function useRestoreReading({
         : savedBlock && readingSync.readableBlock(savedBlock);
       if (target && (native || target.id !== saved?.blockId))
         recordReading({ blockId: target.id, fraction: 0 });
+      if (!target && native && paneMode === "translation") {
+        waitForPage(native);
+        return;
+      }
     }
     const anchor = readingPosition.nativeLocation.current
       ? undefined
