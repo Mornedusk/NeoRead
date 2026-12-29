@@ -391,37 +391,59 @@ it.each(["text", "display_formula"])(
   },
 );
 
-it("reserves page-correct bounds and requests sharp pixels before scrolling settles", async () => {
-  vi.stubGlobal("devicePixelRatio", 2);
-  const renderImage = vi.fn(
-    (_id: string, _width: number, receive: (url: string) => void) => {
-      receive("blob:sharp");
-      return () => {};
-    },
-  );
-  await act(async () =>
-    root.render(
-      <TranslationText
-        block={base}
-        pageRatio={0.75}
-        documentId="doc"
-        retry={() => {}}
-        renderImage={renderImage}
-      />,
-    ),
-  );
-  const image = host.querySelector("img")!;
-  expect(image.hasAttribute("src")).toBe(false);
-  expect(image.style.aspectRatio).toBe("0.75");
-  Object.defineProperty(image, "clientWidth", { value: 300 });
-  await act(async () => nearby.get(image)!(true));
-  expect(renderImage).toHaveBeenCalledWith("p1-b1", 600, expect.any(Function));
-  expect(image.getAttribute("src")).toBe("blob:sharp");
-  await act(async () => {
-    image.dispatchEvent(new Event("load"));
-  });
-  expect(renderImage).toHaveBeenCalledTimes(1);
-});
+it.each([
+  ["image", 0.4, (100 * 0.4) / 0.75],
+  ["chart", 0.85, 100],
+  ["display_formula", 0.08, (100 * 0.08) / 0.75],
+  ["table", 0.75, 100],
+] as const)(
+  "reserves the %s crop at page width %s before and after decoding",
+  async (label, width, percent) => {
+    vi.stubGlobal("devicePixelRatio", 2);
+    const renderImage = vi.fn(
+      (_id: string, _width: number, receive: (url: string) => void) => {
+        receive("blob:sharp");
+        return () => {};
+      },
+    );
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={{
+            ...base,
+            label,
+            bounds: { ...base.bounds, width, height: 0.2 },
+          }}
+          pageRatio={0.75}
+          documentId="doc"
+          retry={() => {}}
+          renderImage={renderImage}
+        />,
+      ),
+    );
+    const image = host.querySelector("img")!;
+    expect(image.hasAttribute("src")).toBe(false);
+    const { aspectRatio, width: reserved, minWidth } = image.style;
+    expect(parseFloat(aspectRatio)).toBeCloseTo((0.75 * width) / 0.2);
+    expect(parseFloat(reserved)).toBeCloseTo(percent);
+    expect(minWidth).toContain("160px");
+    Object.defineProperty(image, "clientWidth", { value: 300 });
+    await act(async () => nearby.get(image)!(true));
+    expect(renderImage).toHaveBeenCalledWith(
+      "p1-b1",
+      600,
+      expect.any(Function),
+    );
+    expect(image.getAttribute("src")).toBe("blob:sharp");
+    await act(async () => {
+      image.dispatchEvent(new Event("load"));
+    });
+    expect(renderImage).toHaveBeenCalledTimes(1);
+    expect(image.style.aspectRatio).toBe(aspectRatio);
+    expect(image.style.width).toBe(reserved);
+    expect(image.style.minWidth).toBe(minWidth);
+  },
+);
 
 it("replaces an old sharp image after a full layout reparse", async () => {
   vi.useFakeTimers();

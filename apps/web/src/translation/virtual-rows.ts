@@ -1,5 +1,5 @@
 import type { PDFBlock } from "@neoread/core";
-import { blockRatio } from "./block-images";
+import { blockImageLayout } from "./block-images";
 
 export function estimateRow(
   block: PDFBlock,
@@ -20,9 +20,7 @@ export function estimateRow(
     (block.image && (!block.ocr || !block.text.trim())) ||
     block.label === "display_formula"
   ) {
-    return (
-      gap + Math.max(font * line, width / blockRatio(block.bounds, pageRatio))
-    );
+    return gap + blockImageLayout(block.bounds, pageRatio).heightAt(width);
   }
   const chars = Math.max(1, Math.floor(width / (font * heading * 0.56)));
   return (

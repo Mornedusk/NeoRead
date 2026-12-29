@@ -1,5 +1,29 @@
 import { expect, it } from "vitest";
 import { estimateRow, VirtualRows } from "./virtual-rows";
+
+it.each([
+  [0.4, 1000, (1000 * 0.4) / 0.75],
+  [0.85, 1000, 1000],
+  [0.08, 800, 160],
+  [0.08, 120, 120],
+])(
+  "estimates the reserved crop at page fraction %s in a %spx pane",
+  (width, pane, reserved) => {
+    const block = {
+      id: "fig",
+      page: 1,
+      label: "image",
+      text: "",
+      image: "fig.png",
+      bounds: { x: 0, y: 0, width, height: 0.2 },
+    };
+    const ratio = (0.75 * width) / block.bounds.height;
+    expect(estimateRow(block, pane, 16, 1.5, 1, 0.75)).toBeCloseTo(
+      20 + reserved / ratio,
+    );
+  },
+);
+
 it.each([42, 500, 1000])(
   "keeps page %i at the same viewport pixel through late measurements",
   (page) => {

@@ -1,16 +1,17 @@
 import { FormulaRow } from "./FormulaRow";
 import MathFormula from "../chat/MathFormula";
 import type { ReactNode } from "react";
+import type { BlockImageStyle } from "./block-images";
 export default function FormulaFragment({
   content,
   fallback,
   number,
-  ratio,
+  imageStyle,
 }: {
   content: string;
   fallback: ReactNode;
   number?: string;
-  ratio: number;
+  imageStyle?: BlockImageStyle;
 }) {
   const match = /^\s*\$\$([\s\S]+?)\$\$\s*$/.exec(content);
   return (
@@ -20,11 +21,7 @@ export default function FormulaFragment({
           value={match[1].trim()}
           display
           fallback={fallback}
-          pending={
-            <span
-              style={{ display: "block", width: "100%", aspectRatio: ratio }}
-            />
-          }
+          pending={<span className="translation-image" style={imageStyle} />}
         />
       ) : (
         fallback

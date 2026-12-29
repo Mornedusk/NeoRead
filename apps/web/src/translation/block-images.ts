@@ -1,9 +1,26 @@
 import type { PDFBlock } from "@neoread/core";
-export function blockRatio(bounds?: PDFBlock["bounds"], pageRatio = 1) {
-  return bounds?.height && bounds.width
-    ? (pageRatio * bounds.width) / bounds.height
-    : 1;
+
+// A typical PDF text area occupies three quarters of the page. Keep small
+// crops legible without letting the minimum overflow a narrow reading pane.
+export function blockImageLayout(bounds?: PDFBlock["bounds"], pageRatio = 1) {
+  const fraction = Math.min(1, (bounds?.width || 1) / 0.75);
+  const minimum = 160;
+  const aspectRatio =
+    bounds?.height && bounds.width
+      ? (pageRatio * bounds.width) / bounds.height
+      : 1;
+  return {
+    style: {
+      width: `${fraction * 100}%`,
+      minWidth: `min(100%, ${minimum}px)`,
+      aspectRatio,
+    },
+    heightAt: (width: number) =>
+      Math.min(width, Math.max(minimum, width * fraction)) / aspectRatio,
+  };
 }
+export type BlockImageStyle = ReturnType<typeof blockImageLayout>["style"];
+
 type Render = (id: string, signal: AbortSignal, width: number) => Promise<Blob>;
 
 type Listener = (url: string | undefined) => void;

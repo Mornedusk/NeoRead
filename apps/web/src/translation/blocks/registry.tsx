@@ -1,5 +1,6 @@
 import type { ComponentType, ReactNode } from "react";
 import type { TranslationBlock } from "@neoread/core";
+import type { BlockImageStyle } from "../block-images";
 import type {
   BlockKind,
   BlockPresentation,
@@ -17,7 +18,7 @@ export interface RendererProps {
   onCitation?: (blockId: string, label: string) => void;
   formulaNumber?: string;
   image: ReactNode;
-  ratio?: number;
+  imageStyle?: BlockImageStyle;
 }
 
 function Title(props: RendererProps) {

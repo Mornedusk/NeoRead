@@ -9,7 +9,7 @@ export function Formula({
   view,
   image,
   formulaNumber,
-  ratio = 1,
+  imageStyle,
 }: RendererProps) {
   const tagged = view.latex ? splitFormulaTag(view.latex) : undefined;
   // A merged tag is already visible in the original crop.
@@ -24,7 +24,7 @@ export function Formula({
       {tagged && !view.original ? (
         <FormulaFragment
           content={tagged.markdown}
-          ratio={ratio}
+          imageStyle={imageStyle}
           fallback={fallback}
           number={number}
         />

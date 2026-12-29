@@ -1,4 +1,4 @@
-import { blockRatio, type ImageRenderer } from "./block-images";
+import { blockImageLayout, type ImageRenderer } from "./block-images";
 import { memo } from "react";
 import { blockImageURL } from "@neoread/api";
 import { BlockActions } from "../BlockActions";
@@ -14,7 +14,10 @@ import { renderers, type RendererProps } from "./blocks/registry";
 
 export { ReflowSource } from "./blocks/Sentences";
 
-type TranslationTextProps = Omit<RendererProps, "view" | "image"> & {
+type TranslationTextProps = Omit<
+  RendererProps,
+  "view" | "image" | "imageStyle"
+> & {
   policy?: BlockPolicy;
   documentId: string;
   retry: () => void;
@@ -43,17 +46,21 @@ export const TranslationText = memo(function TranslationText({
     ? paragraphTools(view, { retry, convertAsset })
     : [];
   const Renderer = renderers[view.kind];
-  const ratio = blockRatio(block.bounds, pageRatio);
-  const image = view.image ? (
-    <BlockImage
-      key={`${block.id}:${view.image}:${imageTheme ?? ""}`}
-      src={blockImageURL(documentId, block.id, view.image)}
-      alt={view.caption || block.text || block.label}
-      render={renderImage}
-      id={block.id}
-      ratio={ratio}
-    />
-  ) : null;
+  const imageStyle =
+    view.image || view.kind === "formula"
+      ? blockImageLayout(block.bounds, pageRatio).style
+      : undefined;
+  const image =
+    view.image && imageStyle ? (
+      <BlockImage
+        key={`${block.id}:${view.image}:${imageTheme ?? ""}`}
+        src={blockImageURL(documentId, block.id, view.image)}
+        alt={view.caption || block.text || block.label}
+        render={renderImage}
+        id={block.id}
+        style={imageStyle}
+      />
+    ) : null;
   return (
     <ErrorBoundary
       resetKey={translation}
@@ -72,7 +79,12 @@ export const TranslationText = memo(function TranslationText({
       {view.placeholder ? (
         image
       ) : (
-        <Renderer {...props} ratio={ratio} view={view} image={image} />
+        <Renderer
+          {...props}
+          imageStyle={imageStyle}
+          view={view}
+          image={image}
+        />
       )}
     </ErrorBoundary>
   );

@@ -1,18 +1,22 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { watchResolution, type ImageRenderer } from "../block-images";
+import {
+  watchResolution,
+  type BlockImageStyle,
+  type ImageRenderer,
+} from "../block-images";
 
 export function BlockImage({
   src,
   alt,
   render,
   id,
-  ratio,
+  style,
 }: {
   src: string;
   alt: string;
   render?: ImageRenderer;
   id: string;
-  ratio: number;
+  style: BlockImageStyle;
 }) {
   const ref = useRef<HTMLImageElement>(null);
   const [sharp, setSharp] = useState<string>();
@@ -61,8 +65,7 @@ export function BlockImage({
       ref={ref}
       src={render ? sharp : src}
       style={{
-        aspectRatio: ratio,
-        width: "100%",
+        ...style,
         visibility: render && !sharp ? "hidden" : undefined,
       }}
       alt={alt}
