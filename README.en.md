@@ -64,7 +64,7 @@ AI in NeoRead is a tool for examining the text rather than replacing it. Whether
 
 ## Downloads and Local Data
 
-Desktop installers are available on [neoread.app](https://neoread.app/) and [GitHub Releases](https://github.com/cynicalight/NeoRead/releases/latest) for Apple Silicon and Intel macOS (DMG / update ZIP), Windows x64 (EXE), and Ubuntu / Debian Linux (`.deb`). Release binaries mirror official signed **NeoRead Pro** builds, while this repository hosts the open-source codebase that you can build and run directly (see [packaging and release notes (Chinese)](docs/releasing.md)). The desktop app includes update checks, proxy settings, redacted [diagnostic bundles (Chinese)](docs/diagnostics.md), and the `neoread` CLI for interacting with the running local service ([CLI docs (Chinese)](docs/cli.md)).
+Desktop installers are available on [neoread.app](https://neoread.app/) and [GitHub Releases](https://github.com/cynicalight/NeoRead/releases/latest) for Apple Silicon and Intel macOS (DMG / update ZIP), Windows x64 (EXE), and Ubuntu / Debian Linux (`.deb`). Release binaries mirror official signed **NeoRead Pro** builds. You can build and run this fork from source (see [packaging and release notes (Chinese)](docs/releasing.md)). The desktop app includes update checks, proxy settings, redacted [diagnostic bundles (Chinese)](docs/diagnostics.md), and the `neoread` CLI for interacting with the running local service ([CLI docs (Chinese)](docs/cli.md)).
 
 All original books and articles are stored as plain files in your local folder, while reading progress, annotations, notes, and conversations live in a SQLite database in the same directory (defaulting on macOS to `~/Library/Application Support/NeoRead/library/` for installed builds, `NeoRead Dev/library/` for `pnpm desktop`, and `.neoread/` at the repo root for `pnpm dev`). You can relocate the data directory under **Settings → Library location** ([migration notes (Chinese)](docs/neoread-migration.md)); to back up, quit the app and copy the entire folder.
 
@@ -145,9 +145,15 @@ See the [roadmap (Chinese)](docs/roadmap.md) for upcoming work.
   </picture>
 </a>
 
+## License
+
+Changes to upstream code and new code in [Mornedusk/NeoRead](https://github.com/Mornedusk/NeoRead) are licensed under the [**MIT + No Capture License (MITNC-1.1)**](https://github.com/the-shop/mitnc) (`SPDX: LicenseRef-MITNC-1.1`). See [LICENSE](LICENSE) for the full terms.
+
+Original code from [cynicalight/NeoRead](https://github.com/cynicalight/NeoRead) and third-party components retain their respective licenses and attribution. See the [shadcn/ui component license](packages/ui/LICENSE.md), [model license](apps/processor/model-license/LICENSE), and [third-party sources (Chinese)](docs/sources.md).
+
 ## Acknowledgments
 
-Thanks to [Readium](https://github.com/readium), [PDF.js](https://github.com/mozilla/pdf.js), [shadcn/ui](https://github.com/shadcn-ui/ui), and [Base UI](https://github.com/mui/base-ui). The shadcn components live in `packages/ui` under [packages/ui/LICENSE.md](packages/ui/LICENSE.md). See [third-party sources (Chinese)](docs/sources.md) for further attribution.
+Thanks to [Readium](https://github.com/readium), [PDF.js](https://github.com/mozilla/pdf.js), [shadcn/ui](https://github.com/shadcn-ui/ui), and [Base UI](https://github.com/mui/base-ui).
 
 [Project scope](docs/spec.md) · [Roadmap](docs/roadmap.md) · [OpenAPI](docs/openapi.yaml) · [Verification notes](docs/verification.md)
 

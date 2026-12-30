@@ -64,7 +64,7 @@ AI 在这里是辅助理解原文的工具，而不是替代原文的捷径。�
 
 ## 下载与本地数据
 
-可从[官网](https://neoread.app/)或 [GitHub Releases](https://github.com/cynicalight/NeoRead/releases/latest) 下载桌面安装包，提供 Apple Silicon 与 Intel Mac（DMG / 更新 ZIP）、Windows x64（EXE）以及 Ubuntu / Debian Linux（`.deb`）版本。Release 安装包镜像自官方签名的 **NeoRead Pro**；本仓库开放公开源码，可直接编译运行，版本与升级说明见[安装包与发版说明](docs/releasing.md)。桌面端支持更新检查、代理配置与脱敏[诊断日志](docs/diagnostics.md)导出，并附带命令行工具 `neoread`，可在终端中通过运行中的本地服务操作书库与文库（见[命令行说明](docs/cli.md)）。
+可从[官网](https://neoread.app/)或 [GitHub Releases](https://github.com/cynicalight/NeoRead/releases/latest) 下载桌面安装包，提供 Apple Silicon 与 Intel Mac（DMG / 更新 ZIP）、Windows x64（EXE）以及 Ubuntu / Debian Linux（`.deb`）版本。Release 安装包镜像自官方签名的 **NeoRead Pro**。本仓库的源码可直接编译运行，版本与升级说明见[安装包与发版说明](docs/releasing.md)。桌面端支持更新检查、代理配置与脱敏[诊断日志](docs/diagnostics.md)导出，并附带命令行工具 `neoread`，可在终端中通过运行中的本地服务操作书库与文库（见[命令行说明](docs/cli.md)）。
 
 所有书籍与文献原文件都原样保存在本地文件夹中，阅读进度、批注、笔记与对话记录存放在同一目录的 SQLite 数据库里（macOS 已安装桌面版默认位于 `~/Library/Application Support/NeoRead/library/`，`pnpm desktop` 位于 `NeoRead Dev/library/`，`pnpm dev` 网页模式位于项目根目录的 `.neoread/`）。可在「设置 → 书库位置」中将数据目录迁移到自定义文件夹（旧版迁移规则见[迁移说明](docs/neoread-migration.md)）；日常备份只需先关闭软件，再复制整个数据文件夹即可。
 
@@ -144,9 +144,15 @@ pnpm bench:pdf-engine --pdf paper.pdf --rounds 5 \
   </picture>
 </a>
 
+## 许可协议
+
+[Mornedusk/NeoRead](https://github.com/Mornedusk/NeoRead) 对上游代码的修改和新增代码采用 [**MIT + No Capture License（MITNC-1.1）**](https://github.com/the-shop/mitnc)（`SPDX: LicenseRef-MITNC-1.1`），完整条款见 [LICENSE](LICENSE)。
+
+上游 [cynicalight/NeoRead](https://github.com/cynicalight/NeoRead) 的原有代码及第三方组件保留各自的许可和署名。详见 [shadcn/ui 组件许可](packages/ui/LICENSE.md)、[模型许可](apps/processor/model-license/LICENSE) 和[第三方来源](docs/sources.md)。
+
 ## 致谢
 
-感谢 [Readium](https://github.com/readium)、[PDF.js](https://github.com/mozilla/pdf.js)、[shadcn/ui](https://github.com/shadcn-ui/ui) 和 [Base UI](https://github.com/mui/base-ui)。shadcn 组件保留在 `packages/ui`，相关许可见 [packages/ui/LICENSE.md](packages/ui/LICENSE.md)。更多技术来源与归属见[第三方来源](docs/sources.md)。
+感谢 [Readium](https://github.com/readium)、[PDF.js](https://github.com/mozilla/pdf.js)、[shadcn/ui](https://github.com/shadcn-ui/ui) 和 [Base UI](https://github.com/mui/base-ui)。
 
 [项目范围](docs/spec.md) · [路线图](docs/roadmap.md) · [OpenAPI](docs/openapi.yaml) · [验证记录](docs/verification.md)
 

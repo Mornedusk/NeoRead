@@ -1,6 +1,7 @@
 {
   "name": "neoread",
   "private": true,
+  "license": "LicenseRef-MITNC-1.1",
   "version": "0.17.0",
   "packageManager": "pnpm@10.30.3",
   "scripts": {
